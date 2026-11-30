@@ -1,4 +1,5 @@
 import {
+  Boxes,
   ChartNoAxesCombined,
   ClipboardCheck,
   ClipboardList,
@@ -169,6 +170,9 @@ export const workbenchModules: readonly WorkbenchModule[] = [
     ['hse-incidents', '/functions/hse/incidents'],
     ['hse-hazards', '/functions/hse/hazards'],
     ['hse-certificates', '/functions/hse/certificates'],
+  ]),
+  module('assets', 'assets.title', 'assets.subtitle', Boxes, [
+    ['people-assets', '/functions/assets'],
   ]),
 ];
 

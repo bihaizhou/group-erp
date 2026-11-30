@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseManager } from '@nocobase/db';
+import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 
 import {
   fieldPoliciesFor,
@@ -397,7 +397,7 @@ export function pageKeyForRequest(
  * silently hide fields on every page that has no rows yet.
  */
 export async function rebuildFieldPoliciesFromPages(
-  database: DatabaseManager,
+  database: DatabaseManager | DatabaseConnection,
   permissionSetKey: string,
   userId: string,
 ): Promise<void> {
@@ -406,6 +406,15 @@ export async function rebuildFieldPoliciesFromPages(
       filter.string('permissionSetKey').eq(permissionSetKey),
     limit: 5000,
   });
+  const existing = await database.repository('appFieldPolicies').findMany({
+    filter: (filter) =>
+      filter.string('permissionSetKey').eq(permissionSetKey),
+    limit: 5000,
+  });
+  const ladderModel = existing.some(
+    (row) =>
+      asText(row.resource) === '$default' && asText(row.field) === 'model',
+  );
   const merged = new Map<
     string,
     { resource: string; field: string; access: FieldAccess }
@@ -425,15 +434,6 @@ export async function rebuildFieldPoliciesFromPages(
     }
   }
   const policies = [...merged.values()];
-  const existing = await database.repository('appFieldPolicies').findMany({
-    filter: (filter) =>
-      filter.string('permissionSetKey').eq(permissionSetKey),
-    limit: 5000,
-  });
-  const ladderModel = existing.some(
-    (row) =>
-      asText(row.resource) === '$default' && asText(row.field) === 'model',
-  );
   const items = [
     ...policies,
     ladderModel

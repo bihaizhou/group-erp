@@ -182,7 +182,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             resource: { type: 'settings', id: 'hse' },
             action,
           })
-        ).effect !== 'deny';
+        ).effect === 'permit';
       return {
         readAll: await result('readAll'),
         manage: await result('manage'),
@@ -196,7 +196,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           resource: { type: 'settings', id: 'hse' },
           action,
         });
-        if (result.effect === 'deny')
+        if (result.effect !== 'permit')
           throw new HseError('HSE_FORBIDDEN', 'PERMISSION_DENIED');
         await next();
       });
@@ -209,7 +209,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             resource: { type: 'settings', id: 'hse' },
             action,
           });
-          if (result.effect !== 'deny') {
+          if (result.effect === 'permit') {
             await next();
             return;
           }

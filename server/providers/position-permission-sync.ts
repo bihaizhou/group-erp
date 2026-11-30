@@ -152,28 +152,40 @@ export async function syncAccountPositionPermissions(
     .filter((row) => row.status === 'active')
     .map((row) => text(row.id))
     .filter(Boolean);
-  if (personIds.length === 0) return { granted: 0, revoked: 0 };
 
   const [assignments, mappings, positions, templates, current] =
     await Promise.all([
-      db
-        .repository('personnelAssignments')
-        .findMany({ filter: { status: 'active' }, limit: 10000 }),
+      personIds.length > 0
+        ? db
+            .repository('personnelAssignments')
+            .findMany({ filter: { status: 'active' }, limit: 10000 })
+        : Promise.resolve([]),
       db.repository('orgPositionPermissionSets').findMany({ limit: 10000 }),
-      db.repository('orgPositions').findMany({ limit: 10000 }),
-      db.repository('orgPositionTemplates').findMany({ limit: 2000 }),
+      db
+        .repository('orgPositions')
+        .findMany({ filter: { status: 'active' }, limit: 10000 }),
+      db
+        .repository('orgPositionTemplates')
+        .findMany({ filter: { status: 'active' }, limit: 2000 }),
       db.repository('authorizationPermissionSetAssignments').findMany({
         filter: { subjectType: 'user', subjectId: accountId },
         limit: 10000,
       }),
     ]);
-  const effective = expandMappings(mappings, positions, templates);
-  const desired = desiredPermissionKeys(
-    personIds,
-    assignments,
-    effective,
-    businessDate(timeZone),
+  const activePositionIds = new Set(positions.map((row) => text(row.id)));
+  const activeMappings = mappings.filter((row) =>
+    activePositionIds.has(text(row.positionId)),
   );
+  const effective = expandMappings(activeMappings, positions, templates);
+  const desired =
+    personIds.length > 0
+      ? desiredPermissionKeys(
+          personIds,
+          assignments,
+          effective,
+          businessDate(timeZone),
+        )
+      : new Set<string>();
   const mappedKeys = new Set(
     effective.map((row) => text(row.permissionSetKey)).filter(Boolean),
   );

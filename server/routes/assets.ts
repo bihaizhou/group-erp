@@ -119,7 +119,7 @@ export const assetRoutes: AppApiRouteContribution<Application> =
             resource: { type: 'settings', id: 'assets' },
             action,
           })
-        ).effect !== 'deny';
+        ).effect === 'permit';
       return {
         readAll: await result('readAll'),
         manage: await result('manage'),
@@ -132,7 +132,7 @@ export const assetRoutes: AppApiRouteContribution<Application> =
           resource: { type: 'settings', id: 'assets' },
           action,
         });
-        if (result.effect === 'deny')
+        if (result.effect !== 'permit')
           throw new AssetError('ASSET_FORBIDDEN', 'PERMISSION_DENIED');
         await next();
       });

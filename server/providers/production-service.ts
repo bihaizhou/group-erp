@@ -8,6 +8,7 @@ import { createServiceToken } from '@nocobase/service-provider';
 import { businessDate, businessShiftContext } from './business-date.js';
 import { currentCompanyForUser } from './company-identity.js';
 import { resolveProductionIdentity } from './production-identity.js';
+import { isSuperAdmin } from './super-admin.js';
 import type {
   AttendanceSave,
   AttendanceStatus,
@@ -103,7 +104,28 @@ export class ProductionService {
     write = false,
   ): Promise<string | null> {
     if (scope.readAll) {
-      if (requested) return requested;
+      if (write && !(await isSuperAdmin(this.database, principal))) {
+        const company = await currentCompanyForUser(
+          this.database,
+          this.timeZone,
+          principal,
+        );
+        if (company) {
+          if (requested && requested !== company)
+            throw new ProductionError('PRODUCTION_FORBIDDEN');
+          return company;
+        }
+      }
+      if (requested) {
+        if (write) {
+          const subject = await this.database
+            .repository('orgSubjects')
+            .findOne({ filter: { id: requested } });
+          if (!subject || text(subject.status) !== 'active')
+            throw new ProductionError('PRODUCTION_FORBIDDEN');
+        }
+        return requested;
+      }
       if (write)
         throw new ProductionError('PRODUCTION_INVALID', 'SUBJECT_REQUIRED');
       return null;
@@ -1757,28 +1779,32 @@ export class ProductionService {
     });
     if (!row)
       throw new ProductionError('PRODUCTION_NOT_FOUND', 'EQUIPMENT_NOT_FOUND');
-    await this.resolveSubject(principal, text(row.subjectId), scope);
+    await this.resolveSubject(principal, text(row.subjectId), scope, true);
     if (number(row.version) !== input.version)
       throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
-    await this.database.repository('prdEquipment').updateMany({
-      filter: { id },
-      values: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.category !== undefined ? { category: input.category } : {}),
-        ...(input.criticality !== undefined
-          ? { criticality: input.criticality }
-          : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        ...(input.location !== undefined ? { location: input.location } : {}),
-        ...(input.commissionedOn !== undefined
-          ? { commissionedOn: input.commissionedOn }
-          : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-        version: input.version + 1,
-        updatedBy: principal.id,
-        updatedAt: new Date().toISOString(),
-      } as never,
-    });
+    const equipmentUpdated = await this.database
+      .repository('prdEquipment')
+      .updateMany({
+        filter: { id, version: input.version },
+        values: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.criticality !== undefined
+            ? { criticality: input.criticality }
+            : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.location !== undefined ? { location: input.location } : {}),
+          ...(input.commissionedOn !== undefined
+            ? { commissionedOn: input.commissionedOn }
+            : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: new Date().toISOString(),
+        } as never,
+      });
+    if (equipmentUpdated.updatedCount === 0)
+      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
     return this.equipmentView(
       (await this.database
         .repository('prdEquipment')
@@ -2942,7 +2968,7 @@ export class ProductionService {
       unitId = text(unit.id);
       unitName = text(unit.name);
       issueRequestId = documentRequest;
-      issueRequestLineId = lineRequest;
+      issueRequestLineId = text(line.issueRequestLineId);
       stockDocumentId = text(document.id);
       stockDocumentLineId = text(line.id);
     }
@@ -3436,6 +3462,10 @@ export class ProductionService {
         await c
           .repository('prdShiftReportOutputs')
           .deleteOne({ filter: { id: text(output.id) } });
+      await c.repository('prdShiftReportMaterials').updateMany({
+        filter: { reportId: id },
+        values: { stockDocumentId: null } as never,
+      });
       return claimed.record;
     });
     return this.shiftReportDetail(voided);
@@ -3833,17 +3863,21 @@ export class ProductionService {
     if (number(row.version) !== input.version)
       throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
     const now = new Date().toISOString();
-    await this.database.repository('prdDowntimeEvents').updateMany({
-      filter: { id },
-      values: {
-        status: 'cancelled',
-        resolution: input.reason,
-        closedBy: principal.id,
-        version: input.version + 1,
-        updatedBy: principal.id,
-        updatedAt: now,
-      } as never,
-    });
+    const cancelledDowntime = await this.database
+      .repository('prdDowntimeEvents')
+      .updateMany({
+        filter: { id, version: input.version, status: 'open' },
+        values: {
+          status: 'cancelled',
+          resolution: input.reason,
+          closedBy: principal.id,
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: now,
+        } as never,
+      });
+    if (cancelledDowntime.updatedCount === 0)
+      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
     const updated = (await this.database
       .repository('prdDowntimeEvents')
       .findOne({ filter: { id } }))!;

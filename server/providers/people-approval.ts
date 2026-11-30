@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { businessDate } from './business-date.js';
 import { issueParameterCollections } from './issue-request-workflow.js';
+import { isSuperAdmin } from './super-admin.js';
 import {
   peopleFail,
   peopleView,
@@ -558,6 +559,15 @@ export class PeopleApproval {
   ): Promise<ApprovalTask> {
     const task = await this.current(c, changeId);
     if (!task) return peopleFail('PEOPLE_APPROVAL_NOT_PENDING');
+    const change = await c
+      .repository('personnelChanges')
+      .findOne({ filter: { id: changeId } });
+    if (
+      change &&
+      text(change.createdBy) === actor.id &&
+      !(await isSuperAdmin(c, { type: 'user', id: actor.id }))
+    )
+      return peopleFail('PEOPLE_FORBIDDEN');
     if (
       task.candidates.length
         ? !task.candidates.some((candidate) => candidate.id === actor.id)

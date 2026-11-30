@@ -85,7 +85,7 @@ async function operationsScope(context: {
         resource: { type: 'settings', id: 'operations' },
         action: 'readAll',
       })
-    ).effect !== 'deny';
+    ).effect === 'permit';
   return { readAll: await readAll() };
 }
 
@@ -244,6 +244,11 @@ export const operationsFileContentGuard = defineRootRoutes<Application>(
       auth.required(),
       authz.middleware(),
       async (c, next) => {
+        const read = await c.get('authz').authorize({
+          resource: { type: 'settings', id: 'operations' },
+          action: 'read',
+        });
+        if (read.effect !== 'permit') throw denied();
         const id = fileIdFrom(c.req.path);
         if (!id) throw denied();
         const file = await db
@@ -266,6 +271,7 @@ export const operationsFileContentGuard = defineRootRoutes<Application>(
         c.header('Cache-Control', 'private, no-store');
       },
     );
+    router.onError(apiErrorHandler);
     const root = new Hono();
     root.route('/', router);
     return root;

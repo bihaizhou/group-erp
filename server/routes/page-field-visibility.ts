@@ -100,7 +100,7 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
         resource: { type: 'settings', id: 'authorization.permission-sets' },
         action,
       });
-      if (decision.effect === 'deny') throw denied();
+      if (decision.effect !== 'permit') throw denied();
     };
 
     router.get(
@@ -199,36 +199,54 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
           .findOne({ filter: { key: permissionSetKey } });
         if (!set) throw denied();
         const userId = c.get('auth')!.user.id;
-        for (const variant of pageKeyVariants(pageKey)) {
-          await db.repository('appPageFieldVisibilities').deleteMany({
-            filter: { permissionSetKey, pageKey: variant },
+        // Deduplicate (resource, field) entries and normalize writable=false when hidden.
+        const deduped = new Map<
+          string,
+          { resource: string; field: string; visible: boolean; writable: boolean }
+        >();
+        for (const item of fields) {
+          if (item.resource === '$default') continue;
+          const visible = item.visible;
+          deduped.set(`${item.resource}.${item.field}`, {
+            resource: item.resource,
+            field: item.field,
+            visible,
+            writable: visible && (item.writable ?? true),
           });
         }
-        if (mode !== 'inherit') {
-          for (const item of fields) {
-            await db.repository('appPageFieldVisibilities').createOne({
-              values: {
-                id: randomUUID(),
-                permissionSetKey,
-                pageKey,
-                resource: item.resource,
-                field: item.field,
-                visible: item.visible,
-                writable: item.writable ?? item.visible,
-                version: 1,
-                createdBy: userId,
-                updatedBy: userId,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              },
+        await db.transaction(async (connection) => {
+          for (const variant of pageKeyVariants(pageKey)) {
+            await connection.repository('appPageFieldVisibilities').deleteMany({
+              filter: { permissionSetKey, pageKey: variant },
             });
           }
-        }
-        // Keep the resource-level field policies coherent with the merged
-        // per-page model: they become the union of the set's page rows, so
-        // legacy consumers (field-policies/effective, old clients) keep
-        // working while per-page rows drive the page-aware enforcement.
-        await rebuildFieldPoliciesFromPages(db, permissionSetKey, userId);
+          if (mode !== 'inherit') {
+            const now = new Date();
+            for (const item of deduped.values()) {
+              await connection.repository('appPageFieldVisibilities').createOne({
+                values: {
+                  id: randomUUID(),
+                  permissionSetKey,
+                  pageKey,
+                  resource: item.resource,
+                  field: item.field,
+                  visible: item.visible,
+                  writable: item.writable,
+                  version: 1,
+                  createdBy: userId,
+                  updatedBy: userId,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              });
+            }
+          }
+          await rebuildFieldPoliciesFromPages(
+            connection,
+            permissionSetKey,
+            userId,
+          );
+        });
         return c.json({
           data: await pageFieldVisibilityConfig(
             db,

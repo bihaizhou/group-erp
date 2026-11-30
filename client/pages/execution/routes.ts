@@ -208,7 +208,7 @@ export const salesRoutes: Route[] = [
         path: '/functions/sales/customers',
         auth: 'required',
         authz: authz('sales-customers'),
-        companyScope: 'procurement/supplierCompanies',
+        companyScope: 'sales/customerCompanies',
         navigation: { title: 'customers.customers', icon: Users },
         componentLoader: () => import('../customers/index.js'),
         children: [

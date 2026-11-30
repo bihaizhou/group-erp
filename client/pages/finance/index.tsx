@@ -64,7 +64,7 @@ export function FinanceOverviewPage(): ReactElement {
             <CardHeader className='flex flex-row items-start justify-between gap-4'>
               <div>
                 <CardTitle className='flex items-center gap-2 text-base'>
-                  <span className='grid size-8 place-items-center rounded-lg bg-sky-50 text-sky-700'>
+                  <span className='grid size-8 place-items-center rounded-lg bg-primary/10 text-primary'>
                     <Icon className='size-4' />
                   </span>
                   {t(`finance.plans.${key}.title`)}

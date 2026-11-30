@@ -77,7 +77,7 @@ async function hseScope(context: {
         resource: { type: 'settings', id: 'hse' },
         action,
       })
-    ).effect !== 'deny';
+    ).effect === 'permit';
   return {
     readAll: await result('readAll'),
     manage: await result('manage'),
@@ -235,6 +235,11 @@ export const hseFileContentGuard = defineRootRoutes<Application>((app) => {
     auth.required(),
     authz.middleware(),
     async (c, next) => {
+      const read = await c.get('authz').authorize({
+        resource: { type: 'settings', id: 'hse' },
+        action: 'read',
+      });
+      if (read.effect !== 'permit') throw denied();
       const id = scopeFrom(c.req.path);
       if (!id) throw denied();
       const file = await db.repository('hseFiles').findOne({ filter: { id } });
@@ -266,6 +271,7 @@ export const hseFileContentGuard = defineRootRoutes<Application>((app) => {
       c.header('Cache-Control', 'private, no-store');
     },
   );
+  router.onError(apiErrorHandler);
   const root = new Hono();
   root.route('/', router);
   return root;

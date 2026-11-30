@@ -40,6 +40,7 @@ import {
 } from './people-model.js';
 import { PeopleChecklist } from './people-checklist.js';
 import { syncAccountPositionPermissions } from './position-permission-sync.js';
+import { isSuperAdmin } from './super-admin.js';
 import { peopleDependencies, orgReadColumns } from './people-resources.js';
 import {
   peopleLifecycles,
@@ -1530,6 +1531,13 @@ export class PeopleService {
       // Rows submitted before approval chains existed keep the permission-only rule.
       if (!task) return actor.review === true;
       if (task.decisions.some((decision) => decision.actorId === actor.id))
+        return false;
+      // Never allow non-root self-approval even when a stage has no resolved candidates.
+      if (
+        row.createdBy &&
+        row.createdBy === actor.id &&
+        !(await isSuperAdmin(c, { type: 'user', id: actor.id }))
+      )
         return false;
       // A stage nobody was assigned to stays open to reviewers, so a fresh
       // installation or an emptied role cannot deadlock a change.

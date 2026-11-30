@@ -577,6 +577,27 @@ export class PurchaseRequestService {
             limit: 10001,
           })
         : [];
+    const lineIds = lines.map((row) => text(row.id)).filter(Boolean);
+    const allocatedByLine = new Map<string, bigint>();
+    if (lineIds.length > 0) {
+      const allocations = await c.repository('purchaseAllocations').findMany({
+        filter: (f: FilterBuilder) =>
+          f.and([
+            f.string('status').eq('active'),
+            materialIdFilter(f, 'requestLineId', lineIds),
+          ]),
+        limit: 100000,
+      });
+      for (const allocation of allocations) {
+        const lineId = text(allocation.requestLineId);
+        const qtyText = text(allocation.baseQuantity) || text(allocation.quantity);
+        if (!lineId || !qtyText) continue;
+        allocatedByLine.set(
+          lineId,
+          (allocatedByLine.get(lineId) ?? 0n) + stockMicros(qtyText),
+        );
+      }
+    }
     const groups = buildPurchaseMerge(
       requests,
       lines,
@@ -586,6 +607,7 @@ export class PurchaseRequestService {
           { code: text(row.code), name: text(row.name) },
         ]),
       ),
+      allocatedByLine,
     );
     return {
       data: groups.slice(

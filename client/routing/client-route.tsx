@@ -5,7 +5,7 @@ import type {
 } from '@nocobase/app-client/plugins';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { NamespaceScope } from '@nocobase/i18n/client';
-import { type ReactElement, useEffect, useState } from 'react';
+import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { ErrorBoundary } from 'react-error-boundary';
 
@@ -77,9 +77,43 @@ export function ClientRoute({ route }: ClientRouteProps): ReactElement {
     </NamespaceScope>
   );
   return (
-    <ErrorBoundary fallback={<ClientPageError route={route} />}>
+    <RouteErrorBoundary route={route}>
       <CompanyScopeDeclaration endpoint={endpoint} locked={locked} />
       {endpoint ? <CompanyGate endpoint={endpoint}>{page}</CompanyGate> : page}
+    </RouteErrorBoundary>
+  );
+}
+
+function RouteErrorBoundary({
+  route,
+  children,
+}: {
+  route: AppClientRegisteredRoute;
+  children: ReactNode;
+}): ReactElement {
+  return useInRouterContext() ? (
+    <RoutedErrorBoundary route={route}>{children}</RoutedErrorBoundary>
+  ) : (
+    <ErrorBoundary fallback={<ClientPageError route={route} />}>
+      {children}
+    </ErrorBoundary>
+  );
+}
+
+function RoutedErrorBoundary({
+  route,
+  children,
+}: {
+  route: AppClientRegisteredRoute;
+  children: ReactNode;
+}): ReactElement {
+  const { pathname } = useLocation();
+  return (
+    <ErrorBoundary
+      fallback={<ClientPageError route={route} />}
+      resetKeys={[pathname]}
+    >
+      {children}
     </ErrorBoundary>
   );
 }

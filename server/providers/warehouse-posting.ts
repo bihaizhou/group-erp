@@ -18,6 +18,7 @@ import {
 import {
   postShipmentReceivables,
   reduceShipmentReceivables,
+  restoreShipmentReceivables,
   reverseShipmentReceivables,
   type ShipmentReceivableLine,
 } from './sales-ledger-service.js';
@@ -60,6 +61,13 @@ export async function warehousePosting(
       returnedQuantity: string;
       totalReturnedQuantity: string;
       shippedQuantity: string;
+    }[] = [],
+    receivableRestores: {
+      shipmentId: string;
+      orderLineId: string;
+      totalReturnedQuantity: string;
+      shippedQuantity: string;
+      shipmentOrderQuantity: string;
     }[] = [],
     originalHeaders = new Map<string, RepositoryRecord>();
   let receivableHeader: {
@@ -309,6 +317,27 @@ export async function warehousePosting(
           -amount,
         );
         sourceReturn(row, -amount);
+        if (
+          text(original.kind) === 'salesReturn' &&
+          typeof row.originalLineId === 'string' &&
+          row.originalLineId
+        ) {
+          const shipmentCache = cache('stockDocumentLines', row.originalLineId);
+          const shipmentLine = shipmentCache.row;
+          if (text(shipmentLine.salesOrderLineId)) {
+            receivableRestores.push({
+              shipmentId: text(shipmentLine.documentId),
+              orderLineId: text(shipmentLine.salesOrderLineId),
+              totalReturnedQuantity: stockQuantity(
+                value(shipmentCache, 'returnedQuantity'),
+              ),
+              shippedQuantity: stockQuantity(
+                stockMicros(text(shipmentLine.baseQuantity)),
+              ),
+              shipmentOrderQuantity: text(shipmentLine.quantity),
+            });
+          }
+        }
       } else if (original.kind === 'transferDispatch')
         adjust(
           'stockTransferLines',
@@ -400,7 +429,7 @@ export async function warehousePosting(
             totalReturnedQuantity: stockQuantity(
               value(returnedLine, 'returnedQuantity'),
             ),
-            shippedQuantity: stockQuantity(stockMicros(text(prior.quantity))),
+            shippedQuantity: stockQuantity(stockMicros(text(prior.baseQuantity))),
           });
         }
         if (isStock)
@@ -572,6 +601,15 @@ export async function warehousePosting(
           returnedQuantity: returned.returnedQuantity,
           totalReturnedQuantity: returned.totalReturnedQuantity,
           shippedQuantity: returned.shippedQuantity,
+          actorId,
+        });
+      for (const restored of receivableRestores)
+        await restoreShipmentReceivables(c, {
+          shipmentId: restored.shipmentId,
+          orderLineId: restored.orderLineId,
+          totalReturnedQuantity: restored.totalReturnedQuantity,
+          shippedQuantity: restored.shippedQuantity,
+          shipmentOrderQuantity: restored.shipmentOrderQuantity,
           actorId,
         });
       if (head.kind === 'initial') {

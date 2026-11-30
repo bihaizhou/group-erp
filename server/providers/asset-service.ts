@@ -7,6 +7,7 @@ import type {
 import { createServiceToken } from '@nocobase/service-provider';
 import { businessDate } from './business-date.js';
 import { currentCompanyForUser } from './company-identity.js';
+import { isSuperAdmin } from './super-admin.js';
 import type {
   AssetAssign,
   AssetCompanyQuery,
@@ -66,6 +67,18 @@ export class AssetService {
     write = false,
   ) {
     if (scope.readAll) {
+      if (write && !(await isSuperAdmin(this.database, principal))) {
+        const company = await currentCompanyForUser(
+          this.database,
+          this.timeZone,
+          principal,
+        );
+        if (company) {
+          if (requested && requested !== company)
+            throw new AssetError('ASSET_FORBIDDEN');
+          return company;
+        }
+      }
       if (requested) {
         const subject = await this.database
           .repository('orgSubjects')
@@ -380,6 +393,24 @@ export class AssetService {
     return this.detail(principal, id, scope);
   }
 
+  private async updateVersioned(
+    c: DatabaseConnection,
+    options: {
+      filter: { id: string; version: number; status?: string };
+      values: Partial<RepositoryRecord>;
+    },
+  ) {
+    try {
+      const updated = await c.repository('assets').updateOne(options);
+      if (!updated?.record)
+        throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
+      return updated;
+    } catch (error) {
+      if (error instanceof AssetError) throw error;
+      throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
+    }
+  }
+
   async update(
     principal: AssetPrincipal,
     id: string,
@@ -394,9 +425,11 @@ export class AssetService {
         throw new AssetError('ASSET_NOT_FOUND');
       if (text(row.status) === 'scrapped')
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
+      if (row.scrapPending === true)
+        throw new AssetError('ASSET_INVALID', 'ASSET_SCRAP_PENDING');
       const status = text(row.status);
       const fromLocation = text(row.location) || null;
-      const updated = await c.repository('assets').updateOne({
+      await this.updateVersioned(c, {
         filter: { id, version },
         values: {
           ...values,
@@ -405,7 +438,6 @@ export class AssetService {
           updatedAt: new Date(),
         },
       });
-      if (!updated) throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
       await this.event(c, {
         assetId: id,
         subjectId: text(row.subjectId),
@@ -436,6 +468,8 @@ export class AssetService {
         throw new AssetError('ASSET_NOT_FOUND');
       if (text(row.status) === 'scrapped')
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
+      if (row.scrapPending === true)
+        throw new AssetError('ASSET_INVALID', 'ASSET_SCRAP_PENDING');
       if (
         text(employee.subjectId) &&
         text(employee.subjectId) !== text(row.subjectId)
@@ -443,7 +477,7 @@ export class AssetService {
         throw new AssetError('ASSET_CUSTODIAN_COMPANY');
       const fromEmployeeId = text(row.custodianEmployeeId) || null;
       const fromLocation = text(row.location) || null;
-      const updated = await c.repository('assets').updateOne({
+      await this.updateVersioned(c, {
         filter: { id, version: input.version },
         values: {
           custodianEmployeeId: text(employee.id),
@@ -454,7 +488,6 @@ export class AssetService {
           updatedAt: new Date(),
         },
       });
-      if (!updated) throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
       await this.event(c, {
         assetId: id,
         subjectId: text(row.subjectId),
@@ -483,11 +516,13 @@ export class AssetService {
       const row = await c.repository('assets').findOne({ filter: { id } });
       if (!row || !(await this.allowedSubject(principal, row, scope)))
         throw new AssetError('ASSET_NOT_FOUND');
+      if (row.scrapPending === true)
+        throw new AssetError('ASSET_INVALID', 'ASSET_SCRAP_PENDING');
       if (text(row.status) !== 'assigned')
         throw new AssetError('ASSET_INVALID', 'ASSET_NOT_ASSIGNED');
       const fromEmployeeId = text(row.custodianEmployeeId) || null;
       const fromLocation = text(row.location) || null;
-      const updated = await c.repository('assets').updateOne({
+      await this.updateVersioned(c, {
         filter: { id, version: input.version, status: 'assigned' },
         values: {
           custodianEmployeeId: null,
@@ -498,7 +533,6 @@ export class AssetService {
           updatedAt: new Date(),
         },
       });
-      if (!updated) throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
       await this.event(c, {
         assetId: id,
         subjectId: text(row.subjectId),
@@ -622,7 +656,7 @@ export class AssetService {
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
       if (row.scrapPending === true)
         throw new AssetError('ASSET_CONFLICT', 'ASSET_SCRAP_PENDING');
-      const updated = await c.repository('assets').updateOne({
+      await this.updateVersioned(c, {
         filter: { id, version: input.version },
         values: {
           scrapPending: true,
@@ -637,7 +671,6 @@ export class AssetService {
           updatedAt: new Date(),
         },
       });
-      if (!updated) throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
       await this.event(c, {
         assetId: id,
         subjectId: text(row.subjectId),
@@ -689,11 +722,10 @@ export class AssetService {
             updatedBy: principal.id,
             updatedAt: new Date(),
           };
-      const updated = await c.repository('assets').updateOne({
+      await this.updateVersioned(c, {
         filter: { id, version: input.version },
         values,
       });
-      if (!updated) throw new AssetError('ASSET_CONFLICT', 'VERSION_CONFLICT');
       await this.event(c, {
         assetId: id,
         subjectId: text(row.subjectId),

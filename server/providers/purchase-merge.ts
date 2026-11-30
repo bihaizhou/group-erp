@@ -78,6 +78,7 @@ export function buildPurchaseMerge(
   requests: Row[],
   lines: Row[],
   companies: Map<string, { code: string; name: string }>,
+  allocatedByLine: ReadonlyMap<string, bigint> = new Map(),
 ): PurchaseMergeGroup[] {
   const requestById = new Map(requests.map((row) => [text(row.id), row])),
     groups = new Map<string, PurchaseMergeGroup & { totalMicros: bigint }>();
@@ -122,8 +123,11 @@ export function buildPurchaseMerge(
       materialUnitId = null;
     }
     if (!quantity) continue;
-    const amount = stockMicros(quantity),
-      existing = groups.get(key),
+    const allocated = allocatedByLine.get(text(line.id)) ?? 0n,
+      rawAmount = stockMicros(quantity),
+      amount = rawAmount - allocated;
+    if (amount <= 0n) continue;
+    const existing = groups.get(key),
       companyName = companyChoice(companies, text(line.subjectId)).name,
       source = sourceOf(line, request, companyName);
     if (existing) {

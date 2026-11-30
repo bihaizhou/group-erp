@@ -14,6 +14,7 @@ import {
   positiveDecimal,
 } from './material-model.js';
 import { amountCents, amountText, orderAmount } from './order-amount.js';
+import { stockMicros } from './inventory-quantity.js';
 
 const id = z.string().uuid();
 const currency = z
@@ -511,11 +512,26 @@ export class SalesLedgerService {
     return this.database.transaction(async (c) => {
       const row = await this.receivableRow(c, receivableId);
       await this.company(c, text(row.subjectId), policies);
+      const added = amountCents(input.amount);
+      const existingPayment = await c
+        .repository('salesPayments')
+        .findOne({ filter: { requestKey: input.requestKey } });
+      if (existingPayment) {
+        const samePayload =
+          text(existingPayment.receivableId) === receivableId &&
+          text(existingPayment.amount) === amountText(added) &&
+          text(existingPayment.paidAt) === input.paidAt &&
+          text(existingPayment.method) === input.method;
+        if (!samePayload) {
+          ledgerError('SALES_PAYMENT_KEY_REUSED', 'requestKey');
+        }
+        const view = (await this.receivableViews(c, [row]))[0];
+        return { ...view, payment: paymentView(existingPayment) };
+      }
       if (text(row.status) === 'void')
         ledgerError('SALES_RECEIVABLE_VOID', 'status');
       const amount = amountCents(text(row.amount)),
         paid = (await sumPayments(c, [receivableId])).get(receivableId) ?? 0n,
-        added = amountCents(input.amount),
         next = paid + added;
       if (next > amount) ledgerError('SALES_PAYMENT_EXCEEDS', 'amount');
       if (added <= 0n) ledgerError('SALES_PAYMENT_INVALID', 'amount');
@@ -524,6 +540,7 @@ export class SalesLedgerService {
           values: {
             id: randomUUID(),
             receivableId,
+            requestKey: input.requestKey,
             amount: amountText(added),
             paidAt: input.paidAt,
             method: input.method,
@@ -643,17 +660,36 @@ export async function postShipmentReceivables(
   });
   if (existing > 0) return 0;
   const now = new Date();
+  // Aggregate lines targeting the same salesOrderLineId within one shipment
+  // so multi-line shipments do not collide on unique(documentId, orderLineId).
+  const grouped = new Map<
+    string,
+    { orderLineId: string; amountCentsTotal: bigint }
+  >();
   for (const line of input.lines) {
-    const amount = orderAmount(line.quantity, line.unitPrice) ?? '0.00';
+    const lineAmount = amountCents(
+      orderAmount(line.quantity, line.unitPrice) ?? '0.00',
+    );
+    const existingGroup = grouped.get(line.orderLineId);
+    if (existingGroup) {
+      existingGroup.amountCentsTotal += lineAmount;
+    } else {
+      grouped.set(line.orderLineId, {
+        orderLineId: line.orderLineId,
+        amountCentsTotal: lineAmount,
+      });
+    }
+  }
+  for (const group of grouped.values()) {
     await c.repository('salesReceivables').createOne({
       values: {
         id: randomUUID(),
         subjectId: input.subjectId,
         customerId: input.customerId,
         orderId: input.orderId,
-        orderLineId: line.orderLineId,
+        orderLineId: group.orderLineId,
         documentId: input.documentId,
-        amount,
+        amount: amountText(group.amountCentsTotal),
         currency: input.currency || 'CNY',
         status: 'open',
         dueDate: null,
@@ -666,7 +702,7 @@ export async function postShipmentReceivables(
       },
     });
   }
-  return input.lines.length;
+  return grouped.size;
 }
 
 /**
@@ -693,24 +729,19 @@ export async function reduceShipmentReceivables(
     filter: { documentId: input.shipmentId, orderLineId: input.orderLineId },
   });
   if (!row || text(row.status) === 'void') return 0;
-  const shipped = Number(input.shippedQuantity);
-  const returned = Number(input.returnedQuantity);
-  const totalReturned = Number(input.totalReturnedQuantity);
-  if (!Number.isFinite(shipped) || shipped <= 0) return 0;
-  if (!Number.isFinite(returned) || returned <= 0) return 0;
-  // Reduce by this return's share of what was still on the shipment, so
-  // successive partial returns add up to the full amount instead of leaving a
-  // rounding remainder behind.
-  const remainingBefore = Number.isFinite(totalReturned)
-    ? shipped - (totalReturned - returned)
-    : shipped;
+  const shipped = stockMicros(input.shippedQuantity);
+  const returned = stockMicros(input.returnedQuantity);
+  const totalReturned = stockMicros(input.totalReturnedQuantity);
+  if (shipped <= 0n || returned <= 0n) return 0;
+  // Reduce by this return's share of what was still on the shipment using
+  // exact BigInt half-up arithmetic so successive partial returns stay exact.
+  const remainingBefore =
+    totalReturned >= returned ? shipped - (totalReturned - returned) : shipped;
   const current = amountCents(text(row.amount));
   const reduction =
-    remainingBefore <= 0
+    remainingBefore <= 0n || returned >= remainingBefore
       ? current
-      : BigInt(
-          Math.round(Number(current) * Math.min(1, returned / remainingBefore)),
-        );
+      : (current * returned + remainingBefore / 2n) / remainingBefore;
   if (reduction <= 0n) return 0;
   const paid = (await sumPayments(c, [text(row.id)])).get(text(row.id)) ?? 0n;
   let next = current - reduction;
@@ -727,6 +758,75 @@ export async function reduceShipmentReceivables(
         : paid > 0n
           ? 'partially_paid'
           : 'open';
+  const result = await c.repository('salesReceivables').updateOne({
+    filter: { id: text(row.id), version: Number(row.version) },
+    values: {
+      amount: amountText(next),
+      status,
+      version: Number(row.version) + 1,
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    },
+  });
+  return result.record ? 1 : 0;
+}
+
+/**
+ * Restores a shipment line's receivable when a posted salesReturn is reversed.
+ * Recomputes the net unreturned share against the original shipment amount
+ * (from the approved sales order line price) so reversing a return never leaves
+ * the receivable permanently reduced or voided.
+ */
+export async function restoreShipmentReceivables(
+  c: DatabaseConnection,
+  input: {
+    shipmentId: string;
+    orderLineId: string;
+    totalReturnedQuantity: string;
+    shippedQuantity: string;
+    shipmentOrderQuantity: string;
+    actorId: string;
+  },
+): Promise<number> {
+  if (!input.shipmentId || !input.orderLineId) return 0;
+  const row = await c.repository('salesReceivables').findOne({
+    filter: { documentId: input.shipmentId, orderLineId: input.orderLineId },
+  });
+  if (!row) return 0;
+  const shipped = stockMicros(input.shippedQuantity);
+  if (shipped <= 0n) return 0;
+  const totalReturned = stockMicros(input.totalReturnedQuantity);
+  const netRemaining =
+    totalReturned <= 0n
+      ? shipped
+      : totalReturned >= shipped
+        ? 0n
+        : shipped - totalReturned;
+  const orderLine = await c.repository('salesOrderLines').findOne({
+    filter: { id: input.orderLineId },
+  });
+  const unitPrice = text(orderLine?.unitPrice) || null;
+  const fullAmountText =
+    orderAmount(input.shipmentOrderQuantity, unitPrice) ?? '0.00';
+  const fullAmount = amountCents(fullAmountText);
+  const paid = (await sumPayments(c, [text(row.id)])).get(text(row.id)) ?? 0n;
+  let next =
+    netRemaining <= 0n
+      ? 0n
+      : (fullAmount * netRemaining + shipped / 2n) / shipped;
+  if (next < paid) next = paid;
+  const current = amountCents(text(row.amount));
+  const status =
+    next === 0n
+      ? paid > 0n
+        ? 'paid'
+        : 'void'
+      : paid >= next
+        ? 'paid'
+        : paid > 0n
+          ? 'partially_paid'
+          : 'open';
+  if (next === current && text(row.status) === status) return 0;
   const result = await c.repository('salesReceivables').updateOne({
     filter: { id: text(row.id), version: Number(row.version) },
     values: {

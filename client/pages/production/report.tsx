@@ -182,6 +182,7 @@ export default function ProductionReportPage() {
 
   const report = useQuery({
     retry: false,
+    refetchOnWindowFocus: false,
     enabled: Boolean(activeUnitId && activeDate),
     queryKey: ['production-report', activeUnitId, activeDate, activeShift],
     queryFn: ({ signal }) =>

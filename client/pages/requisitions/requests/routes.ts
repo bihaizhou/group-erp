@@ -16,6 +16,7 @@ export const issueRoutes: AppClientRouteDefinition[] = [
     path: '/functions/requisitions/requests',
     auth: 'required',
     companyScope: 'requisitions/requestCompanies',
+    lockCompany: true,
     authz: {
       resource: { type: 'page', id: 'requisitions-requests' },
       action: 'access',

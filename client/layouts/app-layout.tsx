@@ -3,6 +3,7 @@ import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { ChatProvider } from '@nocobase/app-plugin-agents/client/chat';
 import type { ReactElement } from 'react';
 import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
+import { ErrorBoundary } from 'react-error-boundary';
 import { Outlet, useLocation } from 'react-router';
 
 import { BrandWatermark } from '#components/brand-watermark';
@@ -54,46 +55,65 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
 
   return (
     // The shell owns the business route tree used by its pages and navigation.
-    <RouteTreeProvider routes={routes}>
-      <ChatProvider available memoryScope={session?.user?.id}>
-        <PageBreadcrumbProvider>
-          <CompanyScopeMemory />
-          <AppSidebarProvider>
-            <AppSidebar label={navigationLabel} footer={<AppSidebarFooter />}>
-              <NavigationMenu
-                items={menuItems}
-                label={navigationLabel}
-                selectedKey={selectedKey}
-              />
-            </AppSidebar>
-            <div className='flex min-w-0 flex-1 flex-col'>
-              <LayoutHeader className='sticky top-0 z-40 justify-between'>
-                <div className='flex min-w-0 items-center gap-3'>
-                  <AppSidebarToggle />
-                  <div className='md:hidden'>
-                    <AppBrand />
+    <ErrorBoundary
+      fallback={
+        <div className='grid min-h-svh place-items-center p-6 text-center'>
+          <div className='space-y-3'>
+            <p className='text-sm text-muted-foreground'>
+              {t('status.pageFailed', { defaultValue: 'Unable to load page' })}
+            </p>
+            <button
+              type='button'
+              className='rounded-md border px-3 py-1.5 text-sm'
+              onClick={() => window.location.reload()}
+            >
+              {t('status.retry', { defaultValue: 'Retry' })}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <RouteTreeProvider routes={routes}>
+        <ChatProvider available memoryScope={session?.user?.id}>
+          <PageBreadcrumbProvider>
+            <CompanyScopeMemory />
+            <AppSidebarProvider>
+              <AppSidebar label={navigationLabel} footer={<AppSidebarFooter />}>
+                <NavigationMenu
+                  items={menuItems}
+                  label={navigationLabel}
+                  selectedKey={selectedKey}
+                />
+              </AppSidebar>
+              <div className='flex min-w-0 flex-1 flex-col'>
+                <LayoutHeader className='sticky top-0 z-40 justify-between'>
+                  <div className='flex min-w-0 items-center gap-3'>
+                    <AppSidebarToggle />
+                    <div className='md:hidden'>
+                      <AppBrand />
+                    </div>
+                    <CompanySwitcher />
+                    <div className='hidden h-5 w-px shrink-0 bg-border sm:block' />
+                    {/* The current page's trail: the route tree's, or the one the page declares (`usePageBreadcrumb`). */}
+                    <Breadcrumbs denied={denied} />
                   </div>
-                  <CompanySwitcher />
-                  <div className='hidden h-5 w-px shrink-0 bg-border sm:block' />
-                  {/* The current page's trail: the route tree's, or the one the page declares (`usePageBreadcrumb`). */}
-                  <Breadcrumbs denied={denied} />
-                </div>
-                <HeaderActions />
-              </LayoutHeader>
-              <IdentityPreviewBanner />
-              <main className='app-brand-surface relative isolate min-w-0 flex-1 overflow-hidden'>
-                <BrandWatermark className='-z-10' />
-                {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
-            moved by the page's scrolling nor stretched by its height. */}
-                <div className='h-full overflow-y-auto'>
-                  <Outlet />
-                </div>
-              </main>
-            </div>
-          </AppSidebarProvider>
-        </PageBreadcrumbProvider>
-        <FloatingChat />
-      </ChatProvider>
-    </RouteTreeProvider>
+                  <HeaderActions />
+                </LayoutHeader>
+                <IdentityPreviewBanner />
+                <main className='app-brand-surface relative isolate min-w-0 flex-1 overflow-hidden'>
+                  <BrandWatermark className='-z-10' />
+                  {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
+              moved by the page's scrolling nor stretched by its height. */}
+                  <div className='h-full overflow-y-auto'>
+                    <Outlet />
+                  </div>
+                </main>
+              </div>
+            </AppSidebarProvider>
+          </PageBreadcrumbProvider>
+          <FloatingChat />
+        </ChatProvider>
+      </RouteTreeProvider>
+    </ErrorBoundary>
   );
 }

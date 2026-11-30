@@ -15,6 +15,14 @@ type Database = DatabaseManager | DatabaseConnection;
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
+const isoText = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString();
+  }
+  return '';
+};
+
 export interface IdentityPreviewSession {
   id: string;
   userId: string;
@@ -28,8 +36,8 @@ const asSession = (row: RepositoryRecord): IdentityPreviewSession | null => {
   const id = text(row.id);
   const userId = text(row.userId);
   const employeeId = text(row.employeeId);
-  const startedAt = text(row.startedAt);
-  const expiresAt = text(row.expiresAt);
+  const startedAt = isoText(row.startedAt);
+  const expiresAt = isoText(row.expiresAt);
   if (!id || !userId || !employeeId || !expiresAt) return null;
   return {
     id,
@@ -74,7 +82,7 @@ export async function previewEmployeeId(
 ): Promise<string | null> {
   if (principal.type && principal.type !== 'user') return null;
   if (!principal.id) return null;
-  if (!(await isSuperAdmin(database as DatabaseManager, principal))) {
+  if (!(await isSuperAdmin(database, principal))) {
     return null;
   }
   const session = await activePreviewSession(database, principal.id, now);

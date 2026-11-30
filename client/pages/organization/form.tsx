@@ -43,6 +43,7 @@ import { OrgSelect, ErrorNotice, Loading } from './shared.js';
 export default function OrganizationFormPage() {
   const kind = useOrgKind();
   const { recordId } = useParams();
+  const { pathname } = useLocation();
   const { t } = useTranslation();
   const record = useRecord(kind, recordId);
   const options = useOptions();
@@ -56,7 +57,7 @@ export default function OrganizationFormPage() {
   const title = t(recordId ? 'org.editTitle' : 'org.new', {
     kind: t(`org.${kind}`),
   });
-  const pageKey = location.pathname.endsWith('/new')
+  const pageKey = pathname.endsWith('/new')
     ? `organization-${kind}-new`
     : recordId
       ? `organization-${kind}-edit`

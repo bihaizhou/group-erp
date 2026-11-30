@@ -106,7 +106,7 @@ describe('app client routes', () => {
       ['/functions/requisitions/purposes', 'requisitions/purposeCompanies'],
       ['/functions/requisitions/requests', 'requisitions/requestCompanies'],
       ['/functions/requisitions/settings', 'requisitions/settings/companies'],
-      ['/functions/sales/customers', 'procurement/supplierCompanies'],
+      ['/functions/sales/customers', 'sales/customerCompanies'],
       ['/functions/sales/orders', 'sales/orders/companies'],
       ['/functions/sales/overview', 'sales/orders/companies'],
       ['/functions/sales/prices', 'sales/orders/companies'],

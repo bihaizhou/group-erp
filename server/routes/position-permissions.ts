@@ -40,13 +40,13 @@ const body = z.object({
   templateId: z.string().length(36).nullable().optional(),
 });
 const templateBody = z.object({
-  code: z.string().min(2).max(64),
-  name: z.string().min(1).max(200),
+  code: z.string().trim().min(2).max(64),
+  name: z.string().trim().min(1).max(200),
   permissionSetKeys: z.array(z.string().min(1).max(64)).max(50),
   notes: z.string().max(2000).optional(),
 });
 const templateUpdate = z.object({
-  name: z.string().min(1).max(200).optional(),
+  name: z.string().trim().min(1).max(200).optional(),
   permissionSetKeys: z.array(z.string().min(1).max(64)).max(50).optional(),
   notes: z.string().max(2000).optional(),
 });
@@ -218,7 +218,7 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
         resource: { type: 'settings', id: 'authorization.permission-sets' },
         action,
       });
-      if (result.effect === 'deny')
+      if (result.effect !== 'permit')
         throw new ApiError({
           status: 'PERMISSION_DENIED',
           reason: 'PERMISSION_DENIED',
@@ -324,6 +324,7 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
         }
         const membersByPosition = new Map<string, number>();
         for (const employee of employees) {
+          if (!text(employee.accountId)) continue;
           for (const positionId of positionsByPerson.get(text(employee.id)) ??
             []) {
             membersByPosition.set(
@@ -565,7 +566,7 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
             const template = await connection
               .repository('orgPositionTemplates')
               .findOne({ filter: { id: templateId } });
-            if (!template)
+            if (!template || text(template.status) !== 'active')
               throw new ApiError({
                 status: 'NOT_FOUND',
                 reason: 'POSITION_TEMPLATE_NOT_FOUND',
@@ -722,9 +723,11 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
               updatedAt: new Date(),
             },
           });
-          const positions = await connection
-            .repository('orgPositions')
-            .findMany({ filter: { templateId: id }, limit: 2000 });
+          const positions = keys
+            ? await connection
+                .repository('orgPositions')
+                .findMany({ filter: { templateId: id, status: 'active' }, limit: 2000 })
+            : [];
           const accounts = new Set<string>();
           for (const position of positions)
             for (const accountId of await accountsAtPosition(
@@ -735,15 +738,17 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
               accounts.add(accountId);
           let granted = 0;
           let revoked = 0;
-          for (const accountId of accounts) {
-            const synced = await syncAccountPositionPermissions(
-              connection,
-              accountId,
-              timeZone,
-              previousKeys,
-            );
-            granted += synced.granted;
-            revoked += synced.revoked;
+          if (keys) {
+            for (const accountId of accounts) {
+              const synced = await syncAccountPositionPermissions(
+                connection,
+                accountId,
+                timeZone,
+                previousKeys,
+              );
+              granted += synced.granted;
+              revoked += synced.revoked;
+            }
           }
           return {
             id,

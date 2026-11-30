@@ -1,4 +1,4 @@
-import { it } from 'vitest';
+import { expect, it } from 'vitest';
 import {
   resolveAppClientContributions,
   type AppClientRegisteredRoute,
@@ -22,15 +22,9 @@ const pages = flatten(application.routes).filter(
     r.authz.resource.type === 'page' &&
     !isSettings(r),
 );
-it('audit', () => {
+
+it('resolves canonical page keys and field visibility coverage without crashing', () => {
   const keys = [...new Set(pages.map((p) => canonicalPageKey(p.name)))];
-  const missing = keys.filter((k) => !pageFieldVisibilityPageKeys.has(k));
-  const groups: Record<string, string[]> = {};
-  for (const k of missing) {
-    const g = k.split('-').slice(0, 2).join('-');
-    (groups[g] ??= []).push(k);
-  }
-  console.log('total', keys.length, 'missing', missing.length);
-  for (const [g, list] of Object.entries(groups).sort((a, b) => b[1].length - a[1].length))
-    console.log(g, list.length, list.slice(0, 5).join(' '));
+  expect(keys.length).toBeGreaterThan(0);
+  expect(pageFieldVisibilityPageKeys.size).toBeGreaterThan(0);
 });

@@ -170,7 +170,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             resource: { type: 'settings', id: 'production' },
             action,
           })
-        ).effect !== 'deny';
+        ).effect === 'permit';
       return {
         readAll: await result('readAll'),
         manage: await result('manage'),
@@ -183,7 +183,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           resource: { type: 'settings', id: 'production' },
           action,
         });
-        if (result.effect === 'deny')
+        if (result.effect !== 'permit')
           throw new ProductionError(
             'PRODUCTION_FORBIDDEN',
             'PERMISSION_DENIED',

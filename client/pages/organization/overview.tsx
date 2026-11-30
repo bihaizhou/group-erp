@@ -130,7 +130,8 @@ function SubjectTree({
     <ul className='flex flex-col gap-2'>
       {nodes.map((row) => (
         <li key={row.id}>
-          <details open className='group'>
+          {/* Project companies stay collapsed; the group and shared services stay open. */}
+          <details open={row.type !== 'company'} className='group'>
             <summary className='flex cursor-pointer list-none items-center gap-2 rounded-lg p-2 hover:bg-muted'>
               <ChevronRightIcon className='size-4 shrink-0 transition-transform group-open:rotate-90' />
               <Building2 className='size-4 shrink-0' />

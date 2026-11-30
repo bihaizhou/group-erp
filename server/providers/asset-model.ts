@@ -63,7 +63,7 @@ export const assetCreate = z
     location: optionalText(200),
     acquiredOn: z.string().date().optional().nullable(),
     originalCost: decimal.optional().nullable(),
-    currency: z.string().trim().length(8).optional().nullable(),
+    currency: z.string().trim().min(1).max(8).optional().nullable(),
     sourceDocumentId: id.optional().nullable(),
     notes: optionalText(2000),
   })
@@ -78,7 +78,7 @@ export const assetUpdate = z
     location: optionalText(200),
     acquiredOn: z.string().date().optional().nullable(),
     originalCost: decimal.optional().nullable(),
-    currency: z.string().trim().length(8).optional().nullable(),
+    currency: z.string().trim().min(1).max(8).optional().nullable(),
     sourceDocumentId: id.optional().nullable(),
     notes: optionalText(2000),
   })

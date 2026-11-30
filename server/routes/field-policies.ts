@@ -67,7 +67,11 @@ const saveBody = z.object({
   policies: z
     .array(
       z.object({
-        resource: z.string().min(1).max(120),
+        resource: z
+          .string()
+          .min(1)
+          .max(120)
+          .refine((value) => value !== '$default', 'Reserved resource name'),
         field: z.string().min(1).max(120),
         access,
       }),
@@ -137,7 +141,7 @@ export const fieldPolicyRoutes: AppApiRouteContribution<Application> =
         resource: { type: 'settings', id: 'authorization.permission-sets' },
         action,
       });
-      if (decision.effect === 'deny') throw denied();
+      if (decision.effect !== 'permit') throw denied();
     };
 
     router.get(
@@ -232,107 +236,109 @@ export const fieldPolicyRoutes: AppApiRouteContribution<Application> =
           .findOne({ filter: { key: permissionSetKey } });
         if (!set) throw denied();
         const userId = c.get('auth')!.user.id;
-        const existing = await db.repository('appFieldPolicies').findMany({
-          filter: { permissionSetKey },
-          limit: 500,
-        });
-        // The first explicit save switches the set to the ladder model:
-        // an absent policy then means hidden. The marker rows themselves are
-        // excluded from reads and effective merges. `k:`/`f:` rows record the
-        // last requestKey and its payload fingerprint so a retried request
-        // replays instead of re-applying, and a reused key with a different
-        // payload is rejected instead of silently dropped.
-        const fingerprint = fingerprintOf(policies);
-        const keyMarker = `k:${requestKey}`;
-        const fingerprintMarker = `f:${fingerprint}`;
-        const previousKeyMarker = existing.find(
-          (row) =>
-            asText(row.resource) === '$default' &&
-            asText(row.field).startsWith('k:'),
-        );
-        if (previousKeyMarker && asText(previousKeyMarker.field) === keyMarker) {
-          const previousFingerprintMarker = existing.find(
+        const saved = await db.transaction(async (connection) => {
+          const existing = await connection
+            .repository('appFieldPolicies')
+            .findMany({
+              filter: { permissionSetKey },
+              limit: 5000,
+            });
+          const fingerprint = fingerprintOf(policies);
+          const keyMarker = `k:${requestKey}`;
+          const fingerprintMarker = `f:${fingerprint}`;
+          const previousKeyMarker = existing.find(
             (row) =>
               asText(row.resource) === '$default' &&
-              asText(row.field).startsWith('f:'),
+              asText(row.field).startsWith('k:'),
           );
           if (
-            previousFingerprintMarker &&
-            asText(previousFingerprintMarker.field) === fingerprintMarker
+            previousKeyMarker &&
+            asText(previousKeyMarker.field) === keyMarker
           ) {
-            return c.json({
-              data: {
-                policies: existing
-                  .map((row) => ({
-                    resource: asText(row.resource),
-                    field: asText(row.field),
-                    access: row.access as 'hidden' | 'visible' | 'write',
-                  }))
-                  .filter((row) => row.resource && row.resource !== '$default'),
-              },
-            });
+            const previousFingerprintMarker = existing.find(
+              (row) =>
+                asText(row.resource) === '$default' &&
+                asText(row.field).startsWith('f:'),
+            );
+            if (
+              previousFingerprintMarker &&
+              asText(previousFingerprintMarker.field) === fingerprintMarker
+            ) {
+              return existing
+                .map((row) => ({
+                  resource: asText(row.resource),
+                  field: asText(row.field),
+                  access: row.access as 'hidden' | 'visible' | 'write',
+                }))
+                .filter((row) => row.resource && row.resource !== '$default');
+            }
+            throw keyReused();
           }
-          throw keyReused();
-        }
-        const items = [
-          ...policies,
-          { resource: '$default', field: 'model', access: 'visible' as const },
-          { resource: '$default', field: keyMarker, access: 'visible' as const },
-          {
-            resource: '$default',
-            field: fingerprintMarker,
-            access: 'visible' as const,
-          },
-        ];
-        const nextKeys = new Set(
-          items.map((item) => `${item.resource}.${item.field}`),
-        );
-        for (const row of existing) {
-          const key = `${asText(row.resource)}.${asText(row.field)}`;
-          if (!nextKeys.has(key)) {
-            await db
-              .repository('appFieldPolicies')
-              .deleteOne({ filter: { id: asText(row.id) } });
-          }
-        }
-        for (const item of items) {
-          const current = existing.find(
-            (row) =>
-              asText(row.resource) === item.resource &&
-              asText(row.field) === item.field,
+          const items = [
+            ...policies,
+            { resource: '$default', field: 'model', access: 'visible' as const },
+            {
+              resource: '$default',
+              field: keyMarker,
+              access: 'visible' as const,
+            },
+            {
+              resource: '$default',
+              field: fingerprintMarker,
+              access: 'visible' as const,
+            },
+          ];
+          const nextKeys = new Set(
+            items.map((item) => `${item.resource}.${item.field}`),
           );
-          if (current && current.access === item.access) continue;
-          if (current) {
-            await db.repository('appFieldPolicies').updateOne({
-              filter: { id: asText(current.id) },
-              values: {
-                access: item.access,
-                version: Number(current.version ?? 1) + 1,
-                updatedBy: userId,
-                updatedAt: new Date(),
-              },
-            });
-          } else {
-            await db.repository('appFieldPolicies').createOne({
-              values: {
-                id: randomUUID(),
-                permissionSetKey,
-                settingsId: null,
-                resource: item.resource,
-                field: item.field,
-                access: item.access,
-                version: 1,
-                createdBy: userId,
-                updatedBy: userId,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              },
-            });
+          for (const row of existing) {
+            const key = `${asText(row.resource)}.${asText(row.field)}`;
+            if (!nextKeys.has(key)) {
+              await connection
+                .repository('appFieldPolicies')
+                .deleteOne({ filter: { id: asText(row.id) } });
+            }
           }
-        }
+          for (const item of items) {
+            const current = existing.find(
+              (row) =>
+                asText(row.resource) === item.resource &&
+                asText(row.field) === item.field,
+            );
+            if (current && current.access === item.access) continue;
+            if (current) {
+              await connection.repository('appFieldPolicies').updateOne({
+                filter: { id: asText(current.id) },
+                values: {
+                  access: item.access,
+                  version: Number(current.version ?? 1) + 1,
+                  updatedBy: userId,
+                  updatedAt: new Date(),
+                },
+              });
+            } else {
+              await connection.repository('appFieldPolicies').createOne({
+                values: {
+                  id: randomUUID(),
+                  permissionSetKey,
+                  settingsId: null,
+                  resource: item.resource,
+                  field: item.field,
+                  access: item.access,
+                  version: 1,
+                  createdBy: userId,
+                  updatedBy: userId,
+                  createdAt: new Date(),
+                  updatedAt: new Date(),
+                },
+              });
+            }
+          }
+          return items.filter((item) => item.resource !== '$default');
+        });
         return c.json({
           data: {
-            policies: items.filter((item) => item.resource !== '$default'),
+            policies: saved,
           },
         });
       },

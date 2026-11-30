@@ -176,10 +176,7 @@ function PermissionSetPicker({
         <div className='max-h-[26rem] divide-y overflow-y-auto rounded-lg border'>
           {prepared.map((group) => {
             const open =
-              normalized.length > 0 ||
-              onlySelected ||
-              expanded.has(group.id) ||
-              group.sets.some((set) => inherited.has(set.key));
+              normalized.length > 0 || onlySelected || expanded.has(group.id);
             const chosen = group.sets.filter(
               (set) => selected.has(set.key) || inherited.has(set.key),
             ).length;
@@ -370,8 +367,12 @@ function PositionEditor({
     () => new Map(sets.map((set) => [set.key, set.title])),
     [sets],
   );
+  const directOnlyKeys = useMemo(
+    () => new Set([...ownKeys].filter((key) => !inheritedKeys.has(key))),
+    [inheritedKeys, ownKeys],
+  );
   const broadKeys = sets
-    .filter((set) => ownKeys.has(set.key) && isBroadPermissionSet(set))
+    .filter((set) => nextEffective.has(set.key) && isBroadPermissionSet(set))
     .map((set) => set.title);
 
   const toggle = (key: string, next: boolean) => {
@@ -390,6 +391,7 @@ function PositionEditor({
   };
 
   const save = async () => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -397,7 +399,7 @@ function PositionEditor({
         path: `position-permissions/${position.id}`,
         method: 'PUT',
         json: {
-          permissionSetKeys: [...ownKeys],
+          permissionSetKeys: [...directOnlyKeys],
           templateId: templateId || null,
         },
       });
@@ -553,7 +555,7 @@ function PositionEditor({
               {t('org.positionDirectGrants')}
             </h2>
             <Badge variant='outline'>
-              {t('org.positionSetKeyCount', { count: ownKeys.size })}
+              {t('org.positionSetKeyCount', { count: directOnlyKeys.size })}
             </Badge>
             {inheritedKeys.size > 0 ? (
               <span className='text-xs text-muted-foreground'>
@@ -562,12 +564,13 @@ function PositionEditor({
                 })}
               </span>
             ) : null}
-            {ownKeys.size > 0 ? (
+            {directOnlyKeys.size > 0 ? (
               <Button
                 type='button'
                 variant='ghost'
                 size='xs'
                 className='ml-auto'
+                disabled={busy}
                 onClick={() => setOwnKeys(new Set())}
               >
                 {t('org.positionClearDirect')}
@@ -1012,6 +1015,7 @@ export default function PositionPermissionsPage() {
 
   const query = useQuery({
     retry: false,
+    refetchOnWindowFocus: false,
     queryKey: ['position-permissions'],
     queryFn: ({ signal }) =>
       api.request<{ data: Data }>({

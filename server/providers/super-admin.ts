@@ -1,4 +1,4 @@
-import type { DatabaseManager } from '@nocobase/db';
+import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 
 /**
  * Super administrators hold the root permission set, which the authorization
@@ -7,7 +7,7 @@ import type { DatabaseManager } from '@nocobase/db';
  * the caller is the platform administrator instead of a staff member.
  */
 export async function isSuperAdmin(
-  database: DatabaseManager,
+  database: DatabaseManager | DatabaseConnection,
   principal: { type?: string; id?: string },
 ): Promise<boolean> {
   if (principal.type && principal.type !== 'user') return false;

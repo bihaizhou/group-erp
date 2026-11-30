@@ -961,13 +961,14 @@ export class OrganizationService {
           (await exists('units', { leaderPositionId: id })))
       )
         return fail('ORG_ACTIVE_DEPENDENTS');
-      // Residual permission-set mappings block deactivation: clearing them is
-      // an explicit configuration step the operator must take first.
+      // Residual permission-set mappings or linked templates block deactivation:
+      // clearing them is an explicit configuration step the operator must take first.
       if (
         kind === 'positions' &&
-        (await c
-          .repository('orgPositionPermissionSets')
-          .exists({ filter: { positionId: id } }))
+        (Boolean(scalar(before.templateId)) ||
+          (await c
+            .repository('orgPositionPermissionSets')
+            .exists({ filter: { positionId: id } })))
       )
         return fail('ORG_POSITION_MAPPING_DEPENDENTS');
       if (kind === 'units') {
@@ -978,9 +979,10 @@ export class OrganizationService {
           return fail('ORG_POSITION_MAPPING_DEPENDENTS');
         for (const position of positions)
           if (
-            await c
+            Boolean(scalar(position.templateId)) ||
+            (await c
               .repository('orgPositionPermissionSets')
-              .exists({ filter: { positionId: scalar(position.id) } })
+              .exists({ filter: { positionId: scalar(position.id) } }))
           )
             return fail('ORG_POSITION_MAPPING_DEPENDENTS');
       }
@@ -998,6 +1000,56 @@ export class OrganizationService {
         }))
       )
         return fail('ORG_ASSET_DEPENDENTS');
+      if (kind === 'subjects') {
+        const [
+          hasStock,
+          hasOpenReceivables,
+          hasOpenPurchaseOrders,
+          hasOpenSalesOrders,
+        ] = await Promise.all([
+          c.repository('stockBalances').exists({
+            filter: (f) =>
+              f.and([
+                f.string('subjectId').eq(id),
+                f.string('quantity').ne('0'),
+                f.string('quantity').ne('0.000000'),
+              ]),
+          }),
+          c.repository('salesReceivables').exists({
+            filter: (f) =>
+              f.and([
+                f.string('subjectId').eq(id),
+                f.or([
+                  f.string('status').eq('open'),
+                  f.string('status').eq('partially_paid'),
+                ]),
+              ]),
+          }),
+          c.repository('purchaseOrders').exists({
+            filter: (f) =>
+              f.and([
+                f.string('subjectId').eq(id),
+                f.string('status').ne('closed'),
+                f.string('status').ne('cancelled'),
+              ]),
+          }),
+          c.repository('salesOrders').exists({
+            filter: (f) =>
+              f.and([
+                f.string('subjectId').eq(id),
+                f.string('status').ne('closed'),
+                f.string('status').ne('cancelled'),
+              ]),
+          }),
+        ]);
+        if (
+          hasStock ||
+          hasOpenReceivables ||
+          hasOpenPurchaseOrders ||
+          hasOpenSalesOrders
+        )
+          return fail('ORG_ACTIVE_DEPENDENTS');
+      }
       if (
         (kind === 'subjects' || kind === 'units') &&
         (await c.repository('orgRelations').exists({

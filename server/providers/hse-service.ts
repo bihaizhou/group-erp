@@ -3,6 +3,7 @@ import type { DatabaseManager, RepositoryRecord } from '@nocobase/db';
 import { createServiceToken } from '@nocobase/service-provider';
 import { currentCompanyForUser } from './company-identity.js';
 import { businessDate } from './business-date.js';
+import { isSuperAdmin } from './super-admin.js';
 import type {
   HseActionCreate,
   HseActionQuery,
@@ -121,22 +122,29 @@ export class HseService {
     write = false,
   ): Promise<string | null> {
     if (scope.readAll) {
-      if (write && !scope.manage) {
-        // Group-level readers/reporters have no company scope of their
-        // own. Creating records is only allowed inside the company of the
-        // user's assignment, so an accidental or malicious subjectId for
-        // another company is rejected instead of writing foreign records.
+      if (write && !(await isSuperAdmin(this.database, principal))) {
         const company = await currentCompanyForUser(
           this.database,
           this.timeZone,
           principal,
         );
-        if (!company) throw new HseError('HSE_FORBIDDEN');
-        if (requested && requested !== company)
-          throw new HseError('HSE_FORBIDDEN');
-        return requested ?? company;
+        if (company) {
+          if (requested && requested !== company)
+            throw new HseError('HSE_FORBIDDEN');
+          return company;
+        }
+        if (!scope.manage) throw new HseError('HSE_FORBIDDEN');
       }
-      if (requested) return requested;
+      if (requested) {
+        if (write) {
+          const subject = await this.database
+            .repository('orgSubjects')
+            .findOne({ filter: { id: requested } });
+          if (!subject || text(subject.status) !== 'active')
+            throw new HseError('HSE_FORBIDDEN');
+        }
+        return requested;
+      }
       if (write) throw new HseError('HSE_INVALID', 'SUBJECT_REQUIRED');
       return null;
     }

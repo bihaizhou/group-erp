@@ -98,6 +98,8 @@ auth:
   emailAndPassword:
     enabled: true
     autoSignIn: false
+    # Production deployments should keep self-registration closed:
+    # disableSignUp: true
   session:
     storeSessionInDatabase: true
 

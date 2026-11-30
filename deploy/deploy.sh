@@ -50,7 +50,7 @@ if [ "$MODE" = "" ]; then
   while :; do
     auth=()
     [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
-    verdict=$(curl -fsS "${auth[@]}" "https://api.github.com/repos/$OWNER_REPO/actions/runs?head_sha=$SHA&per_page=20" 2>/dev/null |
+    verdict=$(curl -fsS --connect-timeout 10 --max-time 20 "${auth[@]}" "https://api.github.com/repos/$OWNER_REPO/actions/runs?head_sha=$SHA&per_page=20" 2>/dev/null |
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const r=(JSON.parse(s).workflow_runs||[]);if(!r.length)return console.log("none");if(r.some(x=>x.status!=="completed"))return console.log("pending");if(r.some(x=>x.conclusion!=="success"))return console.log("failed");console.log("ok")}catch(e){console.log("none")}})')
     case "$verdict" in
       ok) break ;;
@@ -72,11 +72,12 @@ ART=$SRC/storage/exports/dist.tar.gz
 [ -f "$ART" ] || die "构建产物缺失：$ART"
 
 # 3) 打包成 release 目录
-TAG=erp-$(date +%Y%m%d-%H%M)
+TAG=erp-$(date +%Y%m%d-%H%M%S)-${SHA:0:7}
 R=$RELEASES/$TAG
 mkdir -p "$R"
 cp "$ART" "$R/dist.tar.gz"
 cp "$SRC/deploy/Dockerfile.prebuilt" "$R/Dockerfile.prebuilt"
+cp "$SRC/Dockerfile.dockerignore" "$R/.dockerignore" 2>/dev/null || cp "$SRC/.dockerignore" "$R/.dockerignore" 2>/dev/null || true
 cp "$SRC/deploy/config.example.yml" "$R/config.example.yml" 2>/dev/null || true
 tar -xzf "$R/dist.tar.gz" -C "$R"
 log "构建镜像 group-erp:$TAG"
@@ -87,10 +88,19 @@ if [ "$MODE" = "--dry-run" ]; then
   exit 0
 fi
 
-# 4) 备份数据库与 compose
+# 4) 备份数据库与 compose（原子写入 + 权限 600 + --clean --if-exists 保证可直接恢复）
 mkdir -p "$BACKUPS"
+chmod 700 "$BACKUPS"
 log "备份数据库…"
-docker exec "$DB_CONTAINER" pg_dump -U group_erp group_erp | gzip >"$BACKUPS/db-$TAG.sql.gz"
+BACKUP_TMP="$BACKUPS/.db-$TAG.sql.gz.tmp"
+BACKUP_FILE="$BACKUPS/db-$TAG.sql.gz"
+(
+  umask 077
+  docker exec "$DB_CONTAINER" pg_dump --clean --if-exists -U group_erp group_erp | gzip >"$BACKUP_TMP"
+) || { rm -f "$BACKUP_TMP"; die "数据库备份失败"; }
+gzip -t "$BACKUP_TMP" || { rm -f "$BACKUP_TMP"; die "数据库备份压缩校验失败"; }
+[ -s "$BACKUP_TMP" ] || { rm -f "$BACKUP_TMP"; die "数据库备份为空"; }
+mv "$BACKUP_TMP" "$BACKUP_FILE"
 ls -1t "$BACKUPS"/db-*.sql.gz 2>/dev/null | tail -n +"$((KEEP_DB_BACKUPS + 1))" | while read -r old; do
   rm -f -- "$old"
 done
@@ -113,9 +123,9 @@ if [ "$code" != "200" ]; then
   log "健康检查失败（$code），回滚到 $OLD_IMAGE"
   cp "$DEPLOY/compose.yml.before-$TAG" "$COMPOSE"
   if ! ( cd "$DEPLOY" && docker compose up -d --no-deps app >/dev/null ); then
-    log "FATAL: 回滚启动失败，线上仍指向坏镜像，请立即人工介入"
+    die "FATAL: 回滚启动失败，线上仍指向坏镜像，请立即人工介入"
   fi
-  die "部署失败，已回滚"
+  die "部署失败，已回滚到 $OLD_IMAGE（如涉及数据库迁移请按运维手册用 $BACKUP_FILE 恢复数据库）"
 fi
 
 # 7) 记录并清理旧版本
@@ -128,13 +138,16 @@ cat >"$R/release.json" <<JSON
   "image": "group-erp:$TAG",
   "previousImage": "$OLD_IMAGE",
   "composeBackup": "deploy/compose.yml.before-$TAG",
-  "changes": "$(git -C "$SRC" log -1 --pretty=%s | sed 's/"/\\"/g')"
+  "changes": "$(git -C "$SRC" log -1 --pretty=%s | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 JSON
 log "部署成功：$TAG（$SHA）"
 
+ACTIVE_IMAGE=$(sed -n 's/^    image: \(group-erp:.*\)$/\1/p' "$COMPOSE" | head -1)
 ls -1d "$RELEASES"/erp-* 2>/dev/null | sort | head -n -"$KEEP_RELEASES" | while read -r old; do
+  OLD_TAG="group-erp:$(basename "$old")"
+  [ "$OLD_TAG" = "$ACTIVE_IMAGE" ] && continue
   log "清理旧 release $(basename "$old")"
-  docker rmi "group-erp:$(basename "$old")" >/dev/null 2>&1 || true
+  docker rmi "$OLD_TAG" >/dev/null 2>&1 || true
   rm -rf "$old"
 done

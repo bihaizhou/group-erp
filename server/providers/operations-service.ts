@@ -3,6 +3,7 @@ import type { DatabaseManager, FilterBuilder, FilterNode } from '@nocobase/db';
 import { createServiceToken } from '@nocobase/service-provider';
 import { businessDate } from './business-date.js';
 import { currentCompanyForUser } from './company-identity.js';
+import { isSuperAdmin } from './super-admin.js';
 import type {
   OperationsCompanyQuery,
   OperationsTargetMetric,
@@ -179,8 +180,33 @@ export class OperationsService {
     principal: OperationsPrincipal,
     requested: string | undefined,
     scope: OperationsScope,
+    write = false,
   ): Promise<string | null> {
-    if (scope.readAll) return requested ?? null;
+    if (scope.readAll) {
+      if (write && !(await isSuperAdmin(this.database, principal))) {
+        const company = await currentCompanyForUser(
+          this.database,
+          this.timeZone,
+          principal,
+        );
+        if (company) {
+          if (requested && requested !== company)
+            throw new OperationsError('OPERATIONS_FORBIDDEN');
+          return company;
+        }
+      }
+      if (requested) {
+        if (write) {
+          const subject = await this.database
+            .repository('orgSubjects')
+            .findOne({ filter: { id: requested } });
+          if (!subject || text(subject.status) !== 'active')
+            throw new OperationsError('OPERATIONS_FORBIDDEN');
+        }
+        return requested;
+      }
+      return null;
+    }
     const company = await currentCompanyForUser(
       this.database,
       this.timeZone,
@@ -669,10 +695,16 @@ export class OperationsService {
     const skuTypes = new Map<string, string>();
     for (const mapping of mappings) {
       const skuId = text(mapping.skuId);
+      const outputType = text(mapping.outputType);
       const role = text(mapping.role);
       if (!skuId) continue;
-      if (role === 'product') skuTypes.set(skuId, 'metal');
-      else if (role === 'byproduct') skuTypes.set(skuId, 'sand');
+      if (outputType === 'metal' || outputType === 'sand') {
+        skuTypes.set(skuId, outputType);
+      } else if (role === 'product') {
+        skuTypes.set(skuId, 'metal');
+      } else if (role === 'byproduct') {
+        skuTypes.set(skuId, 'sand');
+      }
     }
     let stockMetal = 0n;
     let stockSand = 0n;

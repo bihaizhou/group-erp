@@ -171,7 +171,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       const granted = async (
         resource: { type: string; id: string },
         action: string,
-      ) => (await context.authorize({ resource, action })).effect !== 'deny';
+      ) => (await context.authorize({ resource, action })).effect === 'permit';
       const grantedComposite = async (
         source: CompositeSource,
         resource: { type: 'composite'; id: string },
@@ -188,7 +188,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
               resource: { type: 'settings', id: 'operations' },
               action: 'readAll',
             })
-          ).effect !== 'deny',
+          ).effect === 'permit',
         sources: {
           hse: await granted({ type: 'settings', id: 'hse' }, 'read'),
           production: await granted(
@@ -223,7 +223,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         resource: { type: 'settings', id: 'operations' },
         action: 'read',
       });
-      if (result.effect === 'deny')
+      if (result.effect !== 'permit')
         throw new OperationsError('OPERATIONS_FORBIDDEN', 'PERMISSION_DENIED');
       await next();
     });
@@ -232,7 +232,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         resource: { type: 'settings', id: 'operations' },
         action: 'manage',
       });
-      if (result.effect === 'deny')
+      if (result.effect !== 'permit')
         throw new OperationsError('OPERATIONS_FORBIDDEN', 'PERMISSION_DENIED');
       await next();
     });

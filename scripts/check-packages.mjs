@@ -11,6 +11,7 @@ const listed = spawnSync(
   {
     cwd: root,
     encoding: 'utf8',
+    shell: process.platform === 'win32',
   },
 );
 if (listed.error) throw listed.error;

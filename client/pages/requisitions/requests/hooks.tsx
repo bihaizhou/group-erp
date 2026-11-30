@@ -320,6 +320,10 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, subtree: string) {
     return { pathname, search: url.search, hash: url.hash };
   };
   const leave = async () => !busy && (!dirty || (await confirm.ask()));
+  const handlersRef = useRef({ internal, leave, navigate, strip });
+  useEffect(() => {
+    handlersRef.current = { internal, leave, navigate, strip };
+  });
   useEffect(() => {
     if (!dirty && !busy) return;
     const unload = (e: BeforeUnloadEvent) => {
@@ -348,17 +352,23 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, subtree: string) {
         return;
       const url = new URL(anchor.href);
       if (url.origin !== window.location.origin) return;
-      const target = strip(url);
-      if (internal(target.pathname)) return;
+      const {
+        internal: isInternal,
+        leave: askLeave,
+        navigate: go,
+        strip: stripUrl,
+      } = handlersRef.current;
+      const target = stripUrl(url);
+      if (isInternal(target.pathname)) return;
       e.preventDefault();
       e.stopPropagation();
       if (pendingRef.current || busy) return;
       pendingRef.current = true;
-      void leave().then((ok) => {
+      void askLeave().then((ok) => {
         pendingRef.current = false;
         if (ok) {
           bypassRef.current = true;
-          void navigate(target);
+          void go(target);
         }
       });
     };
@@ -368,7 +378,7 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, subtree: string) {
       window.removeEventListener('beforeunload', unload);
       document.removeEventListener('click', click, true);
     };
-  });
+  }, [dirty, busy]);
   useNavigationGuard(() => {
     if (bypassRef.current) return true;
     if (busy) return false;
