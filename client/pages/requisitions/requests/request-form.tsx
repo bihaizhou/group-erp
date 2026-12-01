@@ -764,7 +764,9 @@ function FormBody({
                   id='issue-requesterEmployeeId'
                   error={
                     errors.requesterEmployeeId
-                      ? t(ui(errors.requesterEmployeeId))
+                      ? t(ui(errors.requesterEmployeeId), {
+                          field: t(ui('requester')),
+                        })
                       : undefined
                   }
                   key={`person-${draft.subjectId}`}
@@ -794,7 +796,9 @@ function FormBody({
                 id='issue-recipientEmployeeId'
                 error={
                   errors.recipientEmployeeId
-                    ? t(ui(errors.recipientEmployeeId))
+                    ? t(ui(errors.recipientEmployeeId), {
+                        field: t(ui('recipient')),
+                      })
                     : undefined
                 }
                 key={`recipient-${draft.subjectId}`}
@@ -814,7 +818,7 @@ function FormBody({
                 needsReselection={unitNeedsReselection}
                 error={
                   errors.requestingUnitId
-                    ? t(ui(errors.requestingUnitId))
+                    ? t(ui(errors.requestingUnitId), { field: t(ui('unit')) })
                     : undefined
                 }
                 key={`unit-${draft.subjectId}-${draft.requesterEmployeeId}`}
@@ -848,7 +852,7 @@ function FormBody({
                 />
                 {fieldError('usage')}
               </Field>
-              <Field>
+              <Field data-invalid={!!errors.neededOn}>
                 <FieldLabel htmlFor='issue-neededOn'>
                   {t(ui('neededOn'))} ({t(ui('requiredToSubmit'))})
                 </FieldLabel>
@@ -858,10 +862,15 @@ function FormBody({
                   onChange={(v) => update('neededOn', v || null)}
                   label={t(ui('neededOn'))}
                 />
+                {fieldError('neededOn')}
               </Field>
               <ReferencePicker
                 id='issue-purposeId'
-                error={errors.purposeId ? t(ui(errors.purposeId)) : undefined}
+                error={
+                  errors.purposeId
+                    ? t(ui(errors.purposeId), { field: t(ui('purpose')) })
+                    : undefined
+                }
                 key={`purpose-${draft.subjectId}`}
                 path='requestPurposeOptions'
                 query={{ subjectId: draft.subjectId }}

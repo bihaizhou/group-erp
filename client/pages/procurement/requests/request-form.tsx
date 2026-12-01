@@ -925,7 +925,7 @@ function FormBody({
                   />
                 </Field>
               )}
-              <Field>
+              <Field data-invalid={!!errors.neededOn}>
                 <FieldLabel htmlFor='purchase-neededOn'>
                   {t(ui('neededOn'))} ({t(ui('requiredToSubmit'))})
                 </FieldLabel>
@@ -935,6 +935,7 @@ function FormBody({
                   onChange={(v) => update('neededOn', v || null)}
                   label={t(ui('neededOn'))}
                 />
+                {fieldError('neededOn')}
               </Field>
               {(showPageField('sourceRef') ||
                 showPageField('sourceDoc') ||
