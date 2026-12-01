@@ -88,12 +88,17 @@ const errors = {
 };
 const object = z.record(z.string(), z.unknown());
 
-function productionInboundRequestKey(reportId: string, version: number) {
-  // Stable across retries, but distinct after a report is voided/reopened and
-  // confirmed again, so a cancelled receipt is never reused.
-  const hash = createHash('sha256')
-    .update(`production-inbound:${reportId}:${version}`)
-    .digest('hex');
+function productionInboundRequestKey(
+  reportId: string,
+  version: number,
+  warehouseId?: string,
+) {
+  // Stable across retries, distinct per warehouse for multi-warehouse splits,
+  // and distinct after a report is voided/reopened and confirmed again.
+  const seed = warehouseId
+    ? `production-inbound:${reportId}:${version}:${warehouseId}`
+    : `production-inbound:${reportId}:${version}`;
+  const hash = createHash('sha256').update(seed).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
@@ -832,13 +837,11 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         }
         const multiWarehouse = byWarehouse.size > 1;
         for (const [warehouseId, groupLines] of byWarehouse.entries()) {
-          const baseKey = productionInboundRequestKey(
+          const requestKey = productionInboundRequestKey(
             draft.report.id,
             draft.report.version,
+            multiWarehouse ? warehouseId : undefined,
           );
-          const requestKey = multiWarehouse
-            ? `${baseKey}:${warehouseId}`
-            : baseKey;
           const document = await warehouse.save(
             undefined,
             warehouseCreate.parse({

@@ -15,7 +15,7 @@ export const production = {
   setupWarehouseError: '默认仓库必须是本公司启用仓库，请重新选择。',
   unitProfile: '单元信息',
   setupPolicy:
-    '物料从左表（物料中心）启用 SKU 中选择；产品与副产品可指定默认入库仓库，一张班报的入库行必须同仓。',
+    '物料从物料中心启用 SKU 中选择；产品与副产品可按目标仓库分别指定默认入库仓库，班报确认后按仓库自动拆单生成入库草稿。',
   setupFields: {
     lineCode: '产线编码',
     lineCodePlaceholder: '如：L1',

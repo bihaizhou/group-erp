@@ -28,12 +28,9 @@ import type {
   ProductionOptions,
   ProductionOvertime,
 } from './model.js';
-import { businessDate as businessToday } from '#lib/business-date';
 
 type OptionsResult = { data: ProductionOptions };
 type OvertimeResult = { data: { records: ProductionOvertime[] } };
-
-const today = () => businessToday();
 
 export default function ProductionOvertimePage() {
   const { t } = useTranslation();
@@ -45,7 +42,7 @@ export default function ProductionOvertimePage() {
     pageFields.visible('production.overtime', field);
   const canApprove = access.canApprove;
   const [unitId, setUnitId] = useState('');
-  const [businessDate, setBusinessDate] = useState(() => today());
+  const [businessDate, setBusinessDate] = useState('');
   const [status, setStatus] = useState<OvertimeStatus | ''>('');
   const [notice, setNotice] = useState('');
   const [rejectingId, setRejectingId] = useState('');
@@ -69,7 +66,7 @@ export default function ProductionOvertimePage() {
         path: 'production/overtime',
         query: {
           unitId: selectedUnit,
-          businessDate,
+          ...(businessDate ? { businessDate } : {}),
           ...(status ? { status } : {}),
         },
         signal,

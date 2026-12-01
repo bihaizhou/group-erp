@@ -228,8 +228,8 @@ export default function RequestsPage() {
     });
   };
   const columns: ColumnDef<IssueRequest>[] = (() => {
-    const truncate = (value: string) => (
-      <OverflowText text={value || '—'} className='block max-w-xs truncate' />
+    const truncate = (value: string, width = 'max-w-[120px]') => (
+      <OverflowText text={value || '—'} className={`block ${width} truncate`} />
     );
     const sort = (field: string, label: string) => (
       <Button
@@ -261,7 +261,7 @@ export default function RequestsPage() {
           >
             <OverflowText
               text={row.original.code}
-              className='block max-w-64 truncate'
+              className='block max-w-[150px] truncate'
             />
           </Link>
         ),

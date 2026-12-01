@@ -51,8 +51,11 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
   if (companies.isPending || companies.error) return null;
   const items = companies.data?.data ?? [],
     current = items.find((item) => item.id === subjectId),
-    label = current
+    fullLabel = current
       ? [current.code, current.name].filter(Boolean).join(' · ')
+      : t('companyScope.chooseReference'),
+    label = current
+      ? current.name || current.code || fullLabel
       : t('companyScope.chooseReference');
   const select = (id: string) =>
     setParams(
@@ -73,15 +76,19 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
         render={
           <Button
             variant='ghost'
-            className='max-w-56 gap-2'
+            className='max-w-72 gap-2'
+            title={fullLabel}
             aria-label={t('companyScope.switchCompany')}
           >
-            <Building2 />
+            <Building2 className='shrink-0' />
             <span className='truncate'>{label}</span>
           </Button>
         }
       />
-      <DropdownMenuContent align='start' className='w-64'>
+      <DropdownMenuContent
+        align='start'
+        className='max-h-80 w-80 overflow-y-auto'
+      >
         {items.map((item) => (
           <DropdownMenuItem
             key={item.id}

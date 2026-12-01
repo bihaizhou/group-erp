@@ -1,18 +1,13 @@
 import {
-  CHAT_PANEL_ID,
   useChatApi,
   useChatPanel,
 } from '@nocobase/app-plugin-agents/client/chat';
-import { useTranslation } from '@nocobase/i18n/client';
-import { BotMessageSquareIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useLocation } from 'react-router';
 
-import { Button } from '#components/ui/button';
-
 import { ChatPanel } from '#extensions/nocobase-agent-chat/chat-panel';
 
-import { useLauncherDrag } from './use-launcher-drag';
+export const TOGGLE_AGENT_CHAT_EVENT = 'group-erp:toggle-agent-chat';
 
 /** One assistant per module: the scope comes from `server/providers/agents.ts`. */
 interface Assistant {
@@ -101,7 +96,6 @@ const assistantFor = (pathname: string): Assistant =>
  * module gets its own assistant, its own scope, and its own conversation, kept while the session lasts.
  */
 export function FloatingChat(): ReactElement | null {
-  const { t } = useTranslation();
   const panel = useChatPanel();
   const api = useChatApi();
   const { pathname } = useLocation();
@@ -134,9 +128,17 @@ export function FloatingChat(): ReactElement | null {
     }
   }, [api, assistant.scope, assistant.title, panel]);
 
-  const { chatWindow, dragging, launcherProps } = useLauncherDrag(
-    () => void open(),
-  );
+  useEffect(() => {
+    const onToggle = () => {
+      if (panel.open) {
+        panel.closeChat();
+      } else {
+        void open();
+      }
+    };
+    window.addEventListener(TOGGLE_AGENT_CHAT_EVENT, onToggle);
+    return () => window.removeEventListener(TOGGLE_AGENT_CHAT_EVENT, onToggle);
+  }, [open, panel]);
 
   // Switching modules closes the window instead of silently swapping the assistant under the open conversation.
   useEffect(() => {
@@ -146,7 +148,7 @@ export function FloatingChat(): ReactElement | null {
   }, [assistant.scope, panel]);
 
   // The plugin remembers an open panel across page loads; the conversation in it belongs to the module it was opened
-  // in, so a new page starts with the button and asks for its own module's assistant.
+  // in, so a new page starts closed and asks for its own module's assistant when opened from the header.
   const restoredRef = useRef(panel.open);
   useEffect(() => {
     if (!restoredRef.current) return;
@@ -156,7 +158,7 @@ export function FloatingChat(): ReactElement | null {
 
   const [deniedPage, setDeniedPage] = useState(false);
 
-  // Hide module-specific floating launcher when the current route renders an access-denied surface.
+  // Hide module-specific chat when the current route renders an access-denied surface.
   useEffect(() => {
     const check = () =>
       setDeniedPage(Boolean(document.querySelector('[data-access-denied="true"]')));
@@ -168,26 +170,10 @@ export function FloatingChat(): ReactElement | null {
 
   if (!panel.available || deniedPage) return null;
 
-  // The panel's own "expand" means "cover the content area": in a window of its own it has no content area to cover,
-  // so the window itself grows instead, and the panel's split layout gets a body wide enough to sit in.
-  const expanded = panel.mode === 'expanded';
+  // The launcher lives in the top header bar so it never occludes bottom-right save/action buttons.
+  if (!panel.open) return null;
 
-  if (!panel.open)
-    return (
-      <Button
-        {...launcherProps}
-        variant='outline'
-        size='icon'
-        title={t('chat.dragLauncher')}
-        aria-label={assistant.title}
-        aria-controls={CHAT_PANEL_ID}
-        className='fixed z-40 hidden size-12 rounded-full border-border bg-background text-foreground shadow-lg md:inline-flex'
-        data-dragging={dragging ? 'true' : undefined}
-        data-testid='agent-chat-launcher'
-      >
-        <BotMessageSquareIcon className='size-5' />
-      </Button>
-    );
+  const expanded = panel.mode === 'expanded';
 
   if (expanded)
     return (
@@ -214,11 +200,7 @@ export function FloatingChat(): ReactElement | null {
     <div
       role='dialog'
       aria-label={assistant.title}
-      style={{
-        right: `${chatWindow.right}px`,
-        bottom: `${chatWindow.bottom}px`,
-      }}
-      className='fixed z-40 hidden h-[min(40rem,calc(100dvh-7rem))] w-[22rem] overflow-hidden rounded-xl border bg-background shadow-2xl md:flex 2xl:w-[26.25rem] [&>aside]:w-full [&>aside]:border-l-0'
+      className='fixed right-4 top-16 z-40 hidden h-[min(40rem,calc(100dvh-5rem))] w-[22rem] overflow-hidden rounded-xl border bg-background shadow-2xl md:flex 2xl:w-[26.25rem] [&>aside]:w-full [&>aside]:border-l-0'
       data-testid='agent-chat-window'
     >
       <ChatPanel />

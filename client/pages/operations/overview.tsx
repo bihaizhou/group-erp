@@ -609,7 +609,7 @@ function SummaryView({
           label={t('operations.processed')}
           value={
             data.production
-              ? displayNumber(data.production.processed, language)
+              ? `${displayNumber(data.production.processed, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
               : '—'
           }
           hint={
@@ -625,7 +625,7 @@ function SummaryView({
           label={t('operations.metal')}
           value={
             data.production
-              ? displayNumber(data.production.metal, language)
+              ? `${displayNumber(data.production.metal, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
               : '—'
           }
           icon={Gem}
@@ -634,7 +634,7 @@ function SummaryView({
           label={t('operations.sand')}
           value={
             data.production
-              ? displayNumber(data.production.sand, language)
+              ? `${displayNumber(data.production.sand, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
               : '—'
           }
           icon={Mountain}

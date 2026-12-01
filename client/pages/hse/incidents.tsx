@@ -397,17 +397,27 @@ export default function HseIncidentsPage() {
               {rows.map((row) => (
                 <TableRow key={row.id}>
                   {showField('incidentNo') && (
-                    <TableCell>{row.incidentNo}</TableCell>
+                    <TableCell
+                      className='max-w-[150px] truncate font-mono text-xs'
+                      title={row.incidentNo}
+                    >
+                      {row.incidentNo}
+                    </TableCell>
                   )}
                   {showField('occurredAt') && (
-                    <TableCell>
+                    <TableCell className='whitespace-nowrap'>
                       {new Date(row.occurredAt).toLocaleString(i18n.language, {
                         dateStyle: 'short',
                         timeStyle: 'short',
                       })}
                     </TableCell>
                   )}
-                  <TableCell>{row.subjectName || '—'}</TableCell>
+                  <TableCell
+                    className='max-w-[140px] truncate'
+                    title={row.subjectName || ''}
+                  >
+                    {row.subjectName || '—'}
+                  </TableCell>
                   {showField('type') && (
                     <TableCell>{t(`hse.incidentType.${row.type}`)}</TableCell>
                   )}
@@ -430,19 +440,22 @@ export default function HseIncidentsPage() {
                     )}
                   </TableCell>
                   {showField('location') && (
-                    <TableCell className='max-w-48 truncate'>
+                    <TableCell
+                      className='max-w-[120px] truncate'
+                      title={row.location ?? ''}
+                    >
                       {row.location}
                     </TableCell>
                   )}
                   {showField('status') && (
-                    <TableCell>
+                    <TableCell className='whitespace-nowrap'>
                       <HseStatus status={row.status} />
                     </TableCell>
                   )}
-                  <TableCell className='text-xs text-muted-foreground'>
+                  <TableCell className='max-w-[110px] truncate text-xs text-muted-foreground'>
                     {lastAction(row)}
                   </TableCell>
-                  <TableCell className='text-right'>
+                  <TableCell className='sticky right-0 whitespace-nowrap bg-card text-right'>
                     <Button
                       size='sm'
                       variant='ghost'

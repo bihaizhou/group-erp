@@ -407,6 +407,7 @@ export const pageTitles = {
     'Sales orders · Orders · Execution · Document · Returns',
   'sales-orders-reserve': 'Sales orders · Orders · Reserve',
   'sales-settings-edit': 'Sales · Settings · Edit',
+  'procurement-review-settings-edit': 'Procurement · Review settings · Edit',
   'people-employees-new': 'Employee records · Employees · New',
   'people-employees-edit': 'Employee records · Employees · Edit',
   'people-employees-detail': 'Employee records · Employees · Details',

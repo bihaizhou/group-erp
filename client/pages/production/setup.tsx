@@ -313,7 +313,9 @@ function UnitEditor({
                     {t('production.setupFields.notes')}
                   </th>
                 ) : null}
-                <th className='px-3 py-2' />
+                <th className='whitespace-nowrap px-3 py-2'>
+                  {t('production.actions', { defaultValue: '操作' })}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -331,7 +333,7 @@ function UnitEditor({
                 <tr key={row.key} className='border-t'>
                   <td className='px-3 py-2'>
                     <select
-                      className={nativeSelectClass}
+                      className={`${nativeSelectClass} min-w-[260px]`}
                       value={row.skuId}
                       onChange={(event) =>
                         updateRow(index, { skuId: event.target.value })

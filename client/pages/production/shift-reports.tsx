@@ -49,9 +49,7 @@ import type {
   ShiftReportInputOptions,
   ShiftReportPage,
 } from './model.js';
-import { businessDate } from '#lib/business-date';
 
-const today = () => businessDate();
 const confirmErrorCodes = [
   'SELF_APPROVAL',
   'DOWNTIME_MINUTES_MISMATCH',
@@ -80,7 +78,7 @@ export default function ProductionShiftReportsPage() {
   const columnCount =
     2 + ['reportDate', 'shift', 'status'].filter(showField).length;
   const [unitId, setUnitId] = useState('');
-  const [reportDate, setReportDate] = useState(today);
+  const [reportDate, setReportDate] = useState('');
   const [notice, setNotice] = useState('');
   const [voidingRow, setVoidingRow] = useState<ShiftReport | null>(null);
   const [inputsRow, setInputsRow] = useState<ShiftReport | null>(null);
@@ -297,16 +295,33 @@ export default function ProductionShiftReportsPage() {
             </TableHeader>
             <TableBody>
               {rows.map((row) => {
-                const linked = [
-                  ...(row.outputs ?? []).map((output) => ({
-                    stockDocumentId: output.stockDocumentId,
-                    stockDocumentStatus: output.stockDocumentStatus,
-                  })),
-                  ...(row.materials ?? []).map((material) => ({
-                    stockDocumentId: material.stockDocumentId,
-                    stockDocumentStatus: null,
-                  })),
-                ].find((line) => line.stockDocumentId);
+                const linkedMap = new Map<
+                  string,
+                  {
+                    stockDocumentId: string;
+                    stockDocumentStatus: string | null;
+                  }
+                >();
+                for (const output of row.outputs ?? []) {
+                  if (output.stockDocumentId && !linkedMap.has(output.stockDocumentId)) {
+                    linkedMap.set(output.stockDocumentId, {
+                      stockDocumentId: output.stockDocumentId,
+                      stockDocumentStatus: output.stockDocumentStatus ?? null,
+                    });
+                  }
+                }
+                for (const material of row.materials ?? []) {
+                  if (
+                    material.stockDocumentId &&
+                    !linkedMap.has(material.stockDocumentId)
+                  ) {
+                    linkedMap.set(material.stockDocumentId, {
+                      stockDocumentId: material.stockDocumentId,
+                      stockDocumentStatus: null,
+                    });
+                  }
+                }
+                const linkedDocs = [...linkedMap.values()];
                 const hasActiveInbound = [
                   ...(row.outputs ?? []),
                   ...(row.materials ?? []),
@@ -319,10 +334,12 @@ export default function ProductionShiftReportsPage() {
                 return (
                   <TableRow key={row.id}>
                     {showField('reportDate') ? (
-                      <TableCell>{row.reportDate}</TableCell>
+                      <TableCell className='whitespace-nowrap'>
+                        {row.reportDate}
+                      </TableCell>
                     ) : null}
                     {showField('shift') ? (
-                      <TableCell>
+                      <TableCell className='whitespace-nowrap'>
                         {row.shift === 'day'
                           ? t('production.shiftDay')
                           : t('production.shiftNight')}
@@ -334,7 +351,7 @@ export default function ProductionShiftReportsPage() {
                       </span>
                     </TableCell>
                     {showField('status') ? (
-                      <TableCell>
+                      <TableCell className='whitespace-nowrap'>
                         <div>
                           {t(`production.shiftReportStatus.${row.status}`)}
                         </div>
@@ -365,19 +382,23 @@ export default function ProductionShiftReportsPage() {
                             {t('production.confirmShiftReport')}
                           </Button>
                         ) : null}
-                        {row.status === 'confirmed' && linked ? (
-                          <Link
-                            className='text-sm text-primary hover:underline'
-                            to={`/functions/warehouse/inbounds/${linked.stockDocumentId}`}
-                          >
-                            {t(
-                              linked.stockDocumentStatus === 'posted'
-                                ? 'production.viewPostedInbound'
-                                : 'production.viewInboundDraft',
-                            )}
-                          </Link>
-                        ) : null}
-                        {row.status === 'confirmed' && !linked ? (
+                        {row.status === 'confirmed' && linkedDocs.length > 0
+                          ? linkedDocs.map((doc, idx) => (
+                              <Link
+                                key={doc.stockDocumentId}
+                                className='whitespace-nowrap text-sm text-primary hover:underline'
+                                to={`/functions/warehouse/inbounds/${doc.stockDocumentId}`}
+                              >
+                                {t(
+                                  doc.stockDocumentStatus === 'posted'
+                                    ? 'production.viewPostedInbound'
+                                    : 'production.viewInboundDraft',
+                                )}
+                                {linkedDocs.length > 1 ? ` #${idx + 1}` : ''}
+                              </Link>
+                            ))
+                          : null}
+                        {row.status === 'confirmed' && linkedDocs.length === 0 ? (
                           <Button
                             size='sm'
                             variant='outline'

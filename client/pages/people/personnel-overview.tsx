@@ -134,7 +134,7 @@ export default function PersonnelOverviewPage() {
         description={t('dashboard.people.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
-      <DashboardMetricGrid>
+      <DashboardMetricGrid className='lg:grid-cols-5'>
         {employees.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.activeEmployees')}
@@ -230,8 +230,8 @@ export default function PersonnelOverviewPage() {
             title={t('dashboard.people.recentEmployees')}
             description={t('dashboard.people.recentEmployeesDescription')}
             columns={[
-              t('dashboard.common.code'),
-              t('dashboard.common.name'),
+              t('people.fields.code', { defaultValue: '工号' }),
+              t('people.fields.name', { defaultValue: '姓名' }),
               t('dashboard.common.status'),
               t('dashboard.common.date'),
             ]}

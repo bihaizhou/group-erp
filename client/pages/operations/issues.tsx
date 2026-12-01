@@ -259,10 +259,15 @@ export default function OperationsIssuesPage() {
           <TableBody>
             {(result?.items ?? []).map((issue) => (
               <TableRow key={issue.id}>
-                <TableCell className='font-mono text-xs'>
+                <TableCell className='whitespace-nowrap font-mono text-xs'>
                   {issue.code}
                 </TableCell>
-                <TableCell>{issue.title}</TableCell>
+                <TableCell
+                  className='max-w-[180px] truncate'
+                  title={issue.title}
+                >
+                  {issue.title}
+                </TableCell>
                 {showField('businessDate') ? (
                   <TableCell>{issue.businessDate ?? '—'}</TableCell>
                 ) : null}

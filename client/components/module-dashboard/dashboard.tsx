@@ -130,11 +130,20 @@ export function DashboardMetric({
 
 export function DashboardMetricGrid({
   children,
+  className,
 }: {
   readonly children: ReactNode;
+  readonly className?: string;
 }): ReactNode {
   return (
-    <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>{children}</div>
+    <div
+      className={cn(
+        'grid gap-4 sm:grid-cols-2 xl:grid-cols-4',
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 

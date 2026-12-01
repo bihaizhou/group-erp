@@ -394,11 +394,11 @@ export default function UsersPage(): ReactElement {
       {
         id: 'roles',
         header: t('settings.assignedRoles'),
-        meta: { className: 'w-[26%]' },
+        meta: { className: 'w-[28%]' },
         enableSorting: false,
-        cell: ({ row }) =>
-          Object.entries(row.original.roleScopes)
-            .flatMap(([scopeKey, value]) => {
+        cell: ({ row }) => {
+          const labels = Object.entries(row.original.roleScopes).flatMap(
+            ([scopeKey, value]) => {
               const scope = roleScopes.find((entry) => entry.key === scopeKey);
               return (typeof value === 'string' ? [value] : value).map(
                 (key) => {
@@ -408,8 +408,38 @@ export default function UsersPage(): ReactElement {
                   return option ? roleText(option) : key;
                 },
               );
-            })
-            .join(', ') || t('settings.noAssignedRoles'),
+            },
+          );
+          if (!labels.length) {
+            return (
+              <span className='text-muted-foreground'>
+                {t('settings.noAssignedRoles')}
+              </span>
+            );
+          }
+          const shown = labels.slice(0, 2);
+          const rest = labels.length - shown.length;
+          return (
+            <div
+              className='flex max-w-[260px] flex-wrap items-center gap-1'
+              title={labels.join('、')}
+            >
+              {shown.map((label) => (
+                <span
+                  key={label}
+                  className='inline-flex max-w-[116px] truncate rounded bg-muted px-1.5 py-0.5 text-xs text-foreground'
+                >
+                  {label}
+                </span>
+              ))}
+              {rest > 0 ? (
+                <span className='inline-flex shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary'>
+                  +{rest}
+                </span>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: 'actions',

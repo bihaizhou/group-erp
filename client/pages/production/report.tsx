@@ -491,114 +491,36 @@ export default function ProductionReportPage() {
         description={t('production.reportDescription')}
       />
       <Card>
-        <CardHeader>
-          <CardTitle>{t('production.reportIdentity')}</CardTitle>
-          <CardDescription>
-            {t('production.reportIdentityHint')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-3'>
-          <div className='space-y-1'>
-            <div className='text-xs text-muted-foreground'>
-              {t('production.reportCompany')}
+        <CardContent className='space-y-3 py-4'>
+          <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm'>
+            <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+              <span>
+                <span className='mr-1.5 text-xs text-muted-foreground'>
+                  {t('production.reportCompany')}
+                </span>
+                <span className='font-medium'>
+                  {[identity.company?.code, identity.company?.name]
+                    .filter(Boolean)
+                    .join(' · ') || '—'}
+                </span>
+              </span>
+              <span>
+                <span className='mr-1.5 text-xs text-muted-foreground'>
+                  {t('production.position')}
+                </span>
+                <span className='font-medium'>
+                  {activeUnit?.positionName ?? identity.position?.name ?? '—'}
+                </span>
+              </span>
+              <span>
+                <span className='mr-1.5 text-xs text-muted-foreground'>
+                  {t('production.reportReporter')}
+                </span>
+                <span className='font-medium'>
+                  {identity.employee?.name ?? '—'}
+                </span>
+              </span>
             </div>
-            <div className='truncate text-sm font-medium'>
-              {[identity.company?.code, identity.company?.name]
-                .filter(Boolean)
-                .join(' · ') || '—'}
-            </div>
-            <div className='text-xs text-muted-foreground'>
-              {t('companyScope.fromIdentity')}
-            </div>
-          </div>
-          <div className='space-y-1'>
-            <div className='text-xs text-muted-foreground'>
-              {t('production.position')}
-            </div>
-            <div className='truncate text-sm font-medium'>
-              {activeUnit?.positionName ?? identity.position?.name ?? '—'}
-            </div>
-            <div className='text-xs text-muted-foreground'>
-              {activeUnit?.positionCode ?? identity.position?.code ?? ''}
-            </div>
-          </div>
-          <div className='space-y-1'>
-            <div className='text-xs text-muted-foreground'>
-              {t('production.reportReporter')}
-            </div>
-            <div className='truncate text-sm font-medium'>
-              {identity.employee?.name ?? '—'}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <ReadOnlyNotice canManage={contextData.canManage} canApprove={false} />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('production.reportShift')}</CardTitle>
-          <CardDescription>{t('production.reportShiftHint')}</CardDescription>
-        </CardHeader>
-        <CardContent className='grid gap-3 sm:grid-cols-3'>
-          <div className='space-y-1 text-sm'>
-            <span>{t('production.unit')}</span>
-            {units.length > 1 ? (
-              <select
-                className={nativeSelectClass}
-                value={activeUnitId}
-                onChange={(event) => setUnitId(event.target.value)}
-              >
-                {units.map((unit) => (
-                  <option key={unit.id} value={unit.id}>
-                    {unit.code} · {unit.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className={readOnlyValueClass}>
-                {activeUnit ? `${activeUnit.code} · ${activeUnit.name}` : '—'}
-              </div>
-            )}
-          </div>
-          <div className='space-y-1 text-sm'>
-            <span>{t('production.reportDate')}</span>
-            {backfill ? (
-              <Input
-                type='date'
-                max={contextData.businessDate}
-                value={customDate}
-                onChange={(event) => setCustomDate(event.target.value)}
-              />
-            ) : (
-              <div className={readOnlyValueClass}>{activeDate}</div>
-            )}
-          </div>
-          <div className='space-y-1 text-sm'>
-            <span>{t('production.shift')}</span>
-            {backfill ? (
-              <select
-                className={nativeSelectClass}
-                value={customShift}
-                onChange={(event) =>
-                  setCustomShift(event.target.value as 'day' | 'night')
-                }
-              >
-                <option value='day'>{t('production.shifts.day')}</option>
-                <option value='night'>{t('production.shifts.night')}</option>
-              </select>
-            ) : (
-              <div className={readOnlyValueClass}>
-                {activeShift === 'night'
-                  ? t('production.shifts.night')
-                  : t('production.shifts.day')}
-              </div>
-            )}
-          </div>
-          <div className='flex flex-wrap items-center justify-between gap-2 sm:col-span-3'>
-            <p className='text-xs text-muted-foreground'>
-              {backfill ? t('production.reportBackfillHint') : null}
-            </p>
             <Button
               type='button'
               variant='ghost'
@@ -611,8 +533,77 @@ export default function ProductionReportPage() {
                 : t('production.reportBackfill')}
             </Button>
           </div>
+          <div className='grid gap-3 sm:grid-cols-3'>
+            <div className='space-y-1 text-sm'>
+              <span className='text-xs text-muted-foreground'>
+                {t('production.unit')}
+              </span>
+              {units.length > 1 ? (
+                <select
+                  className={nativeSelectClass}
+                  value={activeUnitId}
+                  onChange={(event) => setUnitId(event.target.value)}
+                >
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className={readOnlyValueClass}>
+                  {activeUnit ? activeUnit.name : '—'}
+                </div>
+              )}
+            </div>
+            <div className='space-y-1 text-sm'>
+              <span className='text-xs text-muted-foreground'>
+                {t('production.reportDate')}
+              </span>
+              {backfill ? (
+                <Input
+                  type='date'
+                  max={contextData.businessDate}
+                  value={customDate}
+                  onChange={(event) => setCustomDate(event.target.value)}
+                />
+              ) : (
+                <div className={readOnlyValueClass}>{activeDate}</div>
+              )}
+            </div>
+            <div className='space-y-1 text-sm'>
+              <span className='text-xs text-muted-foreground'>
+                {t('production.shift')}
+              </span>
+              {backfill ? (
+                <select
+                  className={nativeSelectClass}
+                  value={customShift}
+                  onChange={(event) =>
+                    setCustomShift(event.target.value as 'day' | 'night')
+                  }
+                >
+                  <option value='day'>{t('production.shifts.day')}</option>
+                  <option value='night'>{t('production.shifts.night')}</option>
+                </select>
+              ) : (
+                <div className={readOnlyValueClass}>
+                  {activeShift === 'night'
+                    ? t('production.shifts.night')
+                    : t('production.shifts.day')}
+                </div>
+              )}
+            </div>
+          </div>
+          {backfill ? (
+            <p className='text-xs text-muted-foreground'>
+              {t('production.reportBackfillHint')}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
+
+      <ReadOnlyNotice canManage={contextData.canManage} canApprove={false} />
 
       {report.isPending ? (
         <div className='flex items-center gap-2 text-sm text-muted-foreground'>
@@ -653,25 +644,25 @@ export default function ProductionReportPage() {
                     <table className='w-full text-sm'>
                       <thead className='bg-muted/50 text-left'>
                         <tr>
-                          <th className='px-3 py-2'>
+                          <th className='whitespace-nowrap px-3 py-2'>
                             {t('production.materialName')}
                           </th>
                           {seeQuantity ? (
-                            <th className='w-36 px-3 py-2'>
+                            <th className='w-36 whitespace-nowrap px-3 py-2'>
                               {t('production.materialQuantity')}
                             </th>
                           ) : null}
                           {seeStock ? (
-                            <th className='w-36 px-3 py-2'>
+                            <th className='w-44 whitespace-nowrap px-3 py-2'>
                               {t('production.materialStock')}
                             </th>
                           ) : null}
                           {seeBook ? (
                             <>
-                              <th className='w-24 px-3 py-2'>
+                              <th className='w-28 whitespace-nowrap px-3 py-2'>
                                 {t('production.materialBook')}
                               </th>
-                              <th className='w-20 px-3 py-2'>
+                              <th className='w-24 whitespace-nowrap px-3 py-2'>
                                 {t('production.materialDifference')}
                               </th>
                             </>

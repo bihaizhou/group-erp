@@ -320,6 +320,7 @@ export const pageTitles = {
     '销售订单 · 订单 · 执行 · 单据 · 退货',
   'sales-orders-reserve': '销售订单 · 订单 · 预留',
   'sales-settings-edit': '销售 · 设置 · 编辑',
+  'procurement-review-settings-edit': '采购 · 审核设置 · 编辑',
   'people-employees-new': '人员档案 · 员工 · 新建',
   'people-employees-edit': '人员档案 · 员工 · 编辑',
   'people-employees-detail': '人员档案 · 员工 · 详情',

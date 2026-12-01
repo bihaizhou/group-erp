@@ -109,6 +109,17 @@ export const procurementRoutes: AppClientRouteDefinition[] = [
         },
         componentLoader: () => import('../review-settings/procurement-page.js'),
       },
+      {
+        name: 'procurement-review-settings-edit',
+        path: '/functions/procurement/settings/edit/:parameter',
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: 'procurement-review-settings' },
+          action: 'access',
+        },
+        companyScope: 'warehouse/settings/companies',
+        componentLoader: () => import('../execution/settings-edit.js'),
+      },
     ],
   },
 ];

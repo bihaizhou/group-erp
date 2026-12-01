@@ -37,6 +37,7 @@ import { TableCell, TableRow } from '#components/ui/table';
 
 type Unit = {
   id: string;
+  subjectId?: string;
   code: string;
   name: string;
 };
@@ -101,7 +102,10 @@ export default function ProductionOverviewPage() {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const units = setup.data?.data.units ?? [];
+  const allUnits = setup.data?.data.units ?? [];
+  const units = subjectId
+    ? allUnits.filter((unit) => !unit.subjectId || unit.subjectId === subjectId)
+    : allUnits;
   const unitId =
     selectedUnitId && units.some((unit) => unit.id === selectedUnitId)
       ? selectedUnitId

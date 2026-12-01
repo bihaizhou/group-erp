@@ -152,6 +152,7 @@ export default function OperationsTargetsPage() {
           count: targets.data?.data.total ?? 0,
         })}
       </p>
+      <div className='overflow-hidden rounded-lg border bg-card'>
       <Table>
         <TableHeader>
           <TableRow>
@@ -224,6 +225,7 @@ export default function OperationsTargetsPage() {
           ) : null}
         </TableBody>
       </Table>
+      </div>
     </PageContainer>
   );
 }

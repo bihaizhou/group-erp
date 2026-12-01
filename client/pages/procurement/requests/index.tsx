@@ -262,8 +262,8 @@ export default function RequestsPage() {
     });
   };
   const columns: ColumnDef<PurchaseRequest>[] = (() => {
-    const truncate = (value: string) => (
-      <OverflowText text={value || '—'} className='block max-w-xs truncate' />
+    const truncate = (value: string, width = 'max-w-[140px]') => (
+      <OverflowText text={value || '—'} className={`block ${width} truncate`} />
     );
     const sort = (field: string, label: string) => (
       <Button
@@ -293,7 +293,10 @@ export default function RequestsPage() {
             className='font-medium text-primary underline-offset-4 hover:underline'
             to={{ pathname: row.original.id, search: location.search }}
           >
-            {row.original.code}
+            <OverflowText
+              text={row.original.code}
+              className='block max-w-[155px] truncate'
+            />
           </Link>
         ),
       },
@@ -471,17 +474,17 @@ export default function RequestsPage() {
           <AccessDenied title={t(ui('forbidden'))} />
         ) : (
           <>
-            <div className='flex flex-wrap items-end gap-3'>
+            <div className='flex flex-wrap items-end gap-2'>
               <Input
                 {...inputProps}
                 id='purchase-search'
                 aria-label={t(ui('search'))}
                 placeholder={t(ui('search'))}
                 maxLength={200}
-                className='w-full sm:max-w-xs'
+                className='w-full sm:w-52'
               />
               {readAll.can ? (
-                <div className='w-full sm:w-36'>
+                <div className='w-full sm:w-32'>
                   <PurchaseSelect
                     label={t(ui('company'))}
                     value={group ? 'all' : subjectId}
@@ -498,7 +501,7 @@ export default function RequestsPage() {
                   />
                 </div>
               ) : null}
-              <div className='w-full sm:w-36'>
+              <div className='w-full sm:w-32'>
                 <PurchaseSelect
                   label={t(ui('reviewState'))}
                   value={status || 'all'}
@@ -515,7 +518,7 @@ export default function RequestsPage() {
                   onChange={(v) => change('status', v === 'all' ? '' : v)}
                 />
               </div>
-              <div className='w-full sm:w-36'>
+              <div className='w-full sm:w-32'>
                 <PurchaseSelect
                   label={t(ui('identificationState'))}
                   value={identification || 'all'}
@@ -528,7 +531,7 @@ export default function RequestsPage() {
                   }
                 />
               </div>
-              <div className='w-full sm:w-36'>
+              <div className='w-full sm:w-28'>
                 <PurchaseSelect
                   label={t(ui('allRequests'))}
                   value={query.mine}

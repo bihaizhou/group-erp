@@ -3,12 +3,18 @@ import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw } from 'lucide-react';
+import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import { Button } from '#components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '#components/ui/dropdown-menu';
 import { Input } from '#components/ui/input';
 import { nativeSelectClass } from '#components/native-controls';
 import { Textarea } from '#components/ui/textarea';
@@ -462,6 +468,7 @@ export default function AssetsPage() {
         <p className='text-sm text-muted-foreground'>{t('assets.loading')}</p>
       ) : rows.length ? (
         <>
+          <div className='overflow-hidden rounded-lg border bg-card'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -554,80 +561,81 @@ export default function AssetsPage() {
                         : '—'}
                     </TableCell>
                   ) : null}
-                  <TableCell className='text-right'>
-                    <Button
-                      size='sm'
-                      variant='ghost'
-                      onClick={() => setDetailId(row.id)}
-                    >
-                      {t('assets.detail')}
-                    </Button>
-                    {row.scrapPending && canApprove ? (
-                      <span className='inline-flex gap-2'>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => openAction(row, 'approve')}
-                        >
-                          {t('assets.approveScrap')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => openAction(row, 'reject')}
-                        >
-                          {t('assets.rejectScrap')}
-                        </Button>
-                      </span>
-                    ) : canManage &&
-                      row.status !== 'scrapped' &&
-                      !row.scrapPending ? (
-                      <span className='inline-flex gap-2'>
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => openEdit(row)}
-                        >
-                          {t('assets.edit')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => openAction(row, 'assign')}
-                        >
-                          {row.custodian
-                            ? t('assets.transfer')
-                            : t('assets.assign')}
-                        </Button>
-                        {row.status === 'assigned' ? (
-                          <Button
-                            size='sm'
-                            variant='ghost'
-                            onClick={() => openAction(row, 'return')}
+                  <TableCell className='whitespace-nowrap text-right'>
+                    <div className='inline-flex items-center justify-end gap-1'>
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        onClick={() => setDetailId(row.id)}
+                      >
+                        {t('assets.detail')}
+                      </Button>
+                      {(row.scrapPending && canApprove) ||
+                      (canManage &&
+                        row.status !== 'scrapped' &&
+                        !row.scrapPending) ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                size='icon-sm'
+                                variant='ghost'
+                                aria-label={t('assets.fields.actions')}
+                              />
+                            }
                           >
-                            {t('assets.return')}
-                          </Button>
-                        ) : null}
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => openAction(row, 'scrap')}
-                        >
-                          {t('assets.scrap')}
-                        </Button>
-                      </span>
-                    ) : row.scrapPending ? (
-                      <span className='text-xs text-muted-foreground'>
-                        {t('assets.pendingScrap')}
-                      </span>
-                    ) : (
-                      '—'
-                    )}
+                            <MoreHorizontal className='size-4' />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' className='w-auto min-w-36'>
+                            {row.scrapPending && canApprove ? (
+                              <>
+                                <DropdownMenuItem
+                                  onClick={() => openAction(row, 'approve')}
+                                >
+                                  {t('assets.approveScrap')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => openAction(row, 'reject')}
+                                >
+                                  {t('assets.rejectScrap')}
+                                </DropdownMenuItem>
+                              </>
+                            ) : (
+                              <>
+                                <DropdownMenuItem onClick={() => openEdit(row)}>
+                                  {t('assets.edit')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => openAction(row, 'assign')}
+                                >
+                                  {row.custodian
+                                    ? t('assets.transfer')
+                                    : t('assets.assign')}
+                                </DropdownMenuItem>
+                                {row.status === 'assigned' ? (
+                                  <DropdownMenuItem
+                                    onClick={() => openAction(row, 'return')}
+                                  >
+                                    {t('assets.return')}
+                                  </DropdownMenuItem>
+                                ) : null}
+                                <DropdownMenuItem
+                                  onClick={() => openAction(row, 'scrap')}
+                                >
+                                  {t('assets.scrap')}
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          </div>
           <div className='mt-4 flex items-center justify-end gap-2 text-sm'>
             <span className='text-muted-foreground'>
               {t('assets.pageOf', {

@@ -356,7 +356,7 @@ function FormBody({
   const cancel = async () => {
     if (await guard.leave()) exit();
   };
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent, alsoSubmit = false) => {
     event.preventDefault();
     if (busyRef.current || uploading || !allowed || terminal || remoteNotDraft)
       return;
@@ -374,6 +374,9 @@ function FormBody({
       // validates line inputs strictly and resolves the name itself.
       content: {
         ...draft,
+        period:
+          draft.period?.trim() ||
+          (draft.businessDate ? draft.businessDate.slice(0, 7) : null),
         lines: draft.lines.map((line) => ({
           id: line.id,
           selection: line.selection,
@@ -408,6 +411,56 @@ function FormBody({
         headers: { 'x-page-key': pageKey },
       });
       guard.complete();
+      if (alsoSubmit) {
+        try {
+          const submitted = await api.request<{ data: PurchaseRequest }>({
+            path: `procurement/requests/${result.data.id}/submit`,
+            method: 'POST',
+            json: {
+              version: result.data.revision,
+              lifecycleVersion: result.data.lifecycleVersion,
+              reason: draft.usage.trim() || t(ui('submit')),
+              requestKey: key.for({
+                submitId: result.data.id,
+                version: result.data.revision,
+              }),
+            },
+            headers: { 'x-page-key': pageKey },
+          });
+          void refresh(submitted.data, mode === 'new' || mode === 'copy');
+          toaster.show({
+            type: 'success',
+            title: t(ui('submitted'), {
+              code: submitted.data.code,
+              defaultValue: `${submitted.data.code} 已保存并提交审核`,
+            }),
+          });
+          exit();
+          return;
+        } catch (submitError) {
+          void refresh(result.data, mode === 'new' || mode === 'copy');
+          toaster.show({
+            type: 'warning',
+            title: t(ui('savedSubmitFailed'), {
+              defaultValue:
+                '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
+            }),
+            description:
+              submitError instanceof Error ? submitError.message : undefined,
+          });
+          void navigate(
+            {
+              pathname:
+                mode === 'new'
+                  ? `../${result.data.id}`
+                  : `../../${result.data.id}`,
+              search: location.search,
+            },
+            { replace: true, relative: 'route' },
+          );
+          return;
+        }
+      }
       void refresh(result.data, mode === 'new' || mode === 'copy');
       toaster.show({
         type: 'success',
@@ -825,49 +878,6 @@ function FormBody({
                   />
                 </Field>
               )}
-              {showPageField('sourceRef') && (
-                <Field>
-                  <FieldLabel htmlFor='purchase-sourceRef'>
-                    {t(ui('sourceRef'))}
-                  </FieldLabel>
-                  <Input
-                    id='purchase-sourceRef'
-                    value={draft.sourceRef ?? ''}
-                    onChange={(e) =>
-                      update('sourceRef', e.target.value || null)
-                    }
-                    placeholder={t(ui('sourceRef'))}
-                  />
-                </Field>
-              )}
-              {showPageField('sourceDoc') && (
-                <Field>
-                  <FieldLabel htmlFor='purchase-sourceDoc'>
-                    {t(ui('sourceDoc'))}
-                  </FieldLabel>
-                  <Input
-                    id='purchase-sourceDoc'
-                    value={draft.sourceDoc ?? ''}
-                    onChange={(e) =>
-                      update('sourceDoc', e.target.value || null)
-                    }
-                    placeholder={t(ui('sourceDoc'))}
-                  />
-                </Field>
-              )}
-              {showPageField('period') && (
-                <Field>
-                  <FieldLabel htmlFor='purchase-period'>
-                    {t(ui('period'))}
-                  </FieldLabel>
-                  <Input
-                    id='purchase-period'
-                    value={draft.period ?? ''}
-                    onChange={(e) => update('period', e.target.value || null)}
-                    placeholder={t(ui('periodHint'))}
-                  />
-                </Field>
-              )}
               <Field>
                 <FieldLabel htmlFor='purchase-neededOn'>
                   {t(ui('neededOn'))} ({t(ui('requiredToSubmit'))})
@@ -879,6 +889,64 @@ function FormBody({
                   label={t(ui('neededOn'))}
                 />
               </Field>
+              {(showPageField('sourceRef') ||
+                showPageField('sourceDoc') ||
+                showPageField('period')) && (
+                <details className='rounded-md border bg-muted/20 px-3 py-2 md:col-span-2'>
+                  <summary className='cursor-pointer select-none text-xs font-medium text-muted-foreground'>
+                    {t(ui('moreOptionalFields'), {
+                      defaultValue: '更多选填信息（来源单据 / 会计期间）',
+                    })}
+                  </summary>
+                  <div className='mt-3 grid gap-4 md:grid-cols-3'>
+                    {showPageField('sourceRef') && (
+                      <Field>
+                        <FieldLabel htmlFor='purchase-sourceRef'>
+                          {t(ui('sourceRef'))}
+                        </FieldLabel>
+                        <Input
+                          id='purchase-sourceRef'
+                          value={draft.sourceRef ?? ''}
+                          onChange={(e) =>
+                            update('sourceRef', e.target.value || null)
+                          }
+                          placeholder={t(ui('sourceRef'))}
+                        />
+                      </Field>
+                    )}
+                    {showPageField('sourceDoc') && (
+                      <Field>
+                        <FieldLabel htmlFor='purchase-sourceDoc'>
+                          {t(ui('sourceDoc'))}
+                        </FieldLabel>
+                        <Input
+                          id='purchase-sourceDoc'
+                          value={draft.sourceDoc ?? ''}
+                          onChange={(e) =>
+                            update('sourceDoc', e.target.value || null)
+                          }
+                          placeholder={t(ui('sourceDoc'))}
+                        />
+                      </Field>
+                    )}
+                    {showPageField('period') && (
+                      <Field>
+                        <FieldLabel htmlFor='purchase-period'>
+                          {t(ui('period'))}
+                        </FieldLabel>
+                        <Input
+                          id='purchase-period'
+                          value={draft.period ?? ''}
+                          onChange={(e) =>
+                            update('period', e.target.value || null)
+                          }
+                          placeholder={t(ui('periodHint'))}
+                        />
+                      </Field>
+                    )}
+                  </div>
+                </details>
+              )}
               {showPageField('notes') && (
                 <Field data-invalid={!!errors.notes} className='md:col-span-2'>
                   <FieldLabel htmlFor='purchase-notes'>
@@ -1042,6 +1110,7 @@ function FormBody({
           </Button>
           <Button
             type='submit'
+            variant='outline'
             disabled={
               busy ||
               uploading ||
@@ -1054,6 +1123,23 @@ function FormBody({
             {busy && <Spinner />}
             {t(ui(mode === 'new' ? 'saveDraft' : 'save'))}
           </Button>
+          {mode !== 'copy' && (
+            <Button
+              type='button'
+              disabled={
+                busy ||
+                uploading ||
+                !allowed ||
+                !!terminal ||
+                !!remoteNotDraft ||
+                !!latest
+              }
+              onClick={(event) => void submit(event, true)}
+            >
+              {busy && <Spinner />}
+              {t(ui('saveAndSubmit'), { defaultValue: '保存并提交审核' })}
+            </Button>
+          )}
         </div>
       </form>
       {guard.dialog}

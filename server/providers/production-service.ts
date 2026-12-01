@@ -3563,23 +3563,27 @@ export class ProductionService {
       ),
     ];
     if (documentIds.length) {
-      if (
-        documentIds.length !== 1 ||
-        materialLines.some((material) => !material.stockDocumentId) ||
-        report.outputs.some((output) => !output.stockDocumentId)
-      )
+      const existingDocs = await Promise.all(
+        documentIds.map((docId) =>
+          this.database
+            .repository('stockDocuments')
+            .findOne({ filter: { id: docId } }),
+        ),
+      );
+      if (existingDocs.some((doc) => !doc))
         throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_EXISTS');
-      const existing = await this.database
-        .repository('stockDocuments')
-        .findOne({ filter: { id: documentIds[0] } });
-      if (!existing)
-        throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_EXISTS');
-      if (text(existing.status) === 'cancelled')
+      if (existingDocs.some((doc) => text(doc?.status) === 'cancelled'))
         throw new ProductionError(
           'PRODUCTION_CONFLICT',
           'INBOUND_CANCELLED_REOPEN_REQUIRED',
         );
-      return { report, lines: [], documentId: text(existing.id) };
+      const allLinked =
+        materialLines.every((material) => Boolean(material.stockDocumentId)) &&
+        (materialLines.length > 0 ||
+          report.outputs.every((output) => Boolean(output.stockDocumentId)));
+      if (allLinked) {
+        return { report, lines: [], documentId: documentIds[0] };
+      }
     }
     const lines: {
       materialId?: string;
@@ -3590,6 +3594,7 @@ export class ProductionService {
       unitId: string;
     }[] = [];
     for (const material of materialLines) {
+      if (material.stockDocumentId) continue;
       const config = configBySku.get(material.skuId);
       const warehouseId = config?.defaultWarehouseId;
       if (!warehouseId)

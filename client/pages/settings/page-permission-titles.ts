@@ -429,6 +429,8 @@ export const pagePermissionTitles: PagePermissionTitles = {
     'pageTitles.sales-orders-execution-document-returns',
   'sales-orders-reserve': 'pageTitles.sales-orders-reserve',
   'sales-settings-edit': 'pageTitles.sales-settings-edit',
+  'procurement-review-settings-edit':
+    'pageTitles.procurement-review-settings-edit',
   'people-employees-new': 'pageTitles.people-employees-new',
   'people-employees-edit': 'pageTitles.people-employees-edit',
   'people-employees-detail': 'pageTitles.people-employees-detail',
