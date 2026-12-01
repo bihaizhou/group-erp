@@ -44,7 +44,7 @@ export function AppSidebarFooter(): ReactElement {
   );
 
   return (
-    <SidebarFooter className='shrink-0 border-t border-sidebar-border'>
+    <SidebarFooter className='shrink-0 border-t border-sidebar-border bg-sidebar shadow-[0_-6px_12px_-6px_rgba(0,0,0,0.08)]'>
       {/* The menu button's inset (`p-2`, `gap-2`), so the shield lines up with the menu icons above. */}
       <div className='flex min-w-0 items-start gap-2 p-2 text-xs leading-5'>
         <Tooltip>

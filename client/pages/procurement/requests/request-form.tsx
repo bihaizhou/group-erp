@@ -231,27 +231,29 @@ function FormBody({
         ? 'procurement-requests-edit'
         : 'procurement-requests-list-edit';
   const initialContent = () => {
-    // The company was chosen before this page opened. Once here it is fixed:
-    // the form never reads or writes another company from the URL.
-    const selectedCompanyId =
+    const requestedCompanyId =
       mode === 'new'
         ? (scope?.id ?? identity?.default?.subjectId ?? '')
         : (initial?.subjectId ?? scope?.id ?? '');
+    const matchedCompany =
+      mode === 'new' && identity?.companies.length
+        ? (identity.companies.find((item) => item.id === requestedCompanyId) ??
+          identity.companies.find(
+            (item) => item.id === identity.default?.subjectId,
+          ) ??
+          identity.companies[0])
+        : undefined;
+    const selectedCompanyId = matchedCompany?.id ?? requestedCompanyId;
     const c = initial
       ? requestContent(initial)
       : blankContent(selectedCompanyId);
-    if (mode === 'new' && identity?.employee) {
-      const company = identity.companies.find(
-        (item) => item.id === selectedCompanyId,
-      );
-      if (company) {
-        c.subjectId = company.id;
-        c.requesterEmployeeId = identity.employee.id;
-        c.requestingUnitId =
-          company.units.find((item) => item.primary)?.id ??
-          company.units[0]?.id ??
-          null;
-      }
+    if (mode === 'new' && identity?.employee && matchedCompany) {
+      c.subjectId = matchedCompany.id;
+      c.requesterEmployeeId = identity.employee.id;
+      c.requestingUnitId =
+        matchedCompany.units.find((item) => item.primary)?.id ??
+        matchedCompany.units[0]?.id ??
+        null;
     }
     if (mode === 'copy') {
       c.lines = c.lines.map((l) => ({ ...l, id: randomUuid() }));
@@ -259,6 +261,11 @@ function FormBody({
     }
     return c;
   };
+  const redirectedFromScope =
+    mode === 'new' &&
+    Boolean(scope?.id) &&
+    Boolean(identity?.companies.length) &&
+    !identity?.companies.some((item) => item.id === scope?.id);
   const [baseline, setBaseline] = useState(initialContent),
     [draft, setDraft] = useState(() => structuredClone(baseline)),
     [row, setRow] = useState(initial),
@@ -477,9 +484,6 @@ function FormBody({
           PURCHASE_PERSON_UNAVAILABLE: 'requesterEmployeeId',
           PURCHASE_UNIT_UNAVAILABLE: 'requestingUnitId',
           PURCHASE_PERSON_UNIT_MISMATCH: 'requestingUnitId',
-          PURCHASE_COMPANY_UNAVAILABLE: 'subjectId',
-          PURCHASE_EMPLOYMENT_REQUIRED: 'subjectId',
-          PURCHASE_POSITION_REQUIRED: 'subjectId',
           PURCHASE_SUPPLIER_CHANGED: 'suggestedSupplierId',
           SUPPLIER_COMPANY_INACTIVE: 'suggestedSupplierId',
           SUPPLIER_GLOBALLY_INACTIVE: 'suggestedSupplierId',
@@ -713,6 +717,15 @@ function FormBody({
         noValidate
         onSubmit={(event) => void submit(event)}
       >
+        {redirectedFromScope && refs.company && (
+          <Alert>
+            <AlertDescription>
+              当前账号在「{scope?.name ?? scope?.code}」无有效任职，已自动切换至你的任职公司「
+              {[refs.company.code, refs.company.name].filter(Boolean).join(' · ')}
+              」（如需为其他公司提单，请先在人事管理中配置该公司任职）。
+            </AlertDescription>
+          </Alert>
+        )}
         {Boolean(error) && <ErrorNotice error={error} />}
         {cap.error && (
           <ErrorNotice error={cap.error} retry={() => void cap.refetch()} />
@@ -818,9 +831,10 @@ function FormBody({
               <div className='md:col-span-2'>
                 <CompanyIdentity
                   company={
-                    scope?.id === draft.subjectId
+                    refs.company ??
+                    (scope?.id === draft.subjectId
                       ? scope
-                      : (row?.display.company ?? null)
+                      : (row?.display.company ?? null))
                   }
                   hint={t(ui('identityLockedHint'))}
                 />

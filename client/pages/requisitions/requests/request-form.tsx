@@ -398,7 +398,6 @@ function FormBody({
           ISSUE_UNIT_UNAVAILABLE: 'requestingUnitId',
           ISSUE_PERSON_UNIT_MISMATCH: 'requestingUnitId',
           ISSUE_DELEGATE_REQUIRED: 'requesterEmployeeId',
-          ISSUE_COMPANY_UNAVAILABLE: 'subjectId',
           ISSUE_LINE_UNAVAILABLE: 'lines',
           ISSUE_MATERIAL_CHANGED: 'lines',
           SUPPLY_INVALID_UNIT: 'lines',
