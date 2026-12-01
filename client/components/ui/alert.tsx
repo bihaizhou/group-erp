@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
+import { revealOffscreenAlert } from '#lib/form-feedback';
 
 const alertVariants = cva(
   "group/alert relative grid w-full gap-0.5 rounded-lg border px-2.5 py-2 text-left text-sm has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2 *:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
@@ -21,11 +22,33 @@ const alertVariants = cva(
 function Alert({
   className,
   variant,
+  ref,
   ...props
 }: React.ComponentProps<'div'> & VariantProps<typeof alertVariants>) {
+  const localRef = React.useRef<HTMLDivElement | null>(null);
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      localRef.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref && 'current' in ref)
+        (ref as React.MutableRefObject<HTMLDivElement | null>).current = node;
+    },
+    [ref],
+  );
+
+  React.useEffect(() => {
+    if (variant !== 'destructive') return;
+    const frame = requestAnimationFrame(() => {
+      revealOffscreenAlert(localRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [variant, props.children]);
+
   return (
     <div
+      ref={setRef}
       data-slot='alert'
+      data-variant={variant ?? 'default'}
       role='alert'
       className={cn(alertVariants({ variant }), className)}
       {...props}

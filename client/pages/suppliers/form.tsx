@@ -28,6 +28,7 @@ import {
   FieldError,
 } from '#components/ui/field';
 import { randomUuid } from '#lib/random-id';
+import { revealFormError } from '#lib/form-feedback';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { useDiscardConfirm } from '../people/use-discard-confirm.js';
 import {
@@ -329,7 +330,11 @@ function SupplierFormBody({
     setAttempted(true);
     setErrors(invalid);
     if (Object.keys(invalid).length) {
-      document.getElementById(`supplier-${Object.keys(invalid)[0]}`)?.focus();
+      const keys = Object.keys(invalid);
+      revealFormError({
+        targetIds: keys.map((k) => `supplier-${k}`),
+        count: keys.length,
+      });
       return;
     }
     const fields = {

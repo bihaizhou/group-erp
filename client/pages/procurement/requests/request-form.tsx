@@ -33,6 +33,7 @@ import { CompanyIdentity } from '#components/company-scope';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Spinner } from '#components/ui/spinner';
 import { randomUuid } from '#lib/random-id';
+import { revealFormError } from '#lib/form-feedback';
 import { useCurrentCompany } from '../../../company/use-company-scope.js';
 import {
   ui,
@@ -275,6 +276,7 @@ function FormBody({
     [error, setError] = useState<unknown>(),
     [serverErrors, setServerErrors] = useState<Record<string, string>>({}),
     [attempted, setAttempted] = useState(false),
+    [attemptedSubmit, setAttemptedSubmit] = useState(false),
     [latest, setLatest] = useState<PurchaseRequest>(),
     [choices, setChoices] = useState<Record<string, 'local' | 'server'>>({}),
     [refs] = useState<Record<string, Choice | undefined>>(() => {
@@ -318,7 +320,11 @@ function FormBody({
   const errors: Record<string, string> = {
     ...serverErrors,
     ...(attempted
-      ? validateContent(draft, mode === 'new' ? undefined : reason)
+      ? validateContent(
+          draft,
+          mode === 'new' ? undefined : reason,
+          attemptedSubmit,
+        )
       : {}),
   };
   const fieldError = (name: string) => {
@@ -330,15 +336,16 @@ function FormBody({
           : name === 'requesterEmployeeId'
             ? 'requester'
             : name;
-    return (
-      <>
-        {errors[name] && (
-          <FieldError>
-            {t(ui(errors[name]), { field: t(ui(label)) })}
-          </FieldError>
-        )}
-      </>
-    );
+    const code = errors[name];
+    const message =
+      code === 'neededOnBeforeBusinessDate'
+        ? '需求日期不能早于业务日期'
+        : code === 'linesRequired'
+          ? '请至少添加一条采购需求明细后再提交审核'
+          : code
+            ? t(ui(code), { field: t(ui(label)) })
+            : '';
+    return <>{code && <FieldError>{message}</FieldError>}</>;
   };
   const update = <K extends keyof Content>(field: K, value: Content[K]) => {
     setServerErrors((old) =>
@@ -368,12 +375,29 @@ function FormBody({
     if (busyRef.current || uploading || !allowed || terminal || remoteNotDraft)
       return;
     setAttempted(true);
-    const invalid = validateContent(draft, mode === 'new' ? undefined : reason);
+    setAttemptedSubmit(alsoSubmit);
+    const invalid = validateContent(
+      draft,
+      mode === 'new' ? undefined : reason,
+      alsoSubmit,
+    );
     if (Object.keys(invalid).length) {
-      const first = Object.keys(invalid)[0];
-      document
-        .getElementById(first.startsWith('line-') ? first : `purchase-${first}`)
-        ?.focus();
+      const keys = Object.keys(invalid);
+      const firstCode = invalid[keys[0]];
+      const msg =
+        firstCode === 'neededOnBeforeBusinessDate'
+          ? '需求日期不能早于业务日期'
+          : firstCode === 'linesRequired'
+            ? '请至少添加一条采购需求明细后再提交审核'
+            : alsoSubmit
+              ? `提交审核前请先完善 ${keys.length} 项必填或有误字段`
+              : `请先完善表单中的 ${keys.length} 项必填或有误字段`;
+      revealFormError({
+        container: document.getElementById('purchase-request-form'),
+        targetIds: keys.map((k) => (k.startsWith('line-') ? k : `purchase-${k}`)),
+        message: msg,
+        count: keys.length,
+      });
       return;
     }
     const body = {
@@ -453,7 +477,11 @@ function FormBody({
                 '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
             }),
             description:
-              submitError instanceof Error ? submitError.message : undefined,
+              submitError instanceof ApiClientError && submitError.reason
+                ? t(ui(`reason.${submitError.reason}`), {
+                    defaultValue: '请检查必填项或审核规则配置后重新提交。',
+                  })
+                : undefined,
           });
           void navigate(
             {

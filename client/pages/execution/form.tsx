@@ -9,6 +9,7 @@ import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { randomUuid } from '#lib/random-id';
+import { revealFormError } from '#lib/form-feedback';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { BackButton } from '#components/back-button';
 import { PageContainer } from '#components/page-container';
@@ -438,9 +439,15 @@ function FormBody({
     );
     setErrors(validation);
     if (Object.keys(validation).length) {
-      requestAnimationFrame(() =>
-        document.getElementById(Object.keys(validation)[0])?.focus(),
-      );
+      const keys = Object.keys(validation);
+      revealFormError({
+        targetIds: keys,
+        count: keys.length,
+        message:
+          validation.lines && keys.length === 1
+            ? '请先添加至少一行物料明细'
+            : `请先完善表单中的 ${keys.length} 项必填或有误字段`,
+      });
       return;
     }
     lockRef.current = true;

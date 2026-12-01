@@ -181,10 +181,24 @@ export default function ProductionWeighbillsPage() {
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
-    if (!subjectId || !form.plateNo.trim() || !form.sourceName.trim() || gross <= tare) {
+    if (
+      !subjectId ||
+      !form.plateNo.trim() ||
+      !form.sourceName.trim() ||
+      gross <= 0 ||
+      tare < 0 ||
+      gross <= tare
+    ) {
       toaster.show({
-        type: 'warning',
-        title: '请填写完整的车牌号、焚烧厂来源，且毛重需大于皮重。',
+        type: 'error',
+        title: '请填写完整的车牌号、焚烧厂来源，且毛重需大于 0 并大于皮重。',
+      });
+      return;
+    }
+    if (moisture < 0 || moisture >= 100 || price < 0) {
+      toaster.show({
+        type: 'error',
+        title: '含水率需在 0%～99.9% 之间，且单价不能为负数。',
       });
       return;
     }

@@ -33,6 +33,7 @@ import { CompanyIdentity } from '#components/company-scope';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Spinner } from '#components/ui/spinner';
 import { randomUuid } from '#lib/random-id';
+import { revealFormError } from '#lib/form-feedback';
 import { useCurrentCompany } from '../../../company/use-company-scope.js';
 import {
   ui,
@@ -214,6 +215,7 @@ function FormBody({
     [error, setError] = useState<unknown>(),
     [serverErrors, setServerErrors] = useState<Record<string, string>>({}),
     [attempted, setAttempted] = useState(false),
+    [attemptedSubmit, setAttemptedSubmit] = useState(false),
     [unitNeedsReselection, setUnitNeedsReselection] = useState(false),
     [latest, setLatest] = useState<IssueRequest>(),
     [choices, setChoices] = useState<Record<string, 'local' | 'server'>>({}),
@@ -246,23 +248,28 @@ function FormBody({
   const errors: Record<string, string> = {
     ...serverErrors,
     ...(attempted
-      ? validateContent(draft, mode === 'new' ? undefined : reason)
+      ? validateContent(
+          draft,
+          mode === 'new' ? undefined : reason,
+          attemptedSubmit,
+        )
       : {}),
     ...(attempted && unitNeedsReselection
       ? { requestingUnitId: 'requesterUnitMismatch' }
       : {}),
   };
-  const fieldError = (name: string) => (
-    <>
-      {errors[name] && (
-        <FieldError>
-          {t(ui(errors[name]), {
-            field: t(ui(name === 'subjectId' ? 'company' : name)),
-          })}
-        </FieldError>
-      )}
-    </>
-  );
+  const fieldError = (name: string) => {
+    const code = errors[name];
+    const message =
+      code === 'linesRequired'
+        ? '请至少添加一条领用需求明细后再提交审核'
+        : code
+          ? t(ui(code), {
+              field: t(ui(name === 'subjectId' ? 'company' : name)),
+            })
+          : '';
+    return <>{code && <FieldError>{message}</FieldError>}</>;
+  };
   const update = <K extends keyof Content>(field: K, value: Content[K]) => {
     setServerErrors((old) =>
       Object.fromEntries(Object.entries(old).filter(([key]) => key !== field)),
@@ -291,14 +298,28 @@ function FormBody({
     if (busyRef.current || uploading || !allowed || terminal || remoteNotDraft)
       return;
     setAttempted(true);
-    const invalid = validateContent(draft, mode === 'new' ? undefined : reason);
+    setAttemptedSubmit(alsoSubmit);
+    const invalid = validateContent(
+      draft,
+      mode === 'new' ? undefined : reason,
+      alsoSubmit,
+    );
     if (unitNeedsReselection)
       invalid.requestingUnitId = 'requesterUnitMismatch';
     if (Object.keys(invalid).length) {
-      const first = Object.keys(invalid)[0];
-      document
-        .getElementById(first.startsWith('line-') ? first : `issue-${first}`)
-        ?.focus();
+      const keys = Object.keys(invalid);
+      const firstCode = invalid[keys[0]];
+      revealFormError({
+        container: document.getElementById('issue-request-form'),
+        targetIds: keys.map((k) => (k.startsWith('line-') ? k : `issue-${k}`)),
+        message:
+          firstCode === 'linesRequired'
+            ? '请至少添加一条领用需求明细后再提交审核'
+            : alsoSubmit
+              ? `提交审核前请先完善 ${keys.length} 项必填或有误字段`
+              : `请先完善表单中的 ${keys.length} 项必填或有误字段`,
+        count: keys.length,
+      });
       return;
     }
     const body = {
@@ -362,7 +383,11 @@ function FormBody({
                 '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
             }),
             description:
-              submitError instanceof Error ? submitError.message : undefined,
+              submitError instanceof ApiClientError && submitError.reason
+                ? t(ui(`reason.${submitError.reason}`), {
+                    defaultValue: '请检查必填项或审核规则配置后重新提交。',
+                  })
+                : undefined,
           });
           void navigate(
             {
@@ -607,7 +632,14 @@ function FormBody({
   return (
     <>
       <BackButton />
-      <PageHeader title={title} description={t(ui('saveFirstHint'))} />
+      <PageHeader
+        title={title}
+        description={
+          mode === 'new'
+            ? '填写需求后可直接保存并提交审核，或先保存草稿。'
+            : t(ui('saveFirstHint'))
+        }
+      />
       <form
         id='issue-request-form'
         className='flex max-w-4xl flex-col gap-6'

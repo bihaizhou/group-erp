@@ -6,6 +6,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useRef, type FormEvent } from 'react';
+import { revealFormError } from '#lib/form-feedback';
 import { createPortal } from 'react-dom';
 import { useParams, useLocation, useNavigate } from 'react-router';
 import { CalendarIcon } from 'lucide-react';
@@ -323,7 +324,11 @@ function RecordForm({
     if (record && !reason.trim()) invalid.reason = t('org.required');
     setErrors(invalid);
     if (Object.keys(invalid).length) {
-      document.getElementById(`org-${Object.keys(invalid)[0]}`)?.focus();
+      const keys = Object.keys(invalid);
+      revealFormError({
+        targetIds: keys.map((k) => `org-${k}`),
+        count: keys.length,
+      });
       return;
     }
     const json = Object.fromEntries(

@@ -336,9 +336,19 @@ export const same = (a: unknown, b: unknown) =>
 export function validateContent(
   c: Content,
   reason?: string,
+  forSubmit = false,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!c.subjectId) errors.subjectId = 'required';
+  if (c.neededOn && c.businessDate && c.neededOn < c.businessDate)
+    errors.neededOn = 'neededOnBeforeBusinessDate';
+  if (forSubmit) {
+    if (!c.requesterEmployeeId) errors.requesterEmployeeId = 'required';
+    if (!c.requestingUnitId) errors.requestingUnitId = 'required';
+    if (!c.usage.trim()) errors.usage = 'required';
+    if (!c.neededOn) errors.neededOn = 'required';
+    if (c.lines.length === 0) errors.lines = 'linesRequired';
+  }
   for (const key of ['usage', 'notes'] as const)
     if (c[key].length > 6000) errors[key] = 'tooLarge';
   if (reason !== undefined && (!reason.trim() || reason.trim().length > 3000))

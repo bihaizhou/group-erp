@@ -1,5 +1,6 @@
 import { PurchaseReferenceNotice } from '#components/purchase-reference-notice';
 import { AccessDenied } from '#components/access-denied';
+import { revealFormError } from '#lib/form-feedback';
 import { textValue } from './model.js';
 import { BackButton } from '#components/back-button';
 import { useDiscardConfirm } from './use-discard-confirm.js';
@@ -554,9 +555,11 @@ function RecordForm({
               t('people.required');
     setErrors(invalid);
     if (Object.keys(invalid).length) {
-      document
-        .getElementById(`people-field-${Object.keys(invalid)[0]}`)
-        ?.focus();
+      const keys = Object.keys(invalid);
+      revealFormError({
+        targetIds: keys.map((k) => `people-field-${k}`),
+        count: keys.length,
+      });
       return;
     }
     const data = Object.fromEntries(
@@ -683,9 +686,11 @@ function RecordForm({
             ]),
           );
           setErrors(mapping);
-          document
-            .getElementById(`people-field-${Object.keys(mapping)[0]}`)
-            ?.focus();
+          const keys = Object.keys(mapping);
+          revealFormError({
+            targetIds: keys.map((k) => `people-field-${k}`),
+            count: keys.length,
+          });
         }
       }
     } finally {
