@@ -1,6 +1,7 @@
 export const assets = {
   settings: 'Asset settings',
   title: 'Fixed assets',
+  subtitle: 'Track fixed asset ledger, custodians and disposal.',
   description:
     'Register assets, custodians and locations; track assignment, transfer, return and disposal.',
   create: 'New asset',
@@ -52,7 +53,7 @@ export const assets = {
   scrapNote: 'Please provide the disposal reason; it needs approval',
   actionTitle: 'Asset action',
   actionHint:
-    'The action records the operator, time and the previous and next custodians.',
+    'The action records the operator, timestamp and change details.',
   status: {
     in_stock: 'In stock',
     assigned: 'Assigned',

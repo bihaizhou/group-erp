@@ -144,10 +144,12 @@ export function TalentCard({
     ...(!pageFields.visible('people.employee.grade', 'grade')
       ? []
       : ([
-          'grade',
-          profile.grade
-            ? t('people.gradeValue', { grade: profile.grade })
-            : '—',
+          [
+            'grade',
+            profile.grade
+              ? t('people.gradeValue', { grade: profile.grade })
+              : '—',
+          ],
         ] as const)),
     [
       'startDate',

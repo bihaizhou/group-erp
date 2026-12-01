@@ -696,7 +696,7 @@ export function LineEditor({
                     )}
                   <div className='grid gap-4 sm:grid-cols-2'>
                     {isOrder(config) && (
-                      <Field>
+                      <Field data-invalid={!!errors[`${prefix}unitPrice`]}>
                         <FieldLabel htmlFor={`${prefix}unitPrice`}>
                           {t(ui('unitPrice'))}
                         </FieldLabel>
@@ -705,6 +705,7 @@ export function LineEditor({
                           inputMode='decimal'
                           value={line.unitPrice ?? ''}
                           disabled={busy || !unitPriceWritable}
+                          aria-invalid={!!errors[`${prefix}unitPrice`]}
                           onChange={(event) =>
                             updateField(
                               line,
@@ -713,6 +714,31 @@ export function LineEditor({
                             )
                           }
                         />
+                        {errors[`${prefix}unitPrice`] && (
+                          <FieldError>
+                            {t(ui(errors[`${prefix}unitPrice`]))}
+                          </FieldError>
+                        )}
+                        {(() => {
+                          const qty = Number(
+                            line.selection?.quantity ?? line.quantity ?? '',
+                          );
+                          const price = Number(line.unitPrice ?? '');
+                          if (
+                            !line.unitPrice ||
+                            !Number.isFinite(qty) ||
+                            !Number.isFinite(price) ||
+                            qty <= 0 ||
+                            price < 0
+                          )
+                            return null;
+                          const subtotal = Math.round(qty * price * 100) / 100;
+                          return (
+                            <p className='text-xs text-muted-foreground tabular-nums'>
+                              {t(ui('amount'))}: {subtotal} {draft.currency}
+                            </p>
+                          );
+                        })()}
                       </Field>
                     )}
                     {!isOrder(config) &&
@@ -749,7 +775,8 @@ export function LineEditor({
                           />
                         </Field>
                       )}{' '}
-                    {draft.kind === 'purchaseReceipt' &&
+                    {config.kind !== 'stockTransfers' &&
+                      draft.kind === 'purchaseReceipt' &&
                       !count &&
                       !countedReceipt &&
                       !isOrder(config) && (

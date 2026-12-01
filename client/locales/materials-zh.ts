@@ -17,7 +17,7 @@ export const materials = {
     requisitions: '领用申请、用途与审核规则。',
     production: '排班、到勤、加班、班报、设备维修保养与单元档案。',
     operations: '经营总览、问题督办与月度目标。',
-    hse: '事件、隐患、证照与作业票。',
+    hse: '事件、隐患与证照管理。',
   },
   personnelDescription: '管理员工档案与人事业务。',
   open: '进入模块',

@@ -27,7 +27,7 @@ const metrics = ['processed', 'metal', 'sand', 'metalRate'] as const;
 const currentPeriod = () => businessMonth();
 
 export default function OperationsTargetsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const api = useApiClient();
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('operations-targets');
@@ -88,58 +88,60 @@ export default function OperationsTargetsPage() {
         description={t('operations.targetsDescription')}
       />
       <ReadOnlyNotice canManage={access.canManage} />
-      <div className='mb-4 flex flex-wrap items-end gap-3'>
-        <fieldset className='contents' disabled={!access.canManage}>
-          <label className='text-sm'>
-            <span className='mb-1 block text-muted-foreground'>
-              {t('operations.period')}
-            </span>
-            <Input
-              type='month'
-              value={period}
-              onChange={(event) => setPeriod(event.target.value)}
-            />
-          </label>
-          <label className='text-sm'>
-            <span className='mb-1 block text-muted-foreground'>
-              {t('operations.metric')}
-            </span>
-            <select
-              className={nativeSelectClass}
-              value={metric}
-              onChange={(event) => {
-                setMetric(event.target.value as (typeof metrics)[number]);
-                setValue('');
-              }}
+      {access.canManage ? (
+        <div className='mb-4 flex flex-wrap items-end gap-3'>
+          <fieldset className='contents' disabled={!access.canManage}>
+            <label className='text-sm'>
+              <span className='mb-1 block text-muted-foreground'>
+                {t('operations.period')}
+              </span>
+              <Input
+                type='month'
+                value={period}
+                onChange={(event) => setPeriod(event.target.value)}
+              />
+            </label>
+            <label className='text-sm'>
+              <span className='mb-1 block text-muted-foreground'>
+                {t('operations.metric')}
+              </span>
+              <select
+                className={nativeSelectClass}
+                value={metric}
+                onChange={(event) => {
+                  setMetric(event.target.value as (typeof metrics)[number]);
+                  setValue('');
+                }}
+              >
+                {metrics.map((item) => (
+                  <option key={item} value={item}>
+                    {t(`operations.metric_${item}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className='text-sm'>
+              <span className='mb-1 block text-muted-foreground'>
+                {t('operations.targetValue')}
+              </span>
+              <Input
+                inputMode='decimal'
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                placeholder='0'
+              />
+            </label>
+            <Button
+              disabled={
+                !access.canManage || !subjectId || !value.trim() || save.isPending
+              }
+              onClick={() => save.mutate()}
             >
-              {metrics.map((item) => (
-                <option key={item} value={item}>
-                  {t(`operations.metric_${item}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className='text-sm'>
-            <span className='mb-1 block text-muted-foreground'>
-              {t('operations.targetValue')}
-            </span>
-            <Input
-              inputMode='decimal'
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              placeholder='0'
-            />
-          </label>
-          <Button
-            disabled={
-              !access.canManage || !subjectId || !value.trim() || save.isPending
-            }
-            onClick={() => save.mutate()}
-          >
-            {t('operations.saveTarget')}
-          </Button>
-        </fieldset>
-      </div>
+              {t('operations.saveTarget')}
+            </Button>
+          </fieldset>
+        </div>
+      ) : null}
       {error ? (
         <p className='mb-3 text-sm text-destructive'>
           {t(`operations.error.${error}`)}
@@ -202,7 +204,11 @@ export default function OperationsTargetsPage() {
                 </TableCell>
               ) : null}
               {showField('updatedAt') ? (
-                <TableCell>{target.updatedAt.slice(0, 19)}</TableCell>
+                <TableCell>
+                  {target.updatedAt
+                    ? new Date(target.updatedAt).toLocaleString(i18n.language)
+                    : '—'}
+                </TableCell>
               ) : null}
             </TableRow>
           ))}

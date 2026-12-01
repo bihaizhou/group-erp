@@ -132,8 +132,21 @@ export function PurchaseStatus({ state }: { state: State }) {
     </StatusBadge>
   );
 }
-export function Identification({ value }: { value: string }) {
+export function Identification({
+  value,
+  lineCount,
+}: {
+  value: string;
+  lineCount?: number;
+}) {
   const { t } = useTranslation();
+  if (lineCount === 0) {
+    return (
+      <StatusBadge tone='neutral'>
+        {t('procurement.requestUi.noLines', { defaultValue: '暂无明细' })}
+      </StatusBadge>
+    );
+  }
   return (
     <StatusBadge tone={value === 'identified' ? 'success' : 'warning'}>
       {t(ui(value === 'identified' ? 'identified' : 'unidentified'))}

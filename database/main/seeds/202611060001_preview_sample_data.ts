@@ -38,7 +38,9 @@ export default defineSeed({
       return id ?? null;
     };
 
+    const retiredTables = new Set(['material_subject_settings']);
     for (const [table, rows] of Object.entries(data)) {
+      if (retiredTables.has(table)) continue;
       const records = rows.map((row) => {
         const record: Row = {};
         for (const [column, value] of Object.entries(row)) {

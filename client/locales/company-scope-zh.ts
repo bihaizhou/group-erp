@@ -1,9 +1,9 @@
 export const companyScope = {
   label: '公司',
   chooseReference: '选择公司',
-  currentSelection: '当前公司',
-  searchReference: '搜索公司',
-  noReferenceOptions: '没有匹配的公司',
+  currentSelection: '当前已选',
+  searchReference: '搜索名称或编码',
+  noReferenceOptions: '没有匹配记录',
   clearSelection: '清除选择',
   previousResults: '显示的是上一次读取的公司列表',
   unavailable: '所选公司不可用',
@@ -19,7 +19,7 @@ export const companyScope = {
   createCompany: '去建公司',
   page: '第 {{page}} 页，共 {{total}} 条',
   switchCompany: '切换公司',
-  fromIdentity: '由登录身份决定；要换公司，请用顶部的公司切换。',
+  fromIdentity: '由当前登录身份所属公司决定。',
   prev: '上一页',
   next: '下一页',
 };

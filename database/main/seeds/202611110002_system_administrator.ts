@@ -36,7 +36,7 @@ export default defineSeed({
       await query.insertInto('authorizationPermissionSets').values({
         id: randomUUID(),
         key: KEY,
-        title: JSON.stringify('系统管理员'),
+        title: JSON.stringify('权限与用户管理员'),
         grants: JSON.stringify(GRANTS),
         revision: randomUUID(),
         createdAt: now,

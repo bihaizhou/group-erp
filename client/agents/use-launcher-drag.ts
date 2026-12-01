@@ -116,8 +116,9 @@ export function useLauncherDrag(onActivate: () => void): LauncherDrag {
   // Save once the drag settles instead of on every pointer move. A resize while idle writes the clamped place too.
   useEffect(() => {
     if (dragging) return;
+    if (viewport.width <= 0 || viewport.height <= 0) return;
     writeLauncherPosition(browserStorage(), position);
-  }, [dragging, position]);
+  }, [dragging, position, viewport.height, viewport.width]);
 
   useEffect(
     () => () => {

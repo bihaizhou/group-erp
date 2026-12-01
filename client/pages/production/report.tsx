@@ -33,6 +33,7 @@ import {
 } from '#components/ui/table';
 import { randomUuid } from '#lib/random-id';
 import { businessClock, businessInstant } from '#lib/business-date';
+import { useSettingsLeave } from '../settings/hooks.js';
 import type {
   AttendanceRoster,
   AttendanceStatus,
@@ -240,6 +241,7 @@ export default function ProductionReportPage() {
   const [notice, setNotice] = useState<{ key: string; text: string } | null>(
     null,
   );
+  const [dirty, setDirty] = useState(false);
   const noticeText = notice?.key === selectionKey ? notice.text : '';
   const hydratedRef = useRef('');
 
@@ -271,6 +273,7 @@ export default function ProductionReportPage() {
     setDowntime([]);
     setOvertime([]);
     setMaintenance([]);
+    setDirty(false);
   }, [data]);
 
   const save = useMutation({
@@ -357,25 +360,47 @@ export default function ProductionReportPage() {
         ],
         result,
       );
+      setDirty(false);
       setNotice({ key: selectionKey, text: t('production.reportSaved') });
     },
-    onError: (error) => setNotice({ key: selectionKey, text: error.message }),
+    onError: (error) => {
+      const raw = error instanceof Error ? error.message : String(error);
+      const friendly =
+        raw === 'The request contains invalid fields.' ||
+        raw.includes('invalid fields')
+          ? t('production.invalidFieldsError', {
+              defaultValue:
+                '提交失败：请检查填写的数值与时间格式（产量和时长不能为负数，时间须为 HH:mm 格式）。',
+            })
+          : raw;
+      setNotice({ key: selectionKey, text: friendly });
+    },
   });
+  const leave = useSettingsLeave(
+    dirty || downtime.length > 0 || overtime.length > 0 || maintenance.length > 0,
+    save.isPending,
+  );
 
   const title = t('production.reportTitle');
-  const update = (patch: Partial<ReportForm>) =>
+  const update = (patch: Partial<ReportForm>) => {
+    setDirty(true);
     setForm((current) => ({ ...current, ...patch }));
-  const updateRow = (personId: string, patch: Partial<AttendanceDraft>) =>
+  };
+  const updateRow = (personId: string, patch: Partial<AttendanceDraft>) => {
+    setDirty(true);
     setRows((current) =>
       current.map((row) =>
         row.personId === personId ? { ...row, ...patch } : row,
       ),
     );
-  const updateMaterial = (skuId: string, patch: Partial<MaterialDraft>) =>
+  };
+  const updateMaterial = (skuId: string, patch: Partial<MaterialDraft>) => {
+    setDirty(true);
     setMaterialDrafts((current) => ({
       ...current,
       [skuId]: { ...{ quantity: '', stock: '' }, ...current[skuId], ...patch },
     }));
+  };
   const materialGroups = (
     ['feedstock', 'product', 'byproduct', 'auxiliary'] as const
   )
@@ -1146,6 +1171,7 @@ export default function ProductionReportPage() {
           </div>
         </>
       ) : null}
+      {leave.dialog}
     </PageContainer>
   );
 }

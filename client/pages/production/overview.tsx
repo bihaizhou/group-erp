@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
@@ -64,6 +65,22 @@ const round = (value: number) => Math.round(value * 100) / 100;
 export default function ProductionOverviewPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
+  const canShiftReports = useCan({
+    resource: { type: 'page', id: 'production-shift-reports' },
+    action: 'access',
+  });
+  const canReport = useCan({
+    resource: { type: 'page', id: 'production-report' },
+    action: 'access',
+  });
+  const canSchedules = useCan({
+    resource: { type: 'page', id: 'production-schedules' },
+    action: 'access',
+  });
+  const canSetup = useCan({
+    resource: { type: 'page', id: 'production-setup' },
+    action: 'access',
+  });
   const pageFields = usePageFieldVisibility('production-overview');
   const showField = (field: string) =>
     pageFields.visible('production.overview', field);
@@ -224,9 +241,11 @@ export default function ProductionOverviewPage() {
             onRetry={() => void recentReports.refetch()}
             isEmpty={recentReports.data?.length === 0}
             footer={
-              <DashboardViewAll to='/functions/production/shift-reports'>
-                {t('dashboard.viewAll')}
-              </DashboardViewAll>
+              canShiftReports.can ? (
+                <DashboardViewAll to='/functions/production/shift-reports'>
+                  {t('dashboard.viewAll')}
+                </DashboardViewAll>
+              ) : undefined
             }
           >
             {recentReports.data?.map((row) => (
@@ -250,26 +269,42 @@ export default function ProductionOverviewPage() {
             title={t('dashboard.production.todos')}
             description={t('dashboard.production.todosDescription')}
             items={[
-              {
-                label: t('dashboard.production.todo.report'),
-                to: '/functions/production/shift-reports',
-                icon: FileText,
-              },
-              {
-                label: t('dashboard.production.todo.reportEntry'),
-                to: '/functions/production/report',
-                icon: ClipboardCheck,
-              },
-              {
-                label: t('dashboard.production.todo.schedules'),
-                to: '/functions/production/schedules',
-                icon: CalendarDays,
-              },
-              {
-                label: t('dashboard.production.todo.setup'),
-                to: '/functions/production/setup',
-                icon: Settings2,
-              },
+              ...(canReport.can
+                ? [
+                    {
+                      label: t('dashboard.production.todo.report'),
+                      to: '/functions/production/report',
+                      icon: ClipboardCheck,
+                    },
+                  ]
+                : []),
+              ...(canShiftReports.can
+                ? [
+                    {
+                      label: t('production.shiftReports'),
+                      to: '/functions/production/shift-reports',
+                      icon: FileText,
+                    },
+                  ]
+                : []),
+              ...(canSchedules.can
+                ? [
+                    {
+                      label: t('dashboard.production.todo.schedules'),
+                      to: '/functions/production/schedules',
+                      icon: CalendarDays,
+                    },
+                  ]
+                : []),
+              ...(canSetup.can
+                ? [
+                    {
+                      label: t('production.setup'),
+                      to: '/functions/production/setup',
+                      icon: Settings2,
+                    },
+                  ]
+                : []),
             ]}
           />
         </>

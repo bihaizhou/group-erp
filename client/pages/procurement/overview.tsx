@@ -229,7 +229,6 @@ export default function ProcurementOverviewPage() {
                   label: t('dashboard.procurement.todo.request'),
                   to: withCompany('/functions/procurement/requests/new'),
                   icon: ClipboardList,
-                  count: pendingRequests.data,
                 },
               ]
             : []),

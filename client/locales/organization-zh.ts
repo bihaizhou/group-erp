@@ -9,7 +9,7 @@ export const org = {
   positions: '岗位',
   positionPermissions: '岗位权限',
   positionPermissionsDescription:
-    '把岗位映射到权限集。模板与直接授权一起保存，并同步到在岗账号。',
+    '具体的页面与字段权限请在“系统设置 → 权限管理”中配置为角色权限集合；本页仅负责将岗位与角色权限集合匹配，并自动同步到在岗账号。',
   positionSearch: '搜索岗位名称或编码',
   positionTotal: '共 {{count}} 个',
   positionMembers: '{{count}} 个账号',

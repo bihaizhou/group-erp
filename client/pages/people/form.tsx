@@ -403,7 +403,12 @@ function RecordForm({
         { value: 'false', label: t('people.no') },
         { value: 'true', label: t('people.yes') },
       ];
-    if (f.key === 'type' && kind === 'changes' && choices) {
+    if (
+      f.key === 'type' &&
+      kind === 'changes' &&
+      choices &&
+      textValue(values.personId)
+    ) {
       const allowed = allowedChangeTypes(textValue(values.personId));
       choices = choices.filter((choice) =>
         allowed.includes(textValue(choice.value)),

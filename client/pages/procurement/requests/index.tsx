@@ -336,7 +336,10 @@ export default function RequestsPage() {
         id: 'identification',
         header: t(ui('identificationState')),
         cell: ({ row }) => (
-          <Identification value={row.original.identificationStatus} />
+          <Identification
+            value={row.original.identificationStatus}
+            lineCount={row.original.lineCount}
+          />
         ),
       },
       {

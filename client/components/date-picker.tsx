@@ -73,11 +73,13 @@ export function DateRangePicker({
   to,
   onChange,
   businessDate,
+  placeholder,
 }: {
   from?: string;
   to?: string;
   onChange: (from: string, to: string) => void;
   businessDate?: string;
+  placeholder?: string;
 }) {
   const { t, i18n } = useTranslation(),
     [open, setOpen] = useState(false),
@@ -89,7 +91,10 @@ export function DateRangePicker({
   const today = parse(businessDate),
     start = parse(from),
     end = parse(to),
-    key = (s: string) => t(`procurement.requestUi.${s}`);
+    key = (s: string) => t(`procurement.requestUi.${s}`),
+    rangeLabel =
+      placeholder ??
+      (i18n.language.startsWith('zh') ? '日期范围' : 'Date range');
   const presets = today
     ? ([
         ['last7', addDays(today, -6), today],
@@ -110,14 +115,14 @@ export function DateRangePicker({
           <Button
             type='button'
             variant='outline'
-            aria-label={key('dateRange')}
+            aria-label={rangeLabel}
           />
         }
       >
         <CalendarIcon />
         {start || end
           ? `${start?.toLocaleDateString(i18n.language) ?? '—'} – ${end?.toLocaleDateString(i18n.language) ?? '—'}`
-          : key('dateRange')}
+          : rangeLabel}
       </PopoverTrigger>
       <PopoverContent className='w-auto max-w-(--available-width) p-3'>
         <div className='flex flex-wrap gap-2'>

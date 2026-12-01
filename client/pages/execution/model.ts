@@ -723,6 +723,14 @@ export function validateDraft(
     )
       errors[`${prefix}selection`] = 'required';
     if (
+      isOrder(page) &&
+      line.unitPrice !== undefined &&
+      line.unitPrice !== null &&
+      line.unitPrice !== '' &&
+      !/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(line.unitPrice)
+    )
+      errors[`${prefix}unitPrice`] = 'quantityInvalid';
+    if (
       ['salesReturn', 'issueReturn'].includes(draft.kind) &&
       !line.condition?.trim()
     )

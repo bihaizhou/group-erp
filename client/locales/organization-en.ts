@@ -9,7 +9,7 @@ export const org = {
   positions: 'Positions',
   positionPermissions: 'Position permissions',
   positionPermissionsDescription:
-    'Map positions to permission sets. Template and direct grants save together and sync to account holders.',
+    'Configure page and field permissions as role permission sets under System settings → Permissions; this page only matches positions to those sets and syncs them to account holders.',
   positionSearch: 'Search positions by name or code',
   positionTotal: '{{count}} total',
   positionMembers: '{{count}} accounts',

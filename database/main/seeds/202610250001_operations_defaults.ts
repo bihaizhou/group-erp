@@ -18,7 +18,7 @@ export default defineSeed({
       {
         key: 'operations-project-viewer',
         title: '运营项目查看',
-        actions: ['read', 'manage'],
+        actions: ['read'],
       },
       {
         key: 'operations-group-viewer',

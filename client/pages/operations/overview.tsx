@@ -523,11 +523,13 @@ function UnitOutputCard({
             className='flex-1'
           />
         )}
-        <div className='mt-auto pt-3'>
-          <DashboardViewAll to='/functions/production/shift-reports'>
-            {t('operations.viewShiftReports')}
-          </DashboardViewAll>
-        </div>
+        {!masked ? (
+          <div className='mt-auto pt-3'>
+            <DashboardViewAll to='/functions/production/shift-reports'>
+              {t('operations.viewShiftReports')}
+            </DashboardViewAll>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -576,13 +578,15 @@ function GroupCard({
             </div>
           ))}
         </dl>
-        <div className='mt-auto flex flex-wrap gap-x-4 gap-y-1 border-t pt-3'>
-          {links.map((link) => (
-            <DashboardViewAll key={link.to} to={link.to}>
-              {link.label}
-            </DashboardViewAll>
-          ))}
-        </div>
+        {links.length > 0 ? (
+          <div className='mt-auto flex flex-wrap gap-x-4 gap-y-1 border-t pt-3'>
+            {links.map((link) => (
+              <DashboardViewAll key={link.to} to={link.to}>
+                {link.label}
+              </DashboardViewAll>
+            ))}
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -691,12 +695,16 @@ function SummaryView({
                   : '—',
             },
           ]}
-          links={[
-            {
-              label: t('operations.openWarehouse'),
-              to: withSubject('/functions/warehouse/overview', data.subjectId),
-            },
-          ]}
+          links={
+            data.warehouse !== null
+              ? [
+                  {
+                    label: t('operations.openWarehouse'),
+                    to: withSubject('/functions/warehouse/overview', data.subjectId),
+                  },
+                ]
+              : []
+          }
         />
         <GroupCard
           title={t('operations.tradeTitle')}
@@ -733,17 +741,25 @@ function SummaryView({
             },
           ]}
           links={[
-            {
-              label: t('operations.openSales'),
-              to: withSubject('/functions/sales/overview', data.subjectId),
-            },
-            {
-              label: t('operations.openProcurement'),
-              to: withSubject(
-                '/functions/procurement/overview',
-                data.subjectId,
-              ),
-            },
+            ...(data.sales !== null
+              ? [
+                  {
+                    label: t('operations.openSales'),
+                    to: withSubject('/functions/sales/overview', data.subjectId),
+                  },
+                ]
+              : []),
+            ...(data.procurement !== null
+              ? [
+                  {
+                    label: t('operations.openProcurement'),
+                    to: withSubject(
+                      '/functions/procurement/overview',
+                      data.subjectId,
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
         <GroupCard
@@ -788,14 +804,22 @@ function SummaryView({
             },
           ]}
           links={[
-            {
-              label: t('operations.openPeople'),
-              to: '/functions/personnel',
-            },
-            {
-              label: t('operations.openEquipment'),
-              to: '/functions/production/equipment',
-            },
+            ...(data.people !== null
+              ? [
+                  {
+                    label: t('operations.openPeople'),
+                    to: '/functions/personnel',
+                  },
+                ]
+              : []),
+            ...(data.production !== null
+              ? [
+                  {
+                    label: t('operations.openEquipment'),
+                    to: '/functions/production/equipment',
+                  },
+                ]
+              : []),
           ]}
         />
       </div>

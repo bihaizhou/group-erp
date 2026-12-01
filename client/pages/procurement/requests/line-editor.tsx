@@ -271,8 +271,16 @@ export function LineEditor({
               className='min-w-0 flex-1 break-words text-sm'
             >
               {display?.materialSnapshot
-                ? `${display.materialSnapshot.code} · ${display.materialSnapshot.standardName} · ${display.materialSnapshot.name}`
-                : t(ui('noSelection'))}
+                ? [
+                    display.materialSnapshot.code,
+                    display.materialSnapshot.standardName,
+                    display.materialSnapshot.name,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : m
+                  ? [m.code, m.standardName, m.name].filter(Boolean).join(' · ')
+                  : t(ui('noSelection'))}
             </span>
             <Button
               type='button'

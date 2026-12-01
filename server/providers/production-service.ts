@@ -296,20 +296,43 @@ export class ProductionService {
   async setup(principal: ProductionPrincipal, scope: ProductionScope) {
     const company = await this.resolveSubject(principal, undefined, scope);
     const scopeFilter = company ? { subjectId: company } : undefined;
-    const units = await this.database.repository('orgUnits').findMany({
-      filter: {
-        status: 'active',
-        ...(company ? { subjectId: company } : {}),
-      },
-      limit: 5000,
-      sort: (sort) => [sort.field('sortOrder').asc(), sort.field('name').asc()],
-    });
-    const profiles = await this.database
-      .repository('prdUnitProfiles')
-      .findMany({
+    const [allUnits, positions, profiles] = await Promise.all([
+      this.database.repository('orgUnits').findMany({
+        filter: {
+          status: 'active',
+          ...(company ? { subjectId: company } : {}),
+        },
+        limit: 5000,
+        sort: (sort) => [
+          sort.field('sortOrder').asc(),
+          sort.field('name').asc(),
+        ],
+      }),
+      this.database.repository('orgPositions').findMany({
+        filter: { status: 'active', productionRole: 'production' },
+        limit: 10000,
+      }),
+      this.database.repository('prdUnitProfiles').findMany({
         ...(scopeFilter ? { filter: scopeFilter } : {}),
         limit: 10000,
-      });
+      }),
+    ]);
+    const productionUnitIds = new Set(
+      positions.map((position) => text(position.unitId)).filter(Boolean),
+    );
+    const profiledUnitIds = new Set(
+      profiles.map((profile) => text(profile.unitId)).filter(Boolean),
+    );
+    const filteredUnits = allUnits.filter(
+      (unit) =>
+        productionUnitIds.has(text(unit.id)) ||
+        profiledUnitIds.has(text(unit.id)),
+    );
+    const units = (filteredUnits.length ? filteredUnits : allUnits).sort(
+      (a, b) =>
+        Number(profiledUnitIds.has(text(b.id))) -
+        Number(profiledUnitIds.has(text(a.id))),
+    );
     const materials = await this.database
       .repository('prdUnitMaterials')
       .findMany({

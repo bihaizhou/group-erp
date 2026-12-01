@@ -234,7 +234,13 @@ export function LineEditor({
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <span className='break-words text-sm'>
               {display?.materialSnapshot
-                ? `${display.materialSnapshot.code} · ${display.materialSnapshot.standardName} · ${display.materialSnapshot.name}`
+                ? [
+                    display.materialSnapshot.code,
+                    display.materialSnapshot.standardName,
+                    display.materialSnapshot.name,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
                 : t(ui('noSelection'))}
             </span>
             <Button

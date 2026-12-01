@@ -155,7 +155,12 @@ export default function RequestDetail() {
     );
   };
   const actionHints =
-    related || caps.isFetching || caps.error
+    related ||
+    caps.isFetching ||
+    caps.error ||
+    (['update', ...transitions, 'copy'] as Action[]).some(
+      (action) => capsFor(action).enabled,
+    )
       ? []
       : [
           ...new Set(
@@ -290,7 +295,10 @@ export default function RequestDetail() {
             )}
             <div className='flex flex-wrap items-center gap-3'>
               <IssueStatus state={row.status} />
-              <Identification value={row.identificationStatus} />
+              <Identification
+                value={row.identificationStatus}
+                lineCount={row.lines.length}
+              />
               <span className='text-sm text-muted-foreground'>
                 {t(ui('fulfillment'))}:{' '}
                 {t(

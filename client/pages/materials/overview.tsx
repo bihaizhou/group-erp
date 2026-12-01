@@ -43,8 +43,24 @@ type RequestRow = {
 export default function MaterialsOverviewPage() {
   const { t, i18n } = useTranslation();
   const { refresh, busy } = useDashboardRefresh();
-  const catalog = useCan({
-    resource: { type: 'composite', id: 'materials.catalog' },
+  const skusRead = useCan({
+    resource: { type: 'composite', id: 'materials.skus' },
+    action: 'read',
+  });
+  const skusCreate = useCan({
+    resource: { type: 'composite', id: 'materials.skus' },
+    action: 'create',
+  });
+  const namesRead = useCan({
+    resource: { type: 'composite', id: 'materials.names' },
+    action: 'read',
+  });
+  const templatesRead = useCan({
+    resource: { type: 'composite', id: 'materials.templates' },
+    action: 'read',
+  });
+  const unitsRead = useCan({
+    resource: { type: 'composite', id: 'materials.units' },
     action: 'read',
   });
   const requests = useCan({
@@ -57,21 +73,21 @@ export default function MaterialsOverviewPage() {
     'activeSkus',
     'materials/skus',
     { status: 'active' },
-    catalog.can,
+    skusRead.can,
   );
   const nameCount = useDashboardCount(
     'materials',
     'names',
     'materials/names',
     { status: 'active' },
-    catalog.can,
+    namesRead.can,
   );
   const templateCount = useDashboardCount(
     'materials',
     'templates',
     'materials/templates',
     { status: 'active' },
-    catalog.can,
+    templatesRead.can,
   );
   const pendingRequests = useDashboardCount(
     'materials',
@@ -85,7 +101,7 @@ export default function MaterialsOverviewPage() {
     'recentSkus',
     'materials/skus',
     {},
-    catalog.can,
+    skusRead.can,
   );
   const recentRequests = useDashboardList<RequestRow>(
     'materials',
@@ -103,7 +119,7 @@ export default function MaterialsOverviewPage() {
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       <DashboardMetricGrid>
-        {catalog.can ? (
+        {skusRead.can ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.activeSkus')}
             value={skuCount.data}
@@ -112,7 +128,7 @@ export default function MaterialsOverviewPage() {
             to='/functions/warehouse/materials?status=active'
           />
         ) : null}
-        {catalog.can ? (
+        {namesRead.can ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.names')}
             value={nameCount.data}
@@ -121,7 +137,7 @@ export default function MaterialsOverviewPage() {
             to='/functions/warehouse/materials/names'
           />
         ) : null}
-        {catalog.can ? (
+        {templatesRead.can ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.templates')}
             value={templateCount.data}
@@ -141,7 +157,7 @@ export default function MaterialsOverviewPage() {
         ) : null}
       </DashboardMetricGrid>
       <div className='grid gap-4 2xl:grid-cols-2'>
-        {catalog.can ? (
+        {skusRead.can ? (
           <DashboardTableCard
             title={t('dashboard.materials.recentSkus')}
             description={t('dashboard.materials.recentSkusDescription')}
@@ -214,18 +230,26 @@ export default function MaterialsOverviewPage() {
         title={t('dashboard.materials.todos')}
         description={t('dashboard.materials.todosDescription')}
         items={[
-          ...(catalog.can
+          ...(skusCreate.can
             ? [
                 {
                   label: t('dashboard.materials.todo.newSku'),
                   to: '/functions/warehouse/materials/new',
                   icon: PackageOpen,
                 },
+              ]
+            : []),
+          ...(namesRead.can
+            ? [
                 {
                   label: t('dashboard.materials.todo.names'),
                   to: '/functions/warehouse/materials/names',
                   icon: BookOpen,
                 },
+              ]
+            : []),
+          ...(unitsRead.can
+            ? [
                 {
                   label: t('dashboard.materials.todo.units'),
                   to: '/functions/warehouse/materials/units',

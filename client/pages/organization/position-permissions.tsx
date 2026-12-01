@@ -51,6 +51,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '#components/ui/select';
+import { useSettingsLeave } from '../settings/hooks.js';
 import {
   effectivePermissionKeys,
   groupPermissionSets,
@@ -1012,6 +1013,7 @@ export default function PositionPermissionsPage() {
   const [dirty, setDirty] = useState(false);
   const [pendingId, setPendingId] = useState('');
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const leave = useSettingsLeave(dirty, false);
 
   const query = useQuery({
     retry: false,
@@ -1227,7 +1229,7 @@ export default function PositionPermissionsPage() {
           </CardContent>
         </Card>
 
-        <Card className='min-w-0'>
+        <Card className='min-w-0 overflow-visible'>
           {!selected ? (
             <CardContent className='py-12 text-center text-sm text-muted-foreground'>
               {t('org.selectPosition')}
@@ -1280,6 +1282,7 @@ export default function PositionPermissionsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {leave.dialog}
     </PageContainer>
   );
 }

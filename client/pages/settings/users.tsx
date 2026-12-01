@@ -1,3 +1,4 @@
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useListLocation } from '#hooks/use-list-location';
 import { RecordLink } from '#components/record-link';
 import { BackButton } from '#components/back-button';
@@ -86,12 +87,14 @@ function UserActions({
   readonly reload: (updated?: ManagedUser) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { session } = useAuthentication();
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new UsersClient(api), [api]);
-  const canDisable = useUserPermission('disable', user.id);
+  const isSelf = session?.user.id === user.id;
+  const canDisable = useUserPermission('disable', user.id) && !isSelf;
   const canEnable = useUserPermission('enable', user.id);
-  const canRevoke = useUserPermission('revoke-sessions', user.id);
+  const canRevoke = useUserPermission('revoke-sessions', user.id) && !isSelf;
   const [action, setAction] = useState<
     'disable' | 'enable' | 'revokeSessions'
   >();

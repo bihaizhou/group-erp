@@ -64,12 +64,16 @@ export function RoleSelection({
   const { t } = useTranslation();
   const generatedId = useId();
   const triggerId = id ?? generatedId;
-  const label = scope.labelI18nKey
+  const rawLabel = scope.labelI18nKey
     ? t(scope.labelI18nKey, {
         ns: scope.labelI18nNs,
         defaultValue: scope.label,
       })
     : scope.label;
+  const label =
+    rawLabel === 'Permission sets'
+      ? t('settings.roles', { defaultValue: '角色权限集合' })
+      : rawLabel;
   const text = (option: UserRoleScopeOption['options'][number]) =>
     option.labelI18nKey
       ? t(option.labelI18nKey, {
@@ -105,6 +109,12 @@ export function RoleSelection({
         {label}
         {scope.requiredOnCreate ? ' *' : ''}
       </Label>
+      <p className='text-xs text-muted-foreground'>
+        {t('settings.rolesPositionHint', {
+          defaultValue:
+            '角色权限集合在“系统设置 → 权限管理”中配置；员工的日常业务权限建议通过“组织架构 → 岗位权限”按岗位匹配同步，避免手工直授产生冲突。',
+        })}
+      </p>
       <Combobox
         items={items}
         itemToStringLabel={itemLabel}

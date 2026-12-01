@@ -48,7 +48,7 @@ export default function ExecutionAction() {
       {},
       !!id,
     ),
-    [reason, setReason] = useState(''),
+    [reasonDraft, setReason] = useState<string | null>(null),
     [quantities, setQuantities] = useState<Record<string, string>>({}),
     [attempted, setAttempted] = useState(false),
     [busy, setBusy] = useState(false),
@@ -58,12 +58,16 @@ export default function ExecutionAction() {
     [error, setError] = useState<unknown>(),
     [committed, setCommitted] = useState(false),
     lockRef = useRef(false),
+    row = record.data?.data,
+    defaultReason =
+      ['submit', 'post'].includes(action) && row?.reason ? row.reason : '',
+    reason = reasonDraft ?? defaultReason,
     guard = useLeaveGuard(
-      !committed && !!(reason || Object.keys(quantities).length),
+      !committed &&
+        !!((reasonDraft !== null && reasonDraft !== defaultReason) || Object.keys(quantities).length),
       busy,
       ownPath,
     ),
-    row = record.data?.data,
     cap = caps.data?.data.actions[action],
     allowed = cap?.visible && cap.enabled,
     back = { pathname: '..', search: location.search },

@@ -333,7 +333,10 @@ export default function RequestsPage() {
         id: 'identification',
         header: t(ui('identificationState')),
         cell: ({ row }) => (
-          <Identification value={row.original.identificationStatus} />
+          <Identification
+            value={row.original.identificationStatus}
+            lineCount={row.original.lineCount}
+          />
         ),
       },
       {
@@ -400,7 +403,7 @@ export default function RequestsPage() {
         column.id === 'code' ||
         column.id === 'actions' ||
         column.id === 'updatedAt' ||
-        !pageFields.visible(
+        pageFields.visible(
           'issue.request',
           columnFields[String(column.id)] ?? String(column.id),
         ),

@@ -1436,8 +1436,8 @@ export function PermissionEditor({
                     </span>
                   </div>
                   {section.navigation ? (
-                    <div className='grid min-w-0 gap-4 @min-[64rem]/permissions:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)] @min-[64rem]/permissions:items-start'>
-                      <div className='min-w-0 @min-[64rem]/permissions:max-h-[min(62dvh,46rem)] @min-[64rem]/permissions:overflow-y-auto @min-[64rem]/permissions:pr-2'>
+                    <div className='grid min-w-0 gap-4 @min-[44rem]/permissions:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)] @min-[44rem]/permissions:items-start'>
+                      <div className='min-w-0 @min-[44rem]/permissions:max-h-[min(62dvh,46rem)] @min-[44rem]/permissions:overflow-y-auto @min-[44rem]/permissions:pr-2'>
                         <PermissionNavigationSection
                           {...rowProps}
                           renderNavigationExtra={renderNavigationExtra}
@@ -1461,7 +1461,7 @@ export function PermissionEditor({
                         />
                       </div>
                       {pagePanel && (
-                        <div className='min-w-0 @min-[64rem]/permissions:sticky @min-[64rem]/permissions:top-0'>
+                        <div className='min-w-0 @min-[44rem]/permissions:sticky @min-[44rem]/permissions:top-0'>
                           {pagePanel}
                         </div>
                       )}

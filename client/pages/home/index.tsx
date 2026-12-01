@@ -25,20 +25,36 @@ const boundaryKeys: Record<string, string> = {
 
 export default function HomePage() {
   const { t } = useTranslation(),
-    { allowed } = useModuleAccess(homeChecks),
-    modules = homeModules.map((item) => ({
-      ...item,
-      can:
-        item.path !== null &&
-        item.checks.length > 0 &&
-        (item.any
-          ? item.checks.some((check) => allowed.has(accessKey(check)))
-          : item.checks.every((check) => allowed.has(accessKey(check)))),
-    }));
+    { allowed, isPending } = useModuleAccess(homeChecks),
+    modules = homeModules
+      .map((item) => ({
+        ...item,
+        can:
+          item.path !== null &&
+          item.checks.length > 0 &&
+          (item.any
+            ? item.checks.some((check) => allowed.has(accessKey(check)))
+            : item.checks.every((check) => allowed.has(accessKey(check)))),
+      }))
+      .filter((item) => item.can || item.path === null);
+  const accessibleCount = modules.filter((item) => item.can).length;
 
   return (
     <PageContainer className='max-w-6xl'>
       <PageHeader title={t('erp.title')} description={t('erp.description')} />
+      {!isPending && accessibleCount === 0 ? (
+        <Card className='mb-4 border-dashed'>
+          <CardHeader>
+            <CardTitle>{t('erp.noModulesTitle', { defaultValue: '暂无可用业务模块' })}</CardTitle>
+            <CardDescription>
+              {t('erp.noModulesDescription', {
+                defaultValue:
+                  '当前账号尚未分配任何业务岗位权限，请联系管理员在“组织架构 → 岗位权限”或“系统设置 → 用户管理”中为您开通权限。',
+              })}
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      ) : null}
       <div className='grid gap-4 md:grid-cols-2'>
         {modules.map((module) => {
           const Icon = module.icon;

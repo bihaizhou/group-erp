@@ -44,10 +44,17 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
         <div className='grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2'>
           {incident ? (
             <>
-              <Field label={t('hse.fields.type')} value={incident.type} />
+              <Field
+                label={t('hse.fields.type')}
+                value={t(`hse.incidentType.${incident.type}`, {
+                  defaultValue: incident.type,
+                })}
+              />
               <Field
                 label={t('hse.fields.severity')}
-                value={incident.severity}
+                value={t(`hse.severity.${incident.severity}`, {
+                  defaultValue: incident.severity,
+                })}
               />
               <Field
                 label={t('hse.fields.occurredAt')}
@@ -88,7 +95,12 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
                 label={t('hse.fields.source')}
                 value={t(`hse.hazardSource.${hazard.source}`)}
               />
-              <Field label={t('hse.fields.level')} value={hazard.level} />
+              <Field
+                label={t('hse.fields.level')}
+                value={t(`hse.hazardLevel.${hazard.level}`, {
+                  defaultValue: hazard.level,
+                })}
+              />
               <Field
                 label={t('hse.fields.discoveredAt')}
                 value={hazard.discoveredAt.slice(0, 10)}
@@ -148,7 +160,11 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
                   </span>
                   {entry.from && entry.to ? (
                     <span className='ml-2 text-muted-foreground'>
-                      {entry.from} → {entry.to}
+                      {t(`hse.status.${entry.from}`, {
+                        defaultValue: entry.from,
+                      })}{' '}
+                      →{' '}
+                      {t(`hse.status.${entry.to}`, { defaultValue: entry.to })}
                     </span>
                   ) : null}
                   <span className='ml-2 text-muted-foreground'>

@@ -5,7 +5,7 @@ import {
 } from '@nocobase/app-plugin-agents/client/chat';
 import { useTranslation } from '@nocobase/i18n/client';
 import { BotMessageSquareIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useLocation } from 'react-router';
 
 import { Button } from '#components/ui/button';
@@ -154,7 +154,19 @@ export function FloatingChat(): ReactElement | null {
     panel.closeChat();
   }, [panel]);
 
-  if (!panel.available) return null;
+  const [deniedPage, setDeniedPage] = useState(false);
+
+  // Hide module-specific floating launcher when the current route renders an access-denied surface.
+  useEffect(() => {
+    const check = () =>
+      setDeniedPage(Boolean(document.querySelector('[data-access-denied="true"]')));
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [pathname]);
+
+  if (!panel.available || deniedPage) return null;
 
   // The panel's own "expand" means "cover the content area": in a window of its own it has no content area to cover,
   // so the window itself grows instead, and the panel's split layout gets a body wide enough to sit in.

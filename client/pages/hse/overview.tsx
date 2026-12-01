@@ -247,7 +247,11 @@ export default function HseOverviewPage() {
                     {result.expiringCertificates.map((row) => (
                       <TableRow key={row.id}>
                         <TableCell>{row.holderName}</TableCell>
-                        <TableCell>{row.certType}</TableCell>
+                        <TableCell>
+                          {t(`hse.certificateType.${row.certType}`, {
+                            defaultValue: row.certType,
+                          })}
+                        </TableCell>
                         <TableCell>{row.expiresAt}</TableCell>
                       </TableRow>
                     ))}

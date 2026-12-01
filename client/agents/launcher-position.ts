@@ -29,6 +29,8 @@ export const LAUNCHER_INSET = 24;
 
 /** How close the launcher, and the window it opens, may get to a viewport edge. */
 export const LAUNCHER_MARGIN = 8;
+/** Keep the floating launcher clear of the top header / brand logo area. */
+export const LAUNCHER_TOP_MARGIN = 64;
 
 /** The launcher's saved place is a browser-local detail, not application data. */
 export const LAUNCHER_STORAGE_KEY = 'group-erp.agent-chat-launcher';
@@ -65,9 +67,10 @@ export function clampLauncherPosition(
   viewport: Viewport,
 ): LauncherPosition {
   const bounds = launcherBounds(viewport);
+  const minTop = Math.min(LAUNCHER_TOP_MARGIN, bounds.top);
   return {
     left: clamp(Math.round(position.left), LAUNCHER_MARGIN, bounds.left),
-    top: clamp(Math.round(position.top), LAUNCHER_MARGIN, bounds.top),
+    top: clamp(Math.round(position.top), minTop, bounds.top),
   };
 }
 

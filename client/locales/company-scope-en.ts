@@ -1,9 +1,9 @@
 export const companyScope = {
   label: 'Company',
   chooseReference: 'Select a company',
-  currentSelection: 'Current company',
-  searchReference: 'Search companies',
-  noReferenceOptions: 'No matching company',
+  currentSelection: 'Current selection',
+  searchReference: 'Search by name or code',
+  noReferenceOptions: 'No matching records',
   clearSelection: 'Clear selection',
   previousResults: 'Showing the previous company list',
   unavailable: 'This company is unavailable',
@@ -20,8 +20,7 @@ export const companyScope = {
   createCompany: 'Create a company',
   page: 'Page {{page}} · {{total}} total',
   switchCompany: 'Switch company',
-  fromIdentity:
-    'Set by your signed-in identity. Use the company switcher in the header to change it.',
+  fromIdentity: 'Set by your signed-in company.',
   prev: 'Previous',
   next: 'Next',
 };

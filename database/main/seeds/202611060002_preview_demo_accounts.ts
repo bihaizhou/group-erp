@@ -99,7 +99,7 @@ const accounts: DemoAccount[] = [
     position: {
       code: 'DEMO-POS-VIEWER',
       name: '集团生产查看',
-      productionRole: 'production',
+      productionRole: 'support',
       permissionSets: ['production-group-viewer'],
     },
   },
@@ -224,6 +224,29 @@ export default defineSeed({
       (await repository('user').findOne({ filter: {} }));
     const now = new Date().toISOString();
 
+    const settingsScopes = {
+      materialAttributeTemplates: 'allRecords',
+      materialSkus: 'allRecords',
+      materialNames: 'allRecords',
+      measureUnits: 'allRecords',
+      materialUnitRules: 'allRecords',
+      materialReferences: 'allRecords',
+      materialTags: 'allRecords',
+      materialTagLinks: 'allRecords',
+      orgSubjects: 'execution.ownCompany',
+      warehouses: 'execution.ownCompany',
+      businessPartners: 'allRecords',
+      partnerSubjectSettings: 'execution.ownCompany',
+      partnerRolePolicies: 'allRecords',
+      partnerRegionScopes: 'allRecords',
+      partnerCompanyScopes: 'allRecords',
+      orgRegions: 'allRecords',
+      orgPositions: 'allRecords',
+      orgUnits: 'execution.ownCompany',
+      personnelEmployees: 'execution.ownCompany',
+      personnelEmployments: 'execution.ownCompany',
+      personnelAssignments: 'execution.ownCompany',
+    };
     for (const extra of [
       { key: 'demo-sales-review-settings', title: '演示：销售复核设置', page: 'sales-review-settings' },
       { key: 'demo-warehouse-review-settings', title: '演示：仓储复核设置', page: 'warehouse-review-settings' },
@@ -237,6 +260,13 @@ export default defineSeed({
           title: JSON.stringify(extra.title),
           grants: JSON.stringify([
             { resource: { type: 'page', id: extra.page }, actions: [{ action: 'access' }] },
+            {
+              resource: { type: 'composite', id: 'warehouse.settings' },
+              actions: ['read', 'update'].map((action) => ({
+                action,
+                policy: { type: 'composite', scopes: settingsScopes },
+              })),
+            },
           ]),
           revision: 1,
           created_at: now,

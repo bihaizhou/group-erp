@@ -1,6 +1,7 @@
 export const assets = {
   settings: '资产设置',
   title: '固定资产',
+  subtitle: '登记资产台账、保管人与流转报废。',
   description: '登记资产、保管人和位置，跟踪领用、调拨、归还与报废。',
   create: '新建资产',
   createHint: '先登记资产，再分配保管人；离职前必须先归还或调拨名下资产。',
@@ -48,7 +49,7 @@ export const assets = {
   chooseEmployee: '选择保管人',
   scrapNote: '请填写报废原因，提交后需审批',
   actionTitle: '资产操作',
-  actionHint: '操作会记录办理人、时间和前后保管人。',
+  actionHint: '操作会记录办理人、时间及变动明细。',
   status: {
     in_stock: '在库',
     assigned: '在用',

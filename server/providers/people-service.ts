@@ -1304,40 +1304,42 @@ export class PeopleService {
     policies: PeoplePolicies,
   ) {
     if (!policies[peopleTables.changes]) return fail('PEOPLE_FORBIDDEN');
-    const settings = await this.approval.settings(this.db.connection());
-    const chains = settings.values.approvalChains as unknown as Record<
-      string,
-      {
-        stages: {
-          title: string;
-          mode: 'any' | 'all';
-          subjectIds: string[];
-        }[];
+    return this.db.transaction(async (c) => {
+      const settings = await this.approval.settings(c);
+      const chains = settings.values.approvalChains as unknown as Record<
+        string,
+        {
+          stages: {
+            title: string;
+            mode: 'any' | 'all';
+            subjectIds: string[];
+          }[];
+        }
+      >;
+      const chain = chains[type];
+      if (!chain) return { stages: [] };
+      const stages: { title: string; mode: 'any' | 'all'; candidates: number }[] =
+        [];
+      for (const stage of chain.stages) {
+        if (
+          stage.subjectIds.length &&
+          (!subjectId || !stage.subjectIds.includes(subjectId))
+        )
+          continue;
+        const candidates = await this.approval.resolve(
+          c,
+          subjectId,
+          stage as never,
+          '',
+        );
+        stages.push({
+          title: stage.title,
+          mode: stage.mode,
+          candidates: candidates.length,
+        });
       }
-    >;
-    const chain = chains[type];
-    if (!chain) return { stages: [] };
-    const stages: { title: string; mode: 'any' | 'all'; candidates: number }[] =
-      [];
-    for (const stage of chain.stages) {
-      if (
-        stage.subjectIds.length &&
-        (!subjectId || !stage.subjectIds.includes(subjectId))
-      )
-        continue;
-      const candidates = await this.approval.resolve(
-        this.db.connection(),
-        subjectId,
-        stage as never,
-        '',
-      );
-      stages.push({
-        title: stage.title,
-        mode: stage.mode,
-        candidates: candidates.length,
-      });
-    }
-    return { stages };
+      return { stages };
+    });
   }
   async approvalSettings() {
     // The parameter store reads through its own nested transaction.
@@ -1851,7 +1853,7 @@ export class PeopleService {
     ) {
       await tx.fire('personnelChanges', record.id, 'apply', {
         actor: SYSTEM_ACTOR,
-        input: { reason: 'approved and due' },
+        input: { reason: '已审批到期自动生效' },
         requestId: `apply-${record.id}`,
       });
     }

@@ -6,7 +6,7 @@ import type {
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { NamespaceScope } from '@nocobase/i18n/client';
 import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
-import { useInRouterContext, useLocation } from 'react-router';
+import { Link, useInRouterContext, useLocation } from 'react-router';
 import { ErrorBoundary } from 'react-error-boundary';
 
 import { CompanyGate } from '../company/company-gate.js';
@@ -15,6 +15,7 @@ import {
   companyLockForRoute,
   companyScopeForRoute,
 } from '../company/route-scopes.js';
+import { pagePermissionTitles } from '../pages/settings/page-permission-titles.js';
 import { Loading } from '#components/loading';
 import { Button } from '#components/ui/button';
 
@@ -121,19 +122,34 @@ function RoutedErrorBoundary({
 function ClientPageDenied(inputProps: ClientRouteProps): ReactElement {
   const { t } = useTranslation();
   const { route } = inputProps;
+  const titleKey =
+    route.navigation?.title ??
+    route.breadcrumb?.title ??
+    pagePermissionTitles[route.name];
+  const label = titleKey
+    ? t(titleKey, { ns: route.packageName, defaultValue: t(titleKey) })
+    : t('status.thisPage', { defaultValue: '当前页面' });
 
   return (
-    <section className='grid min-h-[calc(100svh-4rem)] place-items-center px-6'>
-      <section className='w-full max-w-lg space-y-3 text-center'>
+    <section
+      data-access-denied='true'
+      className='grid min-h-[calc(100svh-4rem)] place-items-center px-6'
+    >
+      <section className='w-full max-w-lg space-y-4 text-center'>
         <h1 className='text-xl font-semibold'>
           {t('status.denied', { defaultValue: 'Access denied' })}
         </h1>
         <p className='text-sm text-muted-foreground'>
           {t('status.deniedDescription', {
-            label: route.name,
-            defaultValue: `You do not have permission to access ${route.name}.`,
+            label,
+            defaultValue: `You do not have permission to access ${label}.`,
           })}
         </p>
+        <div>
+          <Button variant='outline' nativeButton={false} render={<Link to='/' />}>
+            {t('navigation.backHome', { defaultValue: '返回首页' })}
+          </Button>
+        </div>
       </section>
     </section>
   );
