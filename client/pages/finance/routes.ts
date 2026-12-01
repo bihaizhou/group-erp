@@ -19,6 +19,7 @@ export const financeRoutes: AppClientRouteDefinition[] = [
           resource: { type: 'page', id: 'finance-overview' },
           action: 'access',
         },
+        companyScope: 'operations/companies',
         navigation: { title: 'finance.overview', icon: Landmark },
         componentLoader: () => import('./index.js'),
       },

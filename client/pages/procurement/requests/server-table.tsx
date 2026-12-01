@@ -73,7 +73,14 @@ export function ServerTable({
                 </TableHead>
               ) : null}
               {group.headers.map((head) => (
-                <TableHead key={head.id}>
+                <TableHead
+                  key={head.id}
+                  className={
+                    head.column.id === 'actions'
+                      ? 'sticky right-0 bg-muted/50'
+                      : undefined
+                  }
+                >
                   {flexRender(head.column.columnDef.header, head.getContext())}
                 </TableHead>
               ))}
@@ -101,7 +108,14 @@ export function ServerTable({
                   </TableCell>
                 ) : null}
                 {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id}>
+                  <TableCell
+                    key={cell.id}
+                    className={
+                      cell.column.id === 'actions'
+                        ? 'sticky right-0 bg-card shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.08)]'
+                        : undefined
+                    }
+                  >
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </TableCell>
                 ))}

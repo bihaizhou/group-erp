@@ -25,6 +25,7 @@ import { fieldPolicyRoutes } from './field-policies.js';
 import { pageFieldVisibilityRoutes } from './page-field-visibility.js';
 import { identityPreviewRoutes } from './identity-preview.js';
 import { assetRoutes } from './assets.js';
+import { slagFinanceRoutes } from './slag-finance.js';
 import {
   supplyChainFileApiGuard,
   supplyChainFileContentGuard,
@@ -72,6 +73,7 @@ const routes: readonly AppRouteContribution<Application>[] = [
   pageFieldVisibilityRoutes,
   identityPreviewRoutes,
   assetRoutes,
+  slagFinanceRoutes,
   supplyChainFileApiGuard,
   supplyChainFileContentGuard,
   ...supplyChainFileRoutes,

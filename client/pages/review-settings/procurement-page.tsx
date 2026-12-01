@@ -4,6 +4,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { QuantitySettingsSection } from '../execution/settings.js';
 import { PurchaseReviewSettingsPanel } from './purchase-panel.js';
+import { ReviewDomainNav } from './review-domain-nav.js';
 
 export default function ProcurementReviewSettingsPage() {
   const { t } = useTranslation();
@@ -13,6 +14,7 @@ export default function ProcurementReviewSettingsPage() {
         title={t('reviewSettings.procurement')}
         description={t('reviewSettings.procurementHint')}
       />
+      <ReviewDomainNav />
       <div className='space-y-6'>
         <PurchaseReviewSettingsPanel />
         <QuantitySettingsSection kinds={['purchaseOrders']} />

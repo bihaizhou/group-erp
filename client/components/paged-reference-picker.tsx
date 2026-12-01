@@ -99,7 +99,7 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
     setRetained(undefined);
     setPage(1);
   }
-  const params = { ...query, q, page, pageSize: 10 };
+  const params = { ...query, q, page, pageSize: compact ? 100 : 20 };
   const fetched = useQuery<{ data: T[]; meta: { total: number } }>({
     queryKey: [queryKeyPrefix, cachePath, params],
     enabled: !disabled,

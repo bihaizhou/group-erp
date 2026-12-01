@@ -2,6 +2,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { QuantitySettingsSection } from '../execution/settings.js';
+import { ReviewDomainNav } from './review-domain-nav.js';
 
 export default function WarehouseReviewSettingsPage() {
   const { t } = useTranslation();
@@ -11,6 +12,7 @@ export default function WarehouseReviewSettingsPage() {
         title={t('reviewSettings.warehouse')}
         description={t('reviewSettings.warehouseHint')}
       />
+      <ReviewDomainNav />
       <QuantitySettingsSection
         kinds={['stockDocuments', 'stockTransfers', 'stockCounts']}
       />

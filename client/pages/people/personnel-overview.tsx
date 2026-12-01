@@ -134,7 +134,7 @@ export default function PersonnelOverviewPage() {
         description={t('dashboard.people.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
-      <DashboardMetricGrid className='lg:grid-cols-5'>
+      <DashboardMetricGrid className='xl:grid-cols-5'>
         {employees.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.activeEmployees')}

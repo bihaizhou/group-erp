@@ -701,7 +701,12 @@ function FormBody({
   return (
     <>
       <BackButton />
-      <PageHeader title={title} description={t(ui('saveFirstHint'))} />
+      <PageHeader
+        title={title}
+        description={t(ui('saveOrSubmitHint'), {
+          defaultValue: '填写需求后可直接保存并提交审核，或先保存草稿。',
+        })}
+      />
       <form
         id='purchase-request-form'
         className='flex max-w-4xl flex-col gap-6'

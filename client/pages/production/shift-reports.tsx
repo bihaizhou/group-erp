@@ -156,6 +156,24 @@ export default function ProductionShiftReportsPage() {
           : t('production.shiftReportInboundFailed'),
       ),
   });
+  const consumeOutbound = useMutation({
+    retry: false,
+    mutationFn: (row: ShiftReport) =>
+      api.request<{ data: { documentIds: string[] } }>({
+        path: `slag/shift-reports/${row.id}/consume-outbound`,
+        method: 'POST',
+        json: {},
+      }),
+    onSuccess: (res) => {
+      setNotice(
+        `已生成 ${res.data.documentIds.length} 张原料/辅料消耗出库草稿，请前往仓库出库单核对过账。`,
+      );
+    },
+    onError: (error) =>
+      setNotice(
+        error instanceof Error ? error.message : '生成消耗出库草稿失败',
+      ),
+  });
   const voidReport = useMutation({
     retry: false,
     mutationFn: (input: { row: ShiftReport; reason: string }) =>
@@ -432,6 +450,18 @@ export default function ProductionShiftReportsPage() {
                           >
                             <RotateCcw className='size-4' />
                             {t('production.reopenShiftReport')}
+                          </Button>
+                        ) : null}
+                        {row.status === 'confirmed' ? (
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            disabled={
+                              consumeOutbound.isPending || !access.canManage
+                            }
+                            onClick={() => consumeOutbound.mutate(row)}
+                          >
+                            生成消耗出库
                           </Button>
                         ) : null}
                         <Button

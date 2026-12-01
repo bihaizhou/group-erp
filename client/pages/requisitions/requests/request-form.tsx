@@ -286,7 +286,7 @@ function FormBody({
   const cancel = async () => {
     if (await guard.leave()) exit();
   };
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent, alsoSubmit = false) => {
     event.preventDefault();
     if (busyRef.current || uploading || !allowed || terminal || remoteNotDraft)
       return;
@@ -327,6 +327,56 @@ function FormBody({
         headers: { 'x-page-key': effectivePageKey },
       });
       guard.complete();
+      if (alsoSubmit) {
+        try {
+          const submitted = await api.request<{ data: IssueRequest }>({
+            path: `requisitions/requests/${result.data.id}/submit`,
+            method: 'POST',
+            json: {
+              version: result.data.revision,
+              lifecycleVersion: result.data.lifecycleVersion,
+              reason: draft.usage.trim() || t(ui('submit')),
+              requestKey: key.for({
+                submitId: result.data.id,
+                version: result.data.revision,
+              }),
+            },
+            headers: { 'x-page-key': effectivePageKey },
+          });
+          void refresh(submitted.data, mode === 'new' || mode === 'copy');
+          toaster.show({
+            type: 'success',
+            title: t(ui('submitted'), {
+              code: submitted.data.code,
+              defaultValue: `${submitted.data.code} 已保存并提交审核`,
+            }),
+          });
+          exit();
+          return;
+        } catch (submitError) {
+          void refresh(result.data, mode === 'new' || mode === 'copy');
+          toaster.show({
+            type: 'warning',
+            title: t(ui('savedSubmitFailed'), {
+              defaultValue:
+                '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
+            }),
+            description:
+              submitError instanceof Error ? submitError.message : undefined,
+          });
+          void navigate(
+            {
+              pathname:
+                mode === 'new'
+                  ? `../${result.data.id}`
+                  : `../../${result.data.id}`,
+              search: location.search,
+            },
+            { replace: true, relative: 'route' },
+          );
+          return;
+        }
+      }
       void refresh(result.data, mode === 'new' || mode === 'copy');
       toaster.show({
         type: 'success',
@@ -956,6 +1006,7 @@ function FormBody({
           </Button>
           <Button
             type='submit'
+            variant='outline'
             disabled={
               busy ||
               uploading ||
@@ -968,6 +1019,23 @@ function FormBody({
             {busy && <Spinner />}
             {t(ui(mode === 'new' ? 'saveDraft' : 'save'))}
           </Button>
+          {mode !== 'copy' && (
+            <Button
+              type='button'
+              disabled={
+                busy ||
+                uploading ||
+                !allowed ||
+                !!terminal ||
+                !!remoteNotDraft ||
+                !!latest
+              }
+              onClick={(event) => void submit(event, true)}
+            >
+              {busy && <Spinner />}
+              {t(ui('saveAndSubmit'), { defaultValue: '保存并提交审核' })}
+            </Button>
+          )}
         </div>
       </form>
       {guard.dialog}

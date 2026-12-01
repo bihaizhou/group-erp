@@ -1772,6 +1772,7 @@ export class ProductionService {
         status: input.status,
         location: input.location ?? null,
         commissionedOn: input.commissionedOn ?? null,
+        assetId: input.assetId ?? null,
         notes: input.notes ?? null,
         version: 1,
         createdBy: principal.id,

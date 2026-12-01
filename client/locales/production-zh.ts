@@ -64,6 +64,7 @@ export const production = {
   },
   shiftReportMaterials: '物料',
   shiftReports: '班报记录',
+  weighbills: '原渣过磅进厂',
   shiftReportsTitle: '班报记录',
   shiftReportsDescription:
     '查看班报并确认、作废或生成入库草稿；新的班报统一在生产报表页登记。',

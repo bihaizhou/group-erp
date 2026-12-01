@@ -80,6 +80,7 @@ export const equipmentInput = z.strictObject({
   status: z.enum(equipmentStatuses).default('active'),
   location: nullableText(200),
   commissionedOn: z.iso.date().nullable().optional(),
+  assetId: z.string().uuid().nullable().optional(),
   notes: nullableText(2000),
 });
 export const equipmentUpdate = z.strictObject({
@@ -87,6 +88,7 @@ export const equipmentUpdate = z.strictObject({
   category: nullableText(64),
   criticality: z.enum(equipmentCriticalities).optional(),
   status: z.enum(equipmentStatuses).optional(),
+  assetId: z.string().uuid().nullable().optional(),
   location: nullableText(200),
   commissionedOn: z.iso.date().nullable().optional(),
   notes: nullableText(2000),

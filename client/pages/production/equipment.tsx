@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Wrench } from 'lucide-react';
+import { ArrowUpRight, Plus, RefreshCw, Wrench } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -225,6 +226,14 @@ export default function ProductionEquipmentPage() {
                 ))}
               </select>
             </label>
+            <Button
+              variant='outline'
+              nativeButton={false}
+              render={<Link to='/functions/assets' />}
+            >
+              固定资产台账
+              <ArrowUpRight className='ml-1 size-4' />
+            </Button>
             <Button variant='outline' onClick={refresh}>
               <RefreshCw className='mr-1 size-4' />
               {t('production.refresh')}

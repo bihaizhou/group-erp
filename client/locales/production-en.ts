@@ -67,6 +67,7 @@ export const production = {
   },
   shiftReportMaterials: 'Materials',
   shiftReports: 'Shift report records',
+  weighbills: 'Raw slag weighbills',
   shiftReportsTitle: 'Shift report records',
   shiftReportsDescription:
     'Review shift reports, confirm or void them, and draft warehouse receipts. New reports are entered on the production entry page.',

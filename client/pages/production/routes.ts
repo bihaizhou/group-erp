@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Factory,
   FileText,
+  Scale,
   Settings2,
   TimerOff,
   Wrench,
@@ -54,6 +55,15 @@ export const productionRoutes: AppClientRouteDefinition[] = [
         authz: pageAuthz('production-shift-reports'),
         navigation: { title: 'production.shiftReports', icon: FileText },
         componentLoader: () => import('./shift-reports.js'),
+      },
+      {
+        name: 'production-weighbills',
+        path: '/functions/production/weighbills',
+        auth: 'required',
+        authz: pageAuthz('production-shift-reports'),
+        companyScope: 'production/companies',
+        navigation: { title: 'production.weighbills', icon: Scale },
+        componentLoader: () => import('./weighbills.js'),
       },
       {
         name: 'production-equipment',
