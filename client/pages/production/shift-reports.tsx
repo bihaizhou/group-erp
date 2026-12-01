@@ -152,7 +152,9 @@ export default function ProductionShiftReportsPage() {
     onError: (error) =>
       setNotice(
         error instanceof Error
-          ? error.message
+          ? t(`production.error.${error.message}`, {
+              defaultValue: error.message,
+            })
           : t('production.shiftReportInboundFailed'),
       ),
   });

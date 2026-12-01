@@ -204,6 +204,8 @@ export const execution = {
     'Independent reviewers are not configured or available. Ask an administrator to check review settings.',
   reviewersAvailable: 'The original reviewers are still available.',
   notReviewer: 'Only an eligible independent reviewer can perform this action.',
+  typeForbidden:
+    'You do not have permission for this stock document type (initial/production/loss).',
   countIncomplete: 'Complete all counted quantities before submitting.',
   countReasonRequired: 'Enter a reason for every difference.',
   alreadyReversed: 'This posting has already been reversed.',

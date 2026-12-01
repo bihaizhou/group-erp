@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { useApiClient } from '@nocobase/app-client';
+import { ApiClientError, useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
+import { AccessDenied } from '#components/access-denied';
 import { CompanyEmpty, type CompanyChoice } from '#components/company-scope';
 import { Button } from '#components/ui/button';
 import { useDefaultCompany } from '#hooks/use-default-company';
@@ -40,6 +41,9 @@ export function CompanyGate({
         query: { page: 1, pageSize: PAGE_SIZE, q: '' },
         signal,
       }),
+    retry: (count, error) =>
+      !(error instanceof ApiClientError && [401, 403].includes(error.status)) &&
+      count < 2,
     staleTime: 30_000,
   });
   const companies = useMemo(() => query.data?.data ?? [], [query.data]);
@@ -100,6 +104,25 @@ export function CompanyGate({
   }
 
   if (query.error) {
+    if (
+      query.error instanceof ApiClientError &&
+      query.error.status === 403
+    ) {
+      return (
+        <div className='px-6 py-8'>
+          <AccessDenied
+            title={t('status.denied', { defaultValue: '无权访问' })}
+            description={t('status.deniedCompany', {
+              defaultValue: '当前账号没有访问此模块公司的权限，请联系管理员配置岗位权限。',
+            })}
+          >
+            <Button variant='outline' nativeButton={false} render={<Link to='/' />}>
+              {t('navigation.backHome', { defaultValue: '返回首页' })}
+            </Button>
+          </AccessDenied>
+        </div>
+      );
+    }
     return (
       <div className='mx-auto max-w-xl space-y-3 px-6 py-8' role='alert'>
         <p className='text-sm text-destructive'>{t(ui('loadFailed'))}</p>

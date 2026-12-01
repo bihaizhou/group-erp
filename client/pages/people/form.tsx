@@ -626,7 +626,9 @@ function RecordForm({
             type: 'success',
             title: t('people.submitted', { name: fired.data.name }),
           });
+          setPending(false);
           onBusy(false);
+          onDirty(false);
           busyRef.current = false;
           exit(true);
           return;
@@ -637,7 +639,9 @@ function RecordForm({
             title: t('people.savedDraftOnly'),
             description: errorText(e),
           });
+          setPending(false);
           onBusy(false);
+          onDirty(false);
           busyRef.current = false;
           void navigate(`/functions/personnel/changes/${result.data.id}`, {
             replace: true,
@@ -651,7 +655,9 @@ function RecordForm({
           name: result.data.name,
         }),
       });
+      setPending(false);
       onBusy(false);
+      onDirty(false);
       busyRef.current = false;
       exit(true);
     } catch (e) {

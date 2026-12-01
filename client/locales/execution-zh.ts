@@ -183,6 +183,8 @@ export const execution = {
   noReviewer: '独立审核人尚未配置或当前不可用，请联系管理员核对审核设置。',
   reviewersAvailable: '原审核人仍可办理，不能交接。',
   notReviewer: '仅符合条件的独立审核人可办理此操作。',
+  typeForbidden:
+    '当前账号缺少该类出入库单（期初/生产/报损）的经办权限，请在岗位权限中补充对应角色。',
   countIncomplete: '请填完全部实盘数量后再提交。',
   countReasonRequired: '请为每一项盘点差异填写原因。',
   alreadyReversed: '此过账已冲销。',

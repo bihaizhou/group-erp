@@ -487,12 +487,10 @@ export class ProductionService {
           ? (material.outputType ??
             (material.role === 'product' ? 'metal' : 'sand'))
           : null;
-      if (outputType) {
-        if (resolved.has(outputType))
-          throw new ProductionError(
-            'PRODUCTION_INVALID',
-            'OUTPUT_TYPE_DUPLICATE',
-          );
+      // Allow multiple SKUs under the same outputType (e.g. crushed iron,
+      // iron powder, burnt aluminum, copper sand all under `metal`).
+      // Keep the first entry per outputType for legacy prdOutputMappings sync.
+      if (outputType && !resolved.has(outputType)) {
         resolved.set(outputType, {
           outputType,
           skuId: material.skuId,
@@ -3240,10 +3238,6 @@ export class ProductionService {
           warehouseId: configBySku.get(skuId)?.defaultWarehouseId,
         };
       });
-    if (
-      new Set(selected.map((item) => item.outputType)).size !== selected.length
-    )
-      throw new ProductionError('PRODUCTION_INVALID', 'OUTPUT_TYPE_DUPLICATE');
     if (!selected.length)
       throw new ProductionError('PRODUCTION_INVALID', 'OUTPUT_REQUIRED');
     for (const output of selected)
@@ -3639,12 +3633,6 @@ export class ProductionService {
     }
     if (!lines.length)
       throw new ProductionError('PRODUCTION_INVALID', 'OUTPUT_REQUIRED');
-    const warehouses = new Set(lines.map((line) => line.warehouseId));
-    if (warehouses.size !== 1)
-      throw new ProductionError(
-        'PRODUCTION_INVALID',
-        'OUTPUT_WAREHOUSE_MISMATCH',
-      );
     return { report, lines, documentId: null };
   }
 
@@ -3653,6 +3641,7 @@ export class ProductionService {
     reportId: string,
     documentId: string,
     scope: ProductionScope,
+    warehouseId?: string,
   ) {
     if (!scope.manage)
       throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
@@ -3687,7 +3676,13 @@ export class ProductionService {
       if (!outputs.length && !materials.length)
         throw new ProductionError('PRODUCTION_INVALID', 'OUTPUT_REQUIRED');
       const now = new Date().toISOString();
-      for (const output of outputs) {
+      const targetOutputs = warehouseId
+        ? outputs.filter((output) => text(output.warehouseId) === warehouseId)
+        : outputs;
+      const targetSkuIds = new Set(
+        targetOutputs.map((output) => text(output.skuId)),
+      );
+      for (const output of targetOutputs) {
         const linked = text(output.stockDocumentId);
         if (linked && linked !== documentId)
           throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_EXISTS');
@@ -3701,7 +3696,12 @@ export class ProductionService {
             } as never,
           });
       }
-      for (const material of materials) {
+      const targetMaterials = warehouseId
+        ? materials.filter((material) =>
+            targetSkuIds.has(text(material.skuId)),
+          )
+        : materials;
+      for (const material of targetMaterials) {
         const linked = text(material.stockDocumentId);
         if (linked && linked !== documentId)
           throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_EXISTS');

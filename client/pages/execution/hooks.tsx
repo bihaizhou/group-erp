@@ -87,6 +87,7 @@ const messages: Record<string, string> = {
   STOCK_REVIEW_NOT_CONFIGURED: 'noReviewer',
   STOCK_REVIEWERS_STILL_AVAILABLE: 'reviewersAvailable',
   STOCK_REVIEW_FORBIDDEN: 'notReviewer',
+  STOCK_TYPE_FORBIDDEN: 'typeForbidden',
   STOCK_COUNT_INCOMPLETE: 'countIncomplete',
   STOCK_COUNT_REASON_REQUIRED: 'countReasonRequired',
   STOCK_POSTING_REQUIRED: 'actionUnavailable',

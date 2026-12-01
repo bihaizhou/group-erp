@@ -296,6 +296,7 @@ function UserEditor(): ReactElement {
     pathname: creating ? parentPath : (parent.listPath ?? parentPath),
     search: location.search,
   };
+  const USERNAME_RE = /^[a-zA-Z0-9_.]{3,30}$/;
   const fieldError = (name: keyof typeof fields): string | undefined => {
     if (!submitted) return;
     if (serverErrors[name]) return serverErrors[name];
@@ -304,6 +305,15 @@ function UserEditor(): ReactElement {
       !fields[name].trim()
     )
       return t('settings.required');
+    if (
+      name === 'username' &&
+      fields.username.trim() &&
+      !USERNAME_RE.test(fields.username.trim())
+    )
+      return t('settings.invalidUsername', {
+        defaultValue:
+          '用户名仅支持 3–30 位字母、数字、下划线或点号（不能包含连字符 -）。',
+      });
     if (name === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email))
       return t('settings.invalidEmail');
     return;
@@ -314,6 +324,7 @@ function UserEditor(): ReactElement {
     setSubmitted(true);
     if (
       !fields.name.trim() ||
+      (fields.username.trim() && !USERNAME_RE.test(fields.username.trim())) ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email) ||
       (creating && !fields.password.trim())
     ) {

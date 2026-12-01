@@ -821,51 +821,73 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           types: { productionReceipt: receipt.conditions.database },
         };
         const subjectId = draft.report.subjectId;
-        const document = await warehouse.save(
-          undefined,
-          warehouseCreate.parse({
-            requestKey: productionInboundRequestKey(
-              draft.report.id,
-              draft.report.version,
-            ),
-            content: {
-              kind: 'productionReceipt',
-              subjectId,
-              warehouseId: draft.lines[0].warehouseId,
-              occurredOn: draft.report.reportDate,
-              reason: `生产班报 ${draft.report.id}`,
-              notes: '',
-              productionEvidence: {
-                reference: draft.report.id,
-                title: `${draft.report.unitName} ${draft.report.reportDate} ${draft.report.shift}`,
-                description: '由生产班报确认后自动生成，待仓库核对过账。',
-                occurredOn: draft.report.reportDate,
-                shiftReportId: draft.report.id,
-              },
-              lines: draft.lines.map((line) => ({
-                id: randomUUID(),
-                selection: {
-                  kind: 'known' as const,
-                  subjectId,
-                  skuId: line.skuId,
-                  quantity: line.quantity,
-                  unitId: line.unitId,
-                },
-                quality: 'qualified' as const,
-                notes: '',
-              })),
-            },
-          }),
-          actor(c),
-          access,
-        );
-        const documentId = typeof document.id === 'string' ? document.id : '';
-        if (!documentId)
-          throw new ProductionError(
-            'PRODUCTION_CONFLICT',
-            'INBOUND_DOCUMENT_MISSING',
+        // Group output lines by destination warehouse so multi-warehouse shift
+        // reports (e.g. metals -> metal warehouse, tailing sand -> raw yard)
+        // generate one production receipt draft per warehouse.
+        const byWarehouse = new Map<string, typeof draft.lines>();
+        for (const line of draft.lines) {
+          const group = byWarehouse.get(line.warehouseId) ?? [];
+          group.push(line);
+          byWarehouse.set(line.warehouseId, group);
+        }
+        const multiWarehouse = byWarehouse.size > 1;
+        for (const [warehouseId, groupLines] of byWarehouse.entries()) {
+          const baseKey = productionInboundRequestKey(
+            draft.report.id,
+            draft.report.version,
           );
-        await service.linkInbound(actor(c), draft.report.id, documentId, scope);
+          const requestKey = multiWarehouse
+            ? `${baseKey}:${warehouseId}`
+            : baseKey;
+          const document = await warehouse.save(
+            undefined,
+            warehouseCreate.parse({
+              requestKey,
+              content: {
+                kind: 'productionReceipt',
+                subjectId,
+                warehouseId,
+                occurredOn: draft.report.reportDate,
+                reason: `生产班报 ${draft.report.id}`,
+                notes: '',
+                productionEvidence: {
+                  reference: draft.report.id,
+                  title: `${draft.report.unitName} ${draft.report.reportDate} ${draft.report.shift}`,
+                  description: '由生产班报确认后自动生成，待仓库核对过账。',
+                  occurredOn: draft.report.reportDate,
+                  shiftReportId: draft.report.id,
+                },
+                lines: groupLines.map((line) => ({
+                  id: randomUUID(),
+                  selection: {
+                    kind: 'known' as const,
+                    subjectId,
+                    skuId: line.skuId,
+                    quantity: line.quantity,
+                    unitId: line.unitId,
+                  },
+                  quality: 'qualified' as const,
+                  notes: '',
+                })),
+              },
+            }),
+            actor(c),
+            access,
+          );
+          const documentId = typeof document.id === 'string' ? document.id : '';
+          if (!documentId)
+            throw new ProductionError(
+              'PRODUCTION_CONFLICT',
+              'INBOUND_DOCUMENT_MISSING',
+            );
+          await service.linkInbound(
+            actor(c),
+            draft.report.id,
+            documentId,
+            scope,
+            multiWarehouse ? warehouseId : undefined,
+          );
+        }
         return c.json({
           data: await service.getShiftReport(actor(c), draft.report.id, scope),
         });

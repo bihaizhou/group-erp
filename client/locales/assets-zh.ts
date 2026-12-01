@@ -79,7 +79,7 @@ export const assets = {
     electronics: '电子设备',
     furniture: '办公家具',
     vehicle: '车辆',
-    machinery: '生产工具',
+    machinery: '机械设备',
     instrument: '检测仪器',
     other: '其他',
   },

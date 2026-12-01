@@ -330,12 +330,14 @@ function RecordForm({
   const suggested = suggestedCode.data?.data.code;
   useEffect(() => {
     if (!suggested) return;
+    if (form.formState.dirtyFields.code) return;
     const current = text(form.getValues('code'));
     // Keep the code in sync with the name only while the field still holds the
     // generated value; once the user edits or clears it, leave it alone.
     if (current !== autoCodeRef.current) return;
     autoCodeRef.current = suggested;
-    if (current !== suggested) form.setValue('code', suggested);
+    if (current !== suggested)
+      form.setValue('code', suggested, { shouldDirty: false });
   }, [suggested, form, values.code]);
   useEffect(() => onBusy(busy), [busy, onBusy]);
   useEffect(
@@ -587,7 +589,12 @@ function RecordForm({
                 excludeId={record?.id}
               />
             ) : null}
-            {bound('code', 'text', false, Boolean(record))}
+            {bound(
+              'code',
+              'text',
+              false,
+              Boolean(record && record.status !== 'draft'),
+            )}
             {active ? (
               <p className='text-sm text-muted-foreground'>
                 {t(

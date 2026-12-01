@@ -24,7 +24,7 @@ function Field({ label, value }: { label: string; value: string }) {
 }
 
 export function HseDetailDialog({ kind, row, onClose }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!row) return null;
   const incident = kind === 'incident' ? (row as HseIncident) : null;
   const hazard = kind === 'hazard' ? (row as HseHazard) : null;
@@ -58,7 +58,10 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
               />
               <Field
                 label={t('hse.fields.occurredAt')}
-                value={incident.occurredAt.slice(0, 10)}
+                value={new Date(incident.occurredAt).toLocaleString(
+                  i18n.language,
+                  { dateStyle: 'short', timeStyle: 'short' },
+                )}
               />
               <Field
                 label={t('hse.fields.location')}

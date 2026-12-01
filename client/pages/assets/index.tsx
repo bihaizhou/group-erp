@@ -1036,7 +1036,17 @@ export default function AssetsPage() {
                         </span>
                         {event.fromStatus || event.toStatus ? (
                           <span className='ml-2 text-muted-foreground'>
-                            {event.fromStatus ?? '—'} → {event.toStatus ?? '—'}
+                            {event.fromStatus
+                              ? t(`assets.status.${event.fromStatus}`, {
+                                  defaultValue: event.fromStatus,
+                                })
+                              : '—'}{' '}
+                            →{' '}
+                            {event.toStatus
+                              ? t(`assets.status.${event.toStatus}`, {
+                                  defaultValue: event.toStatus,
+                                })
+                              : '—'}
                           </span>
                         ) : null}
                         <span className='ml-2 text-muted-foreground'>

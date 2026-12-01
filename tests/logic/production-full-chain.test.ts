@@ -1107,8 +1107,9 @@ test('allows two product SKUs with explicit output types (metal + sand) and keep
     materials,
   });
 
-  // Two product rows that resolve to the same output type must be rejected.
-  const clashing = await send(
+  // Multiple distinct SKUs sharing the same outputType (e.g. crushed iron +
+  // copper sand both under `metal`) are allowed for multi-metal slag lines.
+  const multiMetal = await send(
     f.admin,
     `/production/setup/${f.unit.id}`,
     setupBody([
@@ -1124,15 +1125,12 @@ test('allows two product SKUs with explicit output types (metal + sand) and keep
         skuId: sandSku.id,
         outputType: 'metal',
         defaultWarehouseId: f.warehouse.id,
-        notes: 'metal B clash',
+        notes: 'metal B',
       },
     ]),
     'PUT',
   );
-  expect(clashing.status).toBe(400);
-  expect(JSON.stringify(await clashing.json())).toContain(
-    'OUTPUT_TYPE_DUPLICATE',
-  );
+  expect(multiMetal.status).toBe(200);
 
   // Distinct output types: metal + sand both as product rows.
   const setup = await call(
