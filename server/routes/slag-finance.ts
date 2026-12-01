@@ -461,15 +461,20 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           }),
           c.get('authz').authorize({
             resource: { type: 'composite', id: 'warehouse.documents' },
-            action: 'scrapOutbound',
+            action: 'productionIssue',
           }),
         ]);
-        if (create.effect === 'deny' || !create.conditions?.database) {
+        if (
+          create.effect === 'deny' ||
+          outbound.effect === 'deny' ||
+          !create.conditions?.database ||
+          !outbound.conditions?.database
+        ) {
           throw new ApiError({
             status: 'PERMISSION_DENIED',
             domain: 'slag',
             reason: 'WAREHOUSE_PERMISSION_REQUIRED',
-            message: '缺少仓库出库单创建权限。',
+            message: '缺少仓库生产出库单创建权限。',
           });
         }
         const { id } = c.req.valid('param');
@@ -546,9 +551,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         }
         const access: WarehouseAccess = {
           policies: create.conditions.database,
-          types: outbound.conditions?.database
-            ? { scrapOutbound: outbound.conditions.database }
-            : {},
+          types: { productionIssue: outbound.conditions.database },
         };
         const createdIds: string[] = [];
         for (const [whId, lines] of byWh.entries()) {
@@ -557,12 +560,19 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             warehouseCreate.parse({
               requestKey: deterministicUuid(`shift-consume-out:${id}:${whId}`),
               content: {
-                kind: 'scrapOutbound',
+                kind: 'productionIssue',
                 subjectId,
                 warehouseId: whId,
                 occurredOn: text(report.reportDate),
                 reason: `生产班报原料/辅料消耗 ${text(report.reportDate)}`,
                 notes: `班报 ID: ${id}`,
+                productionEvidence: {
+                  reference: id,
+                  title: `生产班报消耗 ${text(report.reportDate)}`,
+                  description: '由已确认生产班报自动生成原料/辅料消耗出库草稿。',
+                  occurredOn: text(report.reportDate),
+                  shiftReportId: id,
+                },
                 lines: lines.map((line) => ({
                   id: randomUUID(),
                   selection: {
