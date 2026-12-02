@@ -30,8 +30,7 @@ function Alert({
     (node: HTMLDivElement | null) => {
       localRef.current = node;
       if (typeof ref === 'function') ref(node);
-      else if (ref && 'current' in ref)
-        (ref as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      else if (ref && 'current' in ref) ref.current = node;
     },
     [ref],
   );

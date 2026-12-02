@@ -13,6 +13,7 @@ export const operations = {
   retry: '重试',
   loading: '加载中…',
   processed: '处理量',
+  unitTon: '吨',
   metal: '金属产量',
   sand: '砂料产量',
   metalRate: '金属产率',

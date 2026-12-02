@@ -84,6 +84,7 @@ describe('app client routes', () => {
       [...companyScopeRoutes.entries()].sort(([a], [b]) => a.localeCompare(b)),
     ).toEqual([
       ['/functions/assets', 'assets/companies'],
+      ['/functions/finance', 'finance/companies'],
       ['/functions/hse', 'hse/companies'],
       ['/functions/hse/actions', 'hse/companies'],
       ['/functions/hse/certificates', 'hse/companies'],
@@ -99,9 +100,14 @@ describe('app client routes', () => {
       ['/functions/procurement/overview', 'procurement/requestCompanies'],
       ['/functions/procurement/requests', 'procurement/requestCompanies'],
       ['/functions/procurement/settings', 'procurement/settings/companies'],
+      [
+        '/functions/procurement/settings/edit/:parameter',
+        'warehouse/settings/companies',
+      ],
       ['/functions/procurement/suppliers', 'procurement/supplierCompanies'],
       ['/functions/production/overview', 'production/companies'],
       ['/functions/production/report', 'production/companies'],
+      ['/functions/production/weighbills', 'slag/companies'],
       ['/functions/requisitions/overview', 'requisitions/requestCompanies'],
       ['/functions/requisitions/purposes', 'requisitions/purposeCompanies'],
       ['/functions/requisitions/requests', 'requisitions/requestCompanies'],
@@ -110,7 +116,7 @@ describe('app client routes', () => {
       ['/functions/sales/orders', 'sales/orders/companies'],
       ['/functions/sales/overview', 'sales/orders/companies'],
       ['/functions/sales/prices', 'sales/orders/companies'],
-      ['/functions/sales/receivables', 'sales/orders/companies'],
+      ['/functions/sales/receivables', 'sales/receivables/companies'],
       ['/functions/sales/settings', 'warehouse/settings/companies'],
       [
         '/functions/sales/settings/edit/:parameter',
@@ -172,6 +178,10 @@ describe('app client routes', () => {
       {
         name: 'production-shift-reports',
         authorizedAs: 'production-shift-reports',
+      },
+      {
+        name: 'production-weighbills',
+        authorizedAs: 'production-weighbills',
       },
       { name: 'production-equipment', authorizedAs: 'production-equipment' },
       {

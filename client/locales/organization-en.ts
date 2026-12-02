@@ -357,4 +357,7 @@ export const erp = {
   developmentBoundary:
     'Project expansion, investment decisions and handover arrive in a later release.',
   plannedHint: 'This module will appear here once it is available.',
+  noModulesTitle: 'No business modules available',
+  noModulesDescription:
+    'Your account has no business position permissions yet. Contact an administrator under Organization → Position permissions or System settings → Users.',
 };

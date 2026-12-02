@@ -1,5 +1,6 @@
 export const requestUi = {
   sourceProgress: 'Identification progress updated',
+  noLines: 'No line items yet',
   confirmMaterial: 'Material confirmed',
   attachments: 'Demand attachments',
   previousResults:

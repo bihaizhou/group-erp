@@ -1,5 +1,8 @@
 export const production = {
   title: '生产',
+  actions: '操作',
+  invalidFieldsError:
+    '提交失败：请检查填写的数值与时间格式（产量和时长不能为负数，时间须为 HH:mm 格式）。',
   settings: '生产设置',
   data: '生产数据',
   setup: '生产单元档案',

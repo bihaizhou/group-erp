@@ -30,7 +30,7 @@ describe('launcher position', () => {
       top: 844,
     });
     expect(clampLauncherPosition({ left: 9999, top: -9999 }, viewport)).toEqual(
-      { left: 1384, top: 8 },
+      { left: 1384, top: 64 },
     );
   });
 

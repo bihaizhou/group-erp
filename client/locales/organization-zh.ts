@@ -326,4 +326,7 @@ export const erp = {
   functionsBoundary: '各公司职能平台的统一入口；数据按公司与岗位范围隔离。',
   developmentBoundary: '项目拓展、投资决策与运营移交将在后续版本开放。',
   plannedHint: '该模块上线后将在此展示入口。',
+  noModulesTitle: '暂无可用业务模块',
+  noModulesDescription:
+    '当前账号尚未分配任何业务岗位权限，请联系管理员在“组织架构 → 岗位权限”或“系统设置 → 用户管理”中为您开通权限。',
 };

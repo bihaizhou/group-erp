@@ -162,10 +162,13 @@ export function FloatingChat(): ReactElement | null {
   useEffect(() => {
     const check = () =>
       setDeniedPage(Boolean(document.querySelector('[data-access-denied="true"]')));
-    check();
+    const frame = requestAnimationFrame(check);
     const observer = new MutationObserver(check);
     observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [pathname]);
 
   if (!panel.available || deniedPage) return null;

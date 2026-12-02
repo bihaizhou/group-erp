@@ -32,15 +32,31 @@ const zhCN: AppResource = {
   ...fileUi,
   ...agentChat,
   'status.sessionExpired': '登录会话已结束，请重新登录后继续。',
+  'status.deniedCompany':
+    '当前账号没有访问此模块公司的权限，请联系管理员配置岗位权限。',
+  'status.thisPage': '当前页面',
   common: {
     readOnlyView: '只读：你可以查看本页内容，不能新增或修改。',
     readOnlyFill: '只读：确认、审批与发布由负责人操作。',
   },
   actions: { ...systemZhCN.actions, signInAgain: '重新登录' },
+  navigation: {
+    ...systemZhCN.navigation,
+    backHome: '返回首页',
+    inbox: '消息收件箱',
+  },
+  chat: {
+    ...agentChat.chat,
+    assistant: '智能助手',
+  },
   settings: {
     ...systemZhCN.settings,
     permissionSearch: '搜索页面或字段',
     discard: '放弃',
+    invalidUsername:
+      '用户名仅支持 3–30 位字母、数字、下划线或点号（不能包含连字符 -）。',
+    rolesPositionHint:
+      '角色权限集合在“系统设置 → 权限管理”中配置；员工的日常业务权限建议通过“组织架构 → 岗位权限”按岗位匹配同步，避免手工直授产生冲突。',
   },
   permissionActions: {
     read: '查看',

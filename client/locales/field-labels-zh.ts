@@ -2,6 +2,7 @@
  * 集合字段的通用中文名，供权限编辑器在字段没有专门titleKey时使用。
  */
 export const fieldLabel = {
+  assetId: '关联固定资产',
   subjectId: '所属主体',
   unitId: '所属单元',
   personId: '人员',

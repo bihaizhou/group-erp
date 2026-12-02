@@ -1,5 +1,8 @@
 export const production = {
   title: 'Production',
+  actions: 'Actions',
+  invalidFieldsError:
+    'Submission failed: check numeric values and time format (quantities and durations cannot be negative, times must use HH:mm).',
   settings: 'Production settings',
   data: 'Production data',
   setup: 'Production unit setup',

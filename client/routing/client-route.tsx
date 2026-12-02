@@ -120,14 +120,18 @@ function RoutedErrorBoundary({
 }
 
 function ClientPageDenied(inputProps: ClientRouteProps): ReactElement {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { route } = inputProps;
   const titleKey =
     route.navigation?.title ??
     route.breadcrumb?.title ??
     pagePermissionTitles[route.name];
   const label = titleKey
-    ? t(titleKey, { ns: route.packageName, defaultValue: t(titleKey) })
+    ? route.packageName && i18n.exists(titleKey, { ns: route.packageName })
+      ? t(titleKey, { ns: route.packageName })
+      : i18n.exists(titleKey)
+        ? t(titleKey)
+        : titleKey
     : t('status.thisPage', { defaultValue: '当前页面' });
 
   return (

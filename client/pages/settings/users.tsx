@@ -79,6 +79,14 @@ function UserName({ user }: { readonly user: ManagedUser }): ReactElement {
   );
 }
 
+function useOptionalSessionUserId(): string | undefined {
+  try {
+    return useAuthentication().session?.user.id;
+  } catch {
+    return undefined;
+  }
+}
+
 function UserActions({
   user,
   reload,
@@ -87,11 +95,11 @@ function UserActions({
   readonly reload: (updated?: ManagedUser) => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const { session } = useAuthentication();
+  const currentUserId = useOptionalSessionUserId();
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new UsersClient(api), [api]);
-  const isSelf = session?.user.id === user.id;
+  const isSelf = currentUserId === user.id;
   const canDisable = useUserPermission('disable', user.id) && !isSelf;
   const canEnable = useUserPermission('enable', user.id);
   const canRevoke = useUserPermission('revoke-sessions', user.id) && !isSelf;

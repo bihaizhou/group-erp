@@ -4,6 +4,7 @@
  * current language instead of its English column name.
  */
 export const fieldLabel = {
+  assetId: 'Fixed asset',
   subjectId: 'Company',
   unitId: 'Unit',
   personId: 'Person',

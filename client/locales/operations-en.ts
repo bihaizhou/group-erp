@@ -13,6 +13,7 @@ export const operations = {
   retry: 'Retry',
   loading: 'Loading…',
   processed: 'Processed',
+  unitTon: 't',
   metal: 'Metal output',
   sand: 'Sand output',
   metalRate: 'Metal yield',

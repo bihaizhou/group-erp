@@ -1,5 +1,6 @@
 export const requestUi = {
   sourceProgress: '治理进度更新',
+  noLines: '暂无明细',
   confirmMaterial: '确认物料',
   attachments: '需求附件',
   previousResults: '当前显示上次加载的结果，请重试更新查询。',

@@ -48,7 +48,7 @@ export default function ExecutionAction() {
       {},
       !!id,
     ),
-    [reasonDraft, setReason] = useState<string | null>(null),
+    [reasonDraft, setReasonDraft] = useState<string | null>(null),
     [quantities, setQuantities] = useState<Record<string, string>>({}),
     [attempted, setAttempted] = useState(false),
     [busy, setBusy] = useState(false),
@@ -311,7 +311,7 @@ export default function ExecutionAction() {
                     value={reason}
                     disabled={busy || !allowed}
                     maxLength={3000}
-                    onChange={(event) => setReason(event.target.value)}
+                    onChange={(event) => setReasonDraft(event.target.value)}
                   />
                   {attempted && !reason.trim() && (
                     <FieldError>{t(ui('required'))}</FieldError>

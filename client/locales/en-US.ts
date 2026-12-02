@@ -34,6 +34,9 @@ const enUS = {
   ...fileUi,
   ...agentChat,
   'status.sessionExpired': 'Your session has ended. Sign in again to continue.',
+  'status.deniedCompany':
+    'Your account does not have permission to access this company module. Contact an administrator to configure position permissions.',
+  'status.thisPage': 'this page',
   common: {
     readOnlyView:
       'Read-only: you can view this page but cannot add or change anything.',
@@ -41,10 +44,23 @@ const enUS = {
       'Read-only: confirming, approving and publishing are reserved for managers.',
   },
   actions: { ...systemEnUS.actions, signInAgain: 'Sign in again' },
+  navigation: {
+    ...systemEnUS.navigation,
+    backHome: 'Back to home',
+    inbox: 'Inbox',
+  },
+  chat: {
+    ...agentChat.chat,
+    assistant: 'Assistant',
+  },
   settings: {
     ...systemEnUS.settings,
     permissionSearch: 'Search pages or fields',
     discard: 'Discard',
+    invalidUsername:
+      'Username must be 3–30 letters, digits, underscores, or dots (no hyphens).',
+    rolesPositionHint:
+      'Configure role permission sets under System settings → Permissions; daily business access is best synced via Organization → Position permissions to avoid direct-grant conflicts.',
   },
   permissionActions: {
     read: 'View',
