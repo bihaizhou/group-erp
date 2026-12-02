@@ -50,3 +50,6 @@ jobs:
       # 模板升级后新增的 tests/server/config.test.ts 等也在这里运行。
       - name: 应用单元测试
         run: pnpm test
+
+      - name: 生产构建门禁校验
+        run: pnpm build

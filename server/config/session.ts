@@ -18,45 +18,54 @@ const session: AppConfigFactory<AppSessionConfigInput> = defineAppConfig({
       generate: 'secret',
     }),
   },
-  defaults: ({ paths, env, routing }) => ({
-    enabled: true,
-    default: 'memory',
-    cookie: {
-      name: `nocobase_session_${createAppCookieScope(routing.publicBasePath)}`,
-      // A distinct name also keeps a child application from reading a parent's cookie sent under an overlapping path.
-      path: normalizeBasePath(routing.publicBasePath) || '/',
-      secure: env.NODE_ENV === 'production',
-      httpOnly: true,
-      sameSite: 'lax' as const,
-      partitioned: false,
-      expireOnClose: false,
-    },
-    lifetime: {
-      absolute: '2h',
-      rolling: true,
-    },
-    previousSecrets: [],
-    gcLottery: { hits: 2, total: 100 },
-    stores: {
-      memory: {
-        driver: 'memory',
-        base: 'nocobase:session:',
+  defaults: ({ paths, env, routing }) => {
+    const storeName =
+      env.SESSION_STORE === 'redis' || env.SESSION_STORE === 'fs'
+        ? env.SESSION_STORE
+        : 'memory';
+    return {
+      enabled: true,
+      default: storeName,
+      cookie: {
+        name: `nocobase_session_${createAppCookieScope(routing.publicBasePath)}`,
+        // A distinct name also keeps a child application from reading a parent's cookie sent under an overlapping path.
+        path: normalizeBasePath(routing.publicBasePath) || '/',
+        secure: env.NODE_ENV === 'production' && env.SESSION_COOKIE_SECURE !== 'false',
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        partitioned: false,
+        expireOnClose: false,
       },
-      fs: {
-        driver: 'fs',
-        base: paths.storage('sessions'),
+      lifetime: {
+        absolute: '2h',
+        rolling: true,
       },
-      redis: {
-        driver: 'redis',
-        host: '127.0.0.1',
-        port: 6379,
-        db: 0,
-        base: 'nocobase:session:',
-        tls: false,
+      previousSecrets: [],
+      gcLottery: { hits: 2, total: 100 },
+      stores: {
+        memory: {
+          driver: 'memory',
+          base: 'nocobase:session:',
+        },
+        fs: {
+          driver: 'fs',
+          base: paths.storage('sessions'),
+        },
+        redis: {
+          driver: 'redis',
+          host: env.SESSION_REDIS_HOST || '127.0.0.1',
+          port: Number(env.SESSION_REDIS_PORT || 6379),
+          db: Number(env.SESSION_REDIS_DB || 0),
+          ...(env.SESSION_REDIS_PASSWORD
+            ? { password: env.SESSION_REDIS_PASSWORD }
+            : {}),
+          base: 'nocobase:session:',
+          tls: env.SESSION_REDIS_TLS === 'true',
+        },
+        null: { driver: 'null' },
       },
-      null: { driver: 'null' },
-    },
-  }),
+    };
+  },
 });
 
 export default session;

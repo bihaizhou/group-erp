@@ -10,9 +10,12 @@ const logging: AppConfigFactory<AppLoggingConfig> = defineAppConfig(
     file: {
       enabled: true,
       name: 'app',
-      retentionDays: 7,
-      maxFileSizeMB: 10,
-      maxTotalSizeMB: 500,
+      retentionDays: Number(
+        runtime.env.LOG_RETENTION_DAYS ||
+          (runtime.env.NODE_ENV === 'production' ? 180 : 7),
+      ),
+      maxFileSizeMB: 20,
+      maxTotalSizeMB: runtime.env.NODE_ENV === 'production' ? 2048 : 500,
     },
     loggers: {
       request: { file: { name: 'request' } },

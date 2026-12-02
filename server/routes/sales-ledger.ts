@@ -22,8 +22,17 @@ import {
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { bodyLimit } from 'hono/body-limit';
+import { databaseManagerToken } from '@nocobase/db';
+import { z } from 'zod';
 import type { MaterialPolicies } from '../providers/material-service.js';
 import { executionResourceIds } from '../providers/execution-resources.js';
+import { currentCompanyForUser } from '../providers/company-identity.js';
+import { isSuperAdmin } from '../providers/super-admin.js';
+import { companyScopedExecutionPolicies } from '../providers/company-scoped-policies.js';
+import {
+  assertPeriodOpen,
+  recordFinanceAudit,
+} from '../providers/finance-governance.js';
 import {
   executionMeta,
   executionParams,
@@ -55,6 +64,8 @@ type Env = AuthEnv &
 export const salesLedgerRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
     const router = new Hono<Env>(),
+      database = app.container.resolve(databaseManagerToken),
+      timeZone = app.config.get<string>('people.timeZone') ?? 'Asia/Shanghai',
       auth = app.container.resolve(authenticationToken),
       authz = app.container.resolve(authorizationToken),
       service = app.container.resolve(salesLedgerServiceToken),
@@ -91,6 +102,70 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           if (decision.effect === 'deny' || !decision.conditions?.database)
             return fail('STOCK_FORBIDDEN');
           c.set('executionPolicies', decision.conditions.database);
+          await next();
+        }),
+      allowedReceivable = (action: 'read' | 'update') =>
+        createMiddleware<Env>(async (c, next) => {
+          const salesDecision = await c.get('authz').authorize({
+            resource: {
+              type: 'composite',
+              id: executionResourceIds.salesOrders,
+            },
+            action,
+          });
+          if (
+            salesDecision.effect !== 'deny' &&
+            salesDecision.conditions?.database
+          ) {
+            c.set('executionPolicies', salesDecision.conditions.database);
+            await next();
+            return;
+          }
+          const finAction = action === 'read' ? 'read' : 'manage';
+          const finDecision = await c.get('authz').authorize({
+            resource: { type: 'settings', id: 'finance' },
+            action: finAction,
+          });
+          if (finDecision.effect !== 'permit') return fail('STOCK_FORBIDDEN');
+          const principal = { type: 'user', id: c.get('auth')!.user.id };
+          const readAll =
+            (
+              await c.get('authz').authorize({
+                resource: { type: 'settings', id: 'finance' },
+                action: 'readAll',
+              })
+            ).effect === 'permit';
+          const superAdmin = await isSuperAdmin(database, principal);
+          if (action === 'read' && (readAll || superAdmin)) {
+            c.set(
+              'executionPolicies',
+              await companyScopedExecutionPolicies(database, null, false),
+            );
+            await next();
+            return;
+          }
+          if (action === 'update' && superAdmin) {
+            c.set(
+              'executionPolicies',
+              await companyScopedExecutionPolicies(database, null, true),
+            );
+            await next();
+            return;
+          }
+          const ownCompany = await currentCompanyForUser(
+            database,
+            timeZone,
+            principal,
+          );
+          if (!ownCompany) return fail('STOCK_FORBIDDEN');
+          c.set(
+            'executionPolicies',
+            await companyScopedExecutionPolicies(
+              database,
+              ownCompany,
+              action === 'update',
+            ),
+          );
           await next();
         }),
       describe = (
@@ -202,8 +277,111 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
     );
 
     router.get(
+      '/sales/receivables/companies',
+      allowedReceivable('read'),
+      describe(
+        'salesReceivableCompanies',
+        'List companies accessible to sales receivables',
+        listResponse(executionProjection, executionMeta),
+      ),
+      async (c) => {
+        const policy = policies(c).orgSubjects;
+        if (!policy || policy.read === false) return fail('STOCK_FORBIDDEN');
+        const rows = await database
+          .repository('orgSubjects')
+          .withPolicy(policy)
+          .findMany({
+            filter: { status: 'active' },
+            limit: 500,
+          });
+        const str = (v: unknown) => (typeof v === 'string' ? v : '');
+        const items = rows
+          .filter((row) => str(row.type) === 'company')
+          .map((row) => ({
+            id: str(row.id),
+            code: str(row.code),
+            name: str(row.name),
+          }));
+        return c.json({
+          data: items,
+          meta: meta(1, items.length || 1, items.length),
+        });
+      },
+    );
+    router.get(
+      '/sales/receivables/partnerOptions',
+      allowedReceivable('read'),
+      describe(
+        'salesReceivablePartnerOptions',
+        'List customers accessible for filtering sales receivables',
+        listResponse(executionProjection, executionMeta),
+      ),
+      apiValidator(
+        'query',
+        receivableQuery
+          .pick({ subjectId: true, page: true, pageSize: true })
+          .extend({ q: z.string().trim().max(200).optional() }),
+      ),
+      async (c) => {
+        const str = (v: unknown) => (typeof v === 'string' ? v : '');
+        const query = c.req.valid('query');
+        const needle = (query.q ?? '').toLowerCase();
+        const p = policies(c);
+        const orgPolicy = p.orgSubjects;
+        if (!orgPolicy || orgPolicy.read === false) return fail('STOCK_FORBIDDEN');
+        const company = await database
+          .repository('orgSubjects')
+          .withPolicy(orgPolicy)
+          .findOne({ filter: { id: query.subjectId, status: 'active' } });
+        if (!company) return fail('STOCK_FORBIDDEN');
+        const [partners, rolePolicies, companyScopes] = await Promise.all([
+          database
+            .repository('businessPartners')
+            .findMany({ filter: { status: 'active' }, limit: 500 }),
+          database
+            .repository('partnerRolePolicies')
+            .findMany({
+              filter: { partnerRole: 'customer', status: 'active' },
+              limit: 500,
+            }),
+          database
+            .repository('partnerCompanyScopes')
+            .findMany({ filter: { subjectId: query.subjectId }, limit: 500 }),
+        ]);
+        const scopedPolicyIds = new Set(
+          companyScopes.map((s) => str(s.policyId)),
+        );
+        const allowedPartnerIds = new Set(
+          rolePolicies
+            .filter(
+              (rp) =>
+                str(rp.scopeMode) === 'all' || scopedPolicyIds.has(str(rp.id)),
+            )
+            .map((rp) => str(rp.partnerId)),
+        );
+        const items = partners
+          .filter((bp) => allowedPartnerIds.has(str(bp.id)))
+          .filter(
+            (bp) =>
+              !needle ||
+              str(bp.code).toLowerCase().includes(needle) ||
+              str(bp.name).toLowerCase().includes(needle),
+          )
+          .map((bp) => ({
+            id: str(bp.id),
+            code: str(bp.code),
+            name: str(bp.name),
+          }));
+        const start = (query.page - 1) * query.pageSize;
+        return c.json({
+          data: items.slice(start, start + query.pageSize),
+          meta: meta(query.page, query.pageSize, items.length),
+        });
+      },
+    );
+    router.get(
       '/sales/receivables',
-      allowed('read'),
+      allowedReceivable('read'),
       describe(
         'salesReceivables',
         'List shipment receivables with paid and outstanding balances',
@@ -221,7 +399,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
     );
     router.get(
       '/sales/receivables/:id',
-      allowed('read'),
+      allowedReceivable('read'),
       describe(
         'salesReceivableDetail',
         'Read a receivable and the payments registered against it',
@@ -235,7 +413,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
     );
     router.post(
       '/sales/receivables/:id/payments',
-      allowed('update'),
+      allowedReceivable('update'),
       limit,
       describe(
         'salesReceivablePaymentCreate',
@@ -245,18 +423,43 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', executionParams),
       apiValidator('json', paymentCreate),
-      async (c) =>
-        c.json(
-          {
-            data: await service.registerPayment(
-              c.req.valid('param').id,
-              c.req.valid('json'),
-              policies(c),
-              actor(c),
-            ),
-          },
-          201,
-        ),
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const payload = c.req.valid('json');
+        const recvRow = (await database
+          .repository('salesReceivables')
+          .findOne({ filter: { id } })) as Record<string, unknown> | null;
+        if (recvRow && typeof recvRow.subjectId === 'string') {
+          const checkDate = payload.paidAt || new Date().toISOString().slice(0, 10);
+          await assertPeriodOpen(database, recvRow.subjectId, checkDate);
+        }
+        const user = actor(c);
+        const result = await service.registerPayment(
+          id,
+          payload,
+          policies(c),
+          user,
+        );
+        if (recvRow && typeof recvRow.subjectId === 'string') {
+          await recordFinanceAudit(database, {
+            subjectId: recvRow.subjectId,
+            entityType: 'sales_payment',
+            entityId: id,
+            entityNo:
+              typeof recvRow.code === 'string' ? recvRow.code : undefined,
+            action: 'settle',
+            actorId: user.id,
+            reason: payload.note ?? undefined,
+            after: {
+              amount: payload.amount,
+              paidAt: payload.paidAt,
+              method: payload.method,
+              reference: payload.reference ?? null,
+            },
+          });
+        }
+        return c.json({ data: result }, 201);
+      },
     );
 
     const root = new Hono();

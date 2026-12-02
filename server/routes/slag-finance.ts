@@ -25,6 +25,30 @@ import { z } from 'zod';
 import { warehouseCreate } from '../providers/execution-model.js';
 import { warehouseServiceToken } from '../providers/execution.js';
 import type { WarehouseAccess } from '../providers/warehouse-service.js';
+import { currentCompanyForUser } from '../providers/company-identity.js';
+import { isSuperAdmin } from '../providers/super-admin.js';
+import { companyScopedWarehouseDraftAccess } from '../providers/company-scoped-policies.js';
+import {
+  calcDryTonsMilli,
+  calcIncludedTaxCents,
+  formatMoney,
+  formatScaled,
+  formatTons,
+  minMoney,
+  moneyNumber,
+  multiplyQtyPriceToCents,
+  parseScaled,
+  toCents,
+  toMilliTons,
+} from '../providers/decimal.js';
+import {
+  computeFinanceSummarySql,
+  findAllChunked,
+} from '../providers/finance-analytics.js';
+import {
+  assertPeriodOpen,
+  recordFinanceAudit,
+} from '../providers/finance-governance.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 type Row = Record<string, unknown>;
@@ -38,16 +62,26 @@ const errors = {
 };
 const object = z.record(z.string(), z.unknown());
 
+const EFFECTIVE_ORDER_STATUSES = new Set([
+  'approved',
+  'inExecution',
+  'partiallyFulfilled',
+  'fulfilled',
+  'completed',
+  'closed',
+]);
+
 const text = (value: unknown) =>
-  typeof value === 'string' ? value : value == null ? '' : String(value);
+  typeof value === 'string'
+    ? value
+    : typeof value === 'number' || typeof value === 'boolean'
+      ? String(value)
+      : '';
 
 const num = (value: unknown) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };
-
-const round2 = (value: number) => Math.round(value * 100) / 100;
-const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 function deterministicUuid(seed: string) {
   const hash = createHash('sha256').update(seed).digest('hex');
@@ -56,6 +90,33 @@ function deterministicUuid(seed: string) {
 
 const subjectQuery = z.object({
   subjectId: z.string().uuid().optional(),
+});
+
+const summaryQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  dateFrom: z.iso.date().optional(),
+  dateTo: z.iso.date().optional(),
+});
+
+const weighbillListQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  dateFrom: z.iso.date().optional(),
+  dateTo: z.iso.date().optional(),
+  status: z.enum(['recorded', 'void']).optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(2000).default(200),
+});
+
+const payableListQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  dateFrom: z.iso.date().optional(),
+  dateTo: z.iso.date().optional(),
+  direction: z.enum(['payable', 'receivable']).optional(),
+  status: z.enum(['open', 'partial', 'paid', 'void', 'reversed']).optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(2000).default(200),
 });
 
 const weighbillCreate = z.strictObject({
@@ -75,6 +136,32 @@ const weighbillCreate = z.strictObject({
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
+const weighbillVoidBody = z.strictObject({
+  reason: z.string().trim().min(2).max(500),
+});
+
+const weighbillImportRow = z.object({
+  businessDate: z.string().trim().min(1),
+  plateNo: z.string().trim().min(1).max(32),
+  sourceName: z.string().trim().min(1).max(200),
+  grossTons: z.coerce.number(),
+  tareTons: z.coerce.number(),
+  moisturePct: z.coerce.number().default(0),
+  settlementMode: z
+    .enum(['disposal_fee', 'purchase_cost'])
+    .default('disposal_fee'),
+  unitPrice: z.coerce.number().default(0),
+  autoSettlement: z.boolean().default(true),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+const weighbillImportBody = z.strictObject({
+  subjectId: z.string().uuid(),
+  warehouseId: z.string().uuid().nullable().optional(),
+  skuId: z.string().uuid().nullable().optional(),
+  rows: z.array(weighbillImportRow).min(1).max(500),
+});
+
 const idParams = z.object({ id: z.string().uuid() });
 
 const consumeOutboundBody = z.object({
@@ -90,8 +177,25 @@ const payableCreate = z.strictObject({
   businessDate: z.iso.date(),
   dueDate: z.iso.date().nullable().optional(),
   amount: z.number().positive(),
+  taxRate: z.number().min(0).max(50).default(0),
   invoiceNo: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+const payableImportRow = z.object({
+  counterpartyName: z.string().trim().min(1).max(200),
+  direction: z.enum(['payable', 'receivable']).default('payable'),
+  businessDate: z.string().trim().min(1),
+  dueDate: z.string().trim().nullable().optional(),
+  amount: z.coerce.number(),
+  taxRate: z.coerce.number().default(0),
+  invoiceNo: z.string().trim().max(100).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+const payableImportBody = z.strictObject({
+  subjectId: z.string().uuid(),
+  rows: z.array(payableImportRow).min(1).max(500),
 });
 
 const payableSettle = z.strictObject({
@@ -100,8 +204,27 @@ const payableSettle = z.strictObject({
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
+const payableReverseBody = z.strictObject({
+  reason: z.string().trim().min(2).max(500),
+  reversalDate: z.iso.date().optional(),
+});
+
 const syncPoBody = z.strictObject({
   subjectId: z.string().uuid(),
+});
+
+const periodActionBody = z.strictObject({
+  subjectId: z.string().uuid(),
+  period: z.string().regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM'),
+  reason: z.string().trim().max(500).optional(),
+});
+
+const auditLogQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  entityType: z
+    .enum(['weighbill', 'payable', 'period', 'sales_payment', 'shift_report'])
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 export const slagFinanceRoutes: AppApiRouteContribution<Application> =
@@ -110,6 +233,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     const warehouse = app.container.resolve(warehouseServiceToken);
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
+    const timeZone =
+      app.config.get<string>('people.timeZone') ?? 'Asia/Shanghai';
 
     const actor = (c: Context<Env>) => {
       const user = c.get('auth')?.user;
@@ -124,40 +249,154 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       return { id: String(user.id) };
     };
 
-    const requirePerm = async (
-      c: Context<Env>,
-      checks: { type: 'page' | 'composite'; id: string; action: string }[],
-    ) => {
-      for (const check of checks) {
-        const decision = await c.get('authz').authorize({
-          resource: { type: check.type, id: check.id },
-          action: check.action,
-        });
-        if (decision.effect !== 'deny') return;
-      }
-      throw new ApiError({
+    const principalOf = (c: Context<Env>) => ({
+      type: 'user',
+      id: actor(c).id,
+    });
+
+    const denied = (domain = 'slag-finance', message = 'Permission denied.') =>
+      new ApiError({
         status: 'PERMISSION_DENIED',
-        domain: 'slag-finance',
+        domain,
         reason: 'PERMISSION_DENIED',
-        message: 'Permission denied.',
+        message,
       });
+
+    const permits = async (
+      c: Context<Env>,
+      type: 'settings' | 'composite' | 'page',
+      id: string,
+      action: string,
+    ): Promise<boolean> => {
+      const decision = await c.get('authz').authorize({
+        resource: { type, id },
+        action,
+      });
+      if (type === 'composite') {
+        return decision.effect !== 'deny' && Boolean(decision.conditions?.database);
+      }
+      return decision.effect === 'permit';
+    };
+
+    /**
+     * Resolves and strictly validates company scope for slag / finance routes.
+     * - Non-readAll users are strictly bound to their active employment company.
+     * - Cross-company writes are blocked unless the caller is superAdmin.
+     */
+    const resolveScopedSubject = async (
+      c: Context<Env>,
+      requested: string | undefined,
+      readAllResources: readonly ('production' | 'finance' | 'operations')[],
+      write: boolean,
+    ): Promise<string | null> => {
+      const principal = principalOf(c);
+      const superAdmin = await isSuperAdmin(database, principal);
+      if (superAdmin) return requested ?? null;
+
+      let canReadAll = false;
+      for (const res of readAllResources) {
+        if (await permits(c, 'settings', res, 'readAll')) {
+          canReadAll = true;
+          break;
+        }
+      }
+      const ownCompany = await currentCompanyForUser(
+        database,
+        timeZone,
+        principal,
+      );
+
+      if (write) {
+        if (!ownCompany) {
+          throw denied('slag-finance', '当前账号未绑定有效在职公司，无法执行业务写入。');
+        }
+        if (requested && requested !== ownCompany) {
+          throw denied('slag-finance', '无权操作其他项目公司的数据。');
+        }
+        return ownCompany;
+      }
+
+      if (canReadAll) return requested ?? null;
+      if (!ownCompany) {
+        throw denied('slag-finance', '当前账号未绑定有效在职公司，无法查看业务数据。');
+      }
+      if (requested && requested !== ownCompany) {
+        throw denied('slag-finance', '无权查看其他项目公司的数据。');
+      }
+      return ownCompany;
+    };
+
+    const listPermittedCompanies = async (
+      c: Context<Env>,
+      readAllResources: readonly ('production' | 'finance' | 'operations')[],
+    ) => {
+      const principal = principalOf(c);
+      const superAdmin = await isSuperAdmin(database, principal);
+      let canReadAll = superAdmin;
+      if (!canReadAll) {
+        for (const res of readAllResources) {
+          if (await permits(c, 'settings', res, 'readAll')) {
+            canReadAll = true;
+            break;
+          }
+        }
+      }
+      if (canReadAll) {
+        const rows = (await database.repository('orgSubjects').findMany({
+          filter: { status: 'active', type: 'company' },
+          limit: 500,
+        })) as unknown as Row[];
+        return rows.map((row) => ({
+          id: text(row.id),
+          code: text(row.code),
+          name: text(row.name),
+        }));
+      }
+      const ownCompany = await currentCompanyForUser(
+        database,
+        timeZone,
+        principal,
+      );
+      if (!ownCompany) return [];
+      const row = (await database.repository('orgSubjects').findOne({
+        filter: { id: ownCompany, status: 'active' },
+      })) as unknown as Row | null;
+      if (!row || text(row.type) !== 'company') return [];
+      return [
+        {
+          id: text(row.id),
+          code: text(row.code),
+          name: text(row.name),
+        },
+      ];
     };
 
     const slagRouter = new Hono<Env>();
     const finRouter = new Hono<Env>();
 
     for (const p of [
+      '/companies',
+      '/options',
       '/weighbills',
+      '/weighbills/import',
       '/weighbills/:id/inbound',
+      '/weighbills/:id/void',
       '/shift-reports/:id/consume-outbound',
     ]) {
       slagRouter.use(p, auth.required(), authz.middleware());
     }
     for (const p of [
+      '/companies',
       '/summary',
       '/payables',
+      '/payables/import',
       '/payables/sync-po',
       '/payables/:id/settle',
+      '/payables/:id/reverse',
+      '/periods',
+      '/periods/close',
+      '/periods/reopen',
+      '/audit-logs',
     ]) {
       finRouter.use(p, auth.required(), authz.middleware());
     }
@@ -165,60 +404,196 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.onError(apiErrorHandler);
     finRouter.onError(apiErrorHandler);
 
-    // 1. List raw slag weighbills + totals
+    // 0a. Slag weighbridge company selector (accessible to production, warehouse, and finance roles)
     slagRouter.get(
-      '/weighbills',
+      '/companies',
       describeRoute({
-        summary: 'List raw slag intake weighbills',
+        summary: 'List companies available to raw slag weighbridge operations',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      async (c) => {
+        const canRead =
+          (await permits(c, 'settings', 'production', 'read')) ||
+          (await permits(c, 'settings', 'production', 'report')) ||
+          (await permits(c, 'settings', 'finance', 'read')) ||
+          (await permits(c, 'composite', 'warehouse.documents', 'read'));
+        if (!canRead) throw denied('slag');
+        const items = await listPermittedCompanies(c, [
+          'production',
+          'finance',
+        ]);
+        return c.json({
+          data: items,
+          meta: { total: items.length, page: 1, pageSize: items.length || 1 },
+        });
+      },
+    );
+
+    // 0b. Lightweight options for weighbill dialog (warehouses, units, slag SKUs)
+    slagRouter.get(
+      '/options',
+      describeRoute({
+        summary: 'List company warehouses, production units and SKUs for slag weighbills',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', subjectQuery),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'production-overview', action: 'access' },
-          { type: 'page', id: 'production-shift-reports', action: 'access' },
-          { type: 'page', id: 'finance-overview', action: 'access' },
-        ]);
-        const { subjectId } = c.req.valid('query');
-        const db = database;
-        const rows = (
-          (await db.repository('prdSlagWeighbills').findMany({
-            filter: subjectId ? { subjectId } : {},
+        const canRead =
+          (await permits(c, 'settings', 'production', 'read')) ||
+          (await permits(c, 'settings', 'production', 'report')) ||
+          (await permits(c, 'settings', 'finance', 'read')) ||
+          (await permits(c, 'composite', 'warehouse.documents', 'read'));
+        if (!canRead) throw denied('slag');
+        const subjectId = await resolveScopedSubject(
+          c,
+          c.req.valid('query').subjectId,
+          ['production', 'finance'],
+          false,
+        );
+        const [unitsRaw, whRaw, skusRaw] = await Promise.all([
+          database.repository('orgUnits').findMany({
+            filter: subjectId
+              ? { subjectId, status: 'active' }
+              : { status: 'active' },
             limit: 200,
-          })) as unknown as Row[]
-        ).sort((a, b) => text(b.businessDate).localeCompare(text(a.businessDate)));
-        const summary = rows.reduce<{
+          }),
+          database.repository('warehouses').findMany({
+            filter: subjectId
+              ? { subjectId, status: 'active' }
+              : { status: 'active' },
+            limit: 200,
+          }),
+          database.repository('materialSkus').findMany({
+            filter: { status: 'active' },
+            limit: 500,
+          }),
+        ]);
+        const units = (unitsRaw as unknown as Row[]).map((u) => ({
+          id: text(u.id),
+          subjectId: text(u.subjectId),
+          code: text(u.code),
+          name: text(u.name),
+        }));
+        const warehouses = (whRaw as unknown as Row[]).map((w) => ({
+          id: text(w.id),
+          subjectId: text(w.subjectId),
+          code: text(w.code),
+          name: text(w.name),
+        }));
+        const skus = (skusRaw as unknown as Row[]).map((s) => ({
+          id: text(s.id),
+          code: text(s.code),
+          name: text(s.name),
+        }));
+        return c.json({ data: { units, warehouses, skus } });
+      },
+    );
+
+    // 1. List raw slag weighbills + full-dataset SQL totals (no silent truncation)
+    slagRouter.get(
+      '/weighbills',
+      describeRoute({
+        summary: 'List raw slag intake weighbills with SQL-backed summary',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', weighbillListQuery),
+      async (c) => {
+        const canRead =
+          (await permits(c, 'settings', 'production', 'read')) ||
+          (await permits(c, 'settings', 'production', 'report')) ||
+          (await permits(c, 'settings', 'finance', 'read')) ||
+          (await permits(c, 'composite', 'warehouse.documents', 'read'));
+        if (!canRead) throw denied('slag');
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['production', 'finance'],
+          false,
+        );
+        const filter: Record<string, unknown> = {};
+        if (scopedSubjectId) filter.subjectId = scopedSubjectId;
+        if (query.status) filter.status = query.status;
+
+        const allRows = (
+          await findAllChunked(database, 'prdSlagWeighbills', filter, 500)
+        )
+          .filter((row) => {
+            const bDate = text(row.businessDate);
+            if (query.dateFrom && bDate < query.dateFrom) return false;
+            if (query.dateTo && bDate > query.dateTo) return false;
+            if (query.q) {
+              const needle = query.q.toLowerCase();
+              const hay = `${text(row.weighbillNo)} ${text(row.plateNo)} ${text(row.sourceName)} ${text(row.notes)}`.toLowerCase();
+              if (!hay.includes(needle)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            const d = text(b.businessDate).localeCompare(text(a.businessDate));
+            return d !== 0
+              ? d
+              : text(b.createdAt).localeCompare(text(a.createdAt));
+          });
+
+        // Compute exact summary over full filtered set (or SQL when unfiltered by search text)
+        let summary: {
           count: number;
           netTons: number;
           dryTons: number;
           disposalFeeAmount: number;
           purchaseCostAmount: number;
-        }>(
-          (acc, row) => {
-            if (text(row.status) === 'void') return acc;
-            acc.count += 1;
-            acc.netTons = round3(acc.netTons + num(row.netTons));
-            acc.dryTons = round3(acc.dryTons + num(row.dryTons));
+        };
+        if (!query.q && !query.status) {
+          const sqlSum = await computeFinanceSummarySql(database, {
+            subjectId: scopedSubjectId,
+            dateFrom: query.dateFrom,
+            dateTo: query.dateTo,
+          });
+          summary = {
+            count: sqlSum.weighbillCount,
+            netTons: sqlSum.intakeNetTons,
+            dryTons: sqlSum.intakeDryTons,
+            disposalFeeAmount: sqlSum.disposalFeeRevenue,
+            purchaseCostAmount: sqlSum.rawSlagPurchaseCost,
+          };
+        } else {
+          let count = 0;
+          let netMilli = 0n;
+          let dryMilli = 0n;
+          let disposalCents = 0n;
+          let purchaseCents = 0n;
+          for (const row of allRows) {
+            if (text(row.status) === 'void') continue;
+            count += 1;
+            netMilli += toMilliTons(row.netTons);
+            dryMilli += toMilliTons(row.dryTons);
             if (text(row.settlementMode) === 'disposal_fee') {
-              acc.disposalFeeAmount = round2(acc.disposalFeeAmount + num(row.amount));
+              disposalCents += toCents(row.amount);
             } else {
-              acc.purchaseCostAmount = round2(acc.purchaseCostAmount + num(row.amount));
+              purchaseCents += toCents(row.amount);
             }
-            return acc;
-          },
-          {
-            count: 0,
-            netTons: 0,
-            dryTons: 0,
-            disposalFeeAmount: 0,
-            purchaseCostAmount: 0,
-          },
-        );
-        return c.json({ data: { items: rows, summary } });
+          }
+          summary = {
+            count,
+            netTons: Number(formatTons(netMilli)),
+            dryTons: Number(formatTons(dryMilli)),
+            disposalFeeAmount: moneyNumber(disposalCents),
+            purchaseCostAmount: moneyNumber(purchaseCents),
+          };
+        }
+
+        const total = allRows.length;
+        const start = (query.page - 1) * query.pageSize;
+        const items = allRows.slice(start, start + query.pageSize);
+        return c.json({
+          data: { items, summary },
+          meta: { total, page: query.page, pageSize: query.pageSize },
+        });
       },
     );
 
-    // 2. Create raw slag weighbill (auto-calculates netTons, dryTons, amount, optional finance entry)
+    // 2. Create raw slag weighbill (exact decimal + period lock + audit log)
     slagRouter.post(
       '/weighbills',
       describeRoute({
@@ -227,12 +602,17 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       }),
       apiValidator('json', weighbillCreate),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'composite', id: 'production.shiftReports', action: 'create' },
-          { type: 'page', id: 'production-setup', action: 'access' },
-        ]);
+        const canWrite =
+          (await permits(c, 'settings', 'production', 'manage')) ||
+          (await permits(c, 'settings', 'production', 'report'));
+        if (!canWrite) throw denied('slag', '缺少原渣过磅登记权限。');
         const input = c.req.valid('json');
-        if (input.grossTons <= input.tareTons) {
+        await resolveScopedSubject(c, input.subjectId, ['production'], true);
+        await assertPeriodOpen(database, input.subjectId, input.businessDate);
+
+        const grossMilli = toMilliTons(input.grossTons);
+        const tareMilli = toMilliTons(input.tareTons);
+        if (grossMilli <= tareMilli) {
           throw new ApiError({
             status: 'INVALID_ARGUMENT',
             domain: 'slag',
@@ -240,16 +620,18 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '毛重必须大于皮重。',
           });
         }
-        const netTons = round3(input.grossTons - input.tareTons);
-        const dryTons = round3(netTons * (1 - input.moisturePct / 100));
-        const amount = round2(netTons * input.unitPrice);
+        const netMilli = grossMilli - tareMilli;
+        const netTonsStr = formatTons(netMilli);
+        const dryMilli = calcDryTonsMilli(netTonsStr, input.moisturePct);
+        const dryTonsStr = formatTons(dryMilli);
+        const amountCents = multiplyQtyPriceToCents(netTonsStr, input.unitPrice);
+        const amountStr = formatMoney(amountCents);
         const now = new Date().toISOString();
         const id = randomUUID();
         const weighbillNo = `WB-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
-        const db = database;
         const user = actor(c);
 
-        await db.repository('prdSlagWeighbills').createOne({
+        await database.repository('prdSlagWeighbills').createOne({
           values: {
             id,
             subjectId: input.subjectId,
@@ -260,14 +642,14 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             sourceName: input.sourceName,
             skuId: input.skuId ?? null,
             warehouseId: input.warehouseId ?? null,
-            grossTons: String(round3(input.grossTons)),
-            tareTons: String(round3(input.tareTons)),
-            netTons: String(netTons),
-            moisturePct: String(round2(input.moisturePct)),
-            dryTons: String(dryTons),
+            grossTons: formatTons(grossMilli),
+            tareTons: formatTons(tareMilli),
+            netTons: netTonsStr,
+            moisturePct: formatScaled(parseScaled(input.moisturePct, 2), 2),
+            dryTons: dryTonsStr,
             settlementMode: input.settlementMode,
-            unitPrice: String(round2(input.unitPrice)),
-            amount: String(amount),
+            unitPrice: formatMoney(toCents(input.unitPrice)),
+            amount: amountStr,
             stockDocumentId: null,
             status: 'recorded',
             notes: input.notes ?? null,
@@ -277,10 +659,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           } as never,
         });
 
-        // Automatically create finance settlement ledger row when unitPrice > 0
-        if (input.autoSettlement && amount > 0) {
+        // Automatically create finance settlement ledger row when amount > 0
+        if (input.autoSettlement && amountCents > 0n) {
           const payId = randomUUID();
-          await db.repository('finPayables').createOne({
+          await database.repository('finPayables').createOne({
             values: {
               id: payId,
               subjectId: input.subjectId,
@@ -294,11 +676,13 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                   : 'payable',
               businessDate: input.businessDate,
               dueDate: null,
-              amount: String(amount),
-              paidAmount: '0',
+              amount: amountStr,
+              paidAmount: '0.00',
+              taxRate: '0.00',
+              taxAmount: '0.00',
               invoiceNo: null,
               status: 'open',
-              notes: `原渣磅单 ${weighbillNo}（${input.plateNo}，净重 ${netTons} 吨，折干 ${dryTons} 吨）`,
+              notes: `原渣磅单 ${weighbillNo}（${input.plateNo}，净重 ${netTonsStr} 吨，折干 ${dryTonsStr} 吨）`,
               createdBy: user.id,
               createdAt: now,
               updatedAt: now,
@@ -306,48 +690,41 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        const created = await db
+        const created = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId: input.subjectId,
+          entityType: 'weighbill',
+          entityId: id,
+          entityNo: weighbillNo,
+          action: 'create',
+          actorId: user.id,
+          after: created,
+        });
         return c.json({ data: created }, 201);
       },
     );
 
-    // 3. One-click generate warehouse inbound draft for raw slag weighbill
+    // 2b. Void / reverse raw slag weighbill (no physical delete; full audit trail)
     slagRouter.post(
-      '/weighbills/:id/inbound',
+      '/weighbills/:id/void',
       describeRoute({
-        summary: 'Generate warehouse inbound draft for a raw slag weighbill',
+        summary: 'Void a raw slag weighbill with mandatory reason and audit log',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('param', idParams),
+      apiValidator('json', weighbillVoidBody),
       async (c) => {
-        const [create, receipt] = await Promise.all([
-          c.get('authz').authorize({
-            resource: { type: 'composite', id: 'warehouse.documents' },
-            action: 'create',
-          }),
-          c.get('authz').authorize({
-            resource: { type: 'composite', id: 'warehouse.documents' },
-            action: 'productionReceipt',
-          }),
-        ]);
-        if (
-          create.effect === 'deny' ||
-          receipt.effect === 'deny' ||
-          !create.conditions?.database ||
-          !receipt.conditions?.database
-        ) {
-          throw new ApiError({
-            status: 'PERMISSION_DENIED',
-            domain: 'slag',
-            reason: 'WAREHOUSE_PERMISSION_REQUIRED',
-            message: '缺少仓库生产入库单创建权限。',
-          });
+        const canWrite =
+          (await permits(c, 'settings', 'production', 'manage')) ||
+          (await permits(c, 'settings', 'finance', 'manage'));
+        if (!canWrite) {
+          throw denied('slag', '仅生产主管或财务会计可作废过磅单。');
         }
         const { id } = c.req.valid('param');
-        const db = database;
-        const wb = (await db
+        const { reason } = c.req.valid('json');
+        const wb = (await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } })) as Row | null;
         if (!wb) {
@@ -358,26 +735,307 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '磅单不存在。',
           });
         }
+        const subjectId = text(wb.subjectId);
+        await resolveScopedSubject(c, subjectId, ['production', 'finance'], true);
+        await assertPeriodOpen(database, subjectId, text(wb.businessDate));
+        if (text(wb.status) === 'void') {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'slag',
+            reason: 'WEIGHBILL_ALREADY_VOID',
+            message: '该过磅单已作废，不可重复作废。',
+          });
+        }
+
+        // Block voiding if linked finance settlement already has money collected/paid
+        const linkedPayables = (await database
+          .repository('finPayables')
+          .findMany({
+            filter: { sourceType: 'slag_weighbill', sourceId: id },
+            limit: 50,
+          })) as unknown as Row[];
+        for (const p of linkedPayables) {
+          if (text(p.status) !== 'void' && toCents(p.paidAmount) > 0n) {
+            throw new ApiError({
+              status: 'ABORTED',
+              domain: 'slag',
+              reason: 'WEIGHBILL_SETTLED',
+              message: `关联财务结算单 ${text(p.payableNo)} 已有核销金额，请先在财务模块红冲该结算单后再作废磅单。`,
+            });
+          }
+        }
+
+        const now = new Date().toISOString();
+        const user = actor(c);
+        await database.repository('prdSlagWeighbills').updateOne({
+          filter: { id },
+          values: {
+            status: 'void',
+            voidReason: reason,
+            voidedBy: user.id,
+            voidedAt: now,
+            updatedAt: now,
+          } as never,
+        });
+
+        for (const p of linkedPayables) {
+          if (text(p.status) !== 'void') {
+            await database.repository('finPayables').updateOne({
+              filter: { id: text(p.id) },
+              values: {
+                status: 'void',
+                voidReason: `关联磅单 ${text(wb.weighbillNo)} 作废：${reason}`,
+                voidedBy: user.id,
+                voidedAt: now,
+                updatedAt: now,
+              } as never,
+            });
+          }
+        }
+
+        const updated = await database
+          .repository('prdSlagWeighbills')
+          .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId,
+          entityType: 'weighbill',
+          entityId: id,
+          entityNo: text(wb.weighbillNo),
+          action: 'void',
+          actorId: user.id,
+          reason,
+          before: wb,
+          after: updated,
+        });
+        return c.json({ data: updated });
+      },
+    );
+
+    // 2c. Bulk import weighbills (CSV/Excel onboarding with row-level validation)
+    slagRouter.post(
+      '/weighbills/import',
+      describeRoute({
+        summary: 'Bulk import raw slag weighbills with per-row validation',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', weighbillImportBody),
+      async (c) => {
+        const canWrite =
+          (await permits(c, 'settings', 'production', 'manage')) ||
+          (await permits(c, 'settings', 'production', 'report'));
+        if (!canWrite) throw denied('slag', '缺少原渣过磅批量导入权限。');
+        const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['production'], true);
+
+        const user = actor(c);
+        const now = new Date().toISOString();
+        let imported = 0;
+        const rowErrors: { row: number; message: string }[] = [];
+
+        for (let idx = 0; idx < input.rows.length; idx++) {
+          const r = input.rows[idx];
+          const rowNo = idx + 1;
+          try {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(r.businessDate)) {
+              throw new Error(`业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`);
+            }
+            await assertPeriodOpen(database, input.subjectId, r.businessDate);
+            if (!Number.isFinite(r.grossTons) || !Number.isFinite(r.tareTons)) {
+              throw new Error('毛重/皮重必须为数字');
+            }
+            if (r.grossTons <= r.tareTons || r.tareTons < 0) {
+              throw new Error('毛重必须大于皮重且皮重不能为负');
+            }
+            if (r.moisturePct < 0 || r.moisturePct > 80) {
+              throw new Error('含水率必须在 0~80% 之间');
+            }
+            if (r.unitPrice < 0) {
+              throw new Error('单价不能为负');
+            }
+
+            const grossMilli = toMilliTons(r.grossTons);
+            const tareMilli = toMilliTons(r.tareTons);
+            const netMilli = grossMilli - tareMilli;
+            const netTonsStr = formatTons(netMilli);
+            const dryMilli = calcDryTonsMilli(netTonsStr, r.moisturePct);
+            const dryTonsStr = formatTons(dryMilli);
+            const amountCents = multiplyQtyPriceToCents(netTonsStr, r.unitPrice);
+            const amountStr = formatMoney(amountCents);
+            const id = randomUUID();
+            const weighbillNo = `WB-${r.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
+
+            await database.repository('prdSlagWeighbills').createOne({
+              values: {
+                id,
+                subjectId: input.subjectId,
+                unitId: null,
+                weighbillNo,
+                businessDate: r.businessDate,
+                plateNo: r.plateNo,
+                sourceName: r.sourceName,
+                skuId: input.skuId ?? null,
+                warehouseId: input.warehouseId ?? null,
+                grossTons: formatTons(grossMilli),
+                tareTons: formatTons(tareMilli),
+                netTons: netTonsStr,
+                moisturePct: formatScaled(parseScaled(r.moisturePct, 2), 2),
+                dryTons: dryTonsStr,
+                settlementMode: r.settlementMode,
+                unitPrice: formatMoney(toCents(r.unitPrice)),
+                amount: amountStr,
+                stockDocumentId: null,
+                status: 'recorded',
+                notes: r.notes ?? '批量导入',
+                createdBy: user.id,
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+            });
+
+            if (r.autoSettlement && amountCents > 0n) {
+              const payId = randomUUID();
+              await database.repository('finPayables').createOne({
+                values: {
+                  id: payId,
+                  subjectId: input.subjectId,
+                  payableNo: `FIN-${r.businessDate.replace(/-/g, '')}-${payId.slice(0, 6).toUpperCase()}`,
+                  sourceType: 'slag_weighbill',
+                  sourceId: id,
+                  counterpartyName: r.sourceName,
+                  direction:
+                    r.settlementMode === 'disposal_fee'
+                      ? 'receivable'
+                      : 'payable',
+                  businessDate: r.businessDate,
+                  dueDate: null,
+                  amount: amountStr,
+                  paidAmount: '0.00',
+                  taxRate: '0.00',
+                  taxAmount: '0.00',
+                  invoiceNo: null,
+                  status: 'open',
+                  notes: `批量导入磅单 ${weighbillNo}（${r.plateNo}）`,
+                  createdBy: user.id,
+                  createdAt: now,
+                  updatedAt: now,
+                } as never,
+              });
+            }
+            imported += 1;
+          } catch (err) {
+            rowErrors.push({
+              row: rowNo,
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        if (imported > 0) {
+          await recordFinanceAudit(database, {
+            subjectId: input.subjectId,
+            entityType: 'weighbill',
+            entityId: randomUUID(),
+            action: 'import',
+            actorId: user.id,
+            after: { imported, failed: rowErrors.length },
+          });
+        }
+
+        return c.json({
+          data: {
+            imported,
+            failed: rowErrors.length,
+            errors: rowErrors,
+          },
+        });
+      },
+    );
+
+    // 3. Generate warehouse inbound draft for raw slag weighbill
+    // Allows warehouse operator (explicit warehouse perms) OR own-company production/weigher (draft-only bridge)
+    slagRouter.post(
+      '/weighbills/:id/inbound',
+      describeRoute({
+        summary: 'Generate warehouse inbound draft for a raw slag weighbill',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('param', idParams),
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const wb = (await database
+          .repository('prdSlagWeighbills')
+          .findOne({ filter: { id } })) as Row | null;
+        if (!wb) {
+          throw new ApiError({
+            status: 'NOT_FOUND',
+            domain: 'slag',
+            reason: 'WEIGHBILL_NOT_FOUND',
+            message: '磅单不存在。',
+          });
+        }
+        const subjectId = text(wb.subjectId);
+        const [create, receipt, prodManage, prodReport] = await Promise.all([
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: 'warehouse.documents' },
+            action: 'create',
+          }),
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: 'warehouse.documents' },
+            action: 'productionReceipt',
+          }),
+          permits(c, 'settings', 'production', 'manage'),
+          permits(c, 'settings', 'production', 'report'),
+        ]);
+        const hasExplicitWarehouse =
+          create.effect !== 'deny' &&
+          receipt.effect !== 'deny' &&
+          Boolean(create.conditions?.database) &&
+          Boolean(receipt.conditions?.database);
+        if (!hasExplicitWarehouse && !prodManage && !prodReport) {
+          throw new ApiError({
+            status: 'PERMISSION_DENIED',
+            domain: 'slag',
+            reason: 'WAREHOUSE_PERMISSION_REQUIRED',
+            message: '缺少生成原渣入库草稿的权限。',
+          });
+        }
+        // Strictly verify own company scope for production-side draft handoff
+        if (!hasExplicitWarehouse) {
+          await resolveScopedSubject(c, subjectId, ['production'], true);
+        }
+        await assertPeriodOpen(database, subjectId, text(wb.businessDate));
+        if (text(wb.status) === 'void') {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'slag',
+            reason: 'WEIGHBILL_VOID',
+            message: '已作废的过磅单不可生成入库草稿。',
+          });
+        }
         if (wb.stockDocumentId) {
           return c.json({ data: wb });
         }
-        const subjectId = text(wb.subjectId);
         let warehouseId = text(wb.warehouseId);
         let skuId = text(wb.skuId);
         if (!warehouseId) {
-          const wh = (await db
+          const wh = (await database
             .repository('warehouses')
             .findOne({ filter: { subjectId, status: 'active' } })) as Row | null;
           warehouseId = text(wh?.id);
         }
         if (!skuId) {
-          const sku = (await db
-            .repository('materialSkus')
-            .findOne({ filter: { code: 'SLAG-RAW' } })) as Row | null;
-          skuId = text(sku?.id);
+          for (const candidateCode of ['SLAG-RAW', 'SLAG01']) {
+            const sku = (await database
+              .repository('materialSkus')
+              .findOne({ filter: { code: candidateCode } })) as Row | null;
+            if (sku?.id) {
+              skuId = text(sku.id);
+              break;
+            }
+          }
         }
         const sku = skuId
-          ? ((await db
+          ? ((await database
               .repository('materialSkus')
               .findOne({ filter: { id: skuId } })) as Row | null)
           : null;
@@ -389,10 +1047,16 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '请先在磅单指定目标原料仓库及炉渣物料 SKU。',
           });
         }
-        const access: WarehouseAccess = {
-          policies: create.conditions.database,
-          types: { productionReceipt: receipt.conditions.database },
-        };
+        const access: WarehouseAccess = hasExplicitWarehouse
+          ? {
+              policies: create.conditions!.database!,
+              types: { productionReceipt: receipt.conditions!.database! },
+            }
+          : await companyScopedWarehouseDraftAccess(
+              database,
+              subjectId,
+              'productionReceipt',
+            );
         const doc = await warehouse.save(
           undefined,
           warehouseCreate.parse({
@@ -430,14 +1094,14 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           access,
         );
         const docId = typeof doc.id === 'string' ? doc.id : '';
-        await db.repository('prdSlagWeighbills').updateOne({
+        await database.repository('prdSlagWeighbills').updateOne({
           filter: { id },
           values: {
             stockDocumentId: docId,
             updatedAt: new Date().toISOString(),
           } as never,
         });
-        const updated = await db
+        const updated = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
         return c.json({ data: updated });
@@ -454,33 +1118,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', idParams),
       apiValidator('json', consumeOutboundBody),
       async (c) => {
-        const [create, outbound] = await Promise.all([
-          c.get('authz').authorize({
-            resource: { type: 'composite', id: 'warehouse.documents' },
-            action: 'create',
-          }),
-          c.get('authz').authorize({
-            resource: { type: 'composite', id: 'warehouse.documents' },
-            action: 'productionIssue',
-          }),
-        ]);
-        if (
-          create.effect === 'deny' ||
-          outbound.effect === 'deny' ||
-          !create.conditions?.database ||
-          !outbound.conditions?.database
-        ) {
-          throw new ApiError({
-            status: 'PERMISSION_DENIED',
-            domain: 'slag',
-            reason: 'WAREHOUSE_PERMISSION_REQUIRED',
-            message: '缺少仓库生产出库单创建权限。',
-          });
-        }
         const { id } = c.req.valid('param');
         const body = c.req.valid('json');
-        const db = database;
-        const report = (await db
+        const report = (await database
           .repository('prdShiftReports')
           .findOne({ filter: { id } })) as Row | null;
         if (!report || text(report.status) !== 'confirmed') {
@@ -492,10 +1132,39 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
         const subjectId = text(report.subjectId);
-        const materials = (await db.repository('prdShiftReportMaterials').findMany({
-          filter: { reportId: id },
-          limit: 100,
-        })) as Row[];
+        const [create, outbound, prodManage] = await Promise.all([
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: 'warehouse.documents' },
+            action: 'create',
+          }),
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: 'warehouse.documents' },
+            action: 'productionIssue',
+          }),
+          permits(c, 'settings', 'production', 'manage'),
+        ]);
+        const hasExplicitWarehouse =
+          create.effect !== 'deny' &&
+          outbound.effect !== 'deny' &&
+          Boolean(create.conditions?.database) &&
+          Boolean(outbound.conditions?.database);
+        if (!hasExplicitWarehouse && !prodManage) {
+          throw new ApiError({
+            status: 'PERMISSION_DENIED',
+            domain: 'slag',
+            reason: 'WAREHOUSE_PERMISSION_REQUIRED',
+            message: '缺少生成生产消耗出库草稿的权限。',
+          });
+        }
+        if (!hasExplicitWarehouse) {
+          await resolveScopedSubject(c, subjectId, ['production'], true);
+        }
+        const materials = (await database
+          .repository('prdShiftReportMaterials')
+          .findMany({
+            filter: { reportId: id },
+            limit: 100,
+          })) as Row[];
         const consumed = materials.filter(
           (m) =>
             (text(m.role) === 'feedstock' || text(m.role) === 'auxiliary') &&
@@ -509,10 +1178,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '该班报没有需要扣减的原料或辅料消耗记录。',
           });
         }
-        const unitConfigs = (await db.repository('prdUnitMaterials').findMany({
-          filter: { unitId: text(report.unitId) },
-          limit: 100,
-        })) as Row[];
+        const unitConfigs = (await database
+          .repository('prdUnitMaterials')
+          .findMany({
+            filter: { unitId: text(report.unitId) },
+            limit: 100,
+          })) as Row[];
         const whBySku = new Map(
           unitConfigs.map((u) => [text(u.skuId), text(u.defaultWarehouseId)]),
         );
@@ -520,14 +1191,17 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           ? body.warehouseId
           : text(
               (
-                (await db.repository('warehouses').findOne({
+                (await database.repository('warehouses').findOne({
                   filter: { subjectId, status: 'active' },
                 })) as Row | null
               )?.id,
             );
-        const byWh = new Map<string, { skuId: string; quantity: string; unitId: string }[]>();
+        const byWh = new Map<
+          string,
+          { skuId: string; quantity: string; unitId: string }[]
+        >();
         for (const m of consumed) {
-          const sku = (await db
+          const sku = (await database
             .repository('materialSkus')
             .findOne({ filter: { id: text(m.skuId) } })) as Row | null;
           if (!sku?.baseUnitId) continue;
@@ -549,10 +1223,16 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '请先为原料/辅料配置默认仓库或启用至少一个仓库。',
           });
         }
-        const access: WarehouseAccess = {
-          policies: create.conditions.database,
-          types: { productionIssue: outbound.conditions.database },
-        };
+        const access: WarehouseAccess = hasExplicitWarehouse
+          ? {
+              policies: create.conditions!.database!,
+              types: { productionIssue: outbound.conditions!.database! },
+            }
+          : await companyScopedWarehouseDraftAccess(
+              database,
+              subjectId,
+              'productionIssue',
+            );
         const createdIds: string[] = [];
         for (const [whId, lines] of byWh.entries()) {
           const doc = await warehouse.save(
@@ -596,147 +1276,110 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
     );
 
-    // 5. Finance Summary & Slag Unit-Ton Cost / Margin Analytics
+    // 5a. Finance company selector (dedicated to Finance — no longer hijacks operations/companies!)
     finRouter.get(
-      '/summary',
+      '/companies',
       describeRoute({
-        summary: 'Get real finance summary and slag unit-ton cost/margin analytics',
+        summary: 'List companies accessible to Finance',
         responses: { '200': dataResponse(object), ...errors },
       }),
-      apiValidator('query', subjectQuery),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'finance-overview', action: 'access' },
-          { type: 'page', id: 'operations-overview', action: 'access' },
+        const canRead =
+          (await permits(c, 'settings', 'finance', 'read')) ||
+          (await permits(c, 'settings', 'operations', 'read'));
+        if (!canRead) throw denied('finance');
+        const items = await listPermittedCompanies(c, [
+          'finance',
+          'operations',
         ]);
-        const { subjectId } = c.req.valid('query');
-        const db = database;
-        const filter = subjectId ? { subjectId } : {};
-
-        const [wbRaw, payRaw, poRaw, soRaw, matRaw] = await Promise.all([
-          db.repository('prdSlagWeighbills').findMany({ filter, limit: 500 }),
-          db.repository('finPayables').findMany({ filter, limit: 500 }),
-          db.repository('purchaseOrders').findMany({ filter, limit: 500 }),
-          db.repository('salesOrders').findMany({ filter, limit: 500 }),
-          db
-            .repository('prdShiftReportMaterials')
-            .findMany({ filter, limit: 1000 }),
-        ]);
-        const weighbills = wbRaw as unknown as Row[];
-        const payables = payRaw as unknown as Row[];
-        const poRows = poRaw as unknown as Row[];
-        const soRows = soRaw as unknown as Row[];
-        const shiftMaterials = matRaw as unknown as Row[];
-
-        const activeWb = weighbills.filter((w) => text(w.status) !== 'void');
-        const intakeNetTons = round3(activeWb.reduce((s, w) => s + num(w.netTons), 0));
-        const intakeDryTons = round3(activeWb.reduce((s, w) => s + num(w.dryTons), 0));
-        const disposalFeeRevenue = round2(
-          activeWb
-            .filter((w) => text(w.settlementMode) === 'disposal_fee')
-            .reduce((s, w) => s + num(w.amount), 0),
-        );
-        const rawSlagPurchaseCost = round2(
-          activeWb
-            .filter((w) => text(w.settlementMode) === 'purchase_cost')
-            .reduce((s, w) => s + num(w.amount), 0),
-        );
-
-        const processedTons = round3(
-          shiftMaterials
-            .filter((m) => text(m.role) === 'feedstock')
-            .reduce((s, m) => s + num(m.quantity), 0),
-        );
-
-        const activePay = payables.filter((p) => text(p.status) !== 'void');
-        const payableTotal = round2(
-          activePay
-            .filter((p) => text(p.direction) === 'payable')
-            .reduce((s, p) => s + num(p.amount), 0),
-        );
-        const payablePaid = round2(
-          activePay
-            .filter((p) => text(p.direction) === 'payable')
-            .reduce((s, p) => s + num(p.paidAmount), 0),
-        );
-        const receivableTotal = round2(
-          activePay
-            .filter((p) => text(p.direction) === 'receivable')
-            .reduce((s, p) => s + num(p.amount), 0),
-        );
-        const receivablePaid = round2(
-          activePay
-            .filter((p) => text(p.direction) === 'receivable')
-            .reduce((s, p) => s + num(p.paidAmount), 0),
-        );
-
-        const salesOrderAmount = round2(
-          soRows
-            .filter((r) => text(r.status) !== 'cancelled')
-            .reduce((s, r) => s + num(r.totalAmount), 0),
-        );
-        const purchaseOrderAmount = round2(
-          poRows
-            .filter((r) => text(r.status) !== 'cancelled')
-            .reduce((s, r) => s + num(r.totalAmount), 0),
-        );
-
-        const baseTons = Math.max(processedTons, intakeNetTons);
-        const totalRevenue = round2(disposalFeeRevenue + salesOrderAmount);
-        const totalCost = round2(rawSlagPurchaseCost + Math.max(payableTotal - rawSlagPurchaseCost, purchaseOrderAmount));
-        const unitRevenue = baseTons > 0 ? round2(totalRevenue / baseTons) : 0;
-        const unitCost = baseTons > 0 ? round2(totalCost / baseTons) : 0;
-        const unitMargin = round2(unitRevenue - unitCost);
-
         return c.json({
-          data: {
-            intakeNetTons,
-            intakeDryTons,
-            processedTons,
-            disposalFeeRevenue,
-            rawSlagPurchaseCost,
-            salesOrderAmount,
-            purchaseOrderAmount,
-            payableTotal,
-            payablePaid,
-            payableOutstanding: round2(payableTotal - payablePaid),
-            receivableTotal,
-            receivablePaid,
-            receivableOutstanding: round2(receivableTotal - receivablePaid),
-            totalRevenue,
-            totalCost,
-            unitRevenue,
-            unitCost,
-            unitMargin,
-            poCount: poRows.length,
-            soCount: soRows.length,
-            weighbillCount: activeWb.length,
-          },
+          data: items,
+          meta: { total: items.length, page: 1, pageSize: items.length || 1 },
         });
       },
     );
 
-    // 6. Payables & Disposal Fee Settlement Ledger
+    // 5b. Finance Summary & Slag Unit-Ton Cost / Margin Analytics (SQL aggregation — zero 500/5000 silent truncation)
+    finRouter.get(
+      '/summary',
+      describeRoute({
+        summary: 'Get real finance summary and slag unit-ton cost/margin analytics via SQL aggregation',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', summaryQuery),
+      async (c) => {
+        const canRead =
+          (await permits(c, 'settings', 'finance', 'read')) ||
+          (await permits(c, 'settings', 'operations', 'read'));
+        if (!canRead) throw denied('finance');
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance', 'operations'],
+          false,
+        );
+        const summary = await computeFinanceSummarySql(database, {
+          subjectId: scopedSubjectId,
+          dateFrom: query.dateFrom,
+          dateTo: query.dateTo,
+        });
+        return c.json({ data: summary });
+      },
+    );
+
+    // 6. Payables & Disposal Fee Settlement Ledger (strictly company-scoped, paginated, filterable)
     finRouter.get(
       '/payables',
       describeRoute({
         summary: 'List finance payables and disposal fee settlement entries',
         responses: { '200': dataResponse(object), ...errors },
       }),
-      apiValidator('query', subjectQuery),
+      apiValidator('query', payableListQuery),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'finance-overview', action: 'access' },
-        ]);
-        const { subjectId } = c.req.valid('query');
-        const db = database;
-        const items = (
-          (await db.repository('finPayables').findMany({
-            filter: subjectId ? { subjectId } : {},
-            limit: 200,
-          })) as unknown as Row[]
-        ).sort((a, b) => text(b.businessDate).localeCompare(text(a.businessDate)));
-        return c.json({ data: { items } });
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance'],
+          false,
+        );
+        const filter: Record<string, unknown> = {};
+        if (scopedSubjectId) filter.subjectId = scopedSubjectId;
+        if (query.direction) filter.direction = query.direction;
+        if (query.status) filter.status = query.status;
+
+        const allRows = (
+          await findAllChunked(database, 'finPayables', filter, 500)
+        )
+          .filter((row) => {
+            const bDate = text(row.businessDate);
+            if (query.dateFrom && bDate < query.dateFrom) return false;
+            if (query.dateTo && bDate > query.dateTo) return false;
+            if (query.q) {
+              const needle = query.q.toLowerCase();
+              const hay = `${text(row.payableNo)} ${text(row.counterpartyName)} ${text(row.invoiceNo)} ${text(row.notes)}`.toLowerCase();
+              if (!hay.includes(needle)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            const d = text(b.businessDate).localeCompare(text(a.businessDate));
+            return d !== 0
+              ? d
+              : text(b.createdAt).localeCompare(text(a.createdAt));
+          });
+
+        const total = allRows.length;
+        const start = (query.page - 1) * query.pageSize;
+        const items = allRows.slice(start, start + query.pageSize);
+        return c.json({
+          data: { items },
+          meta: { total, page: query.page, pageSize: query.pageSize },
+        });
       },
     );
 
@@ -748,15 +1391,25 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       }),
       apiValidator('json', payableCreate),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'finance-overview', action: 'access' },
-        ]);
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务登记权限。');
+        }
         const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        await assertPeriodOpen(database, input.subjectId, input.businessDate);
+
         const now = new Date().toISOString();
         const id = randomUUID();
+        const user = actor(c);
         const payableNo = `FIN-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
-        const db = database;
-        await db.repository('finPayables').createOne({
+        const amountCents = toCents(input.amount);
+        const taxRateStr = formatScaled(parseScaled(input.taxRate, 2), 2);
+        const taxCents = calcIncludedTaxCents(
+          formatMoney(amountCents),
+          taxRateStr,
+        );
+
+        await database.repository('finPayables').createOne({
           values: {
             id,
             subjectId: input.subjectId,
@@ -767,83 +1420,218 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             direction: input.direction,
             businessDate: input.businessDate,
             dueDate: input.dueDate ?? null,
-            amount: String(round2(input.amount)),
-            paidAmount: '0',
+            amount: formatMoney(amountCents),
+            paidAmount: '0.00',
+            taxRate: taxRateStr,
+            taxAmount: formatMoney(taxCents),
             invoiceNo: input.invoiceNo ?? null,
             status: 'open',
             notes: input.notes ?? null,
-            createdBy: actor(c).id,
+            createdBy: user.id,
             createdAt: now,
             updatedAt: now,
           } as never,
         });
-        const created = await db
+        const created = await database
           .repository('finPayables')
           .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId: input.subjectId,
+          entityType: 'payable',
+          entityId: id,
+          entityNo: payableNo,
+          action: 'create',
+          actorId: user.id,
+          after: created,
+        });
         return c.json({ data: created }, 201);
+      },
+    );
+
+    // 6b. Bulk import opening payables / receivables (for new project onboarding)
+    finRouter.post(
+      '/payables/import',
+      describeRoute({
+        summary: 'Bulk import opening payables/receivables with row-level validation',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', payableImportBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务批量导入权限。');
+        }
+        const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        const user = actor(c);
+        const now = new Date().toISOString();
+        let imported = 0;
+        const rowErrors: { row: number; message: string }[] = [];
+
+        for (let idx = 0; idx < input.rows.length; idx++) {
+          const r = input.rows[idx];
+          const rowNo = idx + 1;
+          try {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(r.businessDate)) {
+              throw new Error(`业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`);
+            }
+            if (r.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(r.dueDate)) {
+              throw new Error(`到期日格式错误（需 YYYY-MM-DD）：${r.dueDate}`);
+            }
+            await assertPeriodOpen(database, input.subjectId, r.businessDate);
+            if (!Number.isFinite(r.amount) || r.amount <= 0) {
+              throw new Error('金额必须大于 0');
+            }
+            if (r.taxRate < 0 || r.taxRate > 50) {
+              throw new Error('税率必须在 0~50% 之间');
+            }
+            const amountCents = toCents(r.amount);
+            const taxRateStr = formatScaled(parseScaled(r.taxRate, 2), 2);
+            const taxCents = calcIncludedTaxCents(
+              formatMoney(amountCents),
+              taxRateStr,
+            );
+            const id = randomUUID();
+            const payableNo = `FIN-${r.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
+
+            await database.repository('finPayables').createOne({
+              values: {
+                id,
+                subjectId: input.subjectId,
+                payableNo,
+                sourceType: 'manual',
+                sourceId: null,
+                counterpartyName: r.counterpartyName,
+                direction: r.direction,
+                businessDate: r.businessDate,
+                dueDate: r.dueDate || null,
+                amount: formatMoney(amountCents),
+                paidAmount: '0.00',
+                taxRate: taxRateStr,
+                taxAmount: formatMoney(taxCents),
+                invoiceNo: r.invoiceNo || null,
+                status: 'open',
+                notes: r.notes || '期初/批量导入',
+                createdBy: user.id,
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+            });
+            imported += 1;
+          } catch (err) {
+            rowErrors.push({
+              row: rowNo,
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        if (imported > 0) {
+          await recordFinanceAudit(database, {
+            subjectId: input.subjectId,
+            entityType: 'payable',
+            entityId: randomUUID(),
+            action: 'import',
+            actorId: user.id,
+            after: { imported, failed: rowErrors.length },
+          });
+        }
+        return c.json({
+          data: { imported, failed: rowErrors.length, errors: rowErrors },
+        });
       },
     );
 
     finRouter.post(
       '/payables/sync-po',
       describeRoute({
-        summary: 'Sync purchase orders into finance payables ledger',
+        summary: 'Sync approved purchase orders into finance payables ledger (chunked, no truncation)',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', syncPoBody),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'finance-overview', action: 'access' },
-        ]);
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务同步采购应付权限。');
+        }
         const { subjectId } = c.req.valid('json');
-        const db = database;
-        const pos = (await db.repository('purchaseOrders').findMany({
-          filter: { subjectId },
-          limit: 200,
-        })) as Row[];
-        const existing = (await db.repository('finPayables').findMany({
-          filter: { subjectId, sourceType: 'purchase_order' },
-          limit: 500,
-        })) as Row[];
+        await resolveScopedSubject(c, subjectId, ['finance'], true);
+
+        const [pos, existing, partners] = await Promise.all([
+          findAllChunked(database, 'purchaseOrders', { subjectId }, 500),
+          findAllChunked(
+            database,
+            'finPayables',
+            { subjectId, sourceType: 'purchase_order' },
+            500,
+          ),
+          findAllChunked(database, 'businessPartners', undefined, 500),
+        ]);
         const existingSourceIds = new Set(existing.map((r) => text(r.sourceId)));
-        const partners = (await db.repository('businessPartners').findMany({
-          limit: 500,
-        })) as Row[];
-        const partnerNames = new Map(partners.map((p) => [text(p.id), text(p.name)]));
+        const partnerNames = new Map(
+          partners.map((p) => [text(p.id), text(p.name)]),
+        );
         const now = new Date().toISOString();
         const user = actor(c);
         let created = 0;
+        let skippedClosedPeriod = 0;
 
         for (const po of pos) {
           const poId = text(po.id);
-          if (text(po.status) === 'cancelled' || existingSourceIds.has(poId)) {
+          if (
+            !EFFECTIVE_ORDER_STATUSES.has(text(po.status)) ||
+            existingSourceIds.has(poId)
+          ) {
             continue;
           }
-          const lines = (await db.repository('purchaseOrderLines').findMany({
-            filter: { orderId: poId },
-            limit: 100,
-          })) as Row[];
-          const lineTotal = round2(
-            lines.reduce((s, l) => s + num(l.quantity) * num(l.unitPrice), 0),
-          );
-          const amount = round2(num(po.totalAmount) || lineTotal);
-          if (amount <= 0) continue;
-          const id = randomUUID();
           const bDate = text(po.occurredOn || now.slice(0, 10)).slice(0, 10);
-          await db.repository('finPayables').createOne({
+          try {
+            await assertPeriodOpen(database, subjectId, bDate);
+          } catch {
+            skippedClosedPeriod += 1;
+            continue;
+          }
+          const lines = (await database
+            .repository('purchaseOrderLines')
+            .findMany({
+              filter: { orderId: poId },
+              limit: 200,
+            })) as Row[];
+          let lineTotalCents = 0n;
+          for (const l of lines) {
+            lineTotalCents += multiplyQtyPriceToCents(l.quantity, l.unitPrice);
+          }
+          const poAmountCents = toCents(po.totalAmount);
+          const amountCents = poAmountCents > 0n ? poAmountCents : lineTotalCents;
+          if (amountCents <= 0n) continue;
+          const id = randomUUID();
+          const snap =
+            typeof po.partnerSnapshot === 'string'
+              ? (() => {
+                  try {
+                    return JSON.parse(po.partnerSnapshot) as Row;
+                  } catch {
+                    return null;
+                  }
+                })()
+              : (po.partnerSnapshot as Row | null);
+          const counterpartyName =
+            partnerNames.get(text(po.partnerId)) ||
+            text(snap?.name) ||
+            text(po.code);
+          await database.repository('finPayables').createOne({
             values: {
               id,
               subjectId,
               payableNo: `AP-${bDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`,
               sourceType: 'purchase_order',
               sourceId: poId,
-              counterpartyName:
-                partnerNames.get(text(po.supplierId)) || text(po.code),
+              counterpartyName,
               direction: 'payable',
               businessDate: bDate,
               dueDate: null,
-              amount: String(amount),
-              paidAmount: '0',
+              amount: formatMoney(amountCents),
+              paidAmount: '0.00',
+              taxRate: '0.00',
+              taxAmount: '0.00',
               invoiceNo: null,
               status: 'open',
               notes: `同步自采购订单 ${text(po.code)}`,
@@ -854,7 +1642,17 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
           created += 1;
         }
-        return c.json({ data: { created } });
+        if (created > 0) {
+          await recordFinanceAudit(database, {
+            subjectId,
+            entityType: 'payable',
+            entityId: randomUUID(),
+            action: 'sync_po',
+            actorId: user.id,
+            after: { created, skippedClosedPeriod },
+          });
+        }
+        return c.json({ data: { created, skippedClosedPeriod } });
       },
     );
 
@@ -867,13 +1665,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', idParams),
       apiValidator('json', payableSettle),
       async (c) => {
-        await requirePerm(c, [
-          { type: 'page', id: 'finance-overview', action: 'access' },
-        ]);
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务核销权限。');
+        }
         const { id } = c.req.valid('param');
         const input = c.req.valid('json');
-        const db = database;
-        const row = (await db
+        const row = (await database
           .repository('finPayables')
           .findOne({ filter: { id } })) as Row | null;
         if (!row) {
@@ -884,13 +1681,28 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '结算记录不存在。',
           });
         }
-        const total = num(row.amount);
-        const nextPaid = round2(num(row.paidAmount) + input.amount);
-        const nextStatus = nextPaid >= total ? 'paid' : 'partial';
-        await db.repository('finPayables').updateOne({
+        const subjectId = text(row.subjectId);
+        await resolveScopedSubject(c, subjectId, ['finance'], true);
+        await assertPeriodOpen(database, subjectId, text(row.businessDate));
+        const st = text(row.status);
+        if (st === 'paid' || st === 'void' || st === 'reversed') {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'PAYABLE_ALREADY_CLOSED',
+            message: '该结算记录已结清、已红冲或已作废，不可重复核销。',
+          });
+        }
+        const totalCents = toCents(row.amount);
+        const paidCents = toCents(row.paidAmount);
+        const deltaCents = toCents(input.amount);
+        const nextPaidCents = minMoney(paidCents + deltaCents, totalCents);
+        const nextStatus = nextPaidCents >= totalCents ? 'paid' : 'partial';
+        const user = actor(c);
+        await database.repository('finPayables').updateOne({
           filter: { id },
           values: {
-            paidAmount: String(Math.min(nextPaid, total)),
+            paidAmount: formatMoney(nextPaidCents),
             invoiceNo: input.invoiceNo ?? row.invoiceNo ?? null,
             status: nextStatus,
             notes: input.notes
@@ -899,10 +1711,366 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             updatedAt: new Date().toISOString(),
           } as never,
         });
-        const updated = await db
+        const updated = await database
           .repository('finPayables')
           .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId,
+          entityType: 'payable',
+          entityId: id,
+          entityNo: text(row.payableNo),
+          action: 'settle',
+          actorId: user.id,
+          reason: input.notes ?? null,
+          before: row,
+          after: updated,
+        });
         return c.json({ data: updated });
+      },
+    );
+
+    // 6c. Red-flush / Void a finance payable (ERP accounting rule: never physically delete!)
+    finRouter.post(
+      '/payables/:id/reverse',
+      describeRoute({
+        summary: 'Void an unsettled entry or generate a paired negative red-flush entry for a settled entry',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('param', idParams),
+      apiValidator('json', payableReverseBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务红冲/作废权限。');
+        }
+        const { id } = c.req.valid('param');
+        const { reason, reversalDate } = c.req.valid('json');
+        const row = (await database
+          .repository('finPayables')
+          .findOne({ filter: { id } })) as Row | null;
+        if (!row) {
+          throw new ApiError({
+            status: 'NOT_FOUND',
+            domain: 'finance',
+            reason: 'PAYABLE_NOT_FOUND',
+            message: '结算记录不存在。',
+          });
+        }
+        const subjectId = text(row.subjectId);
+        await resolveScopedSubject(c, subjectId, ['finance'], true);
+        const st = text(row.status);
+        if (st === 'void' || st === 'reversed') {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'PAYABLE_ALREADY_REVERSED',
+            message: '该单据已作废或已红冲，不可重复操作。',
+          });
+        }
+        if (row.reversedFromId) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'CANNOT_REVERSE_REVERSAL',
+            message: '红冲凭证本身不可再次红冲。',
+          });
+        }
+
+        const now = new Date().toISOString();
+        const user = actor(c);
+        const paidCents = toCents(row.paidAmount);
+        const origAmountCents = toCents(row.amount);
+
+        // Unsettled entry in open period -> mark void directly
+        if (paidCents === 0n) {
+          await assertPeriodOpen(database, subjectId, text(row.businessDate));
+          await database.repository('finPayables').updateOne({
+            filter: { id },
+            values: {
+              status: 'void',
+              voidReason: reason,
+              voidedBy: user.id,
+              voidedAt: now,
+              updatedAt: now,
+            } as never,
+          });
+          const updated = await database
+            .repository('finPayables')
+            .findOne({ filter: { id } });
+          await recordFinanceAudit(database, {
+            subjectId,
+            entityType: 'payable',
+            entityId: id,
+            entityNo: text(row.payableNo),
+            action: 'void',
+            actorId: user.id,
+            reason,
+            before: row,
+            after: updated,
+          });
+          return c.json({ data: { original: updated, reversal: null } });
+        }
+
+        // Settled entry -> create paired negative red-flush voucher in an open period
+        const revDate = reversalDate ?? now.slice(0, 10);
+        await assertPeriodOpen(database, subjectId, revDate);
+        const revId = randomUUID();
+        const revNo = `REV-${revDate.replace(/-/g, '')}-${revId.slice(0, 6).toUpperCase()}`;
+        const taxCents = toCents(row.taxAmount);
+
+        await database.repository('finPayables').updateOne({
+          filter: { id },
+          values: {
+            status: 'reversed',
+            voidReason: reason,
+            voidedBy: user.id,
+            voidedAt: now,
+            updatedAt: now,
+          } as never,
+        });
+
+        await database.repository('finPayables').createOne({
+          values: {
+            id: revId,
+            subjectId,
+            payableNo: revNo,
+            sourceType: text(row.sourceType) || 'manual',
+            sourceId: row.sourceId ?? null,
+            reversedFromId: id,
+            counterpartyName: text(row.counterpartyName),
+            direction: text(row.direction) || 'payable',
+            businessDate: revDate,
+            dueDate: null,
+            amount: formatMoney(-origAmountCents),
+            paidAmount: formatMoney(-paidCents),
+            taxRate: text(row.taxRate || '0.00'),
+            taxAmount: formatMoney(-taxCents),
+            invoiceNo: row.invoiceNo ?? null,
+            status: 'paid',
+            notes: `红冲原单 ${text(row.payableNo)}：${reason}`,
+            createdBy: user.id,
+            createdAt: now,
+            updatedAt: now,
+          } as never,
+        });
+
+        const [origUpdated, revCreated] = await Promise.all([
+          database.repository('finPayables').findOne({ filter: { id } }),
+          database.repository('finPayables').findOne({ filter: { id: revId } }),
+        ]);
+
+        await recordFinanceAudit(database, {
+          subjectId,
+          entityType: 'payable',
+          entityId: id,
+          entityNo: text(row.payableNo),
+          action: 'reverse',
+          actorId: user.id,
+          reason,
+          before: row,
+          after: { original: origUpdated, reversal: revCreated },
+        });
+        return c.json({ data: { original: origUpdated, reversal: revCreated } });
+      },
+    );
+
+    // 7. Accounting Period Monthly Close / Reopen Lock Management
+    finRouter.get(
+      '/periods',
+      describeRoute({
+        summary: 'List monthly accounting period locks',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', subjectQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          c.req.valid('query').subjectId,
+          ['finance'],
+          false,
+        );
+        const rows = (
+          await findAllChunked(
+            database,
+            'finPeriods',
+            scopedSubjectId ? { subjectId: scopedSubjectId } : undefined,
+            200,
+          )
+        ).sort((a, b) => text(b.period).localeCompare(text(a.period)));
+        return c.json({ data: { items: rows } });
+      },
+    );
+
+    finRouter.post(
+      '/periods/close',
+      describeRoute({
+        summary: 'Close and lock a monthly accounting period',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', periodActionBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少月结锁账权限。');
+        }
+        const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        const now = new Date().toISOString();
+        const user = actor(c);
+        const existing = (await database
+          .repository('finPeriods')
+          .findOne({
+            filter: { subjectId: input.subjectId, period: input.period },
+          })) as Row | null;
+
+        let id: string;
+        if (existing) {
+          id = text(existing.id);
+          await database.repository('finPeriods').updateOne({
+            filter: { id },
+            values: {
+              status: 'closed',
+              closedBy: user.id,
+              closedAt: now,
+              reason: input.reason ?? '月度结账锁定',
+              updatedAt: now,
+            } as never,
+          });
+        } else {
+          id = randomUUID();
+          await database.repository('finPeriods').createOne({
+            values: {
+              id,
+              subjectId: input.subjectId,
+              period: input.period,
+              status: 'closed',
+              closedBy: user.id,
+              closedAt: now,
+              reopenedBy: null,
+              reopenedAt: null,
+              reason: input.reason ?? '月度结账锁定',
+              createdAt: now,
+              updatedAt: now,
+            } as never,
+          });
+        }
+        const updated = await database
+          .repository('finPeriods')
+          .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId: input.subjectId,
+          entityType: 'period',
+          entityId: id,
+          entityNo: input.period,
+          action: 'close_period',
+          actorId: user.id,
+          reason: input.reason ?? '月度结账锁定',
+          before: existing,
+          after: updated,
+        });
+        return c.json({ data: updated });
+      },
+    );
+
+    finRouter.post(
+      '/periods/reopen',
+      describeRoute({
+        summary: 'Reopen a previously closed accounting period with mandatory audit reason',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', periodActionBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少反结账权限。');
+        }
+        const input = c.req.valid('json');
+        if (!input.reason || input.reason.trim().length < 2) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'REOPEN_REASON_REQUIRED',
+            message: '反结账必须填写原因，以便留痕审计。',
+          });
+        }
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        const existing = (await database
+          .repository('finPeriods')
+          .findOne({
+            filter: { subjectId: input.subjectId, period: input.period },
+          })) as Row | null;
+        if (!existing || text(existing.status) !== 'closed') {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'PERIOD_NOT_CLOSED',
+            message: `会计期间 ${input.period} 当前未锁账，无需反结账。`,
+          });
+        }
+        const now = new Date().toISOString();
+        const user = actor(c);
+        const id = text(existing.id);
+        await database.repository('finPeriods').updateOne({
+          filter: { id },
+          values: {
+            status: 'open',
+            reopenedBy: user.id,
+            reopenedAt: now,
+            reason: input.reason,
+            updatedAt: now,
+          } as never,
+        });
+        const updated = await database
+          .repository('finPeriods')
+          .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId: input.subjectId,
+          entityType: 'period',
+          entityId: id,
+          entityNo: input.period,
+          action: 'reopen_period',
+          actorId: user.id,
+          reason: input.reason,
+          before: existing,
+          after: updated,
+        });
+        return c.json({ data: updated });
+      },
+    );
+
+    // 8. Immutable Finance Audit Trail
+    finRouter.get(
+      '/audit-logs',
+      describeRoute({
+        summary: 'List append-only finance & weighbill audit logs',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', auditLogQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance'],
+          false,
+        );
+        const filter: Record<string, unknown> = {};
+        if (scopedSubjectId) filter.subjectId = scopedSubjectId;
+        if (query.entityType) filter.entityType = query.entityType;
+        const rows = (
+          (await database.repository('finAuditLogs').findMany({
+            ...(Object.keys(filter).length > 0
+              ? { filter: filter as never }
+              : {}),
+            limit: 500,
+          })) as unknown as Row[]
+        )
+          .sort((a, b) => text(b.createdAt).localeCompare(text(a.createdAt)))
+          .slice(0, query.limit);
+        return c.json({ data: { items: rows } });
       },
     );
 

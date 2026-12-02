@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { Download, Printer } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
+import {
+  buildExcelCsv,
+  downloadCsvFile,
+  escapeHtml,
+  printHtmlVoucher,
+} from '#lib/data-exchange';
 import { PageHeader } from '#components/page-header';
 import { StatusBadge } from '#components/status-badge';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -98,7 +106,12 @@ export default function ReceivablesPage() {
     api = useApiClient(),
     toast = useToaster(),
     refresh = useExecutionRefresh(),
-    canWrite = useExecutionCan('sales.orders', 'update');
+    canSalesWrite = useExecutionCan('sales.orders', 'update').can,
+    { can: canFinanceManage } = useCan({
+      resource: { type: 'settings', id: 'finance' },
+      action: 'manage',
+    }),
+    canWrite = canSalesWrite || canFinanceManage;
   const list = useExecutionQuery<Page>(
     'sales/receivables',
     {
@@ -158,6 +171,97 @@ export default function ReceivablesPage() {
       <PageHeader
         title={t(ui('receivables.title'))}
         description={t(ui('receivables.description'))}
+        actions={
+          <div className='flex items-center gap-2'>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={!list.data?.data.length}
+              onClick={() => {
+                const rows = list.data?.data ?? [];
+                const csv = buildExcelCsv(rows, [
+                  {
+                    key: 'documentId',
+                    label: '出库/发货单号',
+                    value: (r) => r.document?.code ?? r.documentId,
+                  },
+                  {
+                    key: 'orderId',
+                    label: '销售订单号',
+                    value: (r) => r.order?.code ?? r.orderId,
+                  },
+                  {
+                    key: 'customerId',
+                    label: '客户名称',
+                    value: (r) => r.customer?.name ?? r.customerId,
+                  },
+                  { key: 'amount', label: '应收金额(元)' },
+                  { key: 'paidAmount', label: '已收金额(元)' },
+                  { key: 'outstanding', label: '未收余额(元)' },
+                  { key: 'dueDate', label: '到期日' },
+                  { key: 'status', label: '状态' },
+                ]);
+                downloadCsvFile(
+                  `销售应收台账-${new Date().toISOString().slice(0, 10)}.csv`,
+                  csv,
+                );
+              }}
+            >
+              <Download className='size-4' />
+              导出 Excel
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={!list.data?.data.length}
+              onClick={() => {
+                const rows = list.data?.data ?? [];
+                const body = `
+                  <div class="voucher-header">
+                    <h1 class="voucher-title">销售应收账款对账单</h1>
+                    <div class="voucher-sub">打印时间：${escapeHtml(new Date().toLocaleString('zh-CN'))}</div>
+                  </div>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>发货单号</th>
+                        <th>客户</th>
+                        <th class="num">应收金额(元)</th>
+                        <th class="num">已回款(元)</th>
+                        <th class="num">未收余额(元)</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${rows
+                        .map(
+                          (r) => `<tr>
+                            <td>${escapeHtml(r.document?.code ?? r.documentId)}</td>
+                            <td>${escapeHtml(r.customer?.name ?? r.customerId)}</td>
+                            <td class="num">¥${escapeHtml(r.amount)}</td>
+                            <td class="num">¥${escapeHtml(r.paidAmount)}</td>
+                            <td class="num">¥${escapeHtml(r.outstanding)}</td>
+                            <td>${escapeHtml(r.status)}</td>
+                          </tr>`,
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                  <div class="sign-grid">
+                    <div class="sign-item">销售经办：</div>
+                    <div class="sign-item">财务对账：</div>
+                    <div class="sign-item">客户签章：</div>
+                    <div class="sign-item">日期：</div>
+                  </div>
+                `;
+                printHtmlVoucher('销售应收账款对账单', body);
+              }}
+            >
+              <Printer className='size-4' />
+              打印对账单
+            </Button>
+          </div>
+        }
       />
       <div className='flex flex-wrap items-end gap-3'>
         <div className='flex w-52 flex-col gap-1.5'>
@@ -187,7 +291,7 @@ export default function ReceivablesPage() {
             label={t(ui('receivables.customer'))}
             value={customerId}
             selected={customer}
-            queryPath='sales/orders/partnerOptions'
+            queryPath='sales/receivables/partnerOptions'
             query={{ subjectId }}
             onChange={(id, item) => {
               setCustomerId(id);

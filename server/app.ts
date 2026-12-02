@@ -23,6 +23,7 @@ import {
 import { spaRootRoutes } from '@nocobase/app-server/spa';
 import { permissionSetPageValidation } from './providers/permission-set-page-validation.js';
 import { permissionSetFieldDefaults } from './providers/permission-set-field-defaults.js';
+import { securityAndRateLimitMiddleware } from './providers/security-middleware.js';
 
 export function createApp(runtime: AppRuntimeContext): Application {
   const app = createAppFromRuntime(runtime);
@@ -42,6 +43,7 @@ export function createApp(runtime: AppRuntimeContext): Application {
     nodeEnv: runtime.env.NODE_ENV,
   });
   app.addHttpMiddleware(requestLoggingMiddleware);
+  app.addHttpMiddleware(securityAndRateLimitMiddleware);
   app.addHttpMiddleware(sessionHttpMiddleware);
   app.addHttpMiddleware(i18nHttpMiddleware);
   app.addHttpMiddleware(permissionSetPageValidation);

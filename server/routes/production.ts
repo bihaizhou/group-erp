@@ -29,6 +29,11 @@ import { resourceFieldNames } from '../providers/field-catalog.js';
 import { warehouseCreate } from '../providers/execution-model.js';
 import { warehouseServiceToken } from '../providers/execution.js';
 import type { WarehouseAccess } from '../providers/warehouse-service.js';
+import { companyScopedWarehouseDraftAccess } from '../providers/company-scoped-policies.js';
+import {
+  assertPeriodOpen,
+  recordFinanceAudit,
+} from '../providers/finance-governance.js';
 import {
   attendanceQuery,
   attendanceSave,
@@ -724,15 +729,41 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       apiValidator('json', shiftReportMutation),
-      async (c) =>
-        c.json({
-          data: await service.confirmShiftReport(
-            actor(c),
-            c.req.valid('param').id,
-            c.req.valid('json').version,
-            await scoped(c),
-          ),
-        }),
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const reportRow = (await database
+          .repository('prdShiftReports')
+          .findOne({ filter: { id } })) as Record<string, unknown> | null;
+        if (
+          reportRow &&
+          typeof reportRow.subjectId === 'string' &&
+          typeof reportRow.reportDate === 'string'
+        ) {
+          await assertPeriodOpen(
+            database,
+            reportRow.subjectId,
+            reportRow.reportDate,
+          );
+        }
+        const user = actor(c);
+        const data = await service.confirmShiftReport(
+          user,
+          id,
+          c.req.valid('json').version,
+          await scoped(c),
+        );
+        if (reportRow && typeof reportRow.subjectId === 'string') {
+          await recordFinanceAudit(database, {
+            subjectId: reportRow.subjectId,
+            entityType: 'shift_report',
+            entityId: id,
+            action: 'create',
+            actorId: user.id,
+            after: { status: 'confirmed', reportDate: reportRow.reportDate },
+          });
+        }
+        return c.json({ data });
+      },
     );
 
     router.post(
@@ -745,15 +776,44 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       apiValidator('json', shiftReportVoid),
-      async (c) =>
-        c.json({
-          data: await service.voidShiftReport(
-            actor(c),
-            c.req.valid('param').id,
-            c.req.valid('json'),
-            await scoped(c),
-          ),
-        }),
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const reportRow = (await database
+          .repository('prdShiftReports')
+          .findOne({ filter: { id } })) as Record<string, unknown> | null;
+        if (
+          reportRow &&
+          typeof reportRow.subjectId === 'string' &&
+          typeof reportRow.reportDate === 'string'
+        ) {
+          await assertPeriodOpen(
+            database,
+            reportRow.subjectId,
+            reportRow.reportDate,
+          );
+        }
+        const user = actor(c);
+        const payload = c.req.valid('json');
+        const data = await service.voidShiftReport(
+          user,
+          id,
+          payload,
+          await scoped(c),
+        );
+        if (reportRow && typeof reportRow.subjectId === 'string') {
+          await recordFinanceAudit(database, {
+            subjectId: reportRow.subjectId,
+            entityType: 'shift_report',
+            entityId: id,
+            action: 'void',
+            actorId: user.id,
+            reason:
+              typeof payload.reason === 'string' ? payload.reason : undefined,
+            after: { status: 'void', reportDate: reportRow.reportDate },
+          });
+        }
+        return c.json({ data });
+      },
     );
 
     router.post(
@@ -797,16 +857,6 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             action: 'productionReceipt',
           }),
         ]);
-        if (
-          create.effect === 'deny' ||
-          receipt.effect === 'deny' ||
-          !create.conditions?.database ||
-          !receipt.conditions?.database
-        )
-          throw new ProductionError(
-            'PRODUCTION_FORBIDDEN',
-            'WAREHOUSE_PERMISSION_REQUIRED',
-          );
         const scope = await scoped(c);
         const draft = await service.inboundDraft(
           actor(c),
@@ -821,11 +871,26 @@ export const productionRoutes: AppApiRouteContribution<Application> =
               scope,
             ),
           });
-        const access: WarehouseAccess = {
-          policies: create.conditions.database,
-          types: { productionReceipt: receipt.conditions.database },
-        };
         const subjectId = draft.report.subjectId;
+        // Either an authorized warehouse operator OR the production manager who
+        // passed `allowed('manage')` + company-scoped `service.inboundDraft`
+        // may create the initial draft document; posting still strictly belongs
+        // to warehouse operators + reviewers.
+        const hasExplicitWarehouse =
+          create.effect !== 'deny' &&
+          receipt.effect !== 'deny' &&
+          Boolean(create.conditions?.database) &&
+          Boolean(receipt.conditions?.database);
+        const access: WarehouseAccess = hasExplicitWarehouse
+          ? {
+              policies: create.conditions!.database!,
+              types: { productionReceipt: receipt.conditions!.database! },
+            }
+          : await companyScopedWarehouseDraftAccess(
+              database,
+              subjectId,
+              'productionReceipt',
+            );
         // Group output lines by destination warehouse so multi-warehouse shift
         // reports (e.g. metals -> metal warehouse, tailing sand -> raw yard)
         // generate one production receipt draft per warehouse.
