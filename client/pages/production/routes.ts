@@ -12,6 +12,9 @@ import {
   LayoutDashboard,
 } from 'lucide-react';
 import type { AppClientRouteDefinition } from '@nocobase/app-client/plugins';
+import { declarePageDataResources } from '../../routing/page-data-resources.js';
+
+declarePageDataResources('production-weighbills', []);
 
 const pageAuthz = (id: string) =>
   ({ resource: { type: 'page', id }, action: 'access' }) as const;
@@ -60,8 +63,8 @@ export const productionRoutes: AppClientRouteDefinition[] = [
         name: 'production-weighbills',
         path: '/functions/production/weighbills',
         auth: 'required',
-        authz: pageAuthz('production-shift-reports'),
-        companyScope: 'production/companies',
+        authz: pageAuthz('production-weighbills'),
+        companyScope: 'slag/companies',
         navigation: { title: 'production.weighbills', icon: Scale },
         componentLoader: () => import('./weighbills.js'),
       },

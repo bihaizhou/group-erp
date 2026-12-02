@@ -64,6 +64,7 @@ export const PAGE_IDS: readonly string[] = [
   'production-schedules',
   'production-setup',
   'production-shift-reports',
+  'production-weighbills',
   'requisitions-overview',
   'requisitions-purposes',
   'requisitions-requests',

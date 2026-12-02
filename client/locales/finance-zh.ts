@@ -1,7 +1,8 @@
 export const finance = {
   title: '财务',
   overview: '财务概览',
-  description: '总账、应收应付、资金与报表的统一入口；当前先提供模块预览。',
+  settings: '财务结算权限',
+  description: '原渣处置费结算、采购应付核销、销售应收联动与单吨成本分析。',
   previewBadge: '预览版',
   comingSoon: '建设中',
   hero: {

@@ -3651,12 +3651,24 @@ export class ProductionService {
   ) {
     if (!scope.manage)
       throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
+    const preflight = await this.database
+      .repository('prdShiftReports')
+      .findOne({ filter: { id: reportId } });
+    if (!preflight) throw new ProductionError('PRODUCTION_NOT_FOUND');
+    // Resolve company scope BEFORE opening the transaction so SQLite's
+    // single-connection pool cannot deadlock on nested repository reads.
+    const verifiedSubjectId = await this.resolveSubject(
+      principal,
+      text(preflight.subjectId),
+      scope,
+    );
     return this.database.transaction(async (c) => {
       const report = await c
         .repository('prdShiftReports')
         .findOne({ filter: { id: reportId } });
       if (!report) throw new ProductionError('PRODUCTION_NOT_FOUND');
-      await this.resolveSubject(principal, text(report.subjectId), scope);
+      if (verifiedSubjectId && text(report.subjectId) !== verifiedSubjectId)
+        throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
       if (text(report.status) !== 'confirmed')
         throw new ProductionError('PRODUCTION_INVALID', 'REPORT_NOT_CONFIRMED');
       const document = await c

@@ -199,7 +199,7 @@ export const salesRoutes: Route[] = [
         path: '/functions/sales/receivables',
         auth: 'required',
         authz: authz('sales-receivables'),
-        companyScope: 'sales/orders/companies',
+        companyScope: 'sales/receivables/companies',
         navigation: { title: 'execution.receivables.title', icon: Wallet },
         componentLoader: () => import('./receivables.js'),
       },

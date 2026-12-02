@@ -60,10 +60,11 @@ test('the administrator role covers every business page and action without grant
   );
   const settings = grants.filter((grant) => grant.resource.type === 'settings');
 
-  expect(pages).toHaveLength(80);
+  expect(pages).toHaveLength(81);
   expect(composites).toHaveLength(40);
   expect(settings.map((grant) => grant.resource.id).sort()).toEqual([
     'assets',
+    'finance',
     'hse',
     'operations',
     'organization',

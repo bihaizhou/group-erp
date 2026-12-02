@@ -452,13 +452,11 @@ export default function ProductionShiftReportsPage() {
                             {t('production.reopenShiftReport')}
                           </Button>
                         ) : null}
-                        {row.status === 'confirmed' ? (
+                        {row.status === 'confirmed' && access.canManage ? (
                           <Button
                             size='sm'
                             variant='outline'
-                            disabled={
-                              consumeOutbound.isPending || !access.canManage
-                            }
+                            disabled={consumeOutbound.isPending}
                             onClick={() => consumeOutbound.mutate(row)}
                           >
                             生成消耗出库

@@ -98,7 +98,7 @@ export default function PriceListsPage() {
     toast = useToaster(),
     errorText = useExecutionError(),
     refresh = useExecutionRefresh(),
-    canWrite = useExecutionCan('sales.orders', 'update'),
+    canWrite = useExecutionCan('sales.orders', 'update').can,
     pageFields = usePageFieldVisibility('sales-price-lists'),
     showField = (field: string) => pageFields.visible('sales.priceList', field);
   const query = useExecutionQuery<PricePage>(

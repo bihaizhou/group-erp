@@ -12,6 +12,7 @@ import HseProvider from './hse.js';
 import ProductionProvider from './production.js';
 import OperationsProvider from './operations.js';
 import AssetsProvider from './assets.js';
+import FinanceProvider from './finance.js';
 import SubmissionProvider from './submission.js';
 import AgentsProvider from './agents.js';
 
@@ -30,6 +31,7 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   ProductionProvider,
   OperationsProvider,
   AssetsProvider,
+  FinanceProvider,
   AgentsProvider,
 ];
 

@@ -150,6 +150,7 @@ export const workbenchModules: readonly WorkbenchModule[] = [
     [
       ['production-overview', '/functions/production/overview'],
       ['production-report', '/functions/production/report'],
+      ['production-weighbills', '/functions/production/weighbills'],
       ['production-setup', '/functions/production/setup'],
       ['production-shift-reports', '/functions/production/shift-reports'],
     ],

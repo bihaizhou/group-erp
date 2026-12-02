@@ -1,8 +1,9 @@
 export const finance = {
   title: 'Finance',
   overview: 'Finance overview',
+  settings: 'Finance settlement permissions',
   description:
-    'One entry point for the ledger, receivables and payables, treasury and reports. This is a preview for now.',
+    'Slag disposal fee settlements, procurement payables, sales receivables and unit-ton cost analytics.',
   previewBadge: 'Preview',
   comingSoon: 'In progress',
   hero: {

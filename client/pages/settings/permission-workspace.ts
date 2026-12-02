@@ -45,7 +45,7 @@ export const permissionWorkspaceSelection: PermissionWorkspaceSelection = {
   settings: [
     {
       id: 'authorization.permission-sets',
-      actions: ['read', 'create', 'update'],
+      actions: ['read', 'create', 'update', 'assign'],
     },
     {
       id: 'authorization.default-access',
@@ -53,8 +53,8 @@ export const permissionWorkspaceSelection: PermissionWorkspaceSelection = {
     },
     {
       id: 'production',
-      actions: ['read', 'manage', 'approve', 'readAll'],
-      configurationPages: ['production-setup'],
+      actions: ['read', 'manage', 'approve', 'readAll', 'report'],
+      configurationPages: ['production-setup', 'production-weighbills'],
     },
     {
       id: 'organization',
@@ -70,6 +70,16 @@ export const permissionWorkspaceSelection: PermissionWorkspaceSelection = {
       id: 'hse',
       actions: ['read', 'manage', 'approve', 'readAll', 'report'],
       configurationPages: ['hse-overview', 'hse-incidents'],
+    },
+    {
+      id: 'operations',
+      actions: ['read', 'manage', 'readAll'],
+      configurationPages: ['operations-overview'],
+    },
+    {
+      id: 'finance',
+      actions: ['read', 'manage', 'readAll'],
+      configurationPages: ['finance-overview'],
     },
   ],
 };
