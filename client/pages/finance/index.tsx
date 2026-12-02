@@ -5,9 +5,11 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
+  Calculator,
   CheckCircle2,
   Coins,
   Download,
+  FileSpreadsheet,
   History,
   Lock,
   Plus,
@@ -21,6 +23,10 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
+import {
+  MovingAverageCostDialog,
+  VoucherWorkbenchDialog,
+} from './phase2-dialogs.js';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -305,6 +311,8 @@ export function FinanceOverviewPage(): ReactElement {
   });
 
   const [auditOpen, setAuditOpen] = useState(false);
+  const [costingOpen, setCostingOpen] = useState(false);
+  const [voucherOpen, setVoucherOpen] = useState(false);
   const auditQuery = useQuery({
     retry: false,
     enabled: auditOpen,
@@ -712,6 +720,18 @@ export function FinanceOverviewPage(): ReactElement {
               <History className='size-4' />
               审计日志
             </Button>
+            {subjectId ? (
+              <Button variant='outline' onClick={() => setCostingOpen(true)}>
+                <Calculator className='size-4' />
+                移动加权成本
+              </Button>
+            ) : null}
+            {subjectId ? (
+              <Button variant='outline' onClick={() => setVoucherOpen(true)}>
+                <FileSpreadsheet className='size-4' />
+                凭证与金蝶/用友
+              </Button>
+            ) : null}
             {canManageFinance && subjectId ? (
               <Button variant='outline' onClick={() => setPeriodOpen(true)}>
                 <Lock className='size-4' />
@@ -1454,6 +1474,19 @@ export function FinanceOverviewPage(): ReactElement {
           </div>
         </DialogContent>
       </Dialog>
+
+      <MovingAverageCostDialog
+        open={costingOpen}
+        onOpenChange={setCostingOpen}
+        subjectId={subjectId}
+      />
+
+      <VoucherWorkbenchDialog
+        open={voucherOpen}
+        onOpenChange={setVoucherOpen}
+        subjectId={subjectId}
+        canManage={canManageFinance}
+      />
     </PageContainer>
   );
 }

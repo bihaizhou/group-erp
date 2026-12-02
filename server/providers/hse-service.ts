@@ -4,6 +4,12 @@ import { createServiceToken } from '@nocobase/service-provider';
 import { currentCompanyForUser } from './company-identity.js';
 import { businessDate } from './business-date.js';
 import { isSuperAdmin } from './super-admin.js';
+import {
+  extractSqlRows,
+  resolveSqlTable,
+  type RawSqlClient,
+} from './sql-helpers.js';
+import { dispatchImNotification } from './im-webhook.js';
 import type {
   HseActionCreate,
   HseActionQuery,
@@ -201,14 +207,18 @@ export class HseService {
     ids: readonly string[],
   ) {
     const names = new Map<string, string>();
-    if (!ids.length || !subjectId) return names;
+    const uniqueIds = [...new Set(ids.filter(Boolean))];
+    if (!uniqueIds.length || !subjectId) return names;
     const rows = await this.database.repository('personnelEmployees').findMany({
-      filter: (f) => f.string('subjectId').eq(subjectId),
-      limit: 5001,
+      filter: (f) =>
+        f.and([
+          f.string('subjectId').eq(subjectId),
+          f.or(uniqueIds.map((id) => f.string('id').eq(id))),
+        ]),
+      limit: uniqueIds.length,
     });
     for (const row of rows) {
-      const id = text(row.id);
-      if (ids.includes(id)) names.set(id, text(row.name));
+      names.set(text(row.id), text(row.name));
     }
     return names;
   }
@@ -254,11 +264,21 @@ export class HseService {
     scope: string | null,
     sortField: string,
   ): Promise<Row[]> {
-    return this.database.repository(table).findMany({
-      filter: subjectFilter(scope),
-      limit: 10000,
-      sort: (sort) => [sort.field(sortField).desc(), sort.field('id').asc()],
-    });
+    const results: Row[] = [];
+    const chunkSize = 1000;
+    let offset = 0;
+    for (;;) {
+      const batch = await this.database.repository(table).findMany({
+        filter: subjectFilter(scope),
+        limit: chunkSize,
+        offset,
+        sort: (sort) => [sort.field(sortField).desc(), sort.field('id').asc()],
+      });
+      results.push(...batch);
+      if (batch.length < chunkSize) break;
+      offset += batch.length;
+    }
+    return results;
   }
 
   async options(principal: HsePrincipal, scope: HseScope) {
@@ -330,30 +350,109 @@ export class HseService {
     const horizon = new Date(`${today}T00:00:00Z`);
     horizon.setUTCDate(horizon.getUTCDate() + horizonDays);
     const horizonDate = horizon.toISOString().slice(0, 10);
-    const [incidents, hazards, certificates, names] = await Promise.all([
-      this.scopedRows('hseIncidents', company, 'occurredAt'),
-      this.scopedRows('hseHazards', company, 'discoveredAt'),
-      this.scopedRows('hseCertificates', company, 'expiresAt'),
+
+    // Push counts to database SQL aggregation (O(1) memory, zero 10k truncation)
+    const conn = this.database.connection();
+    const client = await conn.client<RawSqlClient>();
+    const incTbl = resolveSqlTable(conn, 'hseIncidents', [
+      'subjectId',
+      'status',
+      'lostDays',
+    ]);
+    const hazTbl = resolveSqlTable(conn, 'hseHazards', [
+      'subjectId',
+      'status',
+      'dueAt',
+    ]);
+    const certTbl = resolveSqlTable(conn, 'hseCertificates', [
+      'subjectId',
+      'status',
+      'expiresAt',
+    ]);
+    const scopeWhere = (col: string) =>
+      company ? { sql: `WHERE ${col} = ?`, bindings: [company] } : { sql: '', bindings: [] };
+    const incW = scopeWhere(incTbl.cols.subjectId);
+    const hazW = scopeWhere(hazTbl.cols.subjectId);
+    const certW = scopeWhere(certTbl.cols.subjectId);
+
+    const incCountSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN ${incTbl.cols.status} IN ('reported','investigating','rectifying','verifying') THEN 1 ELSE 0 END), 0) AS open_cnt,
+        COALESCE(SUM(CASE WHEN ${incTbl.cols.lostDays} > 0 THEN 1 ELSE 0 END), 0) AS lti_cnt
+      FROM ${incTbl.tableSql} ${incW.sql}
+    `;
+    const hazCountSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN ${hazTbl.cols.status} IN ('open','rectifying','verifying') THEN 1 ELSE 0 END), 0) AS open_cnt,
+        COALESCE(SUM(CASE WHEN ${hazTbl.cols.status} IN ('open','rectifying','verifying') AND ${hazTbl.cols.dueAt} IS NOT NULL AND CAST(${hazTbl.cols.dueAt} AS TEXT) < ? THEN 1 ELSE 0 END), 0) AS overdue_cnt
+      FROM ${hazTbl.tableSql} ${hazW.sql}
+    `;
+    const certCountSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN ${certTbl.cols.status} = 'active' AND ${certTbl.cols.expiresAt} IS NOT NULL AND CAST(${certTbl.cols.expiresAt} AS TEXT) >= ? AND CAST(${certTbl.cols.expiresAt} AS TEXT) <= ? THEN 1 ELSE 0 END), 0) AS exp_cnt
+      FROM ${certTbl.tableSql} ${certW.sql}
+    `;
+
+    const [
+      incCountRes,
+      hazCountRes,
+      certCountRes,
+      recentIncidents,
+      recentHazards,
+      expiringCertificates,
+      names,
+    ] = await Promise.all([
+      client.raw(incCountSql, incW.bindings),
+      client.raw(hazCountSql, [today, ...hazW.bindings]),
+      client.raw(certCountSql, [today, horizonDate, ...certW.bindings]),
+      this.database.repository('hseIncidents').findMany({
+        filter: (f) => {
+          const st = f.or(
+            ['reported', 'investigating', 'rectifying', 'verifying'].map((s) =>
+              f.string('status').eq(s),
+            ),
+          );
+          return company
+            ? f.and([f.string('subjectId').eq(company), st])
+            : st;
+        },
+        sort: (sort) => [sort.field('occurredAt').desc(), sort.field('id').asc()],
+        limit: 5,
+      }),
+      this.database.repository('hseHazards').findMany({
+        filter: (f) => {
+          const st = f.or(
+            ['open', 'rectifying', 'verifying'].map((s) =>
+              f.string('status').eq(s),
+            ),
+          );
+          return company
+            ? f.and([f.string('subjectId').eq(company), st])
+            : st;
+        },
+        sort: (sort) => [
+          sort.field('discoveredAt').desc(),
+          sort.field('id').asc(),
+        ],
+        limit: 5,
+      }),
+      this.database.repository('hseCertificates').findMany({
+        filter: (f) =>
+          f.and([
+            ...(company ? [f.string('subjectId').eq(company)] : []),
+            f.string('status').eq('active'),
+            f.date('expiresAt').notBefore(today),
+            f.date('expiresAt').notAfter(horizonDate),
+          ]),
+        sort: (sort) => [sort.field('expiresAt').desc(), sort.field('id').asc()],
+        limit: 5,
+      }),
       this.subjectNames(company),
     ]);
-    const openIncidents = incidents.filter((row) =>
-      ['reported', 'investigating', 'rectifying', 'verifying'].includes(
-        text(row.status),
-      ),
-    );
-    const openHazards = hazards.filter((row) =>
-      ['open', 'rectifying', 'verifying'].includes(text(row.status)),
-    );
-    const overdueHazards = openHazards.filter(
-      (row) => row.dueAt && text(row.dueAt) < today,
-    );
-    const expiringCertificates = certificates.filter(
-      (row) =>
-        text(row.status) === 'active' &&
-        row.expiresAt &&
-        text(row.expiresAt) <= horizonDate &&
-        text(row.expiresAt) >= today,
-    );
+
+    const incRow = extractSqlRows(incCountRes)[0] ?? {};
+    const hazRow = extractSqlRows(hazCountRes)[0] ?? {};
+    const certRow = extractSqlRows(certCountRes)[0] ?? {};
     const withSubject = (row: Row) => ({
       ...row,
       subjectName: names.get(text(row.subjectId)) ?? '',
@@ -363,16 +462,15 @@ export class HseService {
       scope: company ? 'company' : 'group',
       horizonDays,
       counts: {
-        incidentsOpen: openIncidents.length,
-        incidentsLti: incidents.filter((row) => number(row.lostDays) > 0)
-          .length,
-        hazardsOpen: openHazards.length,
-        hazardsOverdue: overdueHazards.length,
-        certificatesExpiring90: expiringCertificates.length,
+        incidentsOpen: Number(incRow.open_cnt ?? 0),
+        incidentsLti: Number(incRow.lti_cnt ?? 0),
+        hazardsOpen: Number(hazRow.open_cnt ?? 0),
+        hazardsOverdue: Number(hazRow.overdue_cnt ?? 0),
+        certificatesExpiring90: Number(certRow.exp_cnt ?? 0),
       },
-      recentIncidents: openIncidents.slice(0, 5).map(withSubject),
-      recentHazards: openHazards.slice(0, 5).map(withSubject),
-      expiringCertificates: expiringCertificates.slice(0, 5).map(withSubject),
+      recentIncidents: recentIncidents.map(withSubject),
+      recentHazards: recentHazards.map(withSubject),
+      expiringCertificates: expiringCertificates.map(withSubject),
     };
   }
 
@@ -484,6 +582,20 @@ export class HseService {
         updatedAt: now,
       },
     });
+    if (
+      input.severity === 'major' ||
+      input.severity === 'fatality' ||
+      input.environmentalRelease
+    ) {
+      void dispatchImNotification({
+        title: `安环高危事件上报 · ${no}`,
+        severity: 'critical',
+        category: 'hse_alert',
+        actorName: principal.id,
+        summary: input.description,
+        details: { 地点: input.location, 等级: input.severity },
+      });
+    }
     return {
       ...record.record,
       environmentalRelease: bool(record.record.environmentalRelease),
@@ -769,6 +881,20 @@ export class HseService {
         updatedAt: now,
       },
     });
+    if (input.level === 'major') {
+      void dispatchImNotification({
+        title: '重大安全环保隐患上报',
+        severity: 'critical',
+        category: 'hse_alert',
+        actorName: principal.id,
+        summary: input.description,
+        details: {
+          地点: input.location,
+          责任人: input.ownerName,
+          整改期限: input.dueAt ?? '未指定',
+        },
+      });
+    }
     return record.record;
   }
 

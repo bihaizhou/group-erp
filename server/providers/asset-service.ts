@@ -250,27 +250,57 @@ export class AssetService {
         ? { custodianEmployeeId: query.custodianEmployeeId }
         : {}),
     };
-    const rows = await this.database.repository('assets').findMany({
-      ...(Object.keys(filter).length ? { filter } : {}),
-      sort: (s) => [s.field('updatedAt').desc()],
-      limit: 5000,
-    });
+    const filterOpt = Object.keys(filter).length ? { filter } : {};
     const needle = query.q?.toLocaleLowerCase();
-    const filtered = needle
-      ? rows.filter((row) =>
+    const start = (query.page - 1) * query.pageSize;
+
+    // Direct database-level pagination when no free-text search needle (O(pageSize) memory, zero 5000 truncation)
+    if (!needle) {
+      const [total, pageRows] = await Promise.all([
+        this.database.repository('assets').count(filterOpt),
+        this.database.repository('assets').findMany({
+          ...filterOpt,
+          sort: (s) => [s.field('updatedAt').desc()],
+          limit: query.pageSize,
+          offset: start,
+        }),
+      ]);
+      return {
+        rows: await Promise.all(pageRows.map((row) => this.view(row))),
+        total,
+        page: query.page,
+        pageSize: query.pageSize,
+      };
+    }
+
+    // Stream all chunks when free-text searching so records beyond 5,000 are never dropped
+    const matched: Row[] = [];
+    const chunkSize = 1000;
+    let offset = 0;
+    for (;;) {
+      const batch = await this.database.repository('assets').findMany({
+        ...filterOpt,
+        sort: (s) => [s.field('updatedAt').desc()],
+        limit: chunkSize,
+        offset,
+      });
+      for (const row of batch) {
+        if (
           [row.code, row.name, row.location].some((value) =>
             text(value).toLocaleLowerCase().includes(needle),
-          ),
-        )
-      : rows;
-    const start = (query.page - 1) * query.pageSize;
+          )
+        ) {
+          matched.push(row);
+        }
+      }
+      if (batch.length < chunkSize) break;
+      offset += batch.length;
+    }
     return {
       rows: await Promise.all(
-        filtered
-          .slice(start, start + query.pageSize)
-          .map((row) => this.view(row)),
+        matched.slice(start, start + query.pageSize).map((row) => this.view(row)),
       ),
-      total: filtered.length,
+      total: matched.length,
       page: query.page,
       pageSize: query.pageSize,
     };

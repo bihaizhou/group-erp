@@ -63,6 +63,8 @@ type Weighbill = {
   amount: string;
   stockDocumentId: string | null;
   status: string;
+  sourceChannel?: string;
+  deviceId?: string | null;
   voidReason?: string | null;
   notes: string | null;
 };
@@ -678,6 +680,7 @@ export default function ProductionWeighbillsPage() {
               <TableHead className='whitespace-nowrap text-right'>折干重(吨)</TableHead>
               <TableHead className='whitespace-nowrap'>结算模式</TableHead>
               <TableHead className='whitespace-nowrap text-right'>金额(元)</TableHead>
+              <TableHead className='whitespace-nowrap'>来源</TableHead>
               <TableHead className='whitespace-nowrap'>状态</TableHead>
               <TableHead className='sticky right-0 whitespace-nowrap bg-card text-right'>
                 操作
@@ -687,7 +690,7 @@ export default function ProductionWeighbillsPage() {
           <TableBody>
             {items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={11} className='py-10 text-center text-sm text-muted-foreground'>
+                <TableCell colSpan={12} className='py-10 text-center text-sm text-muted-foreground'>
                   <Scale className='mx-auto mb-2 size-6 opacity-50' />
                   暂无原渣过磅记录，点击右上角「登记过磅单」开始入厂称重。
                 </TableCell>
@@ -721,6 +724,18 @@ export default function ProductionWeighbillsPage() {
                     </TableCell>
                     <TableCell className='whitespace-nowrap text-right tabular-nums'>
                       ¥{Number(row.amount).toLocaleString()}
+                    </TableCell>
+                    <TableCell className='whitespace-nowrap'>
+                      <Badge
+                        variant={row.sourceChannel === 'device' ? 'default' : 'outline'}
+                        title={row.deviceId ? `地磅设备：${row.deviceId}` : undefined}
+                      >
+                        {row.sourceChannel === 'device'
+                          ? '地磅直采'
+                          : row.sourceChannel === 'import'
+                            ? '批量导入'
+                            : '人工录入'}
+                      </Badge>
                     </TableCell>
                     <TableCell className='whitespace-nowrap'>
                       <Badge variant={isVoid ? 'destructive' : 'outline'}>

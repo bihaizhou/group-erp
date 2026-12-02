@@ -19,7 +19,7 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import { databaseManagerToken } from '@nocobase/db';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { warehouseCreate } from '../providers/execution-model.js';
@@ -49,6 +49,15 @@ import {
   assertPeriodOpen,
   recordFinanceAudit,
 } from '../providers/finance-governance.js';
+import {
+  computeMovingWeightedCostReport,
+  formatVouchersForExternalErp,
+  generatePeriodVouchers,
+} from '../providers/cost-voucher-service.js';
+import {
+  dispatchImNotification,
+  type ImWebhookProvider,
+} from '../providers/im-webhook.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 type Row = Record<string, unknown>;
@@ -227,6 +236,67 @@ const auditLogQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+const deviceWeighbillPush = z.strictObject({
+  subjectId: z.string().uuid(),
+  deviceId: z.string().trim().min(1).max(64),
+  businessDate: z.iso.date(),
+  plateNo: z.string().trim().min(1).max(32),
+  sourceName: z.string().trim().min(1).max(200),
+  grossTons: z.number().positive(),
+  tareTons: z.number().min(0),
+  moisturePct: z.number().min(0).max(80).default(0),
+  settlementMode: z
+    .enum(['disposal_fee', 'purchase_cost'])
+    .default('disposal_fee'),
+  unitPrice: z.number().min(0).default(0),
+  autoSettlement: z.boolean().default(true),
+  capturePhotoUrl: z.string().trim().max(500).nullable().optional(),
+  rawPayload: z.string().max(4000).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+const costingQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  period: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM')
+    .optional(),
+});
+
+const voucherListQuery = z.object({
+  subjectId: z.string().uuid().optional(),
+  period: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .optional(),
+});
+
+const voucherGenerateBody = z.strictObject({
+  subjectId: z.string().uuid(),
+  period: z.string().regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM'),
+});
+
+const voucherExportQuery = z.object({
+  subjectId: z.string().uuid(),
+  period: z.string().regex(/^\d{4}-\d{2}$/),
+  format: z.enum(['kingdee', 'yonyou']).default('kingdee'),
+});
+
+const notificationTestBody = z.strictObject({
+  provider: z.enum(['wecom', 'dingtalk']).optional(),
+  webhookUrl: z.string().url().optional(),
+  secret: z.string().max(256).optional(),
+  message: z.string().trim().min(1).max(500).default('秦望集团 ERP 告警通道连通性测试'),
+});
+
+function verifyDeviceToken(provided: string | undefined): boolean {
+  const expected = process.env.WEIGHBRIDGE_DEVICE_TOKEN?.trim();
+  if (!expected || !provided) return false;
+  const a = Buffer.from(provided.trim(), 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export const slagFinanceRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
     const database = app.container.resolve(databaseManagerToken);
@@ -397,6 +467,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       '/periods/close',
       '/periods/reopen',
       '/audit-logs',
+      '/costing',
+      '/vouchers',
+      '/vouchers/generate',
+      '/vouchers/export',
+      '/notifications/test',
     ]) {
       finRouter.use(p, auth.required(), authz.middleware());
     }
@@ -652,6 +727,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             amount: amountStr,
             stockDocumentId: null,
             status: 'recorded',
+            sourceChannel: 'manual',
             notes: input.notes ?? null,
             createdBy: user.id,
             createdAt: now,
@@ -807,7 +883,152 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           before: wb,
           after: updated,
         });
+        void dispatchImNotification({
+          title: '原渣过磅单作废预警',
+          severity: 'warning',
+          category: 'weighbill_void',
+          summary: `过磅单 ${text(wb.weighbillNo)}（车牌 ${text(wb.plateNo)}，净重 ${text(wb.netTons)} 吨）已作废`,
+          details: { 原因: reason, 结算金额: `¥${text(wb.amount)}` },
+        });
         return c.json({ data: updated });
+      },
+    );
+
+    // 2d. Weighbridge Hardware IoT Direct Push (anti-fraud device capture)
+    slagRouter.post(
+      '/weighbills/device-push',
+      auth.optional(),
+      async (c, next) => {
+        if (verifyDeviceToken(c.req.header('x-weighbridge-token'))) {
+          await next();
+          return;
+        }
+        return authz.middleware()(
+          c as unknown as Context<AuthorizationEnv, string>,
+          next,
+        );
+      },
+      describeRoute({
+        summary: 'Ingest raw slag weighbill directly from weighbridge IoT gateway (anti-fraud)',
+        responses: { '201': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', deviceWeighbillPush),
+      async (c) => {
+        const deviceTokenOk = verifyDeviceToken(
+          c.req.header('x-weighbridge-token'),
+        );
+        let actorId: string;
+        const input = c.req.valid('json');
+        if (!deviceTokenOk) {
+          const canWrite =
+            (await permits(c, 'settings', 'production', 'manage')) ||
+            (await permits(c, 'settings', 'production', 'report'));
+          if (!canWrite) {
+            throw denied('slag', '无效的地磅网关令牌或缺少过磅上报权限。');
+          }
+          await resolveScopedSubject(c, input.subjectId, ['production'], true);
+          actorId = actor(c).id;
+        } else {
+          actorId = `device:${input.deviceId}`;
+        }
+
+        await assertPeriodOpen(database, input.subjectId, input.businessDate);
+        const grossMilli = toMilliTons(input.grossTons);
+        const tareMilli = toMilliTons(input.tareTons);
+        if (grossMilli <= tareMilli) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'slag',
+            reason: 'INVALID_WEIGHT',
+            message: '地磅采集毛重必须大于皮重。',
+          });
+        }
+        const netMilli = grossMilli - tareMilli;
+        const netTonsStr = formatTons(netMilli);
+        const dryMilli = calcDryTonsMilli(netTonsStr, input.moisturePct);
+        const dryTonsStr = formatTons(dryMilli);
+        const amountCents = multiplyQtyPriceToCents(netTonsStr, input.unitPrice);
+        const amountStr = formatMoney(amountCents);
+        const now = new Date().toISOString();
+        const id = randomUUID();
+        const weighbillNo = `WBD-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
+
+        await database.repository('prdSlagWeighbills').createOne({
+          values: {
+            id,
+            subjectId: input.subjectId,
+            unitId: null,
+            weighbillNo,
+            businessDate: input.businessDate,
+            plateNo: input.plateNo,
+            sourceName: input.sourceName,
+            skuId: null,
+            warehouseId: null,
+            grossTons: formatTons(grossMilli),
+            tareTons: formatTons(tareMilli),
+            netTons: netTonsStr,
+            moisturePct: formatScaled(parseScaled(input.moisturePct, 2), 2),
+            dryTons: dryTonsStr,
+            settlementMode: input.settlementMode,
+            unitPrice: formatMoney(toCents(input.unitPrice)),
+            amount: amountStr,
+            stockDocumentId: null,
+            status: 'recorded',
+            sourceChannel: 'device',
+            deviceId: input.deviceId,
+            capturePhotoUrl: input.capturePhotoUrl ?? null,
+            rawPayload: input.rawPayload ?? null,
+            notes: input.notes ?? `地磅网关 ${input.deviceId} 自动直采`,
+            createdBy: actorId,
+            createdAt: now,
+            updatedAt: now,
+          } as never,
+        });
+
+        if (input.autoSettlement && amountCents > 0n) {
+          const payId = randomUUID();
+          await database.repository('finPayables').createOne({
+            values: {
+              id: payId,
+              subjectId: input.subjectId,
+              payableNo: `FIN-${input.businessDate.replace(/-/g, '')}-${payId.slice(0, 6).toUpperCase()}`,
+              sourceType: 'slag_weighbill',
+              sourceId: id,
+              counterpartyName: input.sourceName,
+              direction:
+                input.settlementMode === 'disposal_fee'
+                  ? 'receivable'
+                  : 'payable',
+              businessDate: input.businessDate,
+              dueDate: null,
+              amount: amountStr,
+              paidAmount: '0.00',
+              taxRate: '0.00',
+              taxAmount: '0.00',
+              invoiceNo: null,
+              status: 'open',
+              notes: `地磅直采磅单 ${weighbillNo}（设备 ${input.deviceId}，车牌 ${input.plateNo}）`,
+              createdBy: actorId,
+              createdAt: now,
+              updatedAt: now,
+            } as never,
+          });
+        }
+
+        const created = await database
+          .repository('prdSlagWeighbills')
+          .findOne({ filter: { id } });
+        await recordFinanceAudit(database, {
+          subjectId: input.subjectId,
+          entityType: 'weighbill',
+          entityId: id,
+          entityNo: weighbillNo,
+          action: 'create',
+          actorId,
+          reason: `地磅设备 ${input.deviceId} 直采防作弊入账`,
+          after: created,
+        });
+        return c.json({ data: created }, 201);
       },
     );
 
@@ -885,6 +1106,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 amount: amountStr,
                 stockDocumentId: null,
                 status: 'recorded',
+                sourceChannel: 'import',
                 notes: r.notes ?? '批量导入',
                 createdBy: user.id,
                 createdAt: now,
@@ -1869,6 +2091,13 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           before: row,
           after: { original: origUpdated, reversal: revCreated },
         });
+        void dispatchImNotification({
+          title: '财务已核销单据红冲预警',
+          severity: 'warning',
+          category: 'finance_reversal',
+          summary: `结算单 ${text(row.payableNo)}（往来：${text(row.counterpartyName)}）已生成负数红冲凭证 ${revNo}`,
+          details: { 红冲金额: `¥-${formatMoney(origAmountCents)}`, 原因: reason },
+        });
         return c.json({ data: { original: origUpdated, reversal: revCreated } });
       },
     );
@@ -1968,6 +2197,13 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           reason: input.reason ?? '月度结账锁定',
           before: existing,
           after: updated,
+        });
+        void dispatchImNotification({
+          title: `会计期间 ${input.period} 已月结锁账`,
+          severity: 'info',
+          category: 'period_lock',
+          summary: `期间 ${input.period} 已锁定，禁止新增或篡改该月过磅/班报/财务单据`,
+          details: { 说明: input.reason ?? '月度结账锁定' },
         });
         return c.json({ data: updated });
       },
@@ -2071,6 +2307,221 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           .sort((a, b) => text(b.createdAt).localeCompare(text(a.createdAt)))
           .slice(0, query.limit);
         return c.json({ data: { items: rows } });
+      },
+    );
+
+    // 9. Moving Weighted Average Inventory Costing (移动加权平均成本核算)
+    finRouter.get(
+      '/costing',
+      describeRoute({
+        summary: 'Compute moving weighted average inventory cost report by SKU',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', costingQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance'],
+          false,
+        );
+        if (!scopedSubjectId) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'finance',
+            reason: 'SUBJECT_REQUIRED',
+            message: '请先选择要核算成本的项目公司。',
+          });
+        }
+        const report = await computeMovingWeightedCostReport(
+          database,
+          scopedSubjectId,
+          query.period,
+        );
+        return c.json({ data: report });
+      },
+    );
+
+    // 10. Double-Entry General Ledger Vouchers (标准借贷平衡会计凭证)
+    finRouter.get(
+      '/vouchers',
+      describeRoute({
+        summary: 'List double-entry accounting vouchers with debit/credit lines',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', voucherListQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance'],
+          false,
+        );
+        const filter: Record<string, unknown> = {};
+        if (scopedSubjectId) filter.subjectId = scopedSubjectId;
+        if (query.period) filter.period = query.period;
+        const vouchers = (
+          await findAllChunked(database, 'finVouchers', filter, 200)
+        ).sort((a, b) => text(b.voucherNo).localeCompare(text(a.voucherNo)));
+        const items = await Promise.all(
+          vouchers.map(async (v) => {
+            const lines = (
+              (await database.repository('finVoucherLines').findMany({
+                filter: { voucherId: text(v.id) },
+                limit: 100,
+              })) as unknown as Row[]
+            ).sort((a, b) => Number(a.lineNo ?? 0) - Number(b.lineNo ?? 0));
+            return { ...v, lines };
+          }),
+        );
+        return c.json({ data: { items } });
+      },
+    );
+
+    finRouter.post(
+      '/vouchers/generate',
+      describeRoute({
+        summary: 'Auto-generate balanced CAS double-entry vouchers for a monthly period',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', voucherGenerateBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少生成会计凭证权限。');
+        }
+        const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        const result = await generatePeriodVouchers(
+          database,
+          input.subjectId,
+          input.period,
+          actor(c).id,
+        );
+        return c.json({ data: result });
+      },
+    );
+
+    finRouter.get(
+      '/vouchers/export',
+      describeRoute({
+        summary: 'Export monthly double-entry vouchers to Kingdee or Yonyou CSV',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('query', voucherExportQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const query = c.req.valid('query');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          query.subjectId,
+          ['finance'],
+          false,
+        );
+        const subjectId = scopedSubjectId || query.subjectId;
+        const company = (await database
+          .repository('orgSubjects')
+          .findOne({ filter: { id: subjectId } })) as Row | null;
+        const companyCode = text(company?.code) || subjectId.slice(0, 8);
+
+        const vouchers = (
+          await findAllChunked(
+            database,
+            'finVouchers',
+            { subjectId, period: query.period },
+            200,
+          )
+        ).sort((a, b) => text(a.voucherNo).localeCompare(text(b.voucherNo)));
+
+        const hydrated = await Promise.all(
+          vouchers.map(async (v) => {
+            const lines = (
+              (await database.repository('finVoucherLines').findMany({
+                filter: { voucherId: text(v.id) },
+                limit: 100,
+              })) as unknown as Row[]
+            ).sort((a, b) => Number(a.lineNo ?? 0) - Number(b.lineNo ?? 0));
+            return { ...v, lines };
+          }),
+        );
+
+        const csv = formatVouchersForExternalErp(
+          query.format,
+          companyCode,
+          hydrated,
+        );
+        const now = new Date().toISOString();
+        const canMarkExported = await permits(c, 'settings', 'finance', 'manage');
+        if (canMarkExported && vouchers.length > 0) {
+          for (const v of vouchers) {
+            if (text(v.status) === 'draft') {
+              await database.repository('finVouchers').updateOne({
+                filter: { id: text(v.id) },
+                values: {
+                  status: 'exported',
+                  exportedFormat: query.format,
+                  exportedAt: now,
+                  updatedAt: now,
+                } as never,
+              });
+            }
+          }
+        }
+        return c.json({
+          data: {
+            format: query.format,
+            period: query.period,
+            count: hydrated.length,
+            filename: `${query.format === 'kingdee' ? '金蝶云星空' : '用友U8NC'}-凭证-${companyCode}-${query.period}.csv`,
+            csv,
+          },
+        });
+      },
+    );
+
+    // 11. WeCom / DingTalk IM Notification Connectivity Test
+    finRouter.post(
+      '/notifications/test',
+      describeRoute({
+        summary: 'Test Enterprise WeChat or DingTalk webhook alert delivery',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', notificationTestBody),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) {
+          throw denied('finance', '缺少财务告警通道测试权限。');
+        }
+        const input = c.req.valid('json');
+        const provider: ImWebhookProvider =
+          input.provider ??
+          (input.webhookUrl?.includes('dingtalk') ? 'dingtalk' : 'wecom');
+        const override = input.webhookUrl
+          ? {
+              provider,
+              url: input.webhookUrl,
+              secret: input.secret,
+            }
+          : undefined;
+        const result = await dispatchImNotification(
+          {
+            title: '告警通道测试',
+            severity: 'info',
+            category: 'system_test',
+            actorName: actor(c).id,
+            summary: input.message,
+          },
+          override,
+        );
+        return c.json({ data: result });
       },
     );
 
