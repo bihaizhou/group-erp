@@ -1,3 +1,4 @@
+import { useTranslation } from '@nocobase/i18n/client';
 import { usePurchaseError } from '../procurement/requests/hooks.js';
 import { ReviewSettingsPanel, type ReviewSettingsDomain } from './runtime.js';
 
@@ -12,6 +13,13 @@ const domain: ReviewSettingsDomain = {
 };
 
 export function PurchaseReviewSettingsPanel() {
+  const { t } = useTranslation();
   const message = usePurchaseError();
-  return <ReviewSettingsPanel domain={domain} message={message} />;
+  return (
+    <ReviewSettingsPanel
+      domain={domain}
+      message={message}
+      cardTitle={t('reviewSettings.purchaseRequestCard')}
+    />
+  );
 }

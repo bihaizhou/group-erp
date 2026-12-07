@@ -76,7 +76,7 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
         render={
           <Button
             variant='ghost'
-            className='max-w-72 gap-2'
+            className='min-w-0 max-w-44 shrink gap-1.5 sm:max-w-72 sm:gap-2'
             title={fullLabel}
             aria-label={t('companyScope.switchCompany')}
           >

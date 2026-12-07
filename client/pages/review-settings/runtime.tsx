@@ -363,11 +363,15 @@ function SettingsForm({
   domain,
   message,
   changeCompany,
+  hideCompanyPicker = false,
+  cardTitle,
 }: {
   initial: ReviewSettingsData;
   domain: ReviewSettingsDomain;
   message: (error: unknown) => string;
   changeCompany: (id: string) => void;
+  hideCompanyPicker?: boolean;
+  cardTitle?: string;
 }) {
   const { t } = useTranslation(),
     api = useApiClient(),
@@ -562,16 +566,18 @@ function SettingsForm({
   };
   return (
     <div className='max-w-4xl flex flex-col gap-6'>
-      <CompanyPicker
-        queryPath={domain.companiesPath}
-        value={baseline.subjectId}
-        disabled={busy}
-        onChange={(id) => void switchCompany(id)}
-      />
+      {hideCompanyPicker ? null : (
+        <CompanyPicker
+          queryPath={domain.companiesPath}
+          value={baseline.subjectId}
+          disabled={busy}
+          onChange={(id) => void switchCompany(id)}
+        />
+      )}
       <form noValidate onSubmit={(e) => void save(e)}>
         <Card>
           <CardHeader>
-            <CardTitle>{t(domain.ui('currentRules'))}</CardTitle>
+            <CardTitle>{cardTitle ?? t(domain.ui('currentRules'))}</CardTitle>
             <CardDescription>
               {t(domain.ui('ruleVersion'), { version: baseline.revision })} ·{' '}
               {t(domain.ui('effectiveHint'))}
@@ -652,9 +658,13 @@ function SettingsForm({
 export function ReviewSettingsPanel({
   domain,
   message,
+  hideCompanyPicker = false,
+  cardTitle,
 }: {
   domain: ReviewSettingsDomain;
   message: (error: unknown) => string;
+  hideCompanyPicker?: boolean;
+  cardTitle?: string;
 }) {
   const { t } = useTranslation(),
     api = useApiClient(),
@@ -689,6 +699,20 @@ export function ReviewSettingsPanel({
         <ReviewLoading />
       ) : !can.can ? (
         <AccessDenied title={t(domain.ui('forbidden'))} />
+      ) : !subjectId ? (
+        hideCompanyPicker ? (
+          <p className='text-sm text-muted-foreground'>
+            {t('companyScope.pickFirst')}
+          </p>
+        ) : (
+          <div className='max-w-md'>
+            <CompanyPicker
+              queryPath={domain.companiesPath}
+              value={subjectId}
+              onChange={changeCompany}
+            />
+          </div>
+        )
       ) : result.data ? (
         <SettingsForm
           key={subjectId}
@@ -696,6 +720,8 @@ export function ReviewSettingsPanel({
           domain={domain}
           message={message}
           changeCompany={changeCompany}
+          hideCompanyPicker={hideCompanyPicker}
+          cardTitle={cardTitle}
         />
       ) : result.isPending ? (
         <ReviewLoading />

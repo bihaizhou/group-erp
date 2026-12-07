@@ -23,4 +23,5 @@ export const companyScope = {
   fromIdentity: 'Set by your signed-in company.',
   prev: 'Previous',
   next: 'Next',
+  pickFirst: 'Select a company above first.',
 };

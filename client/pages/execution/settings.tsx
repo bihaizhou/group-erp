@@ -1,5 +1,7 @@
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
+import { CompanyPicker } from '#components/company-scope';
 import {
   Card,
   CardHeader,
@@ -10,25 +12,67 @@ import {
 } from '#components/ui/card';
 import { Button } from '#components/ui/button';
 import { StatusBadge } from '#components/status-badge';
-import { useExecutionCan, useExecutionQuery, ui } from './hooks.js';
+import {
+  useExecutionCan,
+  useExecutionError,
+  useExecutionQuery,
+  ui,
+} from './hooks.js';
 import { Loading, ErrorNotice } from './controls.js';
 import type { ReviewKind, ReviewSettings } from './settings-model.js';
+import {
+  ReviewSettingsPanel,
+  type ReviewSettingsDomain,
+} from '../review-settings/runtime.js';
+
+function executionDomain(kind: ReviewKind): ReviewSettingsDomain {
+  return {
+    key: `execution-${kind}`,
+    apiPath: 'warehouse/settings',
+    companiesPath: 'warehouse/settings/companies',
+    optionsPath: 'warehouse/settings/options',
+    canResource: 'warehouse.settings',
+    editorId: `reviewer-rows-${kind}`,
+    ui,
+    kind,
+    subjectParam: 'subjectId',
+    invalidationKey: ['execution'],
+  };
+}
+
 export function QuantitySettingsSection({
   kinds,
+  showCompanyPicker = false,
 }: {
   kinds: readonly ReviewKind[];
+  showCompanyPicker?: boolean;
 }) {
-  const [params] = useSearchParams(),
+  const [params, setParams] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '',
     { t } = useTranslation(),
     read = useExecutionCan('warehouse.settings', 'read');
   if (read.isPending) return <Loading kind='form' />;
   if (!read.can) return null;
+  const changeCompany = (id: string) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('subjectId', id);
+    else next.delete('subjectId');
+    setParams(next, { replace: true });
+  };
   return (
     <section
       className='grid min-w-0 gap-6'
       aria-label={t(ui('reviewSettings'))}
     >
+      {showCompanyPicker ? (
+        <div className='max-w-md'>
+          <CompanyPicker
+            queryPath='warehouse/settings/companies'
+            value={subjectId}
+            onChange={changeCompany}
+          />
+        </div>
+      ) : null}
       {kinds.map((kind) => (
         <ReviewCard
           key={`${subjectId}:${kind}`}
@@ -39,6 +83,7 @@ export function QuantitySettingsSection({
     </section>
   );
 }
+
 function ReviewCard({
   subjectId,
   kind,
@@ -47,7 +92,8 @@ function ReviewCard({
   kind: ReviewKind;
 }) {
   const { t } = useTranslation(),
-    location = useLocation(),
+    [editing, setEditing] = useState(false),
+    message = useExecutionError(),
     update = useExecutionCan('warehouse.settings', 'update'),
     result = useExecutionQuery<{ data: ReviewSettings }>(
       'warehouse/settings',
@@ -79,7 +125,17 @@ function ReviewCard({
         <CardDescription>{t(ui('frozenRulesHint'))}</CardDescription>
       </CardHeader>
       <CardContent>
-        {!subjectId ? null : result.error ? (
+        {!subjectId ? (
+          <p className='text-sm text-muted-foreground'>
+            {t('companyScope.pickFirst')}
+          </p>
+        ) : editing ? (
+          <ReviewSettingsPanel
+            domain={executionDomain(kind)}
+            message={message}
+            hideCompanyPicker
+          />
+        ) : result.error ? (
           <ErrorNotice
             error={result.error}
             retry={() => void result.refetch()}
@@ -114,18 +170,14 @@ function ReviewCard({
           <p className='text-sm text-muted-foreground'>{t(ui('noReviewer'))}</p>
         )}
       </CardContent>
-      {update.can && (
+      {update.can && subjectId && (
         <CardFooter className='justify-end'>
           <Button
+            type='button'
             variant='outline'
-            nativeButton={false}
-            render={
-              <Link
-                to={{ pathname: `edit/${kind}`, search: location.search }}
-              />
-            }
+            onClick={() => setEditing((open) => !open)}
           >
-            {t(ui('edit'))}
+            {editing ? t('common.collapse') : t(ui('edit'))}
           </Button>
         </CardFooter>
       )}

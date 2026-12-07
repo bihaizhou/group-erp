@@ -14,4 +14,13 @@ export const reviewSettings = {
   discard: '放弃修改',
   keepEditing: '继续编辑',
   retry: '重试',
+  hubTitle: '业务审核流程设置',
+  hubHint: '集中配置采购、仓库、销售、领用与人事各业务域的审核人与并行规则。',
+  purchaseRequestCard: '采购申请审核规则',
+  navProcurement: '采购审核',
+  navRequisitions: '领用规则',
+  navWarehouse: '仓库审核',
+  navSales: '销售审核',
+  navPeople: '人事审批',
+  navPositionPermissions: '岗位权限',
 };

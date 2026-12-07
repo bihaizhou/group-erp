@@ -80,11 +80,18 @@ export function revealFormError({
   description,
   count,
 }: RevealFormErrorOptions) {
+  const isEn =
+    typeof document !== 'undefined' &&
+    document.documentElement.lang?.toLowerCase().startsWith('en');
   const title =
     message ??
     (count && count > 1
-      ? `请先完善表单中的 ${count} 项必填或有误内容`
-      : '请先完善标红的必填或有误字段');
+      ? isEn
+        ? `Please review the ${count} required or invalid fields`
+        : `请先完善表单中的 ${count} 项必填或有误内容`
+      : isEn
+        ? 'Please review the highlighted required or invalid fields'
+        : '请先完善标红的必填或有误字段');
 
   showDedupedErrorToast(title, description);
 

@@ -49,6 +49,7 @@ export interface MovingAverageCostReport {
   items: MovingAverageSkuCost[];
   totals: {
     inboundCost: number;
+    wipTransferCost?: number;
     outboundCost: number;
     endingValue: number;
   };
@@ -155,17 +156,21 @@ export function runMovingWeightedAverage(
   return state;
 }
 
-const INBOUND_DOC_KINDS = new Set([
+const EXTERNAL_INBOUND_KINDS = new Set([
   'purchaseReceipt',
-  'productionReceipt',
+  'initial',
+  'salesReturn',
+  'issueReturn',
   'initialization',
   'otherReceipt',
   'returnReceipt',
 ]);
 
-const OUTBOUND_DOC_KINDS = new Set([
+const EXTERNAL_OUTBOUND_KINDS = new Set([
   'salesShipment',
-  'productionIssue',
+  'issue',
+  'loss',
+  'purchaseReturn',
   'materialIssue',
   'otherIssue',
   'scrapIssue',
@@ -174,6 +179,12 @@ const OUTBOUND_DOC_KINDS = new Set([
 /**
  * Computes live Moving Weighted Average inventory cost report for a project
  * company up through the target accounting period (or all dates).
+ *
+ * Implements CAS-1 manufacturing cost absorption for slag disposal:
+ * feedstock & auxiliary materials consumed via `productionIssue` transfer their
+ * moving-average cost into a WIP cost pool, which is absorbed by finished
+ * outputs (`productionReceipt`: crushed iron, iron powder, aluminum, copper sand,
+ * eco-sand) weighted by relative market reference value (or output tonnage).
  */
 export async function computeMovingWeightedCostReport(
   database: DatabaseManager,
@@ -182,18 +193,26 @@ export async function computeMovingWeightedCostReport(
 ): Promise<MovingAverageCostReport> {
   const endDate = period ? `${period}-31` : null;
 
-  const [docs, docLines, poLines, weighbills, skus] = await Promise.all([
-    findAllChunked(
-      database,
-      'stockDocuments',
-      { subjectId, status: 'posted' },
-      500,
-    ),
-    findAllChunked(database, 'stockDocumentLines', undefined, 500),
-    findAllChunked(database, 'purchaseOrderLines', undefined, 500),
-    findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
-    findAllChunked(database, 'materialSkus', undefined, 500),
-  ]);
+  const [docs, docLines, poLines, soLines, priceLists, weighbills, skus] =
+    await Promise.all([
+      findAllChunked(
+        database,
+        'stockDocuments',
+        { subjectId, status: 'posted' },
+        500,
+      ),
+      findAllChunked(database, 'stockDocumentLines', undefined, 500),
+      findAllChunked(database, 'purchaseOrderLines', undefined, 500),
+      findAllChunked(database, 'salesOrderLines', undefined, 500),
+      findAllChunked(
+        database,
+        'salesCustomerPriceLists',
+        { subjectId },
+        500,
+      ).catch(() => [] as Row[]),
+      findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
+      findAllChunked(database, 'materialSkus', undefined, 500),
+    ]);
 
   const skuMap = new Map(
     skus.map((s) => [
@@ -202,14 +221,14 @@ export async function computeMovingWeightedCostReport(
     ]),
   );
 
-  // Build unit-price lookup from PO lines and purchase-mode weighbills
+  // Build cost-price lookup from PO lines and purchase-mode weighbills
   const poLinePrice = new Map<string, string>();
-  const skuLatestPrice = new Map<string, string>();
+  const skuLatestCostPrice = new Map<string, string>();
   for (const pl of poLines) {
     const up = text(pl.unitPrice);
     if (up && toCents(up) > 0n) {
       poLinePrice.set(text(pl.id), up);
-      if (text(pl.skuId)) skuLatestPrice.set(text(pl.skuId), up);
+      if (text(pl.skuId)) skuLatestCostPrice.set(text(pl.skuId), up);
     }
   }
   const wbByDocId = new Map<string, Row>();
@@ -221,7 +240,23 @@ export async function computeMovingWeightedCostReport(
       text(wb.skuId) &&
       toCents(wb.unitPrice) > 0n
     ) {
-      skuLatestPrice.set(text(wb.skuId), text(wb.unitPrice));
+      skuLatestCostPrice.set(text(wb.skuId), text(wb.unitPrice));
+    }
+  }
+
+  // Build market reference price lookup for finished-goods joint-cost allocation
+  const skuMarketRefPrice = new Map<string, string>();
+  for (const pl of priceLists) {
+    if (text(pl.status) === 'inactive') continue;
+    const up = text(pl.unitPrice);
+    if (text(pl.skuId) && up && toCents(up) > 0n) {
+      skuMarketRefPrice.set(text(pl.skuId), up);
+    }
+  }
+  for (const sl of soLines) {
+    const up = text(sl.unitPrice);
+    if (text(sl.skuId) && up && toCents(up) > 0n) {
+      skuMarketRefPrice.set(text(sl.skuId), up);
     }
   }
 
@@ -232,59 +267,242 @@ export async function computeMovingWeightedCostReport(
     docById.set(text(d.id), d);
   }
 
-  const events: CostMovementEvent[] = [];
+  type StagedLine = {
+    skuId: string;
+    occurredOn: string;
+    stage: 'ext_in' | 'prod_out' | 'prod_in' | 'ext_out';
+    quantityMilli: bigint;
+    explicitCostCents?: bigint;
+  };
+
+  const byDate = new Map<string, StagedLine[]>();
   for (const line of docLines) {
     const doc = docById.get(text(line.documentId));
     if (!doc) continue;
+    const kind = text(doc.kind);
+    // Internal company transfers move stock between two warehouses without changing company cost
+    if (
+      kind === 'transferDispatch' ||
+      kind === 'transferReceipt' ||
+      kind === 'qualityTransfer'
+    ) {
+      continue;
+    }
     const skuId = text(line.skuId);
     const qtyMilli = toMilliTons(line.quantity);
     if (!skuId || qtyMilli <= 0n) continue;
-    const kind = text(doc.kind);
     const occurredOn = text(doc.occurredOn);
+    const dir = text(doc.direction);
 
-    if (INBOUND_DOC_KINDS.has(kind)) {
+    let stage: StagedLine['stage'] | null = null;
+    let explicitCostCents: bigint | undefined;
+
+    if (kind === 'productionIssue') {
+      stage = 'prod_out';
+    } else if (kind === 'productionReceipt') {
       const wb = wbByDocId.get(text(doc.id));
-      let inboundCostCents: bigint;
-      if (wb && text(wb.settlementMode) === 'purchase_cost') {
-        inboundCostCents = toCents(wb.amount);
+      if (wb) {
+        // Weighbill raw-slag receipt is external raw-material intake, not workshop output
+        stage = 'ext_in';
+        explicitCostCents =
+          text(wb.settlementMode) === 'purchase_cost' ? toCents(wb.amount) : 0n;
       } else {
-        const unitPrice =
-          text(line.unitPrice) ||
-          poLinePrice.get(text(line.purchaseOrderLineId)) ||
-          skuLatestPrice.get(skuId) ||
-          '0';
-        inboundCostCents = multiplyQtyPriceToCents(
-          formatTons(qtyMilli),
-          unitPrice,
-        );
+        stage = 'prod_in';
+        const explicitPrice = text(line.unitPrice);
+        if (explicitPrice && toCents(explicitPrice) > 0n) {
+          explicitCostCents = multiplyQtyPriceToCents(
+            formatTons(qtyMilli),
+            explicitPrice,
+          );
+        }
       }
-      events.push({
-        skuId,
-        occurredOn,
-        direction: 'in',
-        quantityMilli: qtyMilli,
-        inboundCostCents,
-      });
-    } else if (OUTBOUND_DOC_KINDS.has(kind)) {
-      events.push({
-        skuId,
-        occurredOn,
-        direction: 'out',
-        quantityMilli: qtyMilli,
-      });
+    } else if (
+      EXTERNAL_INBOUND_KINDS.has(kind) ||
+      ((kind === 'countAdjustment' || kind === 'reversal') && dir === 'inbound')
+    ) {
+      stage = 'ext_in';
+      const unitPrice =
+        text(line.unitPrice) ||
+        poLinePrice.get(text(line.purchaseOrderLineId)) ||
+        skuLatestCostPrice.get(skuId) ||
+        '0';
+      explicitCostCents = multiplyQtyPriceToCents(
+        formatTons(qtyMilli),
+        unitPrice,
+      );
+    } else if (
+      EXTERNAL_OUTBOUND_KINDS.has(kind) ||
+      ((kind === 'countAdjustment' ||
+        kind === 'reversal' ||
+        kind === 'transferDiscrepancy') &&
+        dir === 'outbound')
+    ) {
+      stage = 'ext_out';
+    }
+
+    if (!stage) continue;
+    const bucket = byDate.get(occurredOn) ?? [];
+    bucket.push({
+      skuId,
+      occurredOn,
+      stage,
+      quantityMilli: qtyMilli,
+      explicitCostCents,
+    });
+    byDate.set(occurredOn, bucket);
+  }
+
+  const state = new Map<
+    string,
+    {
+      inboundQtyMilli: bigint;
+      inboundCostCents: bigint;
+      outboundQtyMilli: bigint;
+      outboundCostCents: bigint;
+      endingQtyMilli: bigint;
+      endingValueCents: bigint;
+      endingAvgUnitCostCents: bigint;
+    }
+  >();
+
+  const ensureSku = (skuId: string) => {
+    let cur = state.get(skuId);
+    if (!cur) {
+      cur = {
+        inboundQtyMilli: 0n,
+        inboundCostCents: 0n,
+        outboundQtyMilli: 0n,
+        outboundCostCents: 0n,
+        endingQtyMilli: 0n,
+        endingValueCents: 0n,
+        endingAvgUnitCostCents: 0n,
+      };
+      state.set(skuId, cur);
+    }
+    return cur;
+  };
+
+  const applyIn = (skuId: string, qtyMilli: bigint, addCostCents: bigint) => {
+    const cur = ensureSku(skuId);
+    cur.inboundQtyMilli += qtyMilli;
+    cur.inboundCostCents += addCostCents;
+    cur.endingQtyMilli += qtyMilli;
+    cur.endingValueCents += addCostCents;
+    cur.endingAvgUnitCostCents =
+      cur.endingQtyMilli > 0n
+        ? divideMoneyByTonsToCents(cur.endingValueCents, cur.endingQtyMilli)
+        : 0n;
+  };
+
+  const applyOut = (skuId: string, qtyMilli: bigint): bigint => {
+    const cur = ensureSku(skuId);
+    const unitCostCents = cur.endingAvgUnitCostCents;
+    const outCostCents =
+      cur.endingQtyMilli > 0n && qtyMilli >= cur.endingQtyMilli
+        ? cur.endingValueCents
+        : multiplyQtyPriceToCents(
+            formatTons(qtyMilli),
+            formatMoney(unitCostCents),
+          );
+    cur.outboundQtyMilli += qtyMilli;
+    cur.outboundCostCents += outCostCents;
+    cur.endingQtyMilli =
+      cur.endingQtyMilli > qtyMilli ? cur.endingQtyMilli - qtyMilli : 0n;
+    cur.endingValueCents =
+      cur.endingValueCents > outCostCents
+        ? cur.endingValueCents - outCostCents
+        : 0n;
+    cur.endingAvgUnitCostCents =
+      cur.endingQtyMilli > 0n
+        ? divideMoneyByTonsToCents(cur.endingValueCents, cur.endingQtyMilli)
+        : unitCostCents;
+    return outCostCents;
+  };
+
+  let externalInboundTotal = 0n;
+  let wipTransferTotal = 0n;
+  let externalOutboundTotal = 0n;
+  let unabsorbedWipPoolCents = 0n;
+
+  const sortedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
+  for (const date of sortedDates) {
+    const entries = byDate.get(date)!;
+
+    // 1. External inbounds first so raw materials / spares establish unit cost
+    for (const e of entries) {
+      if (e.stage !== 'ext_in') continue;
+      const cost = e.explicitCostCents ?? 0n;
+      applyIn(e.skuId, e.quantityMilli, cost);
+      externalInboundTotal += cost;
+    }
+
+    // 2. Workshop feedstock & auxiliary consumption (`productionIssue`) -> WIP pool
+    for (const e of entries) {
+      if (e.stage !== 'prod_out') continue;
+      const consumedCost = applyOut(e.skuId, e.quantityMilli);
+      unabsorbedWipPoolCents += consumedCost;
+    }
+
+    // 3. Finished-goods production receipts (`productionReceipt`) absorb WIP pool
+    const prodIns = entries.filter((e) => e.stage === 'prod_in');
+    if (prodIns.length > 0) {
+      const needAlloc = prodIns.filter((e) => e.explicitCostCents === undefined);
+      for (const e of prodIns) {
+        if (e.explicitCostCents !== undefined) {
+          applyIn(e.skuId, e.quantityMilli, e.explicitCostCents);
+          externalInboundTotal += e.explicitCostCents;
+        }
+      }
+      if (needAlloc.length > 0 && unabsorbedWipPoolCents > 0n) {
+        const poolToAllocate = unabsorbedWipPoolCents;
+        unabsorbedWipPoolCents = 0n;
+        wipTransferTotal += poolToAllocate;
+
+        // Weight by relative market value (`qty * marketPrice`), falling back to tonnage
+        const weights = needAlloc.map((e) => {
+          const refPrice = skuMarketRefPrice.get(e.skuId);
+          if (refPrice && toCents(refPrice) > 0n) {
+            const val = multiplyQtyPriceToCents(
+              formatTons(e.quantityMilli),
+              refPrice,
+            );
+            if (val > 0n) return val;
+          }
+          return e.quantityMilli;
+        });
+        const totalWeight = weights.reduce((acc, w) => acc + w, 0n);
+        let allocatedSoFar = 0n;
+        for (let i = 0; i < needAlloc.length; i++) {
+          const e = needAlloc[i];
+          const share =
+            i === needAlloc.length - 1 || totalWeight <= 0n
+              ? poolToAllocate - allocatedSoFar
+              : (poolToAllocate * weights[i]) / totalWeight;
+          allocatedSoFar += share;
+          applyIn(e.skuId, e.quantityMilli, share);
+        }
+      } else {
+        for (const e of needAlloc) {
+          applyIn(e.skuId, e.quantityMilli, 0n);
+        }
+      }
+    }
+
+    // 4. External outbounds (`salesShipment`, `issue`, `loss`, `purchaseReturn`) -> COGS
+    for (const e of entries) {
+      if (e.stage !== 'ext_out') continue;
+      externalOutboundTotal += applyOut(e.skuId, e.quantityMilli);
     }
   }
 
-  const state = runMovingWeightedAverage(events);
+  // Any remaining unabsorbed WIP consumption without finished-goods receipt is expensed in period COGS
+  externalOutboundTotal += unabsorbedWipPoolCents;
+
   const items: MovingAverageSkuCost[] = [];
-  let totalInbound = 0n;
-  let totalOutbound = 0n;
   let totalEnding = 0n;
 
   for (const [skuId, s] of state.entries()) {
     const meta = skuMap.get(skuId);
-    totalInbound += s.inboundCostCents;
-    totalOutbound += s.outboundCostCents;
     totalEnding += s.endingValueCents;
     items.push({
       skuId,
@@ -300,15 +518,16 @@ export async function computeMovingWeightedCostReport(
     });
   }
 
-  items.sort((a, b) => b.endingValue - a.endingValue);
+  items.sort((a, b) => b.endingValue - a.endingValue || b.inboundQty - a.inboundQty);
 
   return {
     subjectId,
     period: period ?? null,
     items,
     totals: {
-      inboundCost: moneyNumber(totalInbound),
-      outboundCost: moneyNumber(totalOutbound),
+      inboundCost: moneyNumber(externalInboundTotal),
+      wipTransferCost: moneyNumber(wipTransferTotal),
+      outboundCost: moneyNumber(externalOutboundTotal),
       endingValue: moneyNumber(totalEnding),
     },
   };
@@ -381,7 +600,7 @@ export async function generatePeriodVouchers(
     computeMovingWeightedCostReport(database, subjectId, period),
   ]);
 
-  // Also fetch exact SQL tax sum on payables in this period
+  // Fetch exact SQL sum of non-slag procurement/manual payables & their input VAT in this period
   const conn = database.connection();
   const client = await conn.client<RawSqlClient>();
   const fp = resolveSqlTable(conn, 'finPayables', [
@@ -389,19 +608,26 @@ export async function generatePeriodVouchers(
     'businessDate',
     'status',
     'direction',
+    'sourceType',
+    'amount',
     'taxAmount',
   ]);
   const taxRes = await client.raw(
-    `SELECT COALESCE(SUM(${numericCastExpr(conn.dialect, fp.cols.taxAmount)}), 0) AS tax_total
+    `SELECT
+       COALESCE(SUM(${numericCastExpr(conn.dialect, fp.cols.amount)}), 0) AS pay_total,
+       COALESCE(SUM(${numericCastExpr(conn.dialect, fp.cols.taxAmount)}), 0) AS tax_total
      FROM ${fp.tableSql}
      WHERE ${fp.cols.subjectId} = ?
        AND ${fp.cols.businessDate} >= ?
        AND ${fp.cols.businessDate} <= ?
        AND ${fp.cols.status} <> 'void'
-       AND ${fp.cols.direction} = 'payable'`,
+       AND ${fp.cols.direction} = 'payable'
+       AND ${fp.cols.sourceType} IN ('purchase_order', 'manual')`,
     [subjectId, dateFrom, dateTo],
   );
-  const inputVatCents = toCents(extractSqlRows(taxRes)[0]?.tax_total);
+  const nonSlagRow = extractSqlRows(taxRes)[0] ?? {};
+  const nonSlagPayableCents = toCents(nonSlagRow.pay_total);
+  const inputVatCents = toCents(nonSlagRow.tax_total);
 
   const drafts: VoucherDraft[] = [];
 
@@ -455,8 +681,8 @@ export async function generatePeriodVouchers(
     });
   }
 
-  // 3. Procurement & expense payables (with VAT split)
-  const payableCents = toCents(summary.payableTotal) - rawPurchaseCents;
+  // 3. Procurement & expense payables (with VAT split, strictly isolated from raw-slag weighbills)
+  const payableCents = nonSlagPayableCents;
   if (payableCents > 0n) {
     const netCostCents =
       inputVatCents > 0n && inputVatCents < payableCents

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -70,14 +70,20 @@ export default function ProductionEquipmentPage() {
   const [assigneeName, setAssigneeName] = useState('');
   const [solutions, setSolutions] = useState<Record<string, string>>({});
 
+  const [params] = useSearchParams();
+  const urlSubjectId = params.get('subjectId') ?? '';
   const options = useQuery({
     retry: false,
     queryKey: ['production-options'],
     queryFn: ({ signal }) =>
       api.request<OptionsResult>({ path: 'production/options', signal }),
   });
-  const units = options.data?.data.units ?? [];
-  const selectedUnit = unitId || units[0]?.id || '';
+  const units = (options.data?.data.units ?? []).filter(
+    (u) => !urlSubjectId || u.subjectId === urlSubjectId,
+  );
+  const selectedUnit = units.some((u) => u.id === unitId)
+    ? unitId
+    : (units[0]?.id ?? '');
   const equipment = useQuery({
     retry: false,
     enabled: Boolean(selectedUnit),

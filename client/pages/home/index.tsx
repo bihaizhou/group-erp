@@ -45,13 +45,8 @@ export default function HomePage() {
       {!isPending && accessibleCount === 0 ? (
         <Card className='mb-4 border-dashed'>
           <CardHeader>
-            <CardTitle>{t('erp.noModulesTitle', { defaultValue: '暂无可用业务模块' })}</CardTitle>
-            <CardDescription>
-              {t('erp.noModulesDescription', {
-                defaultValue:
-                  '当前账号尚未分配任何业务岗位权限，请联系管理员在“组织架构 → 岗位权限”或“系统设置 → 用户管理”中为您开通权限。',
-              })}
-            </CardDescription>
+            <CardTitle>{t('erp.noModulesTitle')}</CardTitle>
+            <CardDescription>{t('erp.noModulesDescription')}</CardDescription>
           </CardHeader>
         </Card>
       ) : null}

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { StatusBadge } from '#components/status-badge';
 import {
   Ban,
   CheckCircle2,
@@ -71,7 +73,21 @@ export default function ProductionShiftReportsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
   const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const urlSubjectId = params.get('subjectId') ?? '';
   const access = useProductionAccess();
+  const { can: canViewInbounds } = useCan({
+    resource: { type: 'page', id: 'warehouse-inbounds' },
+    action: 'access',
+  });
+  const { can: canViewOutbounds } = useCan({
+    resource: { type: 'page', id: 'warehouse-outbounds' },
+    action: 'access',
+  });
+  const { can: canViewReportEntry } = useCan({
+    resource: { type: 'page', id: 'production-report' },
+    action: 'access',
+  });
   const pageFields = usePageFieldVisibility('production-shift-reports');
   const showField = (field: string) =>
     pageFields.visible('production.shiftReport', field);
@@ -90,10 +106,14 @@ export default function ProductionShiftReportsPage() {
       api.request<SetupResult>({ path: 'production/setup', signal }),
   });
   const profiles = setup.data?.data.profiles ?? [];
-  const units = (setup.data?.data.units ?? []).filter((unit) =>
-    profiles.some((profile) => profile.unitId === unit.id),
+  const units = (setup.data?.data.units ?? []).filter(
+    (unit) =>
+      (!urlSubjectId || unit.subjectId === urlSubjectId) &&
+      profiles.some((profile) => profile.unitId === unit.id),
   );
-  const selectedUnit = unitId || units[0]?.id || '';
+  const selectedUnit = units.some((unit) => unit.id === unitId)
+    ? unitId
+    : (units[0]?.id ?? '');
   const list = useQuery({
     retry: false,
     enabled: Boolean(selectedUnit),
@@ -166,12 +186,19 @@ export default function ProductionShiftReportsPage() {
       }),
     onSuccess: (res) => {
       setNotice(
-        `已生成 ${res.data.documentIds.length} 张原料/辅料消耗出库草稿，请前往仓库出库单核对过账。`,
+        t('production.consumeOutboundCreated', {
+          count: res.data.documentIds.length,
+        }),
       );
+      void queryClient.invalidateQueries({
+        queryKey: ['production-shift-reports', selectedUnit],
+      });
     },
     onError: (error) =>
       setNotice(
-        error instanceof Error ? error.message : '生成消耗出库草稿失败',
+        error instanceof Error
+          ? error.message
+          : t('production.consumeOutboundFailed'),
       ),
   });
   const voidReport = useMutation({
@@ -271,15 +298,21 @@ export default function ProductionShiftReportsPage() {
               onChange={(event) => setReportDate(event.target.value)}
             />
           </label>
-          <p className='w-full text-xs text-muted-foreground'>
-            {t('production.shiftReportEntryHint')}{' '}
-            <Link
-              className='underline underline-offset-4'
-              to='/functions/production/report'
-            >
-              {t('production.reportTitle')}
-            </Link>
-          </p>
+          {canViewReportEntry ? (
+            <p className='w-full text-xs text-muted-foreground'>
+              {t('production.shiftReportEntryHint')}{' '}
+              <Link
+                className='underline underline-offset-4'
+                to={
+                  urlSubjectId
+                    ? `/functions/production/report?subjectId=${encodeURIComponent(urlSubjectId)}`
+                    : '/functions/production/report'
+                }
+              >
+                {t('production.reportTitle')}
+              </Link>
+            </p>
+          ) : null}
         </CardContent>
       </Card>
       <Card>
@@ -313,7 +346,14 @@ export default function ProductionShiftReportsPage() {
             </TableHeader>
             <TableBody>
               {rows.map((row) => {
-                const linkedMap = new Map<
+                const inboundMap = new Map<
+                  string,
+                  {
+                    stockDocumentId: string;
+                    stockDocumentStatus: string | null;
+                  }
+                >();
+                const outboundMap = new Map<
                   string,
                   {
                     stockDocumentId: string;
@@ -321,34 +361,54 @@ export default function ProductionShiftReportsPage() {
                   }
                 >();
                 for (const output of row.outputs ?? []) {
-                  if (output.stockDocumentId && !linkedMap.has(output.stockDocumentId)) {
-                    linkedMap.set(output.stockDocumentId, {
+                  if (
+                    output.stockDocumentId &&
+                    output.stockDocumentStatus !== 'cancelled' &&
+                    !inboundMap.has(output.stockDocumentId)
+                  ) {
+                    inboundMap.set(output.stockDocumentId, {
                       stockDocumentId: output.stockDocumentId,
                       stockDocumentStatus: output.stockDocumentStatus ?? null,
                     });
                   }
                 }
                 for (const material of row.materials ?? []) {
+                  const docStatus =
+                    'stockDocumentStatus' in material
+                      ? (material.stockDocumentStatus as string | null)
+                      : null;
+                  if (!material.stockDocumentId || docStatus === 'cancelled') {
+                    continue;
+                  }
                   if (
-                    material.stockDocumentId &&
-                    !linkedMap.has(material.stockDocumentId)
+                    material.role === 'feedstock' ||
+                    material.role === 'auxiliary'
                   ) {
-                    linkedMap.set(material.stockDocumentId, {
+                    if (!outboundMap.has(material.stockDocumentId)) {
+                      outboundMap.set(material.stockDocumentId, {
+                        stockDocumentId: material.stockDocumentId,
+                        stockDocumentStatus: docStatus,
+                      });
+                    }
+                  } else if (!inboundMap.has(material.stockDocumentId)) {
+                    inboundMap.set(material.stockDocumentId, {
                       stockDocumentId: material.stockDocumentId,
-                      stockDocumentStatus: null,
+                      stockDocumentStatus: docStatus,
                     });
                   }
                 }
-                const linkedDocs = [...linkedMap.values()];
-                const hasActiveInbound = [
-                  ...(row.outputs ?? []),
-                  ...(row.materials ?? []),
-                ].some(
-                  (line) =>
-                    line.stockDocumentId &&
-                    (!('stockDocumentStatus' in line) ||
-                      line.stockDocumentStatus !== 'cancelled'),
+                const linkedInbounds = [...inboundMap.values()];
+                const linkedOutbounds = [...outboundMap.values()];
+                const hasConsumedMaterials = (row.materials ?? []).some(
+                  (m) =>
+                    (m.role === 'feedstock' || m.role === 'auxiliary') &&
+                    Number(m.quantity) > 0,
                 );
+                const hasActiveStockDocs =
+                  linkedInbounds.length > 0 || linkedOutbounds.length > 0;
+                const companySuffix = urlSubjectId
+                  ? `?subjectId=${encodeURIComponent(urlSubjectId)}`
+                  : '';
                 return (
                   <TableRow key={row.id}>
                     {showField('reportDate') ? (
@@ -370,18 +430,26 @@ export default function ProductionShiftReportsPage() {
                     </TableCell>
                     {showField('status') ? (
                       <TableCell className='whitespace-nowrap'>
-                        <div>
+                        <StatusBadge
+                          tone={
+                            row.status === 'confirmed'
+                              ? 'success'
+                              : row.status === 'void'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
                           {t(`production.shiftReportStatus.${row.status}`)}
-                        </div>
+                        </StatusBadge>
                         {row.status === 'void' && row.voidReason ? (
-                          <p className='text-xs text-muted-foreground'>
+                          <p className='mt-1 text-xs text-muted-foreground'>
                             {t('production.voidReasonDisplay', {
                               reason: row.voidReason,
                             })}
                           </p>
                         ) : null}
                         {row.status === 'draft' && row.reopenedAt ? (
-                          <p className='text-xs text-muted-foreground'>
+                          <p className='mt-1 text-xs text-muted-foreground'>
                             {t('production.shiftReportReopenedHint')}
                           </p>
                         ) : null}
@@ -389,49 +457,117 @@ export default function ProductionShiftReportsPage() {
                     ) : null}
                     <TableCell>
                       <div className='flex flex-wrap items-center gap-2'>
-                        {row.status === 'draft' ? (
+                        {row.status === 'draft' && access.canApprove ? (
                           <Button
                             size='sm'
                             variant='outline'
-                            disabled={confirm.isPending || !access.canApprove}
+                            disabled={confirm.isPending}
                             onClick={() => confirm.mutate(row)}
                           >
                             <CheckCircle2 className='size-4' />
                             {t('production.confirmShiftReport')}
                           </Button>
                         ) : null}
-                        {row.status === 'confirmed' && linkedDocs.length > 0
-                          ? linkedDocs.map((doc, idx) => (
-                              <Link
-                                key={doc.stockDocumentId}
-                                className='whitespace-nowrap text-sm text-primary hover:underline'
-                                to={`/functions/warehouse/inbounds/${doc.stockDocumentId}`}
-                              >
-                                {t(
-                                  doc.stockDocumentStatus === 'posted'
-                                    ? 'production.viewPostedInbound'
-                                    : 'production.viewInboundDraft',
-                                )}
-                                {linkedDocs.length > 1 ? ` #${idx + 1}` : ''}
-                              </Link>
-                            ))
+                        {row.status === 'confirmed' && linkedInbounds.length > 0
+                          ? linkedInbounds.map((doc, idx) =>
+                              canViewInbounds ? (
+                                <Link
+                                  key={doc.stockDocumentId}
+                                  className='whitespace-nowrap text-sm text-primary hover:underline'
+                                  to={`/functions/warehouse/inbounds/${doc.stockDocumentId}${companySuffix}`}
+                                >
+                                  {t(
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'production.viewPostedInbound'
+                                      : 'production.viewInboundDraft',
+                                  )}
+                                  {linkedInbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                </Link>
+                              ) : (
+                                <StatusBadge
+                                  key={doc.stockDocumentId}
+                                  tone={
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'success'
+                                      : 'info'
+                                  }
+                                >
+                                  {t(
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'production.inboundPostedBadge'
+                                      : 'production.inboundDraftBadge',
+                                  )}
+                                  {linkedInbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                </StatusBadge>
+                              ),
+                            )
                           : null}
-                        {row.status === 'confirmed' && linkedDocs.length === 0 ? (
+                        {row.status === 'confirmed' &&
+                        linkedInbounds.length === 0 &&
+                        access.canManage ? (
                           <Button
                             size='sm'
                             variant='outline'
-                            disabled={inbound.isPending || !access.canManage}
+                            disabled={inbound.isPending}
                             onClick={() => inbound.mutate(row)}
                           >
                             <PackagePlus className='size-4' />
                             {t('production.createInboundDraft')}
                           </Button>
                         ) : null}
-                        {row.status === 'confirmed' && !hasActiveInbound ? (
+                        {row.status === 'confirmed' && linkedOutbounds.length > 0
+                          ? linkedOutbounds.map((doc, idx) =>
+                              canViewOutbounds ? (
+                                <Link
+                                  key={doc.stockDocumentId}
+                                  className='whitespace-nowrap text-sm text-primary hover:underline'
+                                  to={`/functions/warehouse/outbounds/${doc.stockDocumentId}${companySuffix}`}
+                                >
+                                  {t(
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'production.viewPostedOutbound'
+                                      : 'production.viewOutboundDraft',
+                                  )}
+                                  {linkedOutbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                </Link>
+                              ) : (
+                                <StatusBadge
+                                  key={doc.stockDocumentId}
+                                  tone={
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'success'
+                                      : 'info'
+                                  }
+                                >
+                                  {t(
+                                    doc.stockDocumentStatus === 'posted'
+                                      ? 'production.outboundPostedBadge'
+                                      : 'production.outboundDraftBadge',
+                                  )}
+                                  {linkedOutbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                </StatusBadge>
+                              ),
+                            )
+                          : null}
+                        {row.status === 'confirmed' &&
+                        hasConsumedMaterials &&
+                        linkedOutbounds.length === 0 &&
+                        access.canManage ? (
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            disabled={consumeOutbound.isPending}
+                            onClick={() => consumeOutbound.mutate(row)}
+                          >
+                            {t('production.createConsumeOutbound')}
+                          </Button>
+                        ) : null}
+                        {row.status === 'confirmed' &&
+                        !hasActiveStockDocs &&
+                        access.canApprove ? (
                           <Button
                             size='sm'
                             variant='destructive'
-                            disabled={!access.canApprove}
                             onClick={() => {
                               setVoidingRow(row);
                               setVoidReason('');
@@ -441,25 +577,15 @@ export default function ProductionShiftReportsPage() {
                             {t('production.voidShiftReport')}
                           </Button>
                         ) : null}
-                        {row.status === 'void' ? (
+                        {row.status === 'void' && access.canApprove ? (
                           <Button
                             size='sm'
                             variant='outline'
-                            disabled={reopen.isPending || !access.canApprove}
+                            disabled={reopen.isPending}
                             onClick={() => reopen.mutate(row)}
                           >
                             <RotateCcw className='size-4' />
                             {t('production.reopenShiftReport')}
-                          </Button>
-                        ) : null}
-                        {row.status === 'confirmed' && access.canManage ? (
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            disabled={consumeOutbound.isPending}
-                            onClick={() => consumeOutbound.mutate(row)}
-                          >
-                            生成消耗出库
                           </Button>
                         ) : null}
                         <Button
@@ -669,7 +795,7 @@ function ShiftReportInputsDialog({
   const canEdit = current.status === 'draft';
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent className='max-w-4xl'>
+      <DialogContent className='sm:max-w-4xl'>
         <DialogHeader>
           <DialogTitle>{t('production.shiftReportInputs')}</DialogTitle>
           <DialogDescription>

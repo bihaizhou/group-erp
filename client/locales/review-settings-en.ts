@@ -17,4 +17,14 @@ export const reviewSettings = {
   discard: 'Discard changes',
   keepEditing: 'Keep editing',
   retry: 'Retry',
+  hubTitle: 'Business review workflow settings',
+  hubHint:
+    'Configure reviewers and parallel rules across procurement, warehouse, sales, requisitions and HR.',
+  purchaseRequestCard: 'Purchase request review rules',
+  navProcurement: 'Procurement',
+  navRequisitions: 'Requisitions',
+  navWarehouse: 'Warehouse',
+  navSales: 'Sales',
+  navPeople: 'HR approvals',
+  navPositionPermissions: 'Position permissions',
 };

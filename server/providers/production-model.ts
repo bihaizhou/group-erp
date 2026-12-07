@@ -415,7 +415,11 @@ const productionReportContent = z.strictObject({
 
 export const productionReportDowntime = downtimeInput
   .omit({ unitId: true })
-  .extend({ id: z.string().uuid() });
+  .extend({
+    id: z.string().uuid(),
+    endedAt: z.string().trim().min(1).max(40).nullable().optional(),
+    resolution: nullableText(1000),
+  });
 
 export const productionReportOvertime = overtimeInput
   .omit({ unitId: true, businessDate: true })

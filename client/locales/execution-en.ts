@@ -457,6 +457,7 @@ export const execution = {
     allStatuses: 'All statuses',
     empty: 'No customer prices yet.',
     disable: 'Disable',
+    disableTitle: 'Disable customer price?',
     disableConfirm:
       'New documents will stop using this price. Disable it anyway?',
     disabled: 'The price was disabled.',
@@ -498,6 +499,16 @@ export const execution = {
     saved: 'The collection was registered.',
     pricedMissing:
       'The order line had no unit price when posted, so this receivable is 0.00 for now.',
+    exportExcel: 'Export Excel',
+    exportFilename: 'sales-receivables',
+    printStatement: 'Print statement',
+    statementTitle: 'Sales Accounts Receivable Statement',
+    printedAt: 'Printed at',
+    signSales: 'Sales rep:',
+    signFinance: 'Finance audit:',
+    signCustomer: 'Customer stamp:',
+    signDate: 'Date:',
+    outstandingHint: 'Outstanding balance: {{amount}} {{currency}}',
     methods: {
       bank_transfer: 'Bank transfer',
       cash: 'Cash',

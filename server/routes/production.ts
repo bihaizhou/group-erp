@@ -954,6 +954,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             documentId,
             scope,
             multiWarehouse ? warehouseId : undefined,
+            groupLines.map((line) => line.skuId),
           );
         }
         return c.json({

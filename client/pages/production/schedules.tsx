@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -51,14 +52,20 @@ export default function ProductionSchedulesPage() {
   const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [notes, setNotes] = useState('');
   const [notice, setNotice] = useState('');
+  const [params] = useSearchParams();
+  const urlSubjectId = params.get('subjectId') ?? '';
   const options = useQuery({
     retry: false,
     queryKey: ['production-options'],
     queryFn: ({ signal }) =>
       api.request<OptionsResult>({ path: 'production/options', signal }),
   });
-  const units = options.data?.data.units ?? [];
-  const selectedUnit = unitId || units[0]?.id || '';
+  const units = (options.data?.data.units ?? []).filter(
+    (u) => !urlSubjectId || u.subjectId === urlSubjectId,
+  );
+  const selectedUnit = units.some((u) => u.id === unitId)
+    ? unitId
+    : (units[0]?.id ?? '');
   const schedule = useQuery({
     retry: false,
     enabled: Boolean(selectedUnit),

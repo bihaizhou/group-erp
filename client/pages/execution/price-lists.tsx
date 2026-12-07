@@ -5,6 +5,7 @@ import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
 import { Plus } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
+import { ActionConfirmation } from '#components/action-confirmation';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -90,6 +91,7 @@ export default function PriceListsPage() {
     [status, setStatus] = useState(''),
     [page, setPage] = useState(1),
     [editing, setEditing] = useState<PriceRow | null>(null),
+    [disablingRow, setDisablingRow] = useState<PriceRow | null>(null),
     [open, setOpen] = useState(false),
     [draft, setDraft] = useState<Draft>(emptyDraft),
     [pending, setPending] = useState(false),
@@ -175,8 +177,7 @@ export default function PriceListsPage() {
       setPending(false);
     }
   };
-  const disable = async (row: PriceRow) => {
-    if (!window.confirm(t(ui('priceLists.disableConfirm')))) return;
+  const disable = async (row: PriceRow): Promise<boolean> => {
     try {
       await api.request({
         path: `sales/price-lists/${row.id}/disable`,
@@ -185,8 +186,10 @@ export default function PriceListsPage() {
       });
       void refresh();
       toast.show({ type: 'success', title: t(ui('priceLists.disabled')) });
+      return true;
     } catch (error) {
       toast.show({ type: 'error', title: errorText(error) });
+      return false;
     }
   };
   return (
@@ -300,7 +303,8 @@ export default function PriceListsPage() {
                           <Button
                             size='sm'
                             variant='ghost'
-                            onClick={() => void disable(row)}
+                            className='text-destructive hover:text-destructive'
+                            onClick={() => setDisablingRow(row)}
                           >
                             {t(ui('priceLists.disable'))}
                           </Button>
@@ -332,40 +336,34 @@ export default function PriceListsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='flex flex-col gap-4'>
-            <div className='flex flex-col gap-2'>
-              <Label>{t(ui('priceLists.customer'))}</Label>
-              <ReferencePicker
-                label={t(ui('priceLists.customer'))}
-                value={draft.customerId}
-                selected={draft.customer}
-                queryPath='sales/orders/partnerOptions'
-                query={{ subjectId }}
-                onChange={(id, item) =>
-                  setDraft((current) => ({
-                    ...current,
-                    customerId: id,
-                    customer: item ?? null,
-                  }))
-                }
-              />
-            </div>
-            <div className='flex flex-col gap-2'>
-              <Label>{t(ui('priceLists.material'))}</Label>
-              <ReferencePicker
-                label={t(ui('priceLists.material'))}
-                value={draft.skuId}
-                selected={draft.sku}
-                queryPath='sales/orders/materialOptions'
-                query={{ subjectId }}
-                onChange={(id, item) =>
-                  setDraft((current) => ({
-                    ...current,
-                    skuId: id,
-                    sku: item ?? null,
-                  }))
-                }
-              />
-            </div>
+            <ReferencePicker
+              label={t(ui('priceLists.customer'))}
+              value={draft.customerId}
+              selected={draft.customer}
+              queryPath='sales/orders/partnerOptions'
+              query={{ subjectId }}
+              onChange={(id, item) =>
+                setDraft((current) => ({
+                  ...current,
+                  customerId: id,
+                  customer: item ?? null,
+                }))
+              }
+            />
+            <ReferencePicker
+              label={t(ui('priceLists.material'))}
+              value={draft.skuId}
+              selected={draft.sku}
+              queryPath='sales/orders/materialOptions'
+              query={{ subjectId }}
+              onChange={(id, item) =>
+                setDraft((current) => ({
+                  ...current,
+                  skuId: id,
+                  sku: item ?? null,
+                }))
+              }
+            />
             <div className='grid gap-4 sm:grid-cols-2'>
               <div className='flex flex-col gap-2'>
                 <Label htmlFor='price-unit'>
@@ -466,6 +464,17 @@ export default function PriceListsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ActionConfirmation
+        open={Boolean(disablingRow)}
+        onOpenChange={(next) => {
+          if (!next) setDisablingRow(null);
+        }}
+        title={t(ui('priceLists.disableTitle'))}
+        description={t(ui('priceLists.disableConfirm'))}
+        confirmLabel={t(ui('priceLists.disable'))}
+        destructive
+        onConfirm={() => (disablingRow ? disable(disablingRow) : Promise.resolve(false))}
+      />
     </PageContainer>
   );
 }

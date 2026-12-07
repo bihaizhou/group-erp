@@ -1,8 +1,10 @@
 import { useState, type ReactElement } from 'react';
 import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calculator, Download, FileSpreadsheet, Sparkles } from 'lucide-react';
-import { Badge } from '#components/ui/badge';
+import { StatusBadge } from '#components/status-badge';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -12,6 +14,7 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
+import { Spinner } from '#components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -44,6 +47,7 @@ type CostReport = {
     inboundCost: number;
     outboundCost: number;
     endingValue: number;
+    wipTransferCost?: number;
   };
 };
 
@@ -72,12 +76,14 @@ type VoucherRow = {
   lines: VoucherLine[];
 };
 
-const voucherStatusLabel: Record<string, string> = {
-  draft: '草稿',
-  posted: '已过账',
-  exported: '已导出外部总账',
-  void: '已作废',
-};
+const voucherTone = (status: string) =>
+  status === 'exported'
+    ? ('success' as const)
+    : status === 'posted'
+      ? ('info' as const)
+      : status === 'void'
+        ? ('warning' as const)
+        : ('neutral' as const);
 
 export function MovingAverageCostDialog({
   open,
@@ -88,6 +94,7 @@ export function MovingAverageCostDialog({
   onOpenChange: (open: boolean) => void;
   subjectId: string;
 }): ReactElement {
+  const { t } = useTranslation();
   const api = useApiClient();
   const [period, setPeriod] = useState(() => businessDate().slice(0, 7));
 
@@ -108,34 +115,39 @@ export function MovingAverageCostDialog({
 
   const handleExport = () => {
     const csv = buildExcelCsv(items, [
-      { key: 'skuCode', label: '物料编码' },
-      { key: 'skuName', label: '物料名称' },
-      { key: 'inboundQty', label: '累计入库(吨)' },
-      { key: 'inboundCost', label: '入库成本(元)' },
-      { key: 'outboundQty', label: '累计出库(吨)' },
-      { key: 'outboundCost', label: '结转出库成本(元)' },
-      { key: 'endingQty', label: '期末结存(吨)' },
-      { key: 'endingAvgUnitCost', label: '移动加权均价(元/吨)' },
-      { key: 'endingValue', label: '期末库存成本(元)' },
+      { key: 'skuCode', label: t('finance.costing.colCode') },
+      { key: 'skuName', label: t('finance.costing.colName') },
+      { key: 'inboundQty', label: t('finance.costing.colInboundQty') },
+      { key: 'inboundCost', label: t('finance.costing.colInboundCost') },
+      { key: 'outboundQty', label: t('finance.costing.colOutboundQty') },
+      { key: 'outboundCost', label: t('finance.costing.colOutboundCost') },
+      { key: 'endingQty', label: t('finance.costing.colEndingQty') },
+      { key: 'endingAvgUnitCost', label: t('finance.costing.colAvgUnitCost') },
+      { key: 'endingValue', label: t('finance.costing.colEndingValue') },
     ]);
-    downloadCsvFile(`移动加权平均成本核算-${period || '全部'}.csv`, csv);
+    downloadCsvFile(
+      `${t('finance.costing.exportFilename')}-${period || 'all'}.csv`,
+      csv,
+    );
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-w-4xl'>
+      <DialogContent className='sm:max-w-5xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <Calculator className='size-4 text-primary' />
-            移动加权平均库存成本核算
+            {t('finance.costing.title')}
           </DialogTitle>
           <DialogDescription>
-            按已过账入出库流水时间顺序精确计算各物料移动加权单位成本、本期结转出库成本与期末库存价值。
+            {t('finance.costing.description')}
           </DialogDescription>
         </DialogHeader>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <label className='grid gap-1 text-xs'>
-            <span className='text-muted-foreground'>截止会计期间</span>
+            <span className='text-muted-foreground'>
+              {t('finance.costing.cutoffPeriod')}
+            </span>
             <Input
               type='month'
               value={period}
@@ -143,15 +155,32 @@ export function MovingAverageCostDialog({
               className='h-8 w-40'
             />
           </label>
-          <div className='flex items-center gap-3 text-xs text-muted-foreground'>
+          <div className='flex flex-wrap items-center gap-3 text-xs text-muted-foreground'>
             <span>
-              入库成本：<strong>¥{(report?.totals.inboundCost ?? 0).toLocaleString()}</strong>
+              {t('finance.costing.inboundSummary')}
+              <strong>
+                ¥{(report?.totals.inboundCost ?? 0).toLocaleString()}
+              </strong>
+            </span>
+            {(report?.totals.wipTransferCost ?? 0) > 0 ? (
+              <span>
+                {t('finance.costing.wipTransferSummary')}
+                <strong>
+                  ¥{(report?.totals.wipTransferCost ?? 0).toLocaleString()}
+                </strong>
+              </span>
+            ) : null}
+            <span>
+              {t('finance.costing.outboundSummary')}
+              <strong>
+                ¥{(report?.totals.outboundCost ?? 0).toLocaleString()}
+              </strong>
             </span>
             <span>
-              结转出库成本：<strong>¥{(report?.totals.outboundCost ?? 0).toLocaleString()}</strong>
-            </span>
-            <span>
-              期末结存成本：<strong>¥{(report?.totals.endingValue ?? 0).toLocaleString()}</strong>
+              {t('finance.costing.endingSummary')}
+              <strong>
+                ¥{(report?.totals.endingValue ?? 0).toLocaleString()}
+              </strong>
             </span>
             <Button
               size='sm'
@@ -160,54 +189,109 @@ export function MovingAverageCostDialog({
               onClick={handleExport}
             >
               <Download className='size-3.5' />
-              导出 Excel
+              {t('finance.costing.exportExcel')}
             </Button>
           </div>
         </div>
-        <div className='max-h-[400px] overflow-auto rounded-md border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>物料编码</TableHead>
-                <TableHead>物料名称</TableHead>
-                <TableHead className='text-right'>入库(吨)</TableHead>
-                <TableHead className='text-right'>出库(吨)</TableHead>
-                <TableHead className='text-right'>出库成本(元)</TableHead>
-                <TableHead className='text-right'>期末结存(吨)</TableHead>
-                <TableHead className='text-right'>加权均价(元/吨)</TableHead>
-                <TableHead className='text-right'>期末总值(元)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.length === 0 ? (
+        {query.error ? (
+          <Alert variant='destructive'>
+            <AlertDescription className='flex items-center justify-between gap-3'>
+              <span>
+                {query.error instanceof Error
+                  ? query.error.message
+                  : t('finance.center.loadFailed')}
+              </span>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => void query.refetch()}
+              >
+                {t('finance.center.retry')}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : query.isLoading ? (
+          <div className='flex min-h-40 items-center justify-center rounded-md border'>
+            <Spinner />
+          </div>
+        ) : (
+          <div className='max-h-[420px] overflow-auto rounded-md border'>
+            <Table>
+              <TableHeader>
                 <TableRow>
-                  <TableCell colSpan={8} className='py-8 text-center text-xs text-muted-foreground'>
-                    所选期间暂无已过账入出库成本流水。
-                  </TableCell>
+                  <TableHead className='px-2.5 text-xs'>
+                    {t('finance.costing.colCode')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-xs'>
+                    {t('finance.costing.colName')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colInboundQty')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colOutboundQty')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colOutboundCost')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colEndingQty')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colAvgUnitCost')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colEndingValue')}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                items.map((r) => (
-                  <TableRow key={r.skuId}>
-                    <TableCell className='font-mono text-xs'>{r.skuCode}</TableCell>
-                    <TableCell>{r.skuName}</TableCell>
-                    <TableCell className='text-right tabular-nums'>{r.inboundQty}</TableCell>
-                    <TableCell className='text-right tabular-nums'>{r.outboundQty}</TableCell>
-                    <TableCell className='text-right tabular-nums'>
-                      ¥{r.outboundCost.toLocaleString()}
-                    </TableCell>
-                    <TableCell className='text-right tabular-nums'>{r.endingQty}</TableCell>
-                    <TableCell className='text-right tabular-nums'>
-                      ¥{r.endingAvgUnitCost.toLocaleString()}
-                    </TableCell>
-                    <TableCell className='text-right font-medium tabular-nums'>
-                      ¥{r.endingValue.toLocaleString()}
+              </TableHeader>
+              <TableBody>
+                {items.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={8}
+                      className='py-8 text-center text-xs text-muted-foreground'
+                    >
+                      {t('finance.costing.empty')}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                ) : (
+                  items.map((r) => (
+                    <TableRow key={r.skuId}>
+                      <TableCell className='px-2.5 font-mono text-xs'>
+                        {r.skuCode}
+                      </TableCell>
+                      <TableCell
+                        className='max-w-44 truncate px-2.5 text-xs'
+                        title={r.skuName}
+                      >
+                        {r.skuName}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
+                        {r.inboundQty}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
+                        {r.outboundQty}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
+                        ¥{r.outboundCost.toLocaleString()}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
+                        {r.endingQty}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
+                        ¥{r.endingAvgUnitCost.toLocaleString()}
+                      </TableCell>
+                      <TableCell className='px-2.5 text-right text-xs font-medium tabular-nums'>
+                        ¥{r.endingValue.toLocaleString()}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -224,6 +308,7 @@ export function VoucherWorkbenchDialog({
   subjectId: string;
   canManage: boolean;
 }): ReactElement {
+  const { t } = useTranslation();
   const api = useApiClient();
   const toaster = useToaster();
   const queryClient = useQueryClient();
@@ -255,14 +340,20 @@ export function VoucherWorkbenchDialog({
         type: 'success',
         title:
           res.data.generated > 0
-            ? `已按借贷平衡规则生成 ${period} 会计凭证 ${res.data.generated} 张`
-            : `${period} 没有新的可生成业务凭证或均已导出`,
+            ? t('finance.vouchers.generatedSuccess', {
+                period,
+                count: res.data.generated,
+              })
+            : t('finance.vouchers.generatedEmpty', { period }),
       });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '生成会计凭证失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('finance.vouchers.generateFailed'),
       });
     },
   });
@@ -277,20 +368,29 @@ export function VoucherWorkbenchDialog({
       }),
     onSuccess: (res) => {
       if (res.data.count === 0) {
-        toaster.show({ type: 'warning', title: '当前期间暂无凭证可导出，请先点击「一键生成本期凭证」。' });
+        toaster.show({
+          type: 'warning',
+          title: t('finance.vouchers.exportNoneWarning'),
+        });
         return;
       }
       downloadCsvFile(res.data.filename, res.data.csv);
       void queryClient.invalidateQueries({ queryKey: ['finance-vouchers'] });
       toaster.show({
         type: 'success',
-        title: `已导出 ${res.data.count} 张凭证（${res.data.filename}）`,
+        title: t('finance.vouchers.exportSuccess', {
+          count: res.data.count,
+          filename: res.data.filename,
+        }),
       });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '导出凭证失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('finance.vouchers.exportFailed'),
       });
     },
   });
@@ -299,19 +399,21 @@ export function VoucherWorkbenchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-w-4xl'>
+      <DialogContent className='sm:max-w-5xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <FileSpreadsheet className='size-4 text-primary' />
-            标准会计凭证 & 金蝶 / 用友总账导出
+            {t('finance.vouchers.title')}
           </DialogTitle>
           <DialogDescription>
-            从原渣处置费、采购应付（含进项税）、销售应收回款与移动加权成本自动生成借贷平衡凭证，支持一键导出金蝶云星空 / 用友 U8·NC 导入模板。
+            {t('finance.vouchers.description')}
           </DialogDescription>
         </DialogHeader>
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <label className='grid gap-1 text-xs'>
-            <span className='text-muted-foreground'>会计期间（YYYY-MM）</span>
+            <span className='text-muted-foreground'>
+              {t('finance.vouchers.periodLabel')}
+            </span>
             <Input
               type='month'
               value={period}
@@ -327,7 +429,9 @@ export function VoucherWorkbenchDialog({
                 onClick={() => generateMutation.mutate()}
               >
                 <Sparkles className='size-3.5' />
-                {generateMutation.isPending ? '生成中…' : '一键生成本期凭证'}
+                {generateMutation.isPending
+                  ? t('finance.vouchers.generating')
+                  : t('finance.vouchers.generateBtn')}
               </Button>
             ) : null}
             <Button
@@ -337,7 +441,7 @@ export function VoucherWorkbenchDialog({
               onClick={() => exportMutation.mutate('kingdee')}
             >
               <Download className='size-3.5' />
-              导出金蝶云星空 CSV
+              {t('finance.vouchers.exportKingdee')}
             </Button>
             <Button
               size='sm'
@@ -346,70 +450,122 @@ export function VoucherWorkbenchDialog({
               onClick={() => exportMutation.mutate('yonyou')}
             >
               <Download className='size-3.5' />
-              导出用友 U8/NC CSV
+              {t('finance.vouchers.exportYonyou')}
             </Button>
           </div>
         </div>
 
-        <div className='max-h-[420px] space-y-3 overflow-y-auto'>
-          {vouchers.length === 0 ? (
-            <div className='rounded-md border py-8 text-center text-xs text-muted-foreground'>
-              {period} 尚无会计凭证，点击右上角「一键生成本期凭证」自动归集生成。
-            </div>
-          ) : (
-            vouchers.map((v) => (
-              <div key={v.id} className='rounded-md border'>
-                <div className='flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 text-xs'>
-                  <div className='flex items-center gap-2'>
-                    <span className='font-mono font-semibold'>
-                      {v.voucherWord}-{v.voucherNo}
-                    </span>
-                    <span className='text-muted-foreground'>{v.voucherDate}</span>
-                    <span>{v.summary}</span>
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <Badge variant='secondary'>
-                      借 ¥{v.totalDebit} = 贷 ¥{v.totalCredit}
-                    </Badge>
-                    <Badge variant={v.status === 'exported' ? 'default' : 'outline'}>
-                      {voucherStatusLabel[v.status] ?? v.status}
-                    </Badge>
-                  </div>
-                </div>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className='w-12'>行</TableHead>
-                      <TableHead className='w-28'>科目编码</TableHead>
-                      <TableHead>科目名称</TableHead>
-                      <TableHead>摘要</TableHead>
-                      <TableHead className='w-28 text-right'>借方(元)</TableHead>
-                      <TableHead className='w-28 text-right'>贷方(元)</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {v.lines.map((line) => (
-                      <TableRow key={line.id}>
-                        <TableCell className='text-xs'>{line.lineNo}</TableCell>
-                        <TableCell className='font-mono text-xs'>{line.accountCode}</TableCell>
-                        <TableCell className='text-xs'>{line.accountName}</TableCell>
-                        <TableCell className='text-xs text-muted-foreground'>
-                          {line.summary}
-                        </TableCell>
-                        <TableCell className='text-right font-mono text-xs'>
-                          {Number(line.debitAmount) > 0 ? line.debitAmount : '—'}
-                        </TableCell>
-                        <TableCell className='text-right font-mono text-xs'>
-                          {Number(line.creditAmount) > 0 ? line.creditAmount : '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+        {listQuery.error ? (
+          <Alert variant='destructive'>
+            <AlertDescription className='flex items-center justify-between gap-3'>
+              <span>
+                {listQuery.error instanceof Error
+                  ? listQuery.error.message
+                  : t('finance.center.loadFailed')}
+              </span>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => void listQuery.refetch()}
+              >
+                {t('finance.center.retry')}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : listQuery.isLoading ? (
+          <div className='flex min-h-40 items-center justify-center rounded-md border'>
+            <Spinner />
+          </div>
+        ) : (
+          <div className='max-h-[420px] space-y-3 overflow-y-auto'>
+            {vouchers.length === 0 ? (
+              <div className='rounded-md border py-8 text-center text-xs text-muted-foreground'>
+                {canManage
+                  ? t('finance.vouchers.emptyManage', { period })
+                  : t('finance.vouchers.emptyReadOnly', { period })}
               </div>
-            ))
-          )}
-        </div>
+            ) : (
+              vouchers.map((v) => (
+                <div key={v.id} className='rounded-md border'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 text-xs'>
+                    <div className='flex items-center gap-2'>
+                      <span className='font-mono font-semibold'>
+                        {v.voucherWord}-{v.voucherNo}
+                      </span>
+                      <span className='text-muted-foreground'>
+                        {v.voucherDate}
+                      </span>
+                      <span>{v.summary}</span>
+                    </div>
+                    <div className='flex items-center gap-2'>
+                      <StatusBadge tone='neutral' size='sm'>
+                        {t('finance.vouchers.balanceBadge', {
+                          debit: v.totalDebit,
+                          credit: v.totalCredit,
+                        })}
+                      </StatusBadge>
+                      <StatusBadge tone={voucherTone(v.status)} size='sm'>
+                        {t(`finance.vouchers.status.${v.status}`)}
+                      </StatusBadge>
+                    </div>
+                  </div>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className='w-12'>
+                          {t('finance.vouchers.colLine')}
+                        </TableHead>
+                        <TableHead className='w-28'>
+                          {t('finance.vouchers.colAccountCode')}
+                        </TableHead>
+                        <TableHead>
+                          {t('finance.vouchers.colAccountName')}
+                        </TableHead>
+                        <TableHead>
+                          {t('finance.vouchers.colSummary')}
+                        </TableHead>
+                        <TableHead className='w-28 text-right'>
+                          {t('finance.vouchers.colDebit')}
+                        </TableHead>
+                        <TableHead className='w-28 text-right'>
+                          {t('finance.vouchers.colCredit')}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {v.lines.map((line) => (
+                        <TableRow key={line.id}>
+                          <TableCell className='text-xs'>
+                            {line.lineNo}
+                          </TableCell>
+                          <TableCell className='font-mono text-xs'>
+                            {line.accountCode}
+                          </TableCell>
+                          <TableCell className='text-xs'>
+                            {line.accountName}
+                          </TableCell>
+                          <TableCell className='text-xs text-muted-foreground'>
+                            {line.summary}
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs tabular-nums'>
+                            {Number(line.debitAmount) > 0
+                              ? line.debitAmount
+                              : '—'}
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs tabular-nums'>
+                            {Number(line.creditAmount) > 0
+                              ? line.creditAmount
+                              : '—'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

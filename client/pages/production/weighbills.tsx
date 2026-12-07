@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban,
@@ -16,7 +17,8 @@ import {
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
-import { Badge } from '#components/ui/badge';
+import { StatusBadge } from '#components/status-badge';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Card, CardContent } from '#components/ui/card';
 import {
@@ -29,6 +31,7 @@ import {
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { nativeSelectClass } from '#components/native-controls';
+import { Spinner } from '#components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -95,74 +98,91 @@ type ImportResult = {
   errors: { row: number; message: string }[];
 };
 
-function printWeighbillTicket(row: Weighbill) {
+type TranslateFn = ReturnType<typeof useTranslation>['t'];
+
+function printWeighbillTicket(t: TranslateFn, locale: string, row: Weighbill) {
   const modeLabel =
     row.settlementMode === 'disposal_fee'
-      ? '处置费收入（焚烧厂付费）'
-      : '原渣采购（向焚烧厂付费）';
+      ? t('production.weighbillUi.modeDisposalLong')
+      : t('production.weighbillUi.modePurchaseLong');
   const voidBadge =
     row.status === 'void'
-      ? `<span class="stamp-void">已作废</span>`
+      ? `<span class="stamp-void">${escapeHtml(t('production.weighbillUi.statusVoid'))}</span>`
       : '';
+  const notesText =
+    [
+      row.notes,
+      row.voidReason
+        ? t('production.weighbillUi.voidReasonLabel', {
+            reason: row.voidReason,
+          })
+        : '',
+    ]
+      .filter(Boolean)
+      .join('；') || '—';
   const html = `
     <div class="voucher-header">
-      <h1 class="voucher-title">炉渣过磅称重单${voidBadge}</h1>
-      <div class="voucher-sub">秦望环保炉渣处置 ERP · 进厂计量结算凭证</div>
+      <h1 class="voucher-title">${escapeHtml(t('production.weighbillUi.ticketTitle'))}${voidBadge}</h1>
+      <div class="voucher-sub">${escapeHtml(t('production.weighbillUi.ticketSubtitle'))}</div>
     </div>
     <div class="meta-row">
-      <span><strong>磅单号：</strong>${escapeHtml(row.weighbillNo)}</span>
-      <span><strong>业务日期：</strong>${escapeHtml(row.businessDate)}</span>
-      <span><strong>打印时间：</strong>${escapeHtml(new Date().toLocaleString('zh-CN'))}</span>
+      <span><strong>${escapeHtml(t('production.weighbillUi.colNo'))}: </strong>${escapeHtml(row.weighbillNo)}</span>
+      <span><strong>${escapeHtml(t('production.weighbillUi.fieldBusinessDate'))}: </strong>${escapeHtml(row.businessDate)}</span>
+      <span><strong>${escapeHtml(t('production.weighbillUi.printedAt'))}: </strong>${escapeHtml(new Date().toLocaleString(locale))}</span>
     </div>
     <table>
       <tbody>
         <tr>
-          <th>车牌号</th>
+          <th>${escapeHtml(t('production.weighbillUi.colPlate'))}</th>
           <td>${escapeHtml(row.plateNo)}</td>
-          <th>来源垃圾焚烧厂</th>
+          <th>${escapeHtml(t('production.weighbillUi.colSourcePlant'))}</th>
           <td>${escapeHtml(row.sourceName)}</td>
         </tr>
         <tr>
-          <th>毛重（吨）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colGrossTons'))}</th>
           <td class="num">${escapeHtml(row.grossTons)}</td>
-          <th>皮重（吨）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colTareTons'))}</th>
           <td class="num">${escapeHtml(row.tareTons)}</td>
         </tr>
         <tr>
-          <th>湿基净重（吨）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colNetTons'))}</th>
           <td class="num"><strong>${escapeHtml(row.netTons)}</strong></td>
-          <th>含水率（%）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colMoisture'))}</th>
           <td class="num">${escapeHtml(row.moisturePct)}%</td>
         </tr>
         <tr>
-          <th>折干重（吨）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colDryTons'))}</th>
           <td class="num"><strong>${escapeHtml(row.dryTons)}</strong></td>
-          <th>结算模式</th>
+          <th>${escapeHtml(t('production.weighbillUi.colMode'))}</th>
           <td>${escapeHtml(modeLabel)}</td>
         </tr>
         <tr>
-          <th>结算单价（元/吨）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colUnitPrice'))}</th>
           <td class="num">¥${escapeHtml(row.unitPrice)}</td>
-          <th>结算金额（元）</th>
+          <th>${escapeHtml(t('production.weighbillUi.colAmount'))}</th>
           <td class="num"><strong>¥${escapeHtml(row.amount)}</strong></td>
         </tr>
         <tr>
-          <th>备注 / 作废说明</th>
-          <td colspan="3">${escapeHtml([row.notes, row.voidReason ? `作废原因：${row.voidReason}` : ''].filter(Boolean).join('；') || '—')}</td>
+          <th>${escapeHtml(t('production.weighbillUi.ticketNotesCol'))}</th>
+          <td colspan="3">${escapeHtml(notesText)}</td>
         </tr>
       </tbody>
     </table>
     <div class="sign-grid">
-      <div class="sign-item">司磅员签字：</div>
-      <div class="sign-item">运输司机签字：</div>
-      <div class="sign-item">堆场仓管签字：</div>
-      <div class="sign-item">财务/复核签字：</div>
+      <div class="sign-item">${escapeHtml(t('production.weighbillUi.signWeigher'))}</div>
+      <div class="sign-item">${escapeHtml(t('production.weighbillUi.signDriver'))}</div>
+      <div class="sign-item">${escapeHtml(t('production.weighbillUi.signKeeper'))}</div>
+      <div class="sign-item">${escapeHtml(t('production.weighbillUi.signFinance'))}</div>
     </div>
   `;
-  printHtmlVoucher(`过磅单-${row.weighbillNo}`, html);
+  printHtmlVoucher(
+    `${t('production.weighbillUi.ticketFilePrefix')}-${row.weighbillNo}`,
+    html,
+  );
 }
 
 export default function ProductionWeighbillsPage() {
+  const { t, i18n } = useTranslation();
   const api = useApiClient();
   const toaster = useToaster();
   const queryClient = useQueryClient();
@@ -213,9 +233,13 @@ export default function ProductionWeighbillsPage() {
   const warehouses = setup.data?.data.warehouses ?? [];
   const skus = setup.data?.data.skus ?? [];
   const subjectId = urlSubjectId || units[0]?.subjectId || '';
-  const companyWarehouses = warehouses.filter((w) => !subjectId || w.subjectId === subjectId);
+  const companyWarehouses = warehouses.filter(
+    (w) => !subjectId || w.subjectId === subjectId,
+  );
   const slagSkuDefault =
-    skus.find((s) => s.code.toUpperCase().includes('SLAG'))?.id ?? skus[0]?.id ?? '';
+    skus.find((s) => s.code.toUpperCase().includes('SLAG'))?.id ??
+    skus[0]?.id ??
+    '';
 
   const list = useQuery({
     retry: false,
@@ -273,7 +297,8 @@ export default function ProductionWeighbillsPage() {
   const moisture = Number(form.moisturePct) || 0;
   const price = Number(form.unitPrice) || 0;
   const previewNet = Math.max(0, Math.round((gross - tare) * 1000) / 1000);
-  const previewDry = Math.round(previewNet * (1 - moisture / 100) * 1000) / 1000;
+  const previewDry =
+    Math.round(previewNet * (1 - moisture / 100) * 1000) / 1000;
   const previewAmt = Math.round(previewNet * price * 100) / 100;
 
   const create = useMutation({
@@ -304,13 +329,18 @@ export default function ProductionWeighbillsPage() {
       void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
       toaster.show({
         type: 'success',
-        title: `原渣磅单 ${res.data.weighbillNo} 已登记`,
+        title: t('production.weighbillUi.createdToast', {
+          no: res.data.weighbillNo,
+        }),
       });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '登记过磅单失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('production.weighbillUi.createFailedToast'),
       });
     },
   });
@@ -325,20 +355,24 @@ export default function ProductionWeighbillsPage() {
       void queryClient.invalidateQueries({ queryKey: ['slag-weighbills'] });
       toaster.show({
         type: 'success',
-        title: '已生成原渣生产入库草稿，请前往仓库入库单过账。',
+        title: t('production.weighbillUi.inboundCreatedToast'),
       });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '生成入库草稿失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('production.weighbillUi.inboundFailedToast'),
       });
     },
   });
 
   const voidMutation = useMutation({
     mutationFn: () => {
-      if (!voidRow) throw new Error('未选择磅单');
+      if (!voidRow)
+        throw new Error(t('production.weighbillUi.noRowSelected'));
       return api.request<{ data: Weighbill }>({
         path: `slag/weighbills/${voidRow.id}/void`,
         method: 'POST',
@@ -351,12 +385,18 @@ export default function ProductionWeighbillsPage() {
       void queryClient.invalidateQueries({ queryKey: ['slag-weighbills'] });
       void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['finance-payables'] });
-      toaster.show({ type: 'success', title: '过磅单已作废并记入审计日志' });
+      toaster.show({
+        type: 'success',
+        title: t('production.weighbillUi.voidedToast'),
+      });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '作废过磅单失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('production.weighbillUi.voidFailedToast'),
       });
     },
   });
@@ -365,7 +405,7 @@ export default function ProductionWeighbillsPage() {
     mutationFn: () => {
       const records = parseCsvRecords(importCsvText);
       if (records.length < 2) {
-        throw new Error('CSV 至少需要包含表头和 1 行数据。');
+        throw new Error(t('production.weighbillUi.csvMinRowsError'));
       }
       const rows = records.slice(1).map((cols) => ({
         businessDate: cols[0] ?? '',
@@ -399,13 +439,19 @@ export default function ProductionWeighbillsPage() {
       void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
       toaster.show({
         type: res.data.failed > 0 ? 'warning' : 'success',
-        title: `批量导入完成：成功 ${res.data.imported} 条，失败 ${res.data.failed} 条`,
+        title: t('production.weighbillUi.importDoneToast', {
+          imported: res.data.imported,
+          failed: res.data.failed,
+        }),
       });
     },
     onError: (err) => {
       toaster.show({
         type: 'error',
-        title: err instanceof Error ? err.message : '批量导入失败',
+        title:
+          err instanceof Error
+            ? err.message
+            : t('production.weighbillUi.importFailedToast'),
       });
     },
   });
@@ -422,14 +468,14 @@ export default function ProductionWeighbillsPage() {
     ) {
       toaster.show({
         type: 'error',
-        title: '请填写完整的车牌号、焚烧厂来源，且毛重需大于 0 并大于皮重。',
+        title: t('production.weighbillUi.validationWeightsError'),
       });
       return;
     }
     if (moisture < 0 || moisture > 80 || price < 0) {
       toaster.show({
         type: 'error',
-        title: '含水率需在 0%～80% 之间，且单价不能为负数。',
+        title: t('production.weighbillUi.validationMoistureError'),
       });
       return;
     }
@@ -439,7 +485,10 @@ export default function ProductionWeighbillsPage() {
   const handleVoidSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (voidReason.trim().length < 2) {
-      toaster.show({ type: 'warning', title: '请填写至少 2 个字的作废原因。' });
+      toaster.show({
+        type: 'warning',
+        title: t('production.weighbillUi.voidReasonWarn'),
+      });
       return;
     }
     voidMutation.mutate();
@@ -465,33 +514,49 @@ export default function ProductionWeighbillsPage() {
     disposalFeeAmount: 0,
     purchaseCostAmount: 0,
   };
+  const hasFilters = Boolean(dateFrom || dateTo || searchText.trim());
+  const companySuffix = subjectId
+    ? `?subjectId=${encodeURIComponent(subjectId)}`
+    : '';
 
   const handleExportCsv = () => {
     const csv = buildExcelCsv(items, [
-      { key: 'weighbillNo', label: '磅单号' },
-      { key: 'businessDate', label: '业务日期' },
-      { key: 'plateNo', label: '车牌号' },
-      { key: 'sourceName', label: '来源焚烧厂' },
-      { key: 'grossTons', label: '毛重(吨)' },
-      { key: 'tareTons', label: '皮重(吨)' },
-      { key: 'netTons', label: '湿基净重(吨)' },
-      { key: 'moisturePct', label: '含水率(%)' },
-      { key: 'dryTons', label: '折干重(吨)' },
+      { key: 'weighbillNo', label: t('production.weighbillUi.colNo') },
+      {
+        key: 'businessDate',
+        label: t('production.weighbillUi.fieldBusinessDate'),
+      },
+      { key: 'plateNo', label: t('production.weighbillUi.colPlate') },
+      { key: 'sourceName', label: t('production.weighbillUi.colSourcePlant') },
+      { key: 'grossTons', label: t('production.weighbillUi.colGrossTons') },
+      { key: 'tareTons', label: t('production.weighbillUi.colTareTons') },
+      { key: 'netTons', label: t('production.weighbillUi.colNetTons') },
+      { key: 'moisturePct', label: t('production.weighbillUi.colMoisture') },
+      { key: 'dryTons', label: t('production.weighbillUi.colDryTons') },
       {
         key: 'settlementMode',
-        label: '结算模式',
-        value: (r) => (r.settlementMode === 'disposal_fee' ? '处置费收入' : '原渣采购'),
+        label: t('production.weighbillUi.colMode'),
+        value: (r) =>
+          r.settlementMode === 'disposal_fee'
+            ? t('production.weighbillUi.modeDisposal')
+            : t('production.weighbillUi.modePurchase'),
       },
-      { key: 'unitPrice', label: '单价(元/吨)' },
-      { key: 'amount', label: '金额(元)' },
+      { key: 'unitPrice', label: t('production.weighbillUi.colUnitPrice') },
+      { key: 'amount', label: t('production.weighbillUi.colAmount') },
       {
         key: 'status',
-        label: '状态',
-        value: (r) => (r.status === 'void' ? '已作废' : '正常'),
+        label: t('production.weighbillUi.colStatus'),
+        value: (r) =>
+          r.status === 'void'
+            ? t('production.weighbillUi.statusVoid')
+            : t('production.weighbillUi.statusActive'),
       },
-      { key: 'notes', label: '备注' },
+      { key: 'notes', label: t('production.weighbillUi.colNotes') },
     ]);
-    downloadCsvFile(`原渣过磅台账-${businessDate()}.csv`, csv);
+    downloadCsvFile(
+      `${t('production.weighbillUi.exportFilePrefix')}-${businessDate()}.csv`,
+      csv,
+    );
   };
 
   const handleDownloadTemplate = () => {
@@ -500,43 +565,58 @@ export default function ProductionWeighbillsPage() {
         {
           businessDate: businessDate(),
           plateNo: '沪A·88612',
-          sourceName: '老港再生能源利用中心',
+          sourceName: t('production.weighbillUi.templateSourcePlant'),
           grossTons: '42.500',
           tareTons: '12.500',
           moisturePct: '18',
           settlementMode: 'disposal_fee',
           unitPrice: '45.00',
           autoSettlement: 'true',
-          notes: '示例行（请按此格式填写）',
+          notes: t('production.weighbillUi.templateNote'),
         },
       ],
       [
-        { key: 'businessDate', label: '业务日期(YYYY-MM-DD)' },
-        { key: 'plateNo', label: '车牌号' },
-        { key: 'sourceName', label: '来源焚烧厂' },
-        { key: 'grossTons', label: '毛重(吨)' },
-        { key: 'tareTons', label: '皮重(吨)' },
-        { key: 'moisturePct', label: '含水率(%)' },
-        { key: 'settlementMode', label: '结算模式(disposal_fee/purchase_cost)' },
-        { key: 'unitPrice', label: '单价(元/吨)' },
-        { key: 'autoSettlement', label: '自动生成财务结算(true/false)' },
-        { key: 'notes', label: '备注' },
+        {
+          key: 'businessDate',
+          label: `${t('production.weighbillUi.fieldBusinessDate')}(YYYY-MM-DD)`,
+        },
+        { key: 'plateNo', label: t('production.weighbillUi.colPlate') },
+        {
+          key: 'sourceName',
+          label: t('production.weighbillUi.colSourcePlant'),
+        },
+        { key: 'grossTons', label: t('production.weighbillUi.colGrossTons') },
+        { key: 'tareTons', label: t('production.weighbillUi.colTareTons') },
+        { key: 'moisturePct', label: t('production.weighbillUi.colMoisture') },
+        {
+          key: 'settlementMode',
+          label: `${t('production.weighbillUi.colMode')}(disposal_fee/purchase_cost)`,
+        },
+        { key: 'unitPrice', label: t('production.weighbillUi.colUnitPrice') },
+        {
+          key: 'autoSettlement',
+          label: t('production.weighbillUi.templateAutoSettlement'),
+        },
+        { key: 'notes', label: t('production.weighbillUi.colNotes') },
       ],
     );
-    downloadCsvFile('原渣过磅导入模板.csv', template);
+    downloadCsvFile(
+      `${t('production.weighbillUi.templateFilename')}.csv`,
+      template,
+    );
   };
 
   return (
     <PageContainer>
       <PageHeader
-        title='原渣过磅进厂'
-        description='记录焚烧电厂原渣过磅称重、含水率折干重、处置费/采购结算，支持打印过磅三联单、Excel导出与批量导入。'
+        title={t('production.weighbillUi.title')}
+        description={t('production.weighbillUi.description')}
         actions={
           <div className='flex flex-wrap items-center gap-2'>
             <Button
               variant='outline'
               size='icon'
-              aria-label='刷新'
+              aria-label={t('production.weighbillUi.refresh')}
               onClick={() => void list.refetch()}
             >
               <RefreshCw className='size-4' />
@@ -547,7 +627,7 @@ export default function ProductionWeighbillsPage() {
               onClick={handleExportCsv}
             >
               <Download className='size-4' />
-              导出 Excel
+              {t('production.weighbillUi.exportExcel')}
             </Button>
             {canCreateWeighbill ? (
               <Button
@@ -559,7 +639,7 @@ export default function ProductionWeighbillsPage() {
                 }}
               >
                 <Upload className='size-4' />
-                批量导入
+                {t('production.weighbillUi.bulkImport')}
               </Button>
             ) : null}
             {canCreateWeighbill ? (
@@ -568,25 +648,31 @@ export default function ProductionWeighbillsPage() {
                 onClick={() => {
                   setForm((old) => ({
                     ...old,
-                    warehouseId: old.warehouseId || companyWarehouses[0]?.id || '',
+                    warehouseId:
+                      old.warehouseId || companyWarehouses[0]?.id || '',
                     skuId: old.skuId || slagSkuDefault,
                   }));
                   setOpen(true);
                 }}
               >
                 <Plus className='size-4' />
-                登记过磅单
+                {t('production.weighbillUi.newBtn')}
               </Button>
             ) : null}
           </div>
         }
       />
 
-      <ReadOnlyNotice canManage={canCreateWeighbill} canApprove={canCreateInbound} />
+      <ReadOnlyNotice
+        canManage={canCreateWeighbill}
+        canApprove={canCreateInbound}
+      />
 
       <div className='flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3'>
         <label className='grid gap-1 text-xs'>
-          <span className='text-muted-foreground'>起始日期</span>
+          <span className='text-muted-foreground'>
+            {t('production.weighbillUi.dateFrom')}
+          </span>
           <Input
             type='date'
             value={dateFrom}
@@ -595,7 +681,9 @@ export default function ProductionWeighbillsPage() {
           />
         </label>
         <label className='grid gap-1 text-xs'>
-          <span className='text-muted-foreground'>截止日期</span>
+          <span className='text-muted-foreground'>
+            {t('production.weighbillUi.dateTo')}
+          </span>
           <Input
             type='date'
             value={dateTo}
@@ -604,15 +692,17 @@ export default function ProductionWeighbillsPage() {
           />
         </label>
         <label className='grid gap-1 text-xs'>
-          <span className='text-muted-foreground'>搜索（磅单号 / 车牌 / 电厂）</span>
+          <span className='text-muted-foreground'>
+            {t('production.weighbillUi.searchLabel')}
+          </span>
           <Input
-            placeholder='输入关键词筛选'
+            placeholder={t('production.weighbillUi.searchPlaceholder')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             className='h-8 w-52'
           />
         </label>
-        {(dateFrom || dateTo || searchText) ? (
+        {hasFilters ? (
           <Button
             size='sm'
             variant='ghost'
@@ -622,7 +712,7 @@ export default function ProductionWeighbillsPage() {
               setSearchText('');
             }}
           >
-            重置筛选
+            {t('production.weighbillUi.resetFilters')}
           </Button>
         ) : null}
       </div>
@@ -630,36 +720,47 @@ export default function ProductionWeighbillsPage() {
       <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
         <Card>
           <CardContent className='py-4'>
-            <div className='text-xs text-muted-foreground'>进厂车次</div>
+            <div className='text-xs text-muted-foreground'>
+              {t('production.weighbillUi.kpiTrips')}
+            </div>
             <div className='mt-1 text-2xl font-semibold tabular-nums'>
-              {summary.count} 车
+              {summary.count} {t('production.weighbillUi.tripUnit')}
             </div>
           </CardContent>
         </Card>
         <Card>
           <CardContent className='py-4'>
-            <div className='text-xs text-muted-foreground'>湿基净重</div>
+            <div className='text-xs text-muted-foreground'>
+              {t('production.weighbillUi.kpiNetTons')}
+            </div>
             <div className='mt-1 text-2xl font-semibold tabular-nums'>
-              {summary.netTons.toLocaleString()} 吨
+              {summary.netTons.toLocaleString()}{' '}
+              {t('production.weighbillUi.tonUnit')}
             </div>
           </CardContent>
         </Card>
         <Card>
           <CardContent className='py-4'>
-            <div className='text-xs text-muted-foreground'>折干重（扣含水率）</div>
+            <div className='text-xs text-muted-foreground'>
+              {t('production.weighbillUi.kpiDryTons')}
+            </div>
             <div className='mt-1 text-2xl font-semibold tabular-nums'>
-              {summary.dryTons.toLocaleString()} 吨
+              {summary.dryTons.toLocaleString()}{' '}
+              {t('production.weighbillUi.tonUnit')}
             </div>
           </CardContent>
         </Card>
         <Card>
           <CardContent className='py-4'>
-            <div className='text-xs text-muted-foreground'>处置费收入 / 原渣采购</div>
+            <div className='text-xs text-muted-foreground'>
+              {t('production.weighbillUi.kpiSettlement')}
+            </div>
             <div className='mt-1 text-2xl font-semibold tabular-nums'>
               ¥{summary.disposalFeeAmount.toLocaleString()}
               {summary.purchaseCostAmount > 0 ? (
                 <span className='ml-2 text-sm font-normal text-muted-foreground'>
-                  / 采 ¥{summary.purchaseCostAmount.toLocaleString()}
+                  / {t('production.weighbillUi.purchaseShortPrefix')} ¥
+                  {summary.purchaseCostAmount.toLocaleString()}
                 </span>
               ) : null}
             </div>
@@ -667,189 +768,298 @@ export default function ProductionWeighbillsPage() {
         </Card>
       </div>
 
-      <div className='overflow-x-auto rounded-lg border bg-card'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className='whitespace-nowrap'>磅单号</TableHead>
-              <TableHead className='whitespace-nowrap'>日期</TableHead>
-              <TableHead className='whitespace-nowrap'>车牌号</TableHead>
-              <TableHead className='whitespace-nowrap'>来源焚烧厂</TableHead>
-              <TableHead className='whitespace-nowrap text-right'>净重(吨)</TableHead>
-              <TableHead className='whitespace-nowrap text-right'>含水率</TableHead>
-              <TableHead className='whitespace-nowrap text-right'>折干重(吨)</TableHead>
-              <TableHead className='whitespace-nowrap'>结算模式</TableHead>
-              <TableHead className='whitespace-nowrap text-right'>金额(元)</TableHead>
-              <TableHead className='whitespace-nowrap'>来源</TableHead>
-              <TableHead className='whitespace-nowrap'>状态</TableHead>
-              <TableHead className='sticky right-0 whitespace-nowrap bg-card text-right'>
-                操作
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.length === 0 ? (
+      {list.error ? (
+        <Alert variant='destructive'>
+          <AlertDescription className='flex items-center justify-between gap-3'>
+            <span>
+              {list.error instanceof Error
+                ? list.error.message
+                : t('production.weighbillUi.loadFailed')}
+            </span>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void list.refetch()}
+            >
+              {t('production.weighbillUi.retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : list.isLoading ? (
+        <div className='flex min-h-48 items-center justify-center rounded-lg border bg-card'>
+          <Spinner />
+        </div>
+      ) : (
+        <div className='overflow-x-auto rounded-lg border bg-card'>
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={12} className='py-10 text-center text-sm text-muted-foreground'>
-                  <Scale className='mx-auto mb-2 size-6 opacity-50' />
-                  暂无原渣过磅记录，点击右上角「登记过磅单」开始入厂称重。
-                </TableCell>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colNo')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colDate')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colPlate')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colSourcePlant')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap text-right'>
+                  {t('production.weighbillUi.colNetTons')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap text-right'>
+                  {t('production.weighbillUi.colMoisture')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap text-right'>
+                  {t('production.weighbillUi.colDryTons')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colMode')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap text-right'>
+                  {t('production.weighbillUi.colAmount')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colChannel')}
+                </TableHead>
+                <TableHead className='whitespace-nowrap'>
+                  {t('production.weighbillUi.colStatus')}
+                </TableHead>
+                <TableHead className='sticky right-0 whitespace-nowrap bg-card text-right'>
+                  {t('production.weighbillUi.colActions')}
+                </TableHead>
               </TableRow>
-            ) : (
-              items.map((row) => {
-                const isVoid = row.status === 'void';
-                return (
-                  <TableRow key={row.id} className={isVoid ? 'opacity-60' : undefined}>
-                    <TableCell className='whitespace-nowrap font-mono text-xs'>
-                      {row.weighbillNo}
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap'>{row.businessDate}</TableCell>
-                    <TableCell className='whitespace-nowrap font-medium'>{row.plateNo}</TableCell>
-                    <TableCell className='max-w-[160px] truncate' title={row.sourceName}>
-                      {row.sourceName}
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                      {row.netTons}
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                      {row.moisturePct}%
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                      {row.dryTons}
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap'>
-                      <Badge variant={row.settlementMode === 'disposal_fee' ? 'secondary' : 'outline'}>
-                        {row.settlementMode === 'disposal_fee' ? '处置费收入' : '原渣采购'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                      ¥{Number(row.amount).toLocaleString()}
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap'>
-                      <Badge
-                        variant={row.sourceChannel === 'device' ? 'default' : 'outline'}
-                        title={row.deviceId ? `地磅设备：${row.deviceId}` : undefined}
+            </TableHeader>
+            <TableBody>
+              {items.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={12}
+                    className='py-10 text-center text-sm text-muted-foreground'
+                  >
+                    <Scale className='mx-auto mb-2 size-6 opacity-50' />
+                    {hasFilters
+                      ? t('production.weighbillUi.noResults')
+                      : canCreateWeighbill
+                        ? t('production.weighbillUi.emptyManage')
+                        : t('production.weighbillUi.emptyReadOnly')}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                items.map((row) => {
+                  const isVoid = row.status === 'void';
+                  return (
+                    <TableRow
+                      key={row.id}
+                      className={isVoid ? 'opacity-60' : undefined}
+                    >
+                      <TableCell className='whitespace-nowrap font-mono text-xs'>
+                        {row.weighbillNo}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap'>
+                        {row.businessDate}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap font-medium'>
+                        {row.plateNo}
+                      </TableCell>
+                      <TableCell
+                        className='max-w-[160px] truncate'
+                        title={row.sourceName}
                       >
-                        {row.sourceChannel === 'device'
-                          ? '地磅直采'
-                          : row.sourceChannel === 'import'
-                            ? '批量导入'
-                            : '人工录入'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className='whitespace-nowrap'>
-                      <Badge variant={isVoid ? 'destructive' : 'outline'}>
-                        {isVoid ? '已作废' : '有效'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className='sticky right-0 whitespace-nowrap bg-card text-right'>
-                      <div className='inline-flex items-center gap-1.5'>
-                        <Button
+                        {row.sourceName}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {row.netTons}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {row.moisturePct}%
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {row.dryTons}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap'>
+                        <StatusBadge
+                          tone={
+                            row.settlementMode === 'disposal_fee'
+                              ? 'info'
+                              : 'neutral'
+                          }
                           size='sm'
-                          variant='ghost'
-                          title='打印过磅三联单'
-                          onClick={() => printWeighbillTicket(row)}
                         >
-                          <Printer className='size-3.5' />
-                          打印
-                        </Button>
-                        {!isVoid ? (
-                          row.stockDocumentId ? (
-                            canViewInbounds ? (
-                              <Link
-                                className='text-xs text-primary hover:underline'
-                                to={`/functions/warehouse/inbounds/${row.stockDocumentId}`}
-                              >
-                                查看入库单
-                              </Link>
-                            ) : (
-                              <Badge variant='secondary'>已推入库草稿</Badge>
-                            )
-                          ) : canCreateInbound ? (
-                            <Button
-                              size='sm'
-                              variant='outline'
-                              disabled={inbound.isPending}
-                              onClick={() => inbound.mutate(row.id)}
-                            >
-                              <PackagePlus className='size-3.5' />
-                              入库草稿
-                            </Button>
-                          ) : null
-                        ) : null}
-                        {!isVoid && canVoidWeighbill ? (
+                          {row.settlementMode === 'disposal_fee'
+                            ? t('production.weighbillUi.modeDisposal')
+                            : t('production.weighbillUi.modePurchase')}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        ¥{Number(row.amount).toLocaleString()}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap'>
+                        <StatusBadge
+                          tone={
+                            row.sourceChannel === 'device' ? 'info' : 'neutral'
+                          }
+                          size='sm'
+                          title={
+                            row.deviceId
+                              ? t('production.weighbillUi.deviceTooltip', {
+                                  id: row.deviceId,
+                                })
+                              : undefined
+                          }
+                        >
+                          {row.sourceChannel === 'device'
+                            ? t('production.weighbillUi.channelDevice')
+                            : row.sourceChannel === 'import'
+                              ? t('production.weighbillUi.channelImport')
+                              : t('production.weighbillUi.channelManual')}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap'>
+                        <StatusBadge
+                          tone={isVoid ? 'warning' : 'success'}
+                          size='sm'
+                        >
+                          {isVoid
+                            ? t('production.weighbillUi.statusVoid')
+                            : t('production.weighbillUi.statusActive')}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className='sticky right-0 whitespace-nowrap bg-card text-right'>
+                        <div className='inline-flex items-center gap-1.5'>
                           <Button
                             size='sm'
                             variant='ghost'
-                            className='text-destructive hover:text-destructive'
-                            onClick={() => {
-                              setVoidRow(row);
-                              setVoidReason('');
-                            }}
+                            title={t('production.weighbillUi.printTooltip')}
+                            onClick={() =>
+                              printWeighbillTicket(t, i18n.language, row)
+                            }
                           >
-                            <Ban className='size-3.5' />
-                            作废
+                            <Printer className='size-3.5' />
+                            {t('production.weighbillUi.actionPrint')}
                           </Button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </div>
+                          {!isVoid ? (
+                            row.stockDocumentId ? (
+                              canViewInbounds ? (
+                                <Link
+                                  className='text-xs text-primary hover:underline'
+                                  to={`/functions/warehouse/inbounds/${row.stockDocumentId}${companySuffix}`}
+                                >
+                                  {t('production.weighbillUi.viewInbound')}
+                                </Link>
+                              ) : (
+                                <StatusBadge tone='info' size='sm'>
+                                  {t(
+                                    'production.weighbillUi.inboundDraftBadge',
+                                  )}
+                                </StatusBadge>
+                              )
+                            ) : canCreateInbound ? (
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                disabled={inbound.isPending}
+                                onClick={() => inbound.mutate(row.id)}
+                              >
+                                <PackagePlus className='size-3.5' />
+                                {t('production.weighbillUi.actionInboundDraft')}
+                              </Button>
+                            ) : null
+                          ) : null}
+                          {!isVoid && canVoidWeighbill ? (
+                            <Button
+                              size='sm'
+                              variant='ghost'
+                              className='text-destructive hover:text-destructive'
+                              onClick={() => {
+                                setVoidRow(row);
+                                setVoidReason('');
+                              }}
+                            >
+                              <Ban className='size-3.5' />
+                              {t('production.weighbillUi.actionVoid')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       {/* Create weighbill dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className='max-w-xl'>
+        <DialogContent className='sm:max-w-xl'>
           <DialogHeader>
-            <DialogTitle>登记原渣过磅进厂单</DialogTitle>
+            <DialogTitle>
+              {t('production.weighbillUi.createDialogTitle')}
+            </DialogTitle>
             <DialogDescription>
-              服务端采用定点十进制精确计算净重、折干重与结算金额，已锁账月份自动拦截。
+              {t('production.weighbillUi.createDialogDesc')}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreate} className='grid gap-3 sm:grid-cols-2'>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>业务日期</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldBusinessDate')}
+              </span>
               <Input
                 type='date'
                 value={form.businessDate}
-                onChange={(e) => setForm({ ...form, businessDate: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, businessDate: e.target.value })
+                }
                 required
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>车牌号 *</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldPlate')}
+              </span>
               <Input
-                placeholder='如 沪A·88612'
+                placeholder={t('production.weighbillUi.platePlaceholder')}
                 value={form.plateNo}
                 onChange={(e) => setForm({ ...form, plateNo: e.target.value })}
                 required
               />
             </label>
             <label className='grid gap-1 text-sm sm:col-span-2'>
-              <span className='text-muted-foreground'>来源垃圾焚烧厂 *</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldSourcePlant')}
+              </span>
               <Input
-                placeholder='如 老港再生能源利用中心'
+                placeholder={t('production.weighbillUi.sourcePlantPlaceholder')}
                 value={form.sourceName}
-                onChange={(e) => setForm({ ...form, sourceName: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, sourceName: e.target.value })
+                }
                 required
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>毛重（吨）*</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldGrossTons')}
+              </span>
               <Input
                 type='number'
                 step='0.001'
                 value={form.grossTons}
-                onChange={(e) => setForm({ ...form, grossTons: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, grossTons: e.target.value })
+                }
                 required
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>皮重（吨）*</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldTareTons')}
+              </span>
               <Input
                 type='number'
                 step='0.001'
@@ -859,47 +1069,69 @@ export default function ProductionWeighbillsPage() {
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>含水率（0~80%）</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldMoisture')}
+              </span>
               <Input
                 type='number'
                 step='0.1'
                 value={form.moisturePct}
-                onChange={(e) => setForm({ ...form, moisturePct: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, moisturePct: e.target.value })
+                }
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>结算模式</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.colMode')}
+              </span>
               <select
                 className={nativeSelectClass}
                 value={form.settlementMode}
                 onChange={(e) =>
                   setForm({
                     ...form,
-                    settlementMode: e.target.value as 'disposal_fee' | 'purchase_cost',
+                    settlementMode: e.target.value as
+                      | 'disposal_fee'
+                      | 'purchase_cost',
                   })
                 }
               >
-                <option value='disposal_fee'>处置费收入（焚烧厂付费）</option>
-                <option value='purchase_cost'>原渣采购（向焚烧厂付费）</option>
+                <option value='disposal_fee'>
+                  {t('production.weighbillUi.modeDisposalLong')}
+                </option>
+                <option value='purchase_cost'>
+                  {t('production.weighbillUi.modePurchaseLong')}
+                </option>
               </select>
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>单价（元/吨）</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.colUnitPrice')}
+              </span>
               <Input
                 type='number'
                 step='0.01'
                 value={form.unitPrice}
-                onChange={(e) => setForm({ ...form, unitPrice: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, unitPrice: e.target.value })
+                }
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>入库原料堆场</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldWarehouse')}
+              </span>
               <select
                 className={nativeSelectClass}
                 value={form.warehouseId}
-                onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, warehouseId: e.target.value })
+                }
               >
-                <option value=''>请选择仓库</option>
+                <option value=''>
+                  {t('production.weighbillUi.chooseWarehouse')}
+                </option>
                 {companyWarehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}
@@ -908,24 +1140,34 @@ export default function ProductionWeighbillsPage() {
               </select>
             </label>
             <div className='rounded-md bg-muted/40 px-3 py-2 text-xs sm:col-span-2'>
-              实时测算：净重 <strong>{previewNet} 吨</strong> · 折干重{' '}
-              <strong>{previewDry} 吨</strong> · 结算金额{' '}
-              <strong>¥{previewAmt.toLocaleString()}</strong>
+              {t('production.weighbillUi.livePreview', {
+                net: previewNet,
+                dry: previewDry,
+                amount: previewAmt.toLocaleString(),
+              })}
             </div>
             <label className='flex items-center gap-2 text-xs sm:col-span-2'>
               <input
                 type='checkbox'
                 checked={form.autoSettlement}
-                onChange={(e) => setForm({ ...form, autoSettlement: e.target.checked })}
+                onChange={(e) =>
+                  setForm({ ...form, autoSettlement: e.target.checked })
+                }
               />
-              同时生成财务结算台账记录（处置费应收 / 原渣应付）
+              {t('production.weighbillUi.autoSettlementLabel')}
             </label>
             <DialogFooter className='sm:col-span-2'>
-              <Button type='button' variant='outline' onClick={() => setOpen(false)}>
-                取消
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setOpen(false)}
+              >
+                {t('production.weighbillUi.cancel')}
               </Button>
               <Button type='submit' disabled={create.isPending}>
-                {create.isPending ? '保存中…' : '保存磅单'}
+                {create.isPending
+                  ? t('production.weighbillUi.saving')
+                  : t('production.weighbillUi.saveBtn')}
               </Button>
             </DialogFooter>
           </form>
@@ -933,34 +1175,49 @@ export default function ProductionWeighbillsPage() {
       </Dialog>
 
       {/* Void weighbill dialog */}
-      <Dialog open={Boolean(voidRow)} onOpenChange={(o) => !o && setVoidRow(null)}>
-        <DialogContent className='max-w-md'>
+      <Dialog
+        open={Boolean(voidRow)}
+        onOpenChange={(o) => !o && setVoidRow(null)}
+      >
+        <DialogContent className='sm:max-w-md'>
           <DialogHeader>
-            <DialogTitle>作废过磅单 · {voidRow?.weighbillNo}</DialogTitle>
+            <DialogTitle>
+              {t('production.weighbillUi.voidDialogTitle', {
+                no: voidRow?.weighbillNo ?? '',
+              })}
+            </DialogTitle>
             <DialogDescription>
-              遵循审计留痕规范，过磅单不可物理删除；作废后将保留原单记录、同步作废未核销关联结算并记入审计日志。
+              {t('production.weighbillUi.voidDialogDesc')}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleVoidSubmit} className='grid gap-3'>
             <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>作废原因 *</span>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldVoidReason')}
+              </span>
               <Input
                 value={voidReason}
                 onChange={(e) => setVoidReason(e.target.value)}
-                placeholder='如 车牌/毛重录入错误，已重新过磅'
+                placeholder={t('production.weighbillUi.voidReasonPlaceholder')}
                 required
               />
             </label>
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={() => setVoidRow(null)}>
-                取消
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setVoidRow(null)}
+              >
+                {t('production.weighbillUi.cancel')}
               </Button>
               <Button
                 type='submit'
                 variant='destructive'
                 disabled={voidMutation.isPending}
               >
-                {voidMutation.isPending ? '处理中…' : '确认作废'}
+                {voidMutation.isPending
+                  ? t('production.weighbillUi.processing')
+                  : t('production.weighbillUi.confirmVoidBtn')}
               </Button>
             </DialogFooter>
           </form>
@@ -969,18 +1226,25 @@ export default function ProductionWeighbillsPage() {
 
       {/* Bulk CSV import dialog */}
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
-        <DialogContent className='max-w-2xl'>
+        <DialogContent className='sm:max-w-2xl'>
           <DialogHeader>
-            <DialogTitle>批量导入原渣过磅单（CSV）</DialogTitle>
+            <DialogTitle>
+              {t('production.weighbillUi.importDialogTitle')}
+            </DialogTitle>
             <DialogDescription>
-              支持 Excel 另存为 UTF-8 CSV 上传或直接粘贴，服务端逐行校验毛皮重、含水率及月结锁账状态。
+              {t('production.weighbillUi.importDialogDesc')}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
             <div className='flex flex-wrap items-center gap-2'>
-              <Button type='button' variant='outline' size='sm' onClick={handleDownloadTemplate}>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={handleDownloadTemplate}
+              >
                 <Download className='size-3.5' />
-                下载导入模板
+                {t('production.weighbillUi.downloadTemplate')}
               </Button>
               <Button
                 type='button'
@@ -989,7 +1253,7 @@ export default function ProductionWeighbillsPage() {
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className='size-3.5' />
-                选择 CSV 文件
+                {t('production.weighbillUi.chooseCsvFile')}
               </Button>
               <input
                 ref={fileInputRef}
@@ -1001,21 +1265,26 @@ export default function ProductionWeighbillsPage() {
             </div>
             <textarea
               className='min-h-[160px] w-full rounded-md border bg-background p-2.5 font-mono text-xs'
-              placeholder='可直接粘贴 CSV 内容（第一行为表头）…'
+              placeholder={t('production.weighbillUi.csvPastePlaceholder')}
               value={importCsvText}
               onChange={(e) => setImportCsvText(e.target.value)}
             />
             {importResult ? (
               <div className='rounded-md border bg-muted/30 p-3 text-xs'>
                 <div>
-                  导入结果：成功 <strong>{importResult.imported}</strong> 条，失败{' '}
-                  <strong>{importResult.failed}</strong> 条
+                  {t('production.weighbillUi.importResultSummary', {
+                    imported: importResult.imported,
+                    failed: importResult.failed,
+                  })}
                 </div>
                 {importResult.errors.length > 0 ? (
                   <ul className='mt-2 list-disc space-y-1 pl-4 text-destructive'>
                     {importResult.errors.slice(0, 10).map((err) => (
                       <li key={err.row}>
-                        第 {err.row} 行：{err.message}
+                        {t('production.weighbillUi.importRowError', {
+                          row: err.row,
+                          message: err.message,
+                        })}
                       </li>
                     ))}
                   </ul>
@@ -1023,15 +1292,21 @@ export default function ProductionWeighbillsPage() {
               </div>
             ) : null}
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={() => setImportOpen(false)}>
-                关闭
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setImportOpen(false)}
+              >
+                {t('production.weighbillUi.close')}
               </Button>
               <Button
                 type='button'
                 disabled={importMutation.isPending || !importCsvText.trim()}
                 onClick={() => importMutation.mutate()}
               >
-                {importMutation.isPending ? '导入中…' : '开始导入'}
+                {importMutation.isPending
+                  ? t('production.weighbillUi.importing')
+                  : t('production.weighbillUi.startImport')}
               </Button>
             </DialogFooter>
           </div>

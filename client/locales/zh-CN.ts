@@ -38,6 +38,7 @@ const zhCN: AppResource = {
   common: {
     readOnlyView: '只读：你可以查看本页内容，不能新增或修改。',
     readOnlyFill: '只读：确认、审批与发布由负责人操作。',
+    collapse: '收起',
   },
   actions: { ...systemZhCN.actions, signInAgain: '重新登录' },
   navigation: {
@@ -78,6 +79,8 @@ const zhCN: AppResource = {
     defaultAccessHint: '补充已有操作权限的用户能访问哪些记录。',
     identityPreview: '员工身份预览',
     identityPreviewHint: '以某位在职员工的身份查看业务页面，无需新建员工档案。',
+    positionPermissionsHint:
+      '将岗位与角色权限集匹配，并自动同步到在岗账号。',
   },
   identityPreview: {
     title: '员工身份预览',

@@ -1330,7 +1330,11 @@ export class ProductionService {
     principal: ProductionPrincipal,
     subjectId: string,
     unitId: string,
-    input: Omit<DowntimeInput, 'unitId'> & { id?: string },
+    input: Omit<DowntimeInput, 'unitId'> & {
+      id?: string;
+      endedAt?: string | null;
+      resolution?: string | null;
+    },
   ) {
     if (input.equipmentId) {
       const equipment = await connection
@@ -1362,6 +1366,17 @@ export class ProductionService {
       }
     }
     const startedAt = this.parseInstant(input.startedAt, 'STARTED_AT_INVALID');
+    const endedAt = input.endedAt
+      ? this.parseInstant(input.endedAt, 'ENDED_AT_INVALID')
+      : null;
+    let durationMinutes = 0;
+    if (endedAt) {
+      const diffMs = Date.parse(endedAt) - Date.parse(startedAt);
+      if (diffMs < 0)
+        throw new ProductionError('PRODUCTION_INVALID', 'ENDED_BEFORE_START');
+      durationMinutes = Math.round(diffMs / 60000);
+    }
+    const closed = Boolean(endedAt);
     const now = new Date().toISOString();
     const eventNo = `DT-${this.localDate(startedAt).replaceAll(
       '-',
@@ -1375,15 +1390,15 @@ export class ProductionService {
         equipmentId: input.equipmentId ?? null,
         eventNo,
         startedAt,
-        endedAt: null,
-        durationMinutes: 0,
+        endedAt,
+        durationMinutes,
         category: input.category,
         impact: input.impact,
-        status: 'open',
+        status: closed ? 'closed' : 'open',
         description: input.description,
-        resolution: null,
+        resolution: closed ? (input.resolution ?? '当班已恢复') : null,
         reportedBy: principal.id,
-        closedBy: null,
+        closedBy: closed ? principal.id : null,
         version: 1,
         createdBy: principal.id,
         updatedBy: principal.id,
@@ -2561,21 +2576,26 @@ export class ProductionService {
     const subject = await this.database
       .repository('orgSubjects')
       .findOne({ filter: { id: text(row.subjectId) } });
-    const documentIds = outputs
-      .map((output) => text(output.stockDocumentId))
-      .filter(Boolean);
+    const materialRows = await this.database
+      .repository('prdShiftReportMaterials')
+      .findMany({ filter: { reportId: text(row.id) }, limit: 200 });
+    const documentIds = [
+      ...new Set(
+        [
+          ...outputs.map((output) => text(output.stockDocumentId)),
+          ...materialRows.map((material) => text(material.stockDocumentId)),
+        ].filter(Boolean),
+      ),
+    ];
     const documents = documentIds.length
       ? await this.database.repository('stockDocuments').findMany({
           filter: (f) => f.or(documentIds.map((id) => f.string('id').eq(id))),
-          limit: 20,
+          limit: 50,
         })
       : [];
     const documentStatus = new Map(
       documents.map((document) => [text(document.id), text(document.status)]),
     );
-    const materialRows = await this.database
-      .repository('prdShiftReportMaterials')
-      .findMany({ filter: { reportId: text(row.id) }, limit: 200 });
     const materialSkuIds = [
       ...new Set(materialRows.map((material) => text(material.skuId))),
     ];
@@ -2625,6 +2645,9 @@ export class ProductionService {
             stockQuantity: text(material.stockQuantity) || null,
             bookQuantity: text(material.bookQuantity) || null,
             stockDocumentId: text(material.stockDocumentId) || null,
+            stockDocumentStatus: material.stockDocumentId
+              ? (documentStatus.get(text(material.stockDocumentId)) ?? null)
+              : null,
             note: text(material.note) || null,
           };
         })
@@ -3401,10 +3424,16 @@ export class ProductionService {
     const outputs = await this.database
       .repository('prdShiftReportOutputs')
       .findMany({ filter: { reportId: id }, limit: 20 });
+    const materialRows = await this.database
+      .repository('prdShiftReportMaterials')
+      .findMany({ filter: { reportId: id }, limit: 200 });
     const reportInputs = (await this.reportInputs([id])).get(id) ?? [];
     const documentIds = [
       ...new Set(
-        outputs.map((output) => text(output.stockDocumentId)).filter(Boolean),
+        [
+          ...outputs.map((output) => text(output.stockDocumentId)),
+          ...materialRows.map((m) => text(m.stockDocumentId)),
+        ].filter(Boolean),
       ),
     ];
     const documents = documentIds.length
@@ -3413,7 +3442,7 @@ export class ProductionService {
             f.or(
               documentIds.map((documentId) => f.string('id').eq(documentId)),
             ),
-          limit: 20,
+          limit: 50,
         })
       : [];
     const documentStatus = new Map(
@@ -3648,6 +3677,7 @@ export class ProductionService {
     documentId: string,
     scope: ProductionScope,
     warehouseId?: string,
+    skuIds?: readonly string[],
   ) {
     if (!scope.manage)
       throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
@@ -3698,7 +3728,9 @@ export class ProductionService {
         ? outputs.filter((output) => text(output.warehouseId) === warehouseId)
         : outputs;
       const targetSkuIds = new Set(
-        targetOutputs.map((output) => text(output.skuId)),
+        skuIds && skuIds.length > 0
+          ? skuIds
+          : targetOutputs.map((output) => text(output.skuId)),
       );
       for (const output of targetOutputs) {
         const linked = text(output.stockDocumentId);
@@ -3714,11 +3746,17 @@ export class ProductionService {
             } as never,
           });
       }
-      const targetMaterials = warehouseId
-        ? materials.filter((material) =>
-            targetSkuIds.has(text(material.skuId)),
-          )
-        : materials;
+      const outputMaterials = materials.filter(
+        (material) =>
+          text(material.role) === 'product' ||
+          text(material.role) === 'byproduct',
+      );
+      const targetMaterials =
+        warehouseId || (skuIds && skuIds.length > 0)
+          ? outputMaterials.filter((material) =>
+              targetSkuIds.has(text(material.skuId)),
+            )
+          : outputMaterials;
       for (const material of targetMaterials) {
         const linked = text(material.stockDocumentId);
         if (linked && linked !== documentId)

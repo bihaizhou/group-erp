@@ -87,7 +87,7 @@ const tone = (status: string) =>
         : ('neutral' as const);
 
 export default function ReceivablesPage() {
-  const { t } = useTranslation(),
+  const { t, i18n } = useTranslation(),
     [params] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '',
     [status, setStatus] = useState(''),
@@ -129,7 +129,7 @@ export default function ReceivablesPage() {
     Boolean(subjectId && detailId),
   );
   const openPayment = () => {
-    setAmount('');
+    setAmount(detail.data?.data.outstanding ?? '');
     setPaidAt(new Date().toISOString().slice(0, 10));
     setMethod('bank_transfer');
     setReference('');
@@ -182,33 +182,40 @@ export default function ReceivablesPage() {
                 const csv = buildExcelCsv(rows, [
                   {
                     key: 'documentId',
-                    label: '出库/发货单号',
+                    label: t(ui('receivables.document')),
                     value: (r) => r.document?.code ?? r.documentId,
                   },
                   {
                     key: 'orderId',
-                    label: '销售订单号',
+                    label: t(ui('receivables.order')),
                     value: (r) => r.order?.code ?? r.orderId,
                   },
                   {
                     key: 'customerId',
-                    label: '客户名称',
+                    label: t(ui('receivables.customer')),
                     value: (r) => r.customer?.name ?? r.customerId,
                   },
-                  { key: 'amount', label: '应收金额(元)' },
-                  { key: 'paidAmount', label: '已收金额(元)' },
-                  { key: 'outstanding', label: '未收余额(元)' },
-                  { key: 'dueDate', label: '到期日' },
-                  { key: 'status', label: '状态' },
+                  { key: 'amount', label: t(ui('receivables.amount')) },
+                  { key: 'paidAmount', label: t(ui('receivables.paid')) },
+                  {
+                    key: 'outstanding',
+                    label: t(ui('receivables.outstanding')),
+                  },
+                  { key: 'dueDate', label: t(ui('receivables.dueDate')) },
+                  {
+                    key: 'status',
+                    label: t(ui('receivables.status')),
+                    value: (r) => t(ui(`receivableStatus.${r.status}`)),
+                  },
                 ]);
                 downloadCsvFile(
-                  `销售应收台账-${new Date().toISOString().slice(0, 10)}.csv`,
+                  `${t(ui('receivables.exportFilename'))}-${new Date().toISOString().slice(0, 10)}.csv`,
                   csv,
                 );
               }}
             >
               <Download className='size-4' />
-              导出 Excel
+              {t(ui('receivables.exportExcel'))}
             </Button>
             <Button
               variant='outline'
@@ -216,20 +223,21 @@ export default function ReceivablesPage() {
               disabled={!list.data?.data.length}
               onClick={() => {
                 const rows = list.data?.data ?? [];
+                const statementTitle = t(ui('receivables.statementTitle'));
                 const body = `
                   <div class="voucher-header">
-                    <h1 class="voucher-title">销售应收账款对账单</h1>
-                    <div class="voucher-sub">打印时间：${escapeHtml(new Date().toLocaleString('zh-CN'))}</div>
+                    <h1 class="voucher-title">${escapeHtml(statementTitle)}</h1>
+                    <div class="voucher-sub">${escapeHtml(t(ui('receivables.printedAt')))}: ${escapeHtml(new Date().toLocaleString(i18n.language))}</div>
                   </div>
                   <table>
                     <thead>
                       <tr>
-                        <th>发货单号</th>
-                        <th>客户</th>
-                        <th class="num">应收金额(元)</th>
-                        <th class="num">已回款(元)</th>
-                        <th class="num">未收余额(元)</th>
-                        <th>状态</th>
+                        <th>${escapeHtml(t(ui('receivables.document')))}</th>
+                        <th>${escapeHtml(t(ui('receivables.customer')))}</th>
+                        <th class="num">${escapeHtml(t(ui('receivables.amount')))}</th>
+                        <th class="num">${escapeHtml(t(ui('receivables.paid')))}</th>
+                        <th class="num">${escapeHtml(t(ui('receivables.outstanding')))}</th>
+                        <th>${escapeHtml(t(ui('receivables.status')))}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -238,27 +246,27 @@ export default function ReceivablesPage() {
                           (r) => `<tr>
                             <td>${escapeHtml(r.document?.code ?? r.documentId)}</td>
                             <td>${escapeHtml(r.customer?.name ?? r.customerId)}</td>
-                            <td class="num">¥${escapeHtml(r.amount)}</td>
-                            <td class="num">¥${escapeHtml(r.paidAmount)}</td>
-                            <td class="num">¥${escapeHtml(r.outstanding)}</td>
-                            <td>${escapeHtml(r.status)}</td>
+                            <td class="num">${escapeHtml(r.amount)} ${escapeHtml(r.currency)}</td>
+                            <td class="num">${escapeHtml(r.paidAmount)}</td>
+                            <td class="num">${escapeHtml(r.outstanding)}</td>
+                            <td>${escapeHtml(t(ui(`receivableStatus.${r.status}`)))}</td>
                           </tr>`,
                         )
                         .join('')}
                     </tbody>
                   </table>
                   <div class="sign-grid">
-                    <div class="sign-item">销售经办：</div>
-                    <div class="sign-item">财务对账：</div>
-                    <div class="sign-item">客户签章：</div>
-                    <div class="sign-item">日期：</div>
+                    <div class="sign-item">${escapeHtml(t(ui('receivables.signSales')))}</div>
+                    <div class="sign-item">${escapeHtml(t(ui('receivables.signFinance')))}</div>
+                    <div class="sign-item">${escapeHtml(t(ui('receivables.signCustomer')))}</div>
+                    <div class="sign-item">${escapeHtml(t(ui('receivables.signDate')))}</div>
                   </div>
                 `;
-                printHtmlVoucher('销售应收账款对账单', body);
+                printHtmlVoucher(statementTitle, body);
               }}
             >
               <Printer className='size-4' />
-              打印对账单
+              {t(ui('receivables.printStatement'))}
             </Button>
           </div>
         }
@@ -285,8 +293,7 @@ export default function ReceivablesPage() {
             ]}
           />
         </div>
-        <div className='flex w-72 flex-col gap-1.5'>
-          <Label>{t(ui('receivables.customer'))}</Label>
+        <div className='w-72'>
           <ReferencePicker
             label={t(ui('receivables.customer'))}
             value={customerId}
@@ -540,6 +547,14 @@ export default function ReceivablesPage() {
                 value={amount}
                 onChange={(event) => setAmount(event.target.value)}
               />
+              {detail.data?.data.outstanding ? (
+                <p className='text-xs text-muted-foreground'>
+                  {t(ui('receivables.outstandingHint'), {
+                    amount: detail.data.data.outstanding,
+                    currency: detail.data.data.currency,
+                  })}
+                </p>
+              ) : null}
             </div>
             <div className='flex flex-col gap-2'>
               <Label htmlFor='payment-date'>

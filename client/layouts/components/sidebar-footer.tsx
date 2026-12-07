@@ -21,7 +21,9 @@ export function AppSidebarFooter(): ReactElement {
   const iconOnly = state === 'collapsed' && !isMobile;
   // Published by the server from the application's package.json.
   const publicConfig = useClientApplication().config.public;
-  const templateName = publicConfig.get('app.displayName', 'Default Template');
+  const rawTemplateName = publicConfig.get('app.displayName', 'Default Template');
+  const templateName =
+    rawTemplateName === '集团 ERP' ? t('erp.title') : rawTemplateName;
   const templateVersion = publicConfig.get('app.version', '0.0.0');
   const versionLabel = `v${templateVersion}`;
   const buildFreely = t('shell.buildFreely', {

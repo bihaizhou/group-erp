@@ -52,6 +52,7 @@ import { cn } from 'cn';
 import { PeopleLoading, PeopleErrorNotice, PeopleSelect } from './controls.js';
 import { ChecklistSettings } from './checklist-settings.js';
 import { usePeopleError } from './hooks.js';
+import { ReviewDomainNav } from '../review-settings/review-domain-nav.js';
 
 const changeTypes = [
   'entry',
@@ -119,6 +120,7 @@ export default function ApprovalSettingsPage() {
   );
   return (
     <PageContainer>
+      <ReviewDomainNav />
       {data.isError ? (
         <>
           {header}

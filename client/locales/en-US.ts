@@ -42,6 +42,7 @@ const enUS = {
       'Read-only: you can view this page but cannot add or change anything.',
     readOnlyFill:
       'Read-only: confirming, approving and publishing are reserved for managers.',
+    collapse: 'Collapse',
   },
   actions: { ...systemEnUS.actions, signInAgain: 'Sign in again' },
   navigation: {
@@ -84,6 +85,8 @@ const enUS = {
     identityPreview: 'Staff identity preview',
     identityPreviewHint:
       'View business pages as an active employee without creating an employee card.',
+    positionPermissionsHint:
+      'Match positions to role permission sets and sync them to active account holders.',
   },
   identityPreview: {
     title: 'Staff identity preview',

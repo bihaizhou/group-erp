@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import {
@@ -602,6 +603,26 @@ function SummaryView({
   const { t, i18n } = useTranslation();
   const language = i18n.language;
   const rate = data.production?.metalRate ?? null;
+  const { can: canOpenWarehouse } = useCan({
+    resource: { type: 'page', id: 'warehouse-overview' },
+    action: 'access',
+  });
+  const { can: canOpenSales } = useCan({
+    resource: { type: 'page', id: 'sales-overview' },
+    action: 'access',
+  });
+  const { can: canOpenProcurement } = useCan({
+    resource: { type: 'page', id: 'procurement-overview' },
+    action: 'access',
+  });
+  const { can: canOpenPeople } = useCan({
+    resource: { type: 'page', id: 'people-personnel-overview' },
+    action: 'access',
+  });
+  const { can: canOpenEquipment } = useCan({
+    resource: { type: 'page', id: 'production-equipment' },
+    action: 'access',
+  });
   return (
     <div className='space-y-4'>
       <DashboardMetricGrid>
@@ -609,7 +630,7 @@ function SummaryView({
           label={t('operations.processed')}
           value={
             data.production
-              ? `${displayNumber(data.production.processed, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
+              ? `${displayNumber(data.production.processed, language)} ${t('operations.unitTon')}`
               : '—'
           }
           hint={
@@ -625,7 +646,7 @@ function SummaryView({
           label={t('operations.metal')}
           value={
             data.production
-              ? `${displayNumber(data.production.metal, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
+              ? `${displayNumber(data.production.metal, language)} ${t('operations.unitTon')}`
               : '—'
           }
           icon={Gem}
@@ -634,7 +655,7 @@ function SummaryView({
           label={t('operations.sand')}
           value={
             data.production
-              ? `${displayNumber(data.production.sand, language)} ${t('operations.unitTon', { defaultValue: '吨' })}`
+              ? `${displayNumber(data.production.sand, language)} ${t('operations.unitTon')}`
               : '—'
           }
           icon={Mountain}
@@ -696,7 +717,7 @@ function SummaryView({
             },
           ]}
           links={
-            data.warehouse !== null
+            data.warehouse !== null && canOpenWarehouse
               ? [
                   {
                     label: t('operations.openWarehouse'),
@@ -741,7 +762,7 @@ function SummaryView({
             },
           ]}
           links={[
-            ...(data.sales !== null
+            ...(data.sales !== null && canOpenSales
               ? [
                   {
                     label: t('operations.openSales'),
@@ -749,7 +770,7 @@ function SummaryView({
                   },
                 ]
               : []),
-            ...(data.procurement !== null
+            ...(data.procurement !== null && canOpenProcurement
               ? [
                   {
                     label: t('operations.openProcurement'),
@@ -804,19 +825,22 @@ function SummaryView({
             },
           ]}
           links={[
-            ...(data.people !== null
+            ...(data.people !== null && canOpenPeople
               ? [
                   {
                     label: t('operations.openPeople'),
-                    to: '/functions/personnel',
+                    to: withSubject('/functions/personnel', data.subjectId),
                   },
                 ]
               : []),
-            ...(data.production !== null
+            ...(data.production !== null && canOpenEquipment
               ? [
                   {
                     label: t('operations.openEquipment'),
-                    to: '/functions/production/equipment',
+                    to: withSubject(
+                      '/functions/production/equipment',
+                      data.subjectId,
+                    ),
                   },
                 ]
               : []),

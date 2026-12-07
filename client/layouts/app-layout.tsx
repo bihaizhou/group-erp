@@ -86,10 +86,10 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
                 />
               </AppSidebar>
               <div className='flex min-w-0 flex-1 flex-col'>
-                <LayoutHeader className='sticky top-0 z-40 justify-between'>
-                  <div className='flex min-w-0 items-center gap-3'>
+                <LayoutHeader className='sticky top-0 z-40 gap-2 justify-between'>
+                  <div className='flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3'>
                     <AppSidebarToggle />
-                    <div className='md:hidden'>
+                    <div className='hidden sm:block md:hidden'>
                       <AppBrand />
                     </div>
                     <CompanySwitcher />

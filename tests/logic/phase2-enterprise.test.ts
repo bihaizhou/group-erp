@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
+import type { DatabaseManager } from '@nocobase/db';
 import {
   assertVoucherBalanced,
+  computeMovingWeightedCostReport,
   formatVouchersForExternalErp,
   runMovingWeightedAverage,
 } from '../../server/providers/cost-voucher-service.js';
@@ -63,6 +65,183 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
     expect(formatTons(s.endingQtyMilli)).toBe('20.000');
     expect(formatMoney(s.endingAvgUnitCostCents)).toBe('130.00');
     expect(formatMoney(s.endingValueCents)).toBe('2600.00');
+  });
+
+  test('absorbs productionIssue WIP cost into multi-metal productionReceipt outputs and recognizes execution issue/initial kinds', async () => {
+    const tables: Record<string, Record<string, unknown>[]> = {
+      materialSkus: [
+        { id: 'sku-slag', code: 'SLAG-RAW', name: '进厂原炉渣' },
+        { id: 'sku-chem', code: 'CHEM-FLOT', name: '选矿药剂' },
+        { id: 'sku-liner', code: 'PART-LINER', name: '球磨机衬板' },
+        { id: 'sku-iron', code: 'MET-IRON-CRUSH', name: '破碎铁' },
+        { id: 'sku-al', code: 'MET-AL-LARGE', name: '大铝块' },
+        { id: 'sku-sand', code: 'SAND-ECO', name: '环保再生砂' },
+      ],
+      purchaseOrderLines: [
+        { id: 'pol-chem', skuId: 'sku-chem', unitPrice: '1800.00' },
+        { id: 'pol-liner', skuId: 'sku-liner', unitPrice: '2500.00' },
+      ],
+      salesCustomerPriceLists: [
+        {
+          id: 'pl-iron',
+          subjectId: 'co-1',
+          skuId: 'sku-iron',
+          unitPrice: '2150.00',
+          status: 'active',
+        },
+        {
+          id: 'pl-al',
+          subjectId: 'co-1',
+          skuId: 'sku-al',
+          unitPrice: '13800.00',
+          status: 'active',
+        },
+        {
+          id: 'pl-sand',
+          subjectId: 'co-1',
+          skuId: 'sku-sand',
+          unitPrice: '38.00',
+          status: 'active',
+        },
+      ],
+      salesOrderLines: [],
+      prdSlagWeighbills: [
+        {
+          id: 'wb-1',
+          subjectId: 'co-1',
+          skuId: 'sku-slag',
+          stockDocumentId: 'doc-wb-in',
+          settlementMode: 'purchase_cost',
+          unitPrice: '20.00',
+          amount: '1000.00',
+          status: 'active',
+        },
+      ],
+      stockDocuments: [
+        {
+          id: 'doc-wb-in',
+          subjectId: 'co-1',
+          kind: 'productionReceipt',
+          direction: 'inbound',
+          status: 'posted',
+          occurredOn: '2026-12-01',
+        },
+        {
+          id: 'doc-po-in',
+          subjectId: 'co-1',
+          kind: 'purchaseReceipt',
+          direction: 'inbound',
+          status: 'posted',
+          occurredOn: '2026-12-01',
+        },
+        {
+          id: 'doc-req-issue',
+          subjectId: 'co-1',
+          kind: 'issue',
+          direction: 'outbound',
+          status: 'posted',
+          occurredOn: '2026-12-02',
+        },
+        {
+          id: 'doc-prod-issue',
+          subjectId: 'co-1',
+          kind: 'productionIssue',
+          direction: 'outbound',
+          status: 'posted',
+          occurredOn: '2026-12-03',
+        },
+        {
+          id: 'doc-prod-rcpt',
+          subjectId: 'co-1',
+          kind: 'productionReceipt',
+          direction: 'inbound',
+          status: 'posted',
+          occurredOn: '2026-12-03',
+        },
+        {
+          id: 'doc-sales-ship',
+          subjectId: 'co-1',
+          kind: 'salesShipment',
+          direction: 'outbound',
+          status: 'posted',
+          occurredOn: '2026-12-04',
+        },
+      ],
+      stockDocumentLines: [
+        { documentId: 'doc-wb-in', skuId: 'sku-slag', quantity: '50' },
+        {
+          documentId: 'doc-po-in',
+          skuId: 'sku-chem',
+          quantity: '2',
+          purchaseOrderLineId: 'pol-chem',
+        },
+        {
+          documentId: 'doc-po-in',
+          skuId: 'sku-liner',
+          quantity: '4',
+          purchaseOrderLineId: 'pol-liner',
+        },
+        { documentId: 'doc-req-issue', skuId: 'sku-liner', quantity: '2' },
+        { documentId: 'doc-prod-issue', skuId: 'sku-slag', quantity: '50' },
+        { documentId: 'doc-prod-issue', skuId: 'sku-chem', quantity: '0.5' },
+        { documentId: 'doc-prod-rcpt', skuId: 'sku-iron', quantity: '4' },
+        { documentId: 'doc-prod-rcpt', skuId: 'sku-al', quantity: '1' },
+        { documentId: 'doc-prod-rcpt', skuId: 'sku-sand', quantity: '35' },
+        { documentId: 'doc-sales-ship', skuId: 'sku-iron', quantity: '2' },
+      ],
+    };
+
+    const fakeDb = {
+      repository(name: string) {
+        return {
+          async findMany(opts?: {
+            filter?: Record<string, unknown>;
+            limit?: number;
+            offset?: number;
+          }) {
+            const rows = (tables[name] ?? []).filter((r) =>
+              opts?.filter
+                ? Object.entries(opts.filter).every(([k, v]) => r[k] === v)
+                : true,
+            );
+            const offset = opts?.offset ?? 0;
+            const limit = opts?.limit ?? rows.length;
+            return rows.slice(offset, offset + limit);
+          },
+        };
+      },
+    } as unknown as DatabaseManager;
+
+    const report = await computeMovingWeightedCostReport(
+      fakeDb,
+      'co-1',
+      '2026-12',
+    );
+    const byCode = new Map(report.items.map((r) => [r.skuCode, r]));
+
+    // Maintenance spare issue ('issue' kind) recognized: 2 of 4 liners issued = 5000.00
+    expect(byCode.get('PART-LINER')?.outboundQty).toBe(2);
+    expect(byCode.get('PART-LINER')?.outboundCost).toBe(5000);
+    expect(byCode.get('PART-LINER')?.endingValue).toBe(5000);
+
+    // WIP pool = 50t raw slag (1000.00) + 0.5t flotation agent (900.00) = 1900.00
+    expect(report.totals.wipTransferCost).toBe(1900);
+    const absorbed =
+      (byCode.get('MET-IRON-CRUSH')?.inboundCost ?? 0) +
+      (byCode.get('MET-AL-LARGE')?.inboundCost ?? 0) +
+      (byCode.get('SAND-ECO')?.inboundCost ?? 0);
+    expect(Math.round(absorbed * 100)).toBe(190000);
+
+    // Finished crushed iron now carries absorbed cost & COGS on sales shipment
+    expect((byCode.get('MET-IRON-CRUSH')?.inboundCost ?? 0) > 0).toBe(true);
+    expect((byCode.get('MET-IRON-CRUSH')?.outboundCost ?? 0) > 0).toBe(true);
+
+    // Company-wide cost conservation holds without double-counting WIP transfer
+    expect(
+      Math.round(
+        (report.totals.inboundCost - report.totals.outboundCost) * 100,
+      ),
+    ).toBe(Math.round(report.totals.endingValue * 100));
   });
 });
 

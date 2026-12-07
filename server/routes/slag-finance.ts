@@ -823,6 +823,29 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
 
+        // Block voiding if linked warehouse inbound document is already submitted/approved/posted;
+        // if it is still an unsubmitted draft, cancel it atomically so warehouse cannot post a voided weighbill.
+        const linkedDocId = text(wb.stockDocumentId);
+        let linkedDraftDocId: string | null = null;
+        if (linkedDocId) {
+          const stockDoc = (await database
+            .repository('stockDocuments')
+            .findOne({ filter: { id: linkedDocId } })) as Row | null;
+          const docStatus = text(stockDoc?.status);
+          if (stockDoc && docStatus && docStatus !== 'cancelled') {
+            if (docStatus === 'draft') {
+              linkedDraftDocId = linkedDocId;
+            } else {
+              throw new ApiError({
+                status: 'ABORTED',
+                domain: 'slag',
+                reason: 'WEIGHBILL_STOCK_ACTIVE',
+                message: `关联原渣入库单（状态：${docStatus}）已进入审批或已正式过账入库，请先在仓库模块撤回或红字冲销入库单后再作废磅单。`,
+              });
+            }
+          }
+        }
+
         // Block voiding if linked finance settlement already has money collected/paid
         const linkedPayables = (await database
           .repository('finPayables')
@@ -843,10 +866,21 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
         const now = new Date().toISOString();
         const user = actor(c);
+        if (linkedDraftDocId) {
+          await database.repository('stockDocuments').updateOne({
+            filter: { id: linkedDraftDocId },
+            values: {
+              status: 'cancelled',
+              notes: `关联原渣过磅单 ${text(wb.weighbillNo)} 已作废：${reason}`,
+              updatedAt: now,
+            } as never,
+          });
+        }
         await database.repository('prdSlagWeighbills').updateOne({
           filter: { id },
           values: {
             status: 'void',
+            stockDocumentId: null,
             voidReason: reason,
             voidedBy: user.id,
             voidedAt: now,
@@ -1381,6 +1415,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         if (!hasExplicitWarehouse) {
           await resolveScopedSubject(c, subjectId, ['production'], true);
         }
+        await assertPeriodOpen(database, subjectId, text(report.reportDate));
         const materials = (await database
           .repository('prdShiftReportMaterials')
           .findMany({
@@ -1399,6 +1434,30 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             reason: 'NO_CONSUMED_MATERIALS',
             message: '该班报没有需要扣减的原料或辅料消耗记录。',
           });
+        }
+        // Idempotent short-circuit if all consumed lines already point to active outbound documents
+        const existingDocIds = [
+          ...new Set(
+            consumed.map((m) => text(m.stockDocumentId)).filter(Boolean),
+          ),
+        ];
+        if (existingDocIds.length > 0) {
+          const existingDocs = (await Promise.all(
+            existingDocIds.map((docId) =>
+              database
+                .repository('stockDocuments')
+                .findOne({ filter: { id: docId } }),
+            ),
+          )) as (Row | null)[];
+          const activeIds = existingDocs
+            .filter((d) => d && text(d.status) !== 'cancelled')
+            .map((d) => text(d!.id));
+          if (
+            activeIds.length > 0 &&
+            consumed.every((m) => activeIds.includes(text(m.stockDocumentId)))
+          ) {
+            return c.json({ data: { documentIds: activeIds } });
+          }
         }
         const unitConfigs = (await database
           .repository('prdUnitMaterials')
@@ -1420,7 +1479,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             );
         const byWh = new Map<
           string,
-          { skuId: string; quantity: string; unitId: string }[]
+          { materialRowIds: string[]; skuId: string; quantity: string; unitId: string }[]
         >();
         for (const m of consumed) {
           const sku = (await database
@@ -1431,6 +1490,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           if (!whId) continue;
           const arr = byWh.get(whId) ?? [];
           arr.push({
+            materialRowIds: [text(m.id)],
             skuId: text(m.skuId),
             quantity: text(m.quantity),
             unitId: text(sku.baseUnitId),
@@ -1456,11 +1516,13 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               'productionIssue',
             );
         const createdIds: string[] = [];
+        const now = new Date().toISOString();
+        const user = actor(c);
         for (const [whId, lines] of byWh.entries()) {
           const doc = await warehouse.save(
             undefined,
             warehouseCreate.parse({
-              requestKey: deterministicUuid(`shift-consume-out:${id}:${whId}`),
+              requestKey: deterministicUuid(`shift-consume-out:${id}:v${text(report.version)}:${whId}`),
               content: {
                 kind: 'productionIssue',
                 subjectId,
@@ -1489,10 +1551,25 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 })),
               },
             }),
-            actor(c),
+            user,
             access,
           );
-          if (typeof doc.id === 'string') createdIds.push(doc.id);
+          if (typeof doc.id === 'string' && doc.id) {
+            createdIds.push(doc.id);
+            for (const line of lines) {
+              for (const matRowId of line.materialRowIds) {
+                if (!matRowId) continue;
+                await database.repository('prdShiftReportMaterials').updateOne({
+                  filter: { id: matRowId },
+                  values: {
+                    stockDocumentId: doc.id,
+                    updatedBy: user.id,
+                    updatedAt: now,
+                  } as never,
+                });
+              }
+            }
+          }
         }
         return c.json({ data: { documentIds: createdIds } });
       },

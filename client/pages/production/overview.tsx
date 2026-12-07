@@ -48,13 +48,33 @@ type ShiftReport = {
   shift: string;
   status: string;
   runtimeMinutes: number | string;
-  materials?: { role: string; quantity: string }[];
+  materials?: {
+    role: string;
+    skuName?: string | null;
+    skuCode?: string | null;
+    unit?: string;
+    quantity: string;
+  }[];
 };
 
 const processed = (row: ShiftReport) =>
   (row.materials ?? [])
     .filter((material) => material.role === 'feedstock')
     .reduce((total, material) => total + Number(material.quantity || 0), 0);
+
+const outputSummary = (row: ShiftReport) => {
+  const parts = (row.materials ?? [])
+    .filter(
+      (material) =>
+        (material.role === 'product' || material.role === 'byproduct') &&
+        Number(material.quantity || 0) > 0,
+    )
+    .map(
+      (material) =>
+        `${material.skuName ?? material.skuCode ?? ''} ${material.quantity}${material.unit ?? ''}`,
+    );
+  return parts.length ? parts.join('；') : '—';
+};
 
 const sum = (
   rows: readonly ShiftReport[] | undefined,
@@ -238,6 +258,7 @@ export default function ProductionOverviewPage() {
               ...(showField('processed')
                 ? [t('dashboard.common.processed')]
                 : []),
+              t('production.outputSummaryCol'),
               t('dashboard.common.status'),
             ]}
             isLoading={recentReports.isPending}
@@ -263,6 +284,9 @@ export default function ProductionOverviewPage() {
                     {processed(row).toLocaleString(i18n.language)}
                   </TableCell>
                 ) : null}
+                <TableCell className='max-w-72 truncate text-sm'>
+                  {outputSummary(row)}
+                </TableCell>
                 <TableCell>
                   <DashboardStatus status={row.status} />
                 </TableCell>

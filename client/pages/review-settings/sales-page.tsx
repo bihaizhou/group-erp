@@ -13,7 +13,7 @@ export default function SalesReviewSettingsPage() {
         description={t('reviewSettings.salesHint')}
       />
       <ReviewDomainNav />
-      <QuantitySettingsSection kinds={['salesOrders']} />
+      <QuantitySettingsSection showCompanyPicker kinds={['salesOrders']} />
     </PageContainer>
   );
 }

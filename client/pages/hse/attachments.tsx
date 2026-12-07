@@ -89,7 +89,7 @@ export function HseAttachments({
         <Paperclip className='size-4' />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className='max-w-lg'>
+        <DialogContent className='sm:max-w-lg'>
           <DialogHeader>
             <DialogTitle>{t('hse.attachments.title')}</DialogTitle>
             <DialogDescription>

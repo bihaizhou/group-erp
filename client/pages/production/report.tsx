@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -70,9 +71,11 @@ type AttendanceDraft = {
 type DowntimeDraft = {
   id: string;
   time: string;
+  endTime: string;
   category: DowntimeCategory;
   impact: DowntimeImpact;
   description: string;
+  resolution: string;
 };
 
 type OvertimeDraft = {
@@ -324,9 +327,15 @@ export default function ProductionReportPage() {
         downtime: downtime.map((row) => ({
           id: row.id,
           startedAt: instant(activeDate, row.time),
+          ...(row.endTime
+            ? { endedAt: instant(activeDate, row.endTime) }
+            : {}),
           category: row.category,
           impact: row.impact,
           description: row.description.trim(),
+          ...(row.resolution.trim()
+            ? { resolution: row.resolution.trim() }
+            : {}),
         })),
         overtime: overtime.map((row) => ({
           id: row.id,
@@ -368,10 +377,7 @@ export default function ProductionReportPage() {
       const friendly =
         raw === 'The request contains invalid fields.' ||
         raw.includes('invalid fields')
-          ? t('production.invalidFieldsError', {
-              defaultValue:
-                '提交失败：请检查填写的数值与时间格式（产量和时长不能为负数，时间须为 HH:mm 格式）。',
-            })
+          ? t('production.invalidFieldsError')
           : raw;
       setNotice({ key: selectionKey, text: friendly });
     },
@@ -477,8 +483,22 @@ export default function ProductionReportPage() {
     (total, row) => total + Math.round(Number(row.overtimeHours || 0) * 60),
     0,
   );
-  const addDowntime = (draft: Omit<DowntimeDraft, 'id'>) =>
+  const addDowntime = (draft: Omit<DowntimeDraft, 'id'>) => {
     setDowntime((current) => [...current, { ...draft, id: randomUuid() }]);
+    if (draft.endTime && !locked) {
+      const startMs = Date.parse(instant(activeDate, draft.time));
+      const endMs = Date.parse(instant(activeDate, draft.endTime));
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+        const addedMin = Math.round((endMs - startMs) / 60000);
+        setForm((current) => ({
+          ...current,
+          downtimeMinutes: String(
+            Math.min(1440, Number(current.downtimeMinutes || 0) + addedMin),
+          ),
+        }));
+      }
+    }
+  };
   const addOvertime = (draft: Omit<OvertimeDraft, 'id'>) =>
     setOvertime((current) => [...current, { ...draft, id: randomUuid() }]);
   const addMaintenance = (draft: Omit<MaintenanceDraft, 'id'>) =>
@@ -930,7 +950,8 @@ export default function ProductionReportPage() {
                       className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'
                     >
                       <span>
-                        {row.time} ·{' '}
+                        {row.time}
+                        {row.endTime ? `–${row.endTime}` : ''} ·{' '}
                         {showDowntimeField('category')
                           ? `${t(`production.downtimeCategory_${row.category}`)} · `
                           : ''}
@@ -1159,6 +1180,15 @@ export default function ProductionReportPage() {
                 {noticeText}
               </p>
             ) : null}
+            {data.report ? (
+              <Link
+                className='text-sm text-primary underline-offset-4 hover:underline'
+                to='/functions/production/shift-reports'
+              >
+                {t('production.shiftReports')}（
+                {t(`production.shiftReportStatus.${data.report.status}`)}）
+              </Link>
+            ) : null}
           </div>
         </>
       ) : null}
@@ -1176,18 +1206,28 @@ function DowntimeComposer({
 }) {
   const { t } = useTranslation();
   const [time, setTime] = useState(shanghaiTime);
+  const [endTime, setEndTime] = useState('');
   const [category, setCategory] = useState<DowntimeCategory>('equipment');
   const [impact, setImpact] = useState<DowntimeImpact>('stop');
   const [description, setDescription] = useState('');
+  const [resolution, setResolution] = useState('');
   return (
     <div className='space-y-2 rounded-md border p-3'>
-      <div className='grid gap-2 sm:grid-cols-3'>
+      <div className='grid gap-2 sm:grid-cols-4'>
         <label className='space-y-1 text-sm'>
           <span>{t('production.downtimeStartedAt')}</span>
           <Input
             type='time'
             value={time}
             onChange={(event) => setTime(event.target.value)}
+          />
+        </label>
+        <label className='space-y-1 text-sm'>
+          <span>{t('production.downtimeRecoveryOptional')}</span>
+          <Input
+            type='time'
+            value={endTime}
+            onChange={(event) => setEndTime(event.target.value)}
           />
         </label>
         {visible('category') ? (
@@ -1226,11 +1266,18 @@ function DowntimeComposer({
             </select>
           </label>
         ) : null}
-        <label className='space-y-1 text-sm sm:col-span-3'>
+        <label className='space-y-1 text-sm sm:col-span-2'>
           <span>{t('production.downtimeDescription')}</span>
           <Input
             value={description}
             onChange={(event) => setDescription(event.target.value)}
+          />
+        </label>
+        <label className='space-y-1 text-sm sm:col-span-2'>
+          <span>{t('production.downtimeResolutionOptional')}</span>
+          <Input
+            value={resolution}
+            onChange={(event) => setResolution(event.target.value)}
           />
         </label>
       </div>
@@ -1240,8 +1287,17 @@ function DowntimeComposer({
         variant='outline'
         disabled={!description.trim()}
         onClick={() => {
-          onAdd({ time, category, impact, description: description.trim() });
+          onAdd({
+            time,
+            endTime,
+            category,
+            impact,
+            description: description.trim(),
+            resolution: resolution.trim(),
+          });
           setDescription('');
+          setResolution('');
+          setEndTime('');
           setTime(shanghaiTime());
         }}
       >

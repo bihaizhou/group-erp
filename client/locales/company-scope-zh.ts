@@ -22,4 +22,5 @@ export const companyScope = {
   fromIdentity: '由当前登录身份所属公司决定。',
   prev: '上一页',
   next: '下一页',
+  pickFirst: '请先在上方选择公司。',
 };

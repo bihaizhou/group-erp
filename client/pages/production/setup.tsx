@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -485,6 +486,8 @@ export default function ProductionSetupPage() {
   const { t } = useTranslation();
   const api = useApiClient();
   const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const urlSubjectId = params.get('subjectId') ?? '';
   const [unitId, setUnitId] = useState('');
   const setup = useQuery({
     retry: false,
@@ -493,15 +496,18 @@ export default function ProductionSetupPage() {
       api.request<SetupResult>({ path: 'production/setup', signal }),
   });
   const data = setup.data?.data;
-  const configuredUnit = data?.units.find(
+  const scopedUnits = (data?.units ?? []).filter(
+    (row) => !urlSubjectId || row.subjectId === urlSubjectId,
+  );
+  const configuredUnit = scopedUnits.find(
     (row) =>
-      data.materials.some((material) => material.unitId === row.id) ||
-      data.profiles.some((profile) => profile.unitId === row.id),
+      data?.materials.some((material) => material.unitId === row.id) ||
+      data?.profiles.some((profile) => profile.unitId === row.id),
   );
   const unit =
-    data?.units.find((row) => row.id === unitId) ??
+    scopedUnits.find((row) => row.id === unitId) ??
     configuredUnit ??
-    data?.units[0];
+    scopedUnits[0];
   return (
     <PageContainer className='max-w-5xl'>
       <PageHeader
@@ -522,7 +528,7 @@ export default function ProductionSetupPage() {
         <p className='text-sm text-destructive' role='alert'>
           {t('production.loadFailed')}
         </p>
-      ) : !data?.units.length ? (
+      ) : !data || !scopedUnits.length ? (
         <p className='text-sm text-muted-foreground'>
           {t('production.noUnits')}
         </p>
@@ -535,7 +541,7 @@ export default function ProductionSetupPage() {
               value={unit?.id ?? ''}
               onChange={(event) => setUnitId(event.target.value)}
             >
-              {data.units.map((row) => (
+              {scopedUnits.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}
                 </option>

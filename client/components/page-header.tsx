@@ -14,8 +14,8 @@ export function PageHeader({
   title,
 }: PageHeaderProps): ReactElement {
   return (
-    <header className='flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between'>
-      <div className='min-w-0'>
+    <header className='flex flex-wrap items-end justify-between gap-4'>
+      <div className='min-w-64 flex-1'>
         <h1 className='font-heading text-2xl font-semibold tracking-[-0.035em]'>
           {title}
         </h1>
@@ -26,7 +26,7 @@ export function PageHeader({
         ) : null}
       </div>
       {actions ? (
-        <div className='flex shrink-0 items-center gap-2'>{actions}</div>
+        <div className='flex flex-wrap items-center gap-2'>{actions}</div>
       ) : null}
     </header>
   );

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiClientError, useApiClient } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -31,7 +32,11 @@ export function CompanyGate({
     api = useApiClient(),
     [params, setParams] = useSearchParams(),
     subjectId =
-      params.get(COMPANY_QUERY_PARAM) ?? params.get('reviewSubjectId') ?? '';
+      params.get(COMPANY_QUERY_PARAM) ?? params.get('reviewSubjectId') ?? '',
+    { can: canCreateCompany } = useCan({
+      resource: { type: 'page', id: 'organization-subjects' },
+      action: 'access',
+    });
 
   const query = useQuery({
     queryKey: ['companyGate', endpoint],
@@ -111,13 +116,11 @@ export function CompanyGate({
       return (
         <div className='px-6 py-8'>
           <AccessDenied
-            title={t('status.denied', { defaultValue: '无权访问' })}
-            description={t('status.deniedCompany', {
-              defaultValue: '当前账号没有访问此模块公司的权限，请联系管理员配置岗位权限。',
-            })}
+            title={t('listFeedback.forbidden')}
+            description={t('status.deniedCompany')}
           >
             <Button variant='outline' nativeButton={false} render={<Link to='/' />}>
-              {t('navigation.backHome', { defaultValue: '返回首页' })}
+              {t('navigation.backHome')}
             </Button>
           </AccessDenied>
         </div>
@@ -139,13 +142,15 @@ export function CompanyGate({
         <CompanyEmpty
           type='noCompany'
           createCompany={
-            <Button
-              variant='outline'
-              nativeButton={false}
-              render={<Link to='/organization/subjects' />}
-            >
-              {t(ui('createCompany'))}
-            </Button>
+            canCreateCompany ? (
+              <Button
+                variant='outline'
+                nativeButton={false}
+                render={<Link to='/organization/subjects' />}
+              >
+                {t(ui('createCompany'))}
+              </Button>
+            ) : undefined
           }
         />
       </div>
