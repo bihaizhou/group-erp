@@ -77,7 +77,7 @@ flowchart TD
 
 | 编号 | 岗位角色 | 推荐绑定的 ERP 权限集（`permissionSetKey`） | 作用域 | 核心职责一句话 |
 |---|---|---|---|---|
-| **U01** | **项目厂长 / 项目总经理** | `procurement-request-reviewer`, `procurement-order-reviewer`, `requisitions-request-reviewer`, `sales-order-reviewer`, `warehouse-controlled-reviewer`, `warehouse-transfer-reviewer`, `warehouse-count-reviewer`, `hse-project-approver`, `asset-approver`, `operations-project-manager`, `production-manager`, `company-personnel-reader`, `personnel-reviewer`, `finance-project-viewer` | 本公司 | 项目总审批人（审批采/销/领/仓/作业票/资产报废/人事）+ 本公司经营问题督办 + 财务单吨毛利只读查看 |
+| **U01** | **项目厂长 / 项目总经理** | `procurement-request-reviewer`, `procurement-order-reviewer`, `requisitions-request-reviewer`, `sales-order-reviewer`, `warehouse-controlled-reviewer`, `warehouse-transfer-reviewer`, `warehouse-count-reviewer`, `hse-project-approver`, `asset-approver`, `operations-project-manager`, `production-project-viewer`, `company-personnel-reader`, `personnel-reviewer`, `finance-project-viewer` | 本公司 | 项目总审批人（审批采/销/领/仓/作业票/资产报废/人事）+ 本公司经营问题督办 + 生产与财务单吨毛利只读查看 |
 | **U02** | **地磅司磅员** | `production-weighbill-operator` | 本公司 | 专职原渣过磅进厂称重、含水率折干、推送原渣入库草稿（界面极简，不碰产线配置与财务） |
 | **U03** | **生产班组长 / 代班长** | `production-lead`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `hse-reporter` | 本公司 | 每日白/夜班生产报表与考勤填报、设备停机与加班提报、备件领用与采购申请、现场安环隐患上报 |
 | **U04** | **生产与设备主管** | `production-manager`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `materials-reader`, `hse-reporter` | 本公司 | 产线与投产物料配置、排班、班报确认/作废/重开、触发成品多仓入库与消耗出库草稿、设备台账（关联资产）与保养维修管理 |
