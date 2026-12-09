@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, RefreshCw, Save, Send } from 'lucide-react';
+import { CalendarDays, Copy, RefreshCw, Save, Send } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
 import {
@@ -32,15 +33,25 @@ import type {
   ProductionSchedulePayload,
   ProductionSchedulePerson,
 } from './model.js';
-import { businessDate } from '#lib/business-date';
+import { businessClock, businessDate } from '#lib/business-date';
 
 const today = () => businessDate();
+const defaultShift = (): 'day' | 'night' => {
+  const hour = Number(businessClock().split(':')[0] ?? 8);
+  return hour >= 8 && hour < 20 ? 'day' : 'night';
+};
+const addDays = (date: string, days: number): string => {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
 type ScheduleResult = { data: ProductionSchedulePayload };
 type OptionsResult = { data: ProductionOptions };
 
 export default function ProductionSchedulesPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
   const access = useProductionAccess();
   const pageFields = usePageFieldVisibility('production-schedules');
@@ -48,10 +59,12 @@ export default function ProductionSchedulesPage() {
     pageFields.visible('production.schedule', field);
   const [unitId, setUnitId] = useState('');
   const [scheduleDate, setScheduleDate] = useState(today);
-  const [shift, setShift] = useState<'day' | 'night'>('day');
+  const [shift, setShift] = useState<'day' | 'night'>(defaultShift);
   const [draft, setDraft] = useState<Record<string, boolean>>({});
-  const [notes, setNotes] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notesDraft, setNotesDraft] = useState<{
+    key: string;
+    value: string;
+  } | null>(null);
   const [params] = useSearchParams();
   const urlSubjectId = params.get('subjectId') ?? '';
   const options = useQuery({
@@ -78,6 +91,11 @@ export default function ProductionSchedulesPage() {
       }),
   });
   const data = schedule.data?.data;
+  const scheduleKey = `${selectedUnit}:${scheduleDate}:${shift}:${data?.schedule?.version ?? 'new'}`;
+  const notes =
+    notesDraft && notesDraft.key === scheduleKey
+      ? notesDraft.value
+      : (data?.schedule?.notes ?? '');
   const isAssigned = (person: ProductionSchedulePerson) =>
     draft[person.personId] ?? person.assigned;
   const selectedCount = (data?.people ?? []).filter(isAssigned).length;
@@ -108,20 +126,23 @@ export default function ProductionSchedulesPage() {
           personIds: (data?.people ?? [])
             .filter(isAssigned)
             .map((person) => person.personId),
-          notes: notes.trim() || data?.schedule?.notes || null,
+          notes: notes.trim() || null,
         },
       }),
     onSuccess: () => {
       setDraft({});
-      setNotice(t('production.scheduleSaved'));
+      setNotesDraft(null);
+      toaster.show({ type: 'success', title: t('production.scheduleSaved') });
       void queryClient.invalidateQueries({
         queryKey: ['production-schedule'],
       });
     },
     onError: (error) =>
-      setNotice(
-        error instanceof Error ? error.message : t('production.saveFailed'),
-      ),
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.saveFailed'),
+      }),
   });
   const publish = useMutation({
     retry: false,
@@ -131,25 +152,119 @@ export default function ProductionSchedulesPage() {
         method: 'POST',
       }),
     onSuccess: () => {
-      setNotice(t('production.schedulePublishSuccess'));
+      toaster.show({
+        type: 'success',
+        title: t('production.schedulePublishSuccess'),
+      });
       void queryClient.invalidateQueries({
         queryKey: ['production-schedule'],
       });
     },
     onError: (error) =>
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : t('production.schedulePublishFailed'),
-      ),
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error
+            ? error.message
+            : t('production.schedulePublishFailed'),
+      }),
+  });
+  const saveAndPublish = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const saved = await api.request<ScheduleResult>({
+        path: 'production/schedules',
+        method: 'PUT',
+        json: {
+          unitId: selectedUnit,
+          scheduleDate,
+          shift,
+          personIds: (data?.people ?? [])
+            .filter(isAssigned)
+            .map((person) => person.personId),
+          notes: notes.trim() || null,
+        },
+      });
+      const scheduleId = saved.data.schedule?.id;
+      if (!scheduleId) {
+        throw new Error(t('production.schedulePublishFailed'));
+      }
+      return api.request<{ data: { id: string; status: string } }>({
+        path: `production/schedules/${scheduleId}/publish`,
+        method: 'POST',
+      });
+    },
+    onSuccess: () => {
+      setDraft({});
+      setNotesDraft(null);
+      toaster.show({
+        type: 'success',
+        title: t('production.schedulePublishSuccess'),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['production-schedule'],
+      });
+    },
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error
+            ? error.message
+            : t('production.schedulePublishFailed'),
+      }),
+  });
+  const copyYesterday = useMutation({
+    retry: false,
+    mutationFn: () =>
+      api.request<ScheduleResult>({
+        path: 'production/schedules',
+        query: {
+          unitId: selectedUnit,
+          scheduleDate: addDays(scheduleDate, -1),
+          shift,
+        },
+      }),
+    onSuccess: (res) => {
+      const prevAssigned = new Set(
+        (res.data.people ?? [])
+          .filter((person) => person.assigned)
+          .map((person) => person.personId),
+      );
+      if (prevAssigned.size === 0) {
+        toaster.show({
+          type: 'warning',
+          title: t('production.copyYesterdayEmpty'),
+        });
+        return;
+      }
+      const nextDraft: Record<string, boolean> = {};
+      let matchedCount = 0;
+      for (const person of data?.people ?? []) {
+        const assigned = prevAssigned.has(person.personId);
+        nextDraft[person.personId] = assigned;
+        if (assigned) matchedCount += 1;
+      }
+      setDraft(nextDraft);
+      toaster.show({
+        type: 'success',
+        title: t('production.copyYesterdaySuccess', { count: matchedCount }),
+      });
+    },
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.loadFailed'),
+      }),
   });
   const resetFilters = () => {
     setDraft({});
-    setNotes('');
-    setNotice('');
+    setNotesDraft(null);
   };
   const summary = data?.summary ?? { planned: 0, assigned: 0 };
   const status = data?.schedule?.status ?? 'draft';
+  const busy = save.isPending || publish.isPending || saveAndPublish.isPending;
   return (
     <PageContainer>
       <PageHeader
@@ -222,11 +337,6 @@ export default function ProductionSchedulesPage() {
           </div>
         </CardHeader>
       </Card>
-      {notice ? (
-        <p className='rounded-md border bg-muted/40 px-3 py-2 text-sm'>
-          {notice}
-        </p>
-      ) : null}
       <ReadOnlyNotice
         canManage={access.canManage}
         canApprove={access.canApprove}
@@ -253,15 +363,33 @@ export default function ProductionSchedulesPage() {
             </div>
             <div className='flex flex-wrap items-center gap-2'>
               {showField('status') ? (
-                <span className='rounded-full border px-2 py-1 text-xs'>
+                <StatusBadge
+                  tone={status === 'published' ? 'success' : 'neutral'}
+                  size='sm'
+                >
                   {status === 'published'
                     ? t('production.schedulePublished')
                     : t('production.scheduleDraft')}
-                </span>
+                </StatusBadge>
               ) : null}
               <Button
                 type='button'
                 variant='outline'
+                size='sm'
+                disabled={
+                  !access.canManage ||
+                  !selectedUnit ||
+                  copyYesterday.isPending
+                }
+                onClick={() => copyYesterday.mutate()}
+              >
+                <Copy className='mr-1 size-3.5' />
+                {t('production.copyYesterdayShift')}
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
                 disabled={!access.canManage}
                 onClick={selectAll}
               >
@@ -270,6 +398,7 @@ export default function ProductionSchedulesPage() {
               <Button
                 type='button'
                 variant='outline'
+                size='sm'
                 disabled={!access.canManage}
                 onClick={selectNone}
               >
@@ -323,35 +452,56 @@ export default function ProductionSchedulesPage() {
                 <Input
                   value={notes}
                   disabled={!access.canManage}
-                  placeholder={data?.schedule?.notes ?? ''}
-                  onChange={(event) => setNotes(event.target.value)}
+                  onChange={(event) =>
+                    setNotesDraft({
+                      key: scheduleKey,
+                      value: event.target.value,
+                    })
+                  }
                 />
               </label>
             ) : null}
             <Button
               type='button'
+              variant='outline'
               className='sm:ml-auto'
-              disabled={save.isPending || !selectedUnit || !access.canManage}
+              disabled={busy || !selectedUnit || !access.canManage}
               onClick={() => save.mutate()}
             >
               <Save className='size-4' />
               {t('production.saveSchedule')}
             </Button>
-            <Button
-              type='button'
-              variant='outline'
-              disabled={
-                publish.isPending ||
-                !access.canApprove ||
-                !data?.schedule ||
-                data.schedule.status === 'published' ||
-                selectedCount === 0
-              }
-              onClick={() => publish.mutate()}
-            >
-              <Send className='size-4' />
-              {t('production.publishSchedule')}
-            </Button>
+            {access.canManage && access.canApprove ? (
+              <Button
+                type='button'
+                disabled={
+                  busy ||
+                  !selectedUnit ||
+                  status === 'published' ||
+                  selectedCount === 0
+                }
+                onClick={() => saveAndPublish.mutate()}
+              >
+                <Send className='size-4' />
+                {t('production.saveAndPublishSchedule')}
+              </Button>
+            ) : (
+              <Button
+                type='button'
+                variant='outline'
+                disabled={
+                  busy ||
+                  !access.canApprove ||
+                  !data?.schedule ||
+                  data.schedule.status === 'published' ||
+                  selectedCount === 0
+                }
+                onClick={() => publish.mutate()}
+              >
+                <Send className='size-4' />
+                {t('production.publishSchedule')}
+              </Button>
+            )}
           </div>
         </Card>
       )}

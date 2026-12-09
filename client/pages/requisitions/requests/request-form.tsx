@@ -13,6 +13,7 @@ import {
 } from 'react-router';
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
+import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { BackButton } from '#components/back-button';
 import { PageContainer } from '#components/page-container';
@@ -36,10 +37,15 @@ import { randomUuid } from '#lib/random-id';
 import { revealFormError } from '#lib/form-feedback';
 import { useCurrentCompany } from '../../../company/use-company-scope.js';
 import {
+  usePurchaseCan,
+  usePurchaseIdentity,
+} from '../../procurement/requests/hooks.js';
+import {
   ui,
   useRequest,
   useCapabilities,
   useIssueCan,
+  useIssueQuery,
   useIssueRefresh,
   useRequestKey,
   useLeaveGuard,
@@ -62,6 +68,7 @@ import {
   type Content,
   type IssueRequest,
   type Choice,
+  type Page,
   type DemandLine,
   type Preview,
 } from './model.js';
@@ -195,11 +202,12 @@ function FormBody({
     navigate = useNavigate(),
     location = useLocation(),
     [params] = useSearchParams(),
+    scope = useCurrentCompany(),
     refresh = useIssueRefresh();
   const initialContent = () => {
     const c = initial
       ? requestContent(initial)
-      : blankContent(params.get('subjectId') ?? '');
+      : blankContent(scope?.id ?? params.get('subjectId') ?? '');
     if (mode === 'copy') {
       c.lines = c.lines.map((l) => ({ ...l, id: randomUuid() }));
       c.attachments = [];
@@ -220,6 +228,8 @@ function FormBody({
     [latest, setLatest] = useState<IssueRequest>(),
     [choices, setChoices] = useState<Record<string, 'local' | 'server'>>({}),
     [refs, setRefs] = useState<Record<string, Choice | undefined>>({}),
+    [autoIdentityKey, setAutoIdentityKey] = useState(''),
+    [autoUnitKey, setAutoUnitKey] = useState(''),
     [hints, setHints] = useState<Record<string, Preview>>(() =>
       Object.fromEntries(
         (initial?.lines ?? [])
@@ -232,8 +242,134 @@ function FormBody({
     );
   const key = useRequestKey(),
     busyRef = useRef(false),
-    confirm = useConfirm(),
-    scope = useCurrentCompany();
+    confirm = useConfirm();
+  const canReadPurchase = usePurchaseCan('read'),
+    purchaseIdentity = usePurchaseIdentity(
+      mode === 'new' && canReadPurchase.can,
+    ),
+    matchedPurchaseCompany = purchaseIdentity.data?.data.companies.find(
+      (item) => item.id === draft.subjectId,
+    ),
+    needAccountFallback =
+      mode === 'new' &&
+      Boolean(draft.subjectId) &&
+      !draft.requesterEmployeeId &&
+      (!canReadPurchase.can ||
+        Boolean(purchaseIdentity.error) ||
+        (Boolean(purchaseIdentity.data) && !matchedPurchaseCompany)),
+    accountContext = useQuery({
+      queryKey: ['account', 'context'],
+      enabled: needAccountFallback,
+      retry: false,
+      refetchOnWindowFocus: false,
+      queryFn: ({ signal }) =>
+        api.request<{
+          data: { employeeId: string | null; defaultCompanyId: string | null };
+        }>({ path: 'account/context', signal }),
+    }),
+    accountEmployeeId = accountContext.data?.data.employeeId ?? '',
+    employeeOptions = useIssueQuery<Page<Choice>>(
+      'requestOptions',
+      {
+        subjectId: draft.subjectId,
+        kind: 'employees',
+        page: 1,
+        pageSize: 100,
+      },
+      needAccountFallback && Boolean(accountEmployeeId),
+    ),
+    unitOptions = useIssueQuery<Page<Choice>>(
+      'requestOptions',
+      {
+        subjectId: draft.subjectId,
+        kind: 'units',
+        requesterEmployeeId: draft.requesterEmployeeId ?? '',
+        page: 1,
+        pageSize: 20,
+      },
+      mode === 'new' &&
+        Boolean(draft.subjectId) &&
+        Boolean(draft.requesterEmployeeId) &&
+        !draft.requestingUnitId,
+    );
+  if (
+    mode === 'new' &&
+    draft.subjectId &&
+    !draft.requesterEmployeeId &&
+    purchaseIdentity.data?.data.employee &&
+    matchedPurchaseCompany
+  ) {
+    const employee = purchaseIdentity.data.data.employee;
+    const primaryUnit =
+      matchedPurchaseCompany.units.find((item) => item.primary) ??
+      matchedPurchaseCompany.units[0];
+    const nextKey = `purchase:${draft.subjectId}:${employee.id}:${primaryUnit?.id ?? ''}`;
+    if (autoIdentityKey !== nextKey) {
+      setAutoIdentityKey(nextKey);
+      const applyIdentity = (old: Content): Content => ({
+        ...old,
+        requesterEmployeeId: old.requesterEmployeeId ?? employee.id,
+        recipientEmployeeId: old.recipientEmployeeId ?? employee.id,
+        requestingUnitId: old.requestingUnitId ?? primaryUnit?.id ?? null,
+      });
+      setDraft(applyIdentity);
+      setBaseline(applyIdentity);
+      setRefs((old) => ({
+        ...old,
+        requester: old.requester ?? employee,
+        recipient: old.recipient ?? employee,
+        ...(primaryUnit && !old.unit ? { unit: primaryUnit } : {}),
+      }));
+    }
+  } else if (
+    mode === 'new' &&
+    draft.subjectId &&
+    !draft.requesterEmployeeId &&
+    accountEmployeeId &&
+    employeeOptions.data
+  ) {
+    const matchedEmployee = employeeOptions.data.data.find(
+      (item) => item.id === accountEmployeeId,
+    );
+    if (matchedEmployee) {
+      const nextKey = `account:${draft.subjectId}:${matchedEmployee.id}`;
+      if (autoIdentityKey !== nextKey) {
+        setAutoIdentityKey(nextKey);
+        const applyIdentity = (old: Content): Content => ({
+          ...old,
+          requesterEmployeeId: old.requesterEmployeeId ?? matchedEmployee.id,
+          recipientEmployeeId: old.recipientEmployeeId ?? matchedEmployee.id,
+        });
+        setDraft(applyIdentity);
+        setBaseline(applyIdentity);
+        setRefs((old) => ({
+          ...old,
+          requester: old.requester ?? matchedEmployee,
+          recipient: old.recipient ?? matchedEmployee,
+        }));
+      }
+    }
+  }
+  if (
+    mode === 'new' &&
+    draft.subjectId &&
+    draft.requesterEmployeeId &&
+    !draft.requestingUnitId &&
+    unitOptions.data?.data.length
+  ) {
+    const firstUnit = unitOptions.data.data[0];
+    const nextUnitKey = `${draft.subjectId}:${draft.requesterEmployeeId}:${firstUnit.id}`;
+    if (autoUnitKey !== nextUnitKey) {
+      setAutoUnitKey(nextUnitKey);
+      const applyUnit = (old: Content): Content => ({
+        ...old,
+        requestingUnitId: old.requestingUnitId ?? firstUnit.id,
+      });
+      setDraft(applyUnit);
+      setBaseline(applyUnit);
+      setRefs((old) => ({ ...old, unit: old.unit ?? firstUnit }));
+    }
+  }
   const dirty = !same(baseline, draft) || !!reason.trim(),
     guard = useLeaveGuard(dirty, busy || uploading, path);
   const cap = useCapabilities(mode === 'new' ? undefined : initial?.id),

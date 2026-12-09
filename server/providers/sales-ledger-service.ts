@@ -73,6 +73,18 @@ export const priceListDisable = z.strictObject({
   version: z.number().int().min(1).optional(),
   requestKey: id,
 });
+export const priceListResolveQuery = z.strictObject({
+  subjectId: id,
+  customerId: id,
+  skuId: id,
+  date: dateText.optional(),
+});
+export const receivableUpdate = z.strictObject({
+  amount: money.optional(),
+  dueDate: dateText.nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+  version: z.number().int().min(1).optional(),
+});
 
 export const receivableQuery = z.strictObject({
   subjectId: id,
@@ -99,6 +111,8 @@ export type PriceListQuery = z.infer<typeof priceListQuery>;
 export type ReceivableQuery = z.infer<typeof receivableQuery>;
 export type PriceListCreate = z.infer<typeof priceListCreate>;
 export type PriceListUpdate = z.infer<typeof priceListUpdate>;
+export type PriceListResolveQuery = z.infer<typeof priceListResolveQuery>;
+export type ReceivableUpdate = z.infer<typeof receivableUpdate>;
 export type PaymentCreate = z.infer<typeof paymentCreate>;
 
 function ledgerError(reason: string, field?: string): never {
@@ -106,6 +120,7 @@ function ledgerError(reason: string, field?: string): never {
     reason === 'SALES_COMPANY_FORBIDDEN'
       ? 'PERMISSION_DENIED'
       : reason === 'SALES_PRICE_LIST_CONFLICT' ||
+          reason === 'SALES_PRICE_LIST_OVERLAP' ||
           reason === 'SALES_RECEIVABLE_CONFLICT'
         ? 'ABORTED'
         : reason === 'SALES_PRICE_LIST_NOT_FOUND' ||
@@ -296,6 +311,43 @@ export class SalesLedgerService {
     ];
   }
 
+  async resolveActivePrice(
+    query: PriceListResolveQuery,
+    policies: MaterialPolicies,
+  ): Promise<Record<string, unknown> | null> {
+    const c = this.database.connection();
+    await this.company(c, query.subjectId, policies);
+    const targetDate = query.date ?? new Date().toISOString().slice(0, 10);
+    const rows = await c.repository('salesPriceLists').findMany({
+      filter: {
+        subjectId: query.subjectId,
+        customerId: query.customerId,
+        skuId: query.skuId,
+        status: 'active',
+      },
+      sort: (sort) => [
+        sort.field('effectiveFrom').desc(),
+        sort.field('createdAt').desc(),
+      ],
+      limit: 200,
+    });
+    const matched = rows.find((row) => {
+      const from = day(row.effectiveFrom);
+      const to = day(row.effectiveTo);
+      if (from && targetDate < from) return false;
+      if (to && targetDate > to) return false;
+      return Boolean(nullable(row.unitPrice));
+    });
+    if (!matched) return null;
+    return {
+      id: text(matched.id),
+      unitPrice: nullable(matched.unitPrice),
+      currency: text(matched.currency) || 'CNY',
+      effectiveFrom: day(matched.effectiveFrom),
+      effectiveTo: day(matched.effectiveTo),
+    };
+  }
+
   async createPriceList(
     input: PriceListCreate,
     policies: MaterialPolicies,
@@ -314,6 +366,15 @@ export class SalesLedgerService {
         input.effectiveFrom,
       );
       if (duplicate) ledgerError('SALES_PRICE_LIST_CONFLICT', 'effectiveFrom');
+      const overlap = await this.findOverlappingPriceList(
+        c,
+        input.subjectId,
+        input.customerId,
+        input.skuId,
+        input.effectiveFrom,
+        input.effectiveTo ?? null,
+      );
+      if (overlap) ledgerError('SALES_PRICE_LIST_OVERLAP', 'effectiveFrom');
       const now = new Date();
       const created = await c.repository('salesPriceLists').createOne({
         values: {
@@ -373,6 +434,18 @@ export class SalesLedgerService {
         );
         if (duplicate && text(duplicate.id) !== priceListId)
           ledgerError('SALES_PRICE_LIST_CONFLICT', 'effectiveFrom');
+      }
+      if (text(row.status) === 'active') {
+        const overlap = await this.findOverlappingPriceList(
+          c,
+          subjectId,
+          customerId,
+          skuId,
+          effectiveFrom,
+          effectiveTo,
+          priceListId,
+        );
+        if (overlap) ledgerError('SALES_PRICE_LIST_OVERLAP', 'effectiveFrom');
       }
       if (input.version !== undefined && input.version !== Number(row.version))
         ledgerError('SALES_PRICE_LIST_CONFLICT', 'version');
@@ -456,6 +529,28 @@ export class SalesLedgerService {
     return rows.find((row) => day(row.effectiveFrom) === effectiveFrom);
   }
 
+  private async findOverlappingPriceList(
+    c: DatabaseConnection,
+    subjectId: string,
+    customerId: string,
+    skuId: string,
+    effectiveFrom: string,
+    effectiveTo: string | null,
+    excludeId?: string,
+  ): Promise<RepositoryRecord | undefined> {
+    const rows = await c.repository('salesPriceLists').findMany({
+      filter: { subjectId, customerId, skuId, status: 'active' },
+      limit: 1000,
+    });
+    const nextEnd = effectiveTo ?? '9999-12-31';
+    return rows.find((row) => {
+      if (excludeId && text(row.id) === excludeId) return false;
+      const from = day(row.effectiveFrom) ?? '0000-01-01';
+      const to = day(row.effectiveTo) ?? '9999-12-31';
+      return effectiveFrom <= to && from <= nextEnd;
+    });
+  }
+
   private validateRange(from: string, to: string | null) {
     if (to && to < from)
       ledgerError('SALES_PRICE_LIST_INVALID_RANGE', 'effectiveTo');
@@ -501,6 +596,59 @@ export class SalesLedgerService {
       limit: 10_000,
     });
     return { ...view, payments: payments.map(paymentView) };
+  }
+
+  async updateReceivable(
+    receivableId: string,
+    input: ReceivableUpdate,
+    policies: MaterialPolicies,
+    actor: SalesLedgerActor,
+  ): Promise<Record<string, unknown>> {
+    return this.database.transaction(async (c) => {
+      const row = await this.receivableRow(c, receivableId);
+      await this.company(c, text(row.subjectId), policies);
+      if (text(row.status) === 'void')
+        ledgerError('SALES_RECEIVABLE_VOID', 'status');
+      if (input.version !== undefined && input.version !== Number(row.version))
+        ledgerError('SALES_RECEIVABLE_CONFLICT', 'version');
+      const currentAmount = amountCents(text(row.amount));
+      let nextAmount = currentAmount;
+      if (input.amount !== undefined) {
+        const parsed = amountCents(input.amount);
+        if (parsed <= 0n) ledgerError('SALES_PAYMENT_INVALID', 'amount');
+        // Only allow setting the amount when the receivable was created unpriced (0.00)
+        if (currentAmount > 0n && parsed !== currentAmount) {
+          ledgerError('SALES_RECEIVABLE_CONFLICT', 'amount');
+        }
+        nextAmount = parsed;
+      }
+      const paid =
+        (await sumPayments(c, [receivableId])).get(receivableId) ?? 0n;
+      if (paid > nextAmount) ledgerError('SALES_PAYMENT_EXCEEDS', 'amount');
+      const status =
+        nextAmount === 0n
+          ? text(row.status)
+          : paid >= nextAmount
+            ? 'paid'
+            : paid > 0n
+              ? 'partially_paid'
+              : 'open';
+      const result = await c.repository('salesReceivables').updateOne({
+        filter: { id: receivableId, version: Number(row.version) },
+        values: {
+          amount: amountText(nextAmount),
+          dueDate:
+            input.dueDate === undefined ? row.dueDate : input.dueDate,
+          note: input.note === undefined ? row.note : input.note,
+          status,
+          version: Number(row.version) + 1,
+          updatedBy: actor.id,
+          updatedAt: new Date(),
+        },
+      });
+      if (!result.record) ledgerError('SALES_RECEIVABLE_CONFLICT', 'version');
+      return (await this.receivableViews(c, [result.record]))[0];
+    });
   }
 
   async registerPayment(
@@ -593,7 +741,28 @@ export class SalesLedgerService {
       documentIds = [...new Set(rows.map((row) => text(row.documentId)))],
       customers = await parties(c, 'businessPartners', customerIds),
       orders = await parties(c, 'salesOrders', orderIds),
-      documents = await parties(c, 'stockDocuments', documentIds);
+      documents = await parties(c, 'stockDocuments', documentIds),
+      orderLineIds = [
+        ...new Set(rows.map((row) => text(row.orderLineId)).filter(Boolean)),
+      ],
+      lineMaterials = new Map<string, { id: string; code: string; name: string }>();
+    for (const lineId of orderLineIds) {
+      const line = await c
+        .repository('salesOrderLines')
+        .findOne({ filter: { id: lineId } });
+      if (!line) continue;
+      const snap = line.materialSnapshot as
+        | { skuId?: unknown; code?: unknown; name?: unknown }
+        | null
+        | undefined;
+      if (snap?.name || snap?.code) {
+        lineMaterials.set(lineId, {
+          id: text(snap.skuId) || text(line.skuId),
+          code: text(snap.code),
+          name: text(snap.name) || text(snap.code),
+        });
+      }
+    }
     return rows.map((row) => {
       const id = text(row.id),
         amount = text(row.amount) || '0.00',
@@ -614,6 +783,7 @@ export class SalesLedgerService {
         customer: customers.get(text(row.customerId)) ?? null,
         order: orders.get(text(row.orderId)) ?? null,
         document: documents.get(text(row.documentId)) ?? null,
+        sku: lineMaterials.get(text(row.orderLineId)) ?? null,
       };
     });
   }
@@ -785,6 +955,7 @@ export async function restoreShipmentReceivables(
     totalReturnedQuantity: string;
     shippedQuantity: string;
     shipmentOrderQuantity: string;
+    unitPrice?: string | null;
     actorId: string;
   },
 ): Promise<number> {
@@ -802,10 +973,18 @@ export async function restoreShipmentReceivables(
       : totalReturned >= shipped
         ? 0n
         : shipped - totalReturned;
-  const orderLine = await c.repository('salesOrderLines').findOne({
-    filter: { id: input.orderLineId },
-  });
-  const unitPrice = text(orderLine?.unitPrice) || null;
+  let unitPrice = input.unitPrice ?? null;
+  if (unitPrice === null) {
+    const orderLine = await c.repository('salesOrderLines').findOne({
+      filter: { id: input.orderLineId },
+    });
+    const frozenSnap = orderLine?.commercialSnapshot as
+      | { unitPrice?: unknown }
+      | null
+      | undefined;
+    unitPrice =
+      text(frozenSnap?.unitPrice) || text(orderLine?.unitPrice) || null;
+  }
   const fullAmountText =
     orderAmount(input.shipmentOrderQuantity, unitPrice) ?? '0.00';
   const fullAmount = amountCents(fullAmountText);

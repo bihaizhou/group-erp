@@ -198,12 +198,16 @@ export class OrganizationService {
         filter,
         limit: query.pageSize,
         offset: (query.page - 1) * query.pageSize,
-        sort: (s) => [
-          query.orderBy === 'updatedAt'
-            ? s.field('updatedAt').asc()
-            : s.field('updatedAt').desc(),
-          s.field('id').asc(),
-        ],
+        sort: (s) => {
+          const order = query.orderBy ?? '-updatedAt';
+          const desc = order.startsWith('-');
+          const field =
+            order.replace(/^-/, '') === 'createdAt' ? 'createdAt' : 'updatedAt';
+          return [
+            desc ? s.field(field).desc() : s.field(field).asc(),
+            s.field('id').asc(),
+          ];
+        },
       }),
       repo.count({ filter }),
     ]);
@@ -806,7 +810,7 @@ export class OrganizationService {
     ) {
       const assignments = await c
         .repository('personnelAssignments')
-        .findMany({ limit: 100001 });
+        .findMany({ filter: { status: 'active' }, limit: 100001 });
       const changes = await c.repository('personnelChanges').findMany({
         filter: (f) =>
           f.or([

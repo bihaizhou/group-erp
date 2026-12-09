@@ -100,7 +100,7 @@ export const hseFileApiGuard = defineApiRoutes<Application>((app) => {
         resource: { type: 'settings', id: 'hse' },
         action: 'read',
       });
-      if (read.effect === 'deny') throw denied();
+      if (read.effect !== 'permit') throw denied();
       const upload = /\/upload(?:One|Many)$/.test(c.req.path);
       const scope = await hseScope(c.get('authz'));
       if (upload && !scope.manage && !scope.report) throw denied();

@@ -208,7 +208,7 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
           {renderPagination({
             page,
             total: result.data?.meta.total ?? 0,
-            pageSize: 10,
+            pageSize: params.pageSize,
             onPage: setPage,
             busy: result.isFetching,
           })}
@@ -268,7 +268,9 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
                   ? selectedLabel
                     ? selectedLabel(choice)
                     : [choice.name, choice.code].filter(Boolean).join(' · ')
-                  : t(ui('unavailable'))
+                  : fetched.isPending || fetched.isFetching
+                    ? t(ui('loading'))
+                    : t(ui('unavailable'))
                 : t(ui('chooseReference'))}
             </span>
             <ChevronsUpDown />
@@ -290,7 +292,9 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
                   ? selectedLabel
                     ? selectedLabel(choice)
                     : [choice.code, choice.name].filter(Boolean).join(' · ')
-                  : t(ui('unavailable'))}
+                  : fetched.isPending || fetched.isFetching
+                    ? t(ui('loading'))
+                    : t(ui('unavailable'))}
                 {choice?.availability && choice.availability !== 'active'
                   ? ` (${t(ui('unavailable'))})`
                   : ''}

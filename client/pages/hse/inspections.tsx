@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -62,6 +63,7 @@ const lines = (value: string) =>
 export default function HseInspectionsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('hse-inspections');
   const showField = (field: string) =>
@@ -70,8 +72,10 @@ export default function HseInspectionsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [open, setOpen] = useState(false);
+  const [detailRow, setDetailRow] = useState<HseInspection | null>(null);
   const [editing, setEditing] = useState<HseInspection | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [validationError, setValidationError] = useState('');
   const [transition, setTransition] = useState<{
     row: HseInspection;
     action: 'complete';
@@ -104,6 +108,10 @@ export default function HseInspectionsPage() {
   });
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
+  );
+  const currentEmployeeId = options.data?.data.currentEmployeeId ?? '';
   const units = useMemo(
     () =>
       (options.data?.data.units ?? []).filter(
@@ -153,28 +161,49 @@ export default function HseInspectionsPage() {
   });
   const complete = useMutation({
     retry: false,
-    mutationFn: () => {
+    mutationFn: (goToHazard: boolean) => {
       if (!transition) throw new Error('No transition selected');
-      return api.request({
-        path: `hse/inspections/${transition.row.id}/transitions`,
-        method: 'POST',
-        json: {
-          version: transition.row.version,
-          action: 'complete',
-          findingsCount: Number(findingsCount) || 0,
-          note: note.trim() || undefined,
-        },
-      });
+      return api
+        .request({
+          path: `hse/inspections/${transition.row.id}/transitions`,
+          method: 'POST',
+          json: {
+            version: transition.row.version,
+            action: 'complete',
+            findingsCount: Number(findingsCount) || 0,
+            note: note.trim() || undefined,
+          },
+        })
+        .then(() => ({ row: transition.row, goToHazard }));
     },
-    onSuccess: () => {
+    onSuccess: ({ row, goToHazard }) => {
       setTransition(null);
       void queryClient.invalidateQueries({ queryKey: ['hse-inspections'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
+      if (goToHazard) {
+        const next = new URLSearchParams();
+        if (row.subjectId) next.set('subjectId', row.subjectId);
+        next.set('source', 'inspection');
+        next.set('sourceRef', row.id);
+        if (row.unitId) next.set('unitId', row.unitId);
+        void navigate(`/functions/hse/hazards?${next.toString()}`);
+      }
     },
   });
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...emptyForm(), subjectId });
+    setValidationError('');
+    const defaultInspector = (options.data?.data.employees ?? []).find(
+      (emp) =>
+        emp.id === currentEmployeeId &&
+        (!subjectId || emp.subjectId === subjectId),
+    );
+    setForm({
+      ...emptyForm(),
+      subjectId,
+      inspectorId: defaultInspector?.id ?? '',
+      unitId: defaultInspector?.unitId ?? '',
+    });
     setOpen(true);
   };
   const openEdit = (row: HseInspection) => {
@@ -257,7 +286,7 @@ export default function HseInspectionsPage() {
           </select>
         </label>
         <label className='grid w-full gap-1 text-sm sm:w-40'>
-          <span>{t('hse.fields.type')}</span>
+          <span>{t('hse.fields.inspectionType')}</span>
           <select
             className={nativeSelectClass}
             value={typeFilter}
@@ -285,7 +314,7 @@ export default function HseInspectionsPage() {
             <TableHeader>
               <TableRow>
                 {showField('type') && (
-                  <TableHead>{t('hse.fields.type')}</TableHead>
+                  <TableHead>{t('hse.fields.inspectionType')}</TableHead>
                 )}
                 {showField('plannedAt') && (
                   <TableHead>{t('hse.fields.plannedAt')}</TableHead>
@@ -355,27 +384,62 @@ export default function HseInspectionsPage() {
                       <HseStatus status={row.status} />
                     </TableCell>
                   )}
-                  <TableCell className='text-right'>
-                    {row.status === 'planned' && canManage ? (
-                      <div className='flex justify-end gap-2'>
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => openEdit(row)}
-                        >
-                          {t('hse.edit')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => openComplete(row)}
-                        >
-                          {t('hse.action.complete')}
-                        </Button>
-                      </div>
-                    ) : (
-                      '—'
-                    )}
+                  <TableCell className='whitespace-nowrap text-right'>
+                    <div className='inline-flex items-center justify-end gap-1'>
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        onClick={() => setDetailRow(row)}
+                      >
+                        {t('hse.detail')}
+                      </Button>
+                      {row.status === 'planned' && canManage ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            onClick={() => openEdit(row)}
+                          >
+                            {t('hse.edit')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openComplete(row)}
+                          >
+                            {t('hse.action.complete')}
+                          </Button>
+                        </>
+                      ) : null}
+                      {canManage ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            nativeButton={false}
+                            render={
+                              <Link
+                                to={`/functions/hse/hazards?subjectId=${encodeURIComponent(row.subjectId)}&source=inspection&sourceRef=${encodeURIComponent(row.id)}${row.unitId ? `&unitId=${encodeURIComponent(row.unitId)}` : ''}`}
+                              />
+                            }
+                          >
+                            {t('hse.toHazard')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            nativeButton={false}
+                            render={
+                              <Link
+                                to={`/functions/hse/actions?subjectId=${encodeURIComponent(row.subjectId)}&sourceType=inspection&sourceId=${encodeURIComponent(row.id)}${row.unitId ? `&unitId=${encodeURIComponent(row.unitId)}` : ''}${row.inspectorId ? `&ownerId=${encodeURIComponent(row.inspectorId)}` : ''}`}
+                              />
+                            }
+                          >
+                            {t('hse.createActionLink')}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -430,8 +494,15 @@ export default function HseInspectionsPage() {
             <DialogTitle>
               {editing ? t('hse.edit') : t('hse.createInspection')}
             </DialogTitle>
-            <DialogDescription>
-              {t('hse.createInspectionDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>
+                {t('hse.createInspectionDescription')}
+              </span>
+              {!editing && activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -448,7 +519,7 @@ export default function HseInspectionsPage() {
                 </label>
               )}
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.type')}</span>
+                <span>{t('hse.fields.inspectionType')} *</span>
                 <HseSelect
                   value={form.type}
                   onChange={(value) => set('type', value)}
@@ -459,7 +530,7 @@ export default function HseInspectionsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.plannedAt')}</span>
+                <span>{t('hse.fields.plannedAt')} *</span>
                 <Input
                   type='date'
                   value={form.plannedAt}
@@ -478,14 +549,46 @@ export default function HseInspectionsPage() {
                 </label>
               )}
             </div>
-            <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.checklist')}</span>
+            <div className='grid gap-1.5 text-sm'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <span>{t('hse.fields.checklist')} *</span>
+                <div className='flex flex-wrap items-center gap-1'>
+                  <span className='text-xs text-muted-foreground'>
+                    {t('hse.templateHint')}
+                  </span>
+                  {inspectionTypeKeys.map((key) => (
+                    <Button
+                      key={key}
+                      type='button'
+                      size='sm'
+                      variant={form.type === key ? 'secondary' : 'outline'}
+                      className='h-6 px-2 text-xs'
+                      onClick={() => {
+                        setValidationError('');
+                        setForm((current) => ({
+                          ...current,
+                          type: key,
+                          checklist: t(`hse.inspectionTemplates.${key}`),
+                        }));
+                      }}
+                    >
+                      {t(`hse.inspectionType.${key}`)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               <Textarea
                 rows={5}
                 value={form.checklist}
-                onChange={(event) => set('checklist', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('checklist', event.target.value);
+                }}
               />
-            </label>
+            </div>
+            {validationError ? (
+              <p className='text-sm text-destructive'>{validationError}</p>
+            ) : null}
             {save.isError ? (
               <p className='text-sm text-destructive'>
                 {errorText(save.error)}
@@ -501,13 +604,19 @@ export default function HseInspectionsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
-              onClick={() => save.mutate()}
-              disabled={
-                save.isPending ||
-                (!editing && !form.subjectId) ||
-                !form.plannedAt ||
-                lines(form.checklist).length === 0
-              }
+              onClick={() => {
+                if (
+                  (!editing && !form.subjectId) ||
+                  !form.plannedAt ||
+                  lines(form.checklist).length === 0
+                ) {
+                  setValidationError(t('hse.requiredFieldsMissing'));
+                  return;
+                }
+                setValidationError('');
+                save.mutate();
+              }}
+              disabled={save.isPending}
             >
               {save.isPending ? t('hse.saving') : t('hse.save')}
             </Button>
@@ -559,11 +668,110 @@ export default function HseInspectionsPage() {
             >
               {t('hse.cancel')}
             </Button>
+            {Number(findingsCount) > 0 ? (
+              <Button
+                variant='outline'
+                onClick={() => complete.mutate(true)}
+                disabled={complete.isPending}
+              >
+                {t('hse.completeAndToHazard')}
+              </Button>
+            ) : null}
             <Button
-              onClick={() => complete.mutate()}
+              onClick={() => complete.mutate(false)}
               disabled={complete.isPending}
             >
               {complete.isPending ? t('hse.saving') : t('hse.save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={detailRow !== null}
+        onOpenChange={(value) => {
+          if (!value) setDetailRow(null);
+        }}
+      >
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-xl'>
+          <DialogHeader>
+            <DialogTitle>{t('hse.detailTitleInspection')}</DialogTitle>
+            <DialogDescription>
+              {detailRow
+                ? `${detailRow.subjectName} · ${t(`hse.status.${detailRow.status}`)}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {detailRow ? (
+            <div className='grid gap-3 text-sm'>
+              <div className='grid gap-x-4 gap-y-2 sm:grid-cols-2'>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.inspectionType')}
+                  </span>
+                  <p>{t(`hse.inspectionType.${detailRow.type}`)}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.unit')}
+                  </span>
+                  <p>
+                    {detailRow.unitId
+                      ? (options.data?.data.units.find(
+                          (u) => u.id === detailRow.unitId,
+                        )?.name ?? '—')
+                      : '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.plannedAt')}
+                  </span>
+                  <p>{detailRow.plannedAt}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.completedAt')}
+                  </span>
+                  <p>
+                    {detailRow.completedAt
+                      ? detailRow.completedAt.slice(0, 10)
+                      : '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.inspector')}
+                  </span>
+                  <p>{detailRow.inspectorName || '—'}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.findingsCount')}
+                  </span>
+                  <p>{detailRow.findingsCount}</p>
+                </div>
+              </div>
+              <div>
+                <span className='text-muted-foreground'>
+                  {t('hse.fields.checklist')}
+                </span>
+                <ol className='mt-1 list-decimal space-y-1 rounded-md border bg-muted/20 py-2 pr-3 pl-7 text-xs'>
+                  {detailRow.checklist
+                    .reduce<{ key: string; text: string }[]>((acc, item) => {
+                      const seen = acc.filter((x) => x.text === item).length;
+                      acc.push({ key: `${item}::${seen}`, text: item });
+                      return acc;
+                    }, [])
+                    .map(({ key, text }) => (
+                      <li key={key}>{text}</li>
+                    ))}
+                </ol>
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setDetailRow(null)}>
+              {t('hse.cancel')}
             </Button>
           </DialogFooter>
         </DialogContent>

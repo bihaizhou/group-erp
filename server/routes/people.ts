@@ -409,13 +409,18 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         summary: 'Read personnel changes waiting on the viewer',
         responses: { '200': listResponse(output), ...responses },
       }),
-      async (c) =>
-        c.json(
+      async (c) => {
+        const review = await c.get('authz').can({
+          resource: { type: 'composite', id: 'people.changes' },
+          action: 'review',
+        });
+        return c.json(
           await service.approvalTodo(
-            actor(c),
+            { ...actor(c), review },
             await authorize(c.get('authz'), 'changes', 'read'),
           ),
-        ),
+        );
+      },
     );
     router.get(
       '/people/approval-settings',

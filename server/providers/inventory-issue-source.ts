@@ -78,6 +78,7 @@ export async function approvedIssueLine(
 export async function refreshIssueFulfillment(
   c: DatabaseConnection,
   requestId: string,
+  actorId?: string | null,
 ) {
   const head = await c.repository('materialIssueRequests').findOne({
     filter: { id: requestId },
@@ -98,10 +99,12 @@ export async function refreshIssueFulfillment(
     const requested = stockMicros(text(line.baseQuantity)),
       fulfillment = byLine.get(text(line.id)),
       issued = stockMicros(text(fulfillment?.issuedQuantity ?? '0')),
+      returned = stockMicros(text(fulfillment?.returnedQuantity ?? '0')),
+      netIssued = issued > returned ? issued - returned : 0n,
       received = stockMicros(text(fulfillment?.receivedQuantity ?? '0'));
-    issuedTotal += issued;
+    issuedTotal += netIssued;
     if (issued < requested) allIssued = false;
-    if (received < issued) allReceived = false;
+    if (received < netIssued) allReceived = false;
   }
   const status =
     issuedTotal === 0n
@@ -112,13 +115,27 @@ export async function refreshIssueFulfillment(
           ? 'issued'
           : 'partial';
   const values: RepositoryRecord = { fulfillmentStatus: status };
-  if (status !== 'open' && !head.issuedAt) {
-    values.issuedAt = new Date();
-    values.issuedBy = head.updatedBy ?? null;
-  }
-  if (status === 'received' && !head.receivedAt) {
-    values.receivedAt = new Date();
-    values.receivedBy = head.updatedBy ?? null;
+  if (status === 'open') {
+    if (head.issuedAt || head.issuedBy) {
+      values.issuedAt = null;
+      values.issuedBy = null;
+    }
+    if (head.receivedAt || head.receivedBy) {
+      values.receivedAt = null;
+      values.receivedBy = null;
+    }
+  } else {
+    if (!head.issuedAt) {
+      values.issuedAt = new Date();
+      values.issuedBy = actorId || head.updatedBy || null;
+    }
+    if (status === 'received' && !head.receivedAt) {
+      values.receivedAt = new Date();
+      values.receivedBy = actorId || head.updatedBy || null;
+    } else if (status !== 'received' && (head.receivedAt || head.receivedBy)) {
+      values.receivedAt = null;
+      values.receivedBy = null;
+    }
   }
   await c
     .repository('materialIssueRequests')

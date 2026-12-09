@@ -123,7 +123,7 @@ export function AppSidebar({
     <>
       {header}
       {/* The primitive hides the icon mode's overflow; a long menu still scrolls there. */}
-      <SidebarContent className='app-navigation pb-6 group-data-[collapsible=icon]:overflow-y-auto'>
+      <SidebarContent className='app-navigation min-h-0 flex-1 overflow-y-auto pb-8 group-data-[collapsible=icon]:overflow-y-auto'>
         {children}
       </SidebarContent>
       {footer}

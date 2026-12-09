@@ -61,14 +61,10 @@ import {
 } from './model.js';
 const COLUMN_WIDTHS: Record<string, string> = {
   name: 'min-w-44',
-  code: 'min-w-24',
   registrationCode: 'min-w-28',
-  scopeMatch: 'min-w-24',
-  identityStatus: 'min-w-28',
-  supplierStatus: 'min-w-28',
-  companyStatus: 'min-w-28',
-  effectiveStatus: 'min-w-32',
-  updatedAt: 'min-w-40',
+  scopeMatch: 'whitespace-nowrap',
+  effectiveStatus: 'whitespace-nowrap',
+  updatedAt: 'whitespace-nowrap',
 };
 
 export default function SupplierList() {
@@ -264,18 +260,14 @@ export default function SupplierList() {
             ) : result.data ? (
               result.data.data.length ? (
                 <>
-                  <div className='rounded-lg border'>
+                  <div className='overflow-x-auto rounded-lg border'>
                     <Table>
                       <TableHeader>
                         <TableRow>
                           {[
                             'name',
-                            'code',
                             'registrationCode',
                             'scopeMatch',
-                            'identityStatus',
-                            'supplierStatus',
-                            'companyStatus',
                             'effectiveStatus',
                             'updatedAt',
                           ].map((key) => (
@@ -283,7 +275,7 @@ export default function SupplierList() {
                               key={key}
                               className={COLUMN_WIDTHS[key]}
                               aria-sort={
-                                ['updatedAt', 'code', 'name'].includes(key)
+                                ['updatedAt', 'name'].includes(key)
                                   ? orderBy.replace(/^-/u, '') === key
                                     ? orderBy.startsWith('-')
                                       ? 'descending'
@@ -292,7 +284,7 @@ export default function SupplierList() {
                                   : undefined
                               }
                             >
-                              {['updatedAt', 'code', 'name'].includes(key) ? (
+                              {['updatedAt', 'name'].includes(key) ? (
                                 <Button
                                   variant='ghost'
                                   size='sm'
@@ -328,7 +320,7 @@ export default function SupplierList() {
                               )}
                             </TableHead>
                           ))}
-                          <TableHead>
+                          <TableHead className='w-12 text-right'>
                             <span className='sr-only'>
                               {t('procurement.detail')}
                             </span>
@@ -345,40 +337,53 @@ export default function SupplierList() {
                               >
                                 <OverflowText
                                   text={row.identity.name}
-                                  className='block max-w-64 truncate'
+                                  className='block max-w-60 truncate'
                                 />
                               </Link>
+                              <span className='mt-0.5 block font-mono text-xs text-muted-foreground'>
+                                {row.identity.code}
+                              </span>
                             </TableCell>
-                            <TableCell className='font-mono text-xs'>
-                              {row.identity.code}
-                            </TableCell>
-                            <TableCell>
+                            <TableCell className='max-w-36 truncate font-mono text-xs'>
                               {row.identity.registrationCode || '—'}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className='whitespace-nowrap'>
                               <StatusBadge tone='info'>
                                 {t(`procurement.match.${row.scopeMatch}`)}
                               </StatusBadge>
                             </TableCell>
-                            <TableCell>
-                              <SupplierStatus value={row.identity.status} />
-                            </TableCell>
-                            <TableCell>
-                              <SupplierStatus value={row.supplierStatus} />
-                            </TableCell>
-                            <TableCell>
-                              <SupplierStatus value={row.companyStatus} />
-                            </TableCell>
-                            <TableCell>
-                              <SupplierStatus value={row.effectiveStatus} />
-                            </TableCell>
                             <TableCell className='whitespace-nowrap'>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={<span className='inline-flex cursor-help' />}
+                                >
+                                  <SupplierStatus value={row.effectiveStatus} />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  <div className='flex flex-col gap-0.5 text-xs'>
+                                    <span>
+                                      {t('procurement.identityStatus')}:{' '}
+                                      {t(`procurement.${row.identity.status}`)}
+                                    </span>
+                                    <span>
+                                      {t('procurement.supplierStatus')}:{' '}
+                                      {t(`procurement.${row.supplierStatus}`)}
+                                    </span>
+                                    <span>
+                                      {t('procurement.companyStatus')}:{' '}
+                                      {t(`procurement.${row.companyStatus}`)}
+                                    </span>
+                                  </div>
+                                </TooltipContent>
+                              </Tooltip>
+                            </TableCell>
+                            <TableCell className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'>
                               {new Intl.DateTimeFormat(i18n.language, {
-                                dateStyle: 'medium',
+                                dateStyle: 'short',
                                 timeStyle: 'short',
                               }).format(new Date(row.updatedAt))}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className='w-12 text-right'>
                               <SupplierRowMenu row={row} />
                             </TableCell>
                           </TableRow>

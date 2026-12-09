@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ClipboardCheck, ClipboardList, Tags } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -36,6 +36,10 @@ export default function RequisitionsOverviewPage() {
   const requests = useCan({
     resource: { type: 'composite', id: 'requisitions.requests' },
     action: 'read',
+  });
+  const requestsCreate = useCan({
+    resource: { type: 'composite', id: 'requisitions.requests' },
+    action: 'create',
   });
   const purposes = useCan({
     resource: { type: 'composite', id: 'requisitions.purposes' },
@@ -156,7 +160,14 @@ export default function RequisitionsOverviewPage() {
         >
           {recentRequests.data?.map((row) => (
             <TableRow key={row.id}>
-              <TableCell className='font-medium'>{row.code}</TableCell>
+              <TableCell className='font-medium'>
+                <Link
+                  to={withCompany(`/functions/requisitions/requests/${row.id}`)}
+                  className='text-primary underline-offset-4 hover:underline'
+                >
+                  {row.code}
+                </Link>
+              </TableCell>
               <TableCell>{row.display?.requester?.name ?? '—'}</TableCell>
               <TableCell>
                 <DashboardStatus status={row.status} />
@@ -178,10 +189,21 @@ export default function RequisitionsOverviewPage() {
           ...(requests.can
             ? [
                 {
+                  label: t('dashboard.requisitions.metrics.pending'),
+                  to: withCompany(
+                    '/functions/requisitions/requests?status=pending',
+                  ),
+                  icon: ClipboardList,
+                  count: pendingCount.data,
+                },
+              ]
+            : []),
+          ...(requestsCreate.can
+            ? [
+                {
                   label: t('dashboard.requisitions.todo.request'),
                   to: withCompany('/functions/requisitions/requests/new'),
                   icon: ClipboardCheck,
-                  count: pendingCount.data,
                 },
               ]
             : []),

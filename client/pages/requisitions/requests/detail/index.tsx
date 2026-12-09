@@ -13,6 +13,7 @@ import {
   useResolvedPath,
 } from 'react-router';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { PageContainer } from '#components/page-container';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -169,12 +170,24 @@ export default function RequestDetail() {
               .filter((hint): hint is string => !!hint),
           ),
         ];
+  const { can: canCreateWarehouseOutbound } = useCan({
+    resource: { type: 'composite', id: 'warehouse.documents' },
+    action: 'create',
+  });
   const outstanding =
       !!row &&
       row.lines.some(
         (line) =>
-          Number(line.issuedQuantity ?? 0) > Number(line.receivedQuantity ?? 0),
+          Number(line.issuedQuantity ?? 0) - Number(line.returnedQuantity ?? 0) >
+          Number(line.receivedQuantity ?? 0),
       ),
+    canCreateIssueOutbound =
+      !related &&
+      !!row &&
+      row.status === 'approved' &&
+      row.fulfillmentStatus !== 'issued' &&
+      row.fulfillmentStatus !== 'received' &&
+      canCreateWarehouseOutbound,
     canReceive =
       !!row &&
       row.status === 'approved' &&
@@ -260,9 +273,21 @@ export default function RequestDetail() {
           <Loading kind='detail' />
         ) : row && !terminal ? (
           <div className='flex flex-col gap-6'>
-            {showActions && (
+            {(showActions || canCreateIssueOutbound) && (
               <div className='flex flex-wrap items-center gap-2'>
                 {enabledActions.map(operation)}
+                {canCreateIssueOutbound && row ? (
+                  <Button
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to={`/functions/warehouse/outbounds/new?subjectId=${encodeURIComponent(row.subjectId)}&kind=issue&sourceId=${encodeURIComponent(row.id)}`}
+                      />
+                    }
+                  >
+                    {t(ui('goWarehouseIssue'))}
+                  </Button>
+                ) : null}
                 {disabledActions.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant='outline' />}>

@@ -16,6 +16,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { RouteChildPage } from '#components/route-child-page';
 import { DatePicker } from '#components/date-picker';
+import { CompanyIdentity } from '#components/company-scope';
 import { Button } from '#components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '#components/ui/card';
 import { Field, FieldLabel, FieldError } from '#components/ui/field';
@@ -28,12 +29,14 @@ import { Spinner } from '#components/ui/spinner';
 import {
   useExecutionQuery,
   useExecutionCan,
+  useExecutionError,
   useExecutionRefresh,
   useRequestKey,
   useLeaveGuard,
   useDiscard,
   ui,
 } from './hooks.js';
+import { useCurrentCompany } from '../../company/use-company-scope.js';
 import {
   Loading,
   ErrorNotice,
@@ -53,6 +56,8 @@ import {
   requestContent,
   validateDraft,
   same,
+  exactSourceQuantity,
+  buildSourceInputLine,
   inboundKinds,
   outboundKinds,
   sourceField,
@@ -64,7 +69,24 @@ import {
   type Capabilities,
   type Page,
   type DocumentKind,
+  type InputLine,
 } from './model.js';
+
+interface RequestAllocationOption {
+  id: string;
+  requestId: string;
+  requestVersionId: string;
+  code: string;
+  skuId?: string;
+  baseUnitId?: string;
+  unitId?: string;
+  unitRuleId?: string | null;
+  numeratorSnapshot?: string | null;
+  denominatorSnapshot?: string | null;
+  baseQuantity: string;
+  allocatedQuantity: string;
+  remainingQuantity: string;
+}
 
 export default function ExecutionForm() {
   const location = useLocation(),
@@ -228,10 +250,19 @@ function FormBody({
     api = useApiClient(),
     cache = useQueryClient(),
     toast = useToaster(),
+    errorText = useExecutionError(),
     refresh = useExecutionRefresh(),
     key = useRequestKey(),
     discard = useDiscard(),
+    scope = useCurrentCompany(),
+    submitCan = useExecutionCan(config.resource, 'submit'),
+    postCan = useExecutionCan(config.resource, 'post'),
+    startCan = useExecutionCan(config.resource, 'start'),
     params = new URLSearchParams(location.search),
+    prRequestId =
+      config.kind === 'purchaseOrders' && mode === 'new'
+        ? (params.get('requestId') ?? '')
+        : '',
     initialDraft = () => {
       if (mode === 'edit' && initial) return recordDraft(initial);
       if (mode === 'copy' && initial) {
@@ -243,14 +274,23 @@ function FormBody({
         return copy;
       }
       const value = blankDraft(
-        initial?.subjectId ?? params.get('subjectId') ?? '',
+        initial?.subjectId ?? scope?.id ?? params.get('subjectId') ?? '',
         date,
       );
+      if (isOrder(config) && value.occurredOn && !value.period) {
+        value.period = value.occurredOn.slice(0, 7);
+      }
+      if (prRequestId) {
+        value.demandMode = 'request';
+      }
       value.warehouseId = params.get('warehouseId') ?? '';
       const kinds = config.kind === 'outbounds' ? outboundKinds : inboundKinds;
       value.kind =
         kinds.find((kind) => kind === params.get('kind')) ??
         (config.kind === 'outbounds' ? 'issue' : 'purchaseReceipt');
+      if (!nested && params.get('sourceId')) {
+        value.sourceId = params.get('sourceId') ?? '';
+      }
       if (nested && initial) {
         value.warehouseId =
           nested === 'receive'
@@ -286,6 +326,9 @@ function FormBody({
     [busy, setBusy] = useState(false),
     [committed, setCommitted] = useState<ExecutionRecord>(),
     [conflicted, setConflicted] = useState(false),
+    [autoWarehouseKey, setAutoWarehouseKey] = useState(''),
+    [autoSourceKey, setAutoSourceKey] = useState(''),
+    [autoPrKey, setAutoPrKey] = useState(''),
     [merge, setMerge] = useState<{
       record: ExecutionRecord;
       comparison: ReturnType<typeof compareDraft>;
@@ -296,6 +339,21 @@ function FormBody({
       !committed && (!same(draft, baseline) || !!changeReason),
       busy,
       ownPath,
+    ),
+    warehousesList = useExecutionQuery<Page<Choice>>(
+      `${config.api}/warehouses`,
+      { subjectId: draft.subjectId, page: 1, pageSize: 2 },
+      mode === 'new' && !nested && !!draft.subjectId && !draft.warehouseId,
+    ),
+    prOptions = useExecutionQuery<Page<RequestAllocationOption>>(
+      `${config.api}/requestOptions`,
+      {
+        subjectId: draft.subjectId,
+        requestId: prRequestId,
+        page: 1,
+        pageSize: 100,
+      },
+      Boolean(prRequestId && draft.subjectId),
     ),
     source = useExecutionQuery<Page<Source>>(
       `${config.api}/sourceOptions`,
@@ -316,7 +374,7 @@ function FormBody({
     company = useExecutionQuery<{ data: Choice }>(
       `${config.api}/companies/${draft.subjectId}`,
       {},
-      !!draft.subjectId,
+      !!draft.subjectId && (!scope || scope.id !== draft.subjectId),
     ),
     warehouse = useExecutionQuery<{ data: Choice }>(
       `${config.api}/warehouses/${draft.warehouseId}`,
@@ -336,6 +394,166 @@ function FormBody({
         !!draft.destinationWarehouseId,
     ),
     selectedSource = source.data?.data[0];
+
+  // Auto-select sole warehouse when creating a new record.
+  const soleWarehouse =
+    mode === 'new' &&
+    !nested &&
+    !draft.warehouseId &&
+    warehousesList.data?.meta.total === 1
+      ? warehousesList.data.data[0]
+      : undefined;
+  if (
+    soleWarehouse &&
+    autoWarehouseKey !== `${draft.subjectId}:${soleWarehouse.id}`
+  ) {
+    const nextKey = `${draft.subjectId}:${soleWarehouse.id}`;
+    setAutoWarehouseKey(nextKey);
+    const applyWarehouse = (old: Draft): Draft =>
+      old.warehouseId ? old : { ...old, warehouseId: soleWarehouse.id };
+    setDraft(applyWarehouse);
+    setBaseline(applyWarehouse);
+  }
+
+  // Auto-populate purchase order lines from PR (?requestId=...).
+  if (
+    prRequestId &&
+    prOptions.data &&
+    autoPrKey !== `${draft.subjectId}:${prRequestId}`
+  ) {
+    const nextKey = `${draft.subjectId}:${prRequestId}`;
+    setAutoPrKey(nextKey);
+    if (draft.lines.length === 0) {
+      const openLines: InputLine[] = prOptions.data.data
+        .filter(
+          (item) =>
+            item.requestId === prRequestId &&
+            item.remainingQuantity &&
+            item.remainingQuantity !== '0' &&
+            item.skuId &&
+            item.baseUnitId,
+        )
+        .map((item) => {
+          const converted =
+            item.unitRuleId && item.unitId
+              ? exactSourceQuantity(
+                  item.remainingQuantity,
+                  item.numeratorSnapshot,
+                  item.denominatorSnapshot,
+                )
+              : undefined;
+          const usePackaged = Boolean(converted && item.unitRuleId && item.unitId);
+          return {
+            id: randomUuid(),
+            selection: {
+              kind: 'known',
+              subjectId: draft.subjectId,
+              skuId: item.skuId!,
+              unitId: usePackaged ? item.unitId! : item.baseUnitId!,
+              ...(usePackaged ? { unitRuleId: item.unitRuleId! } : {}),
+              quantity: usePackaged ? converted! : item.remainingQuantity,
+            },
+            notes: '',
+            unitPrice: null,
+            allocations: [
+              {
+                requestId: item.requestId,
+                requestLineId: item.id,
+                requestVersionId: item.requestVersionId,
+                baseQuantity: item.remainingQuantity,
+              },
+            ],
+            quality: 'qualified',
+          };
+        });
+      if (openLines.length > 0) {
+        const applyPr = (old: Draft): Draft =>
+          old.lines.length
+            ? old
+            : { ...old, demandMode: 'request', lines: openLines };
+        setDraft(applyPr);
+        setBaseline(applyPr);
+      }
+    }
+  }
+
+  // Auto-populate warehouse document lines and default reason when an approved source loads.
+  if (
+    mode === 'new' &&
+    isWarehouse(config) &&
+    selectedSource &&
+    selectedSource.available !== false &&
+    selectedSource.id === draft.sourceId
+  ) {
+    const sourceSyncKey = `${draft.kind}:${draft.warehouseId}:${selectedSource.id}`;
+    if (autoSourceKey !== sourceSyncKey) {
+      setAutoSourceKey(sourceSyncKey);
+      const nextLines =
+        draft.kind !== 'reversal' && draft.lines.length === 0
+          ? selectedSource.lines
+              .filter(
+                (item) =>
+                  item.remainingQuantity && item.remainingQuantity !== '0',
+              )
+              .map((item) => buildSourceInputLine(draft.kind, item))
+              .filter((item): item is InputLine => Boolean(item))
+          : undefined;
+      const defaultReason =
+        !draft.reason.trim() && selectedSource.code
+          ? `${t(ui(`kinds.${draft.kind}`))} ${selectedSource.code}`
+          : undefined;
+      const defaultPostingId =
+        !draft.originalPostingId && selectedSource.postingId
+          ? selectedSource.postingId
+          : undefined;
+      if (nextLines?.length || defaultReason || defaultPostingId) {
+        const wasClean = same(draft, baseline);
+        const applySource = (old: Draft): Draft => ({
+          ...old,
+          ...(nextLines?.length && old.lines.length === 0
+            ? { lines: nextLines }
+            : {}),
+          ...(defaultReason && !old.reason.trim()
+            ? { reason: defaultReason }
+            : {}),
+          ...(defaultPostingId && !old.originalPostingId
+            ? { originalPostingId: defaultPostingId }
+            : {}),
+        });
+        setDraft(applySource);
+        if (wasClean && (nested || params.get('sourceId'))) {
+          setBaseline(applySource);
+        }
+      }
+    }
+  }
+
+  const chainAction: 'submit' | 'post' | 'start' | undefined = (() => {
+    if (mode === 'copy') return undefined;
+    if (isOrder(config) || config.kind === 'stockTransfers') {
+      return submitCan.can ? 'submit' : undefined;
+    }
+    if (config.kind === 'stockCounts') {
+      if (mode === 'new' && startCan.can) return 'start';
+      if (mode === 'edit' && version?.status === 'counting' && submitCan.can)
+        return 'submit';
+      return undefined;
+    }
+    if (
+      isWarehouse(config) &&
+      [
+        'purchaseReceipt',
+        'salesShipment',
+        'issue',
+        'transferDispatch',
+        'transferReceipt',
+      ].includes(draft.kind) &&
+      postCan.can
+    ) {
+      return 'post';
+    }
+    return undefined;
+  })();
   const update = (next: Draft) => {
       setDraft(next);
       if (attempted)
@@ -354,8 +572,22 @@ function FormBody({
       value: string,
     ) => {
       if (draft[field] === value) return;
+      const hasFilledLines = draft.lines.some((line) =>
+        Boolean(
+          line.selection?.skuId ||
+            line.skuId ||
+            line.quantity?.trim() ||
+            line.unitPrice?.trim() ||
+            line.notes?.trim() ||
+            line.allocations?.length,
+        ),
+      );
+      const keepSource = field === 'warehouseId' && draft.kind === 'issue';
+      const shouldPrompt = keepSource
+        ? hasFilledLines
+        : hasFilledLines || Boolean(draft.sourceId);
       if (
-        (draft.lines.length || draft.sourceId) &&
+        shouldPrompt &&
         !(await discard.ask(
           t(ui('clearSelectionTitle')),
           t(ui('clearHint')),
@@ -366,8 +598,8 @@ function FormBody({
       const next = {
         ...draft,
         [field]: value,
-        sourceId: '',
-        originalPostingId: '',
+        sourceId: keepSource ? draft.sourceId : '',
+        originalPostingId: keepSource ? draft.originalPostingId : '',
         lines: [],
       };
       if (field === 'subjectId') {
@@ -428,7 +660,10 @@ function FormBody({
       : { pathname: `${config.base}/${saved.id}`, search: location.search };
     void navigate(target, { replace: true, relative: 'route' });
   };
-  const save = async (event: FormEvent) => {
+  const save = async (
+    event: FormEvent,
+    followUp?: 'submit' | 'post' | 'start',
+  ) => {
     event.preventDefault();
     if (lockRef.current || committed || conflicted || merge) return;
     setAttempted(true);
@@ -445,8 +680,8 @@ function FormBody({
         count: keys.length,
         message:
           validation.lines && keys.length === 1
-            ? '请先添加至少一行物料明细'
-            : `请先完善表单中的 ${keys.length} 项必填或有误字段`,
+            ? t(ui('linesRequired'))
+            : t(ui('formErrorsCount'), { count: keys.length }),
       });
       return;
     }
@@ -481,7 +716,40 @@ function FormBody({
       });
       setCommitted(result.data);
       setBaseline(draft);
-      toast.show({ type: 'success', title: t(ui('saved')) });
+      if (followUp) {
+        const actionTitle = t(ui(`actions.${followUp}`));
+        try {
+          const transitionBody = {
+            version: result.data.revision,
+            lifecycleVersion: result.data.lifecycleVersion,
+            reason: draft.reason.trim() || actionTitle,
+          };
+          await api.request({
+            path: `${config.api}/${result.data.id}/${followUp}`,
+            method: 'POST',
+            json: {
+              ...transitionBody,
+              requestKey: key.for({
+                followUp,
+                id: result.data.id,
+                ...transitionBody,
+              }),
+            },
+          });
+          toast.show({
+            type: 'success',
+            title: t(ui('savedAndActionSucceeded'), { action: actionTitle }),
+          });
+        } catch (transitionError) {
+          toast.show({
+            type: 'warning',
+            title: t(ui('savedTransitionFailed'), { action: actionTitle }),
+            description: errorText(transitionError),
+          });
+        }
+      } else {
+        toast.show({ type: 'success', title: t(ui('saved')) });
+      }
       try {
         const latest = await api.request<{ data: ExecutionRecord }>({
           path: `${config.api}/${result.data.id}`,
@@ -562,6 +830,7 @@ function FormBody({
         <ErrorNotice error={source.error} retry={() => void source.refetch()} />
       )}
       {draft.sourceId &&
+        draft.warehouseId &&
         !source.isPending &&
         !source.error &&
         (!selectedSource || selectedSource.available === false) && (
@@ -682,16 +951,27 @@ function FormBody({
               <CardTitle>{t(ui('details'))}</CardTitle>
             </CardHeader>
             <CardContent className='grid gap-5 md:grid-cols-2'>
-              <ReferencePicker<Choice>
-                id='subjectId'
-                label={`${t(ui('company'))} *`}
-                queryPath={`${config.api}/companies`}
-                value={draft.subjectId}
-                selected={company.data?.data ?? initial?.display.company}
-                disabled={mode === 'edit' || !!nested || busy}
-                error={errors.subjectId ? t(ui(errors.subjectId)) : undefined}
-                onChange={(value) => void clearDependency('subjectId', value)}
-              />
+              {scope ? (
+                <CompanyIdentity
+                  company={
+                    scope.id === draft.subjectId
+                      ? scope
+                      : (company.data?.data ?? initial?.display.company ?? scope)
+                  }
+                  hint={t('companyScope.fromIdentity')}
+                />
+              ) : (
+                <ReferencePicker<Choice>
+                  id='subjectId'
+                  label={`${t(ui('company'))} *`}
+                  queryPath={`${config.api}/companies`}
+                  value={draft.subjectId}
+                  selected={company.data?.data ?? initial?.display.company}
+                  disabled={mode === 'edit' || !!nested || busy}
+                  error={errors.subjectId ? t(ui(errors.subjectId)) : undefined}
+                  onChange={(value) => void clearDependency('subjectId', value)}
+                />
+              )}
               <ReferencePicker<Choice>
                 id='warehouseId'
                 label={`${t(ui('warehouse'))} *`}
@@ -726,9 +1006,6 @@ function FormBody({
                     onChange={(value) => setField('partnerId', value)}
                   />
                   {field('currency', false, true)}
-                  {field('sourceRef')}
-                  {field('sourceDoc')}
-                  {field('period')}
                   <Field>
                     <FieldLabel>{t(ui('deliveryOn'))}</FieldLabel>
                     <DatePicker
@@ -738,6 +1015,16 @@ function FormBody({
                     />
                   </Field>
                   {field('deliveryTerms', true)}
+                  <details className='rounded-lg border p-4 md:col-span-2'>
+                    <summary className='cursor-pointer text-sm font-medium text-muted-foreground select-none'>
+                      {t(ui('advancedExternalInfo'))}
+                    </summary>
+                    <div className='mt-4 grid gap-4 md:grid-cols-3'>
+                      {field('period')}
+                      {field('sourceRef')}
+                      {field('sourceDoc')}
+                    </div>
+                  </details>
                 </>
               )}
               {config.kind === 'stockTransfers' && (
@@ -770,7 +1057,26 @@ function FormBody({
                   value={draft.occurredOn}
                   label={t(ui('occurredOn'))}
                   disabled={busy}
-                  onChange={(value) => setField('occurredOn', value)}
+                  onChange={(value) => {
+                    if (isOrder(config)) {
+                      const prevDerived = draft.occurredOn
+                        ? draft.occurredOn.slice(0, 7)
+                        : '';
+                      const nextPeriod =
+                        !draft.period || draft.period === prevDerived
+                          ? value
+                            ? value.slice(0, 7)
+                            : ''
+                          : draft.period;
+                      update({
+                        ...draft,
+                        occurredOn: value,
+                        period: nextPeriod,
+                      });
+                    } else {
+                      setField('occurredOn', value);
+                    }
+                  }}
                 />
                 {errors.occurredOn && (
                   <FieldError>{t(ui(errors.occurredOn))}</FieldError>
@@ -851,11 +1157,38 @@ function FormBody({
                             ))
                           )
                             return;
+                          const nextLines =
+                            mode === 'new' &&
+                            draft.kind !== 'reversal' &&
+                            item &&
+                            item.available !== false
+                              ? item.lines
+                                  .filter(
+                                    (line) =>
+                                      line.remainingQuantity &&
+                                      line.remainingQuantity !== '0',
+                                  )
+                                  .map((line) =>
+                                    buildSourceInputLine(draft.kind, line),
+                                  )
+                                  .filter((line): line is InputLine =>
+                                    Boolean(line),
+                                  )
+                              : [];
+                          if (item) {
+                            setAutoSourceKey(
+                              `${draft.kind}:${draft.warehouseId}:${item.id}`,
+                            );
+                          }
                           update({
                             ...draft,
                             sourceId: value,
                             originalPostingId: item?.postingId ?? '',
-                            lines: [],
+                            reason:
+                              draft.reason.trim() || !item?.code
+                                ? draft.reason
+                                : `${t(ui(`kinds.${draft.kind}`))} ${item.code}`,
+                            lines: nextLines,
                           });
                         })();
                       }}
@@ -1093,6 +1426,7 @@ function FormBody({
             </Button>
             <Button
               type='submit'
+              variant={chainAction ? 'outline' : 'default'}
               disabled={
                 busy ||
                 conflicted ||
@@ -1108,6 +1442,34 @@ function FormBody({
               {busy && <Spinner />}
               {t(ui('save'))}
             </Button>
+            {chainAction && (
+              <Button
+                type='button'
+                disabled={
+                  busy ||
+                  conflicted ||
+                  (!!draft.sourceId &&
+                    (source.isFetching ||
+                      !!source.error ||
+                      !selectedSource ||
+                      selectedSource.available === false)) ||
+                  !!merge ||
+                  (source.isFetching && !!draft.sourceId)
+                }
+                onClick={(event) => void save(event, chainAction)}
+              >
+                {busy && <Spinner />}
+                {t(
+                  ui(
+                    chainAction === 'post'
+                      ? 'saveAndPost'
+                      : chainAction === 'start'
+                        ? 'createAndStartCount'
+                        : 'saveAndSubmit',
+                  ),
+                )}
+              </Button>
+            )}
           </div>
         )}
       </form>

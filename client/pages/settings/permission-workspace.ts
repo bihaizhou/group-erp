@@ -52,6 +52,10 @@ export const permissionWorkspaceSelection: PermissionWorkspaceSelection = {
       actions: ['read', 'create', 'update', 'delete'],
     },
     {
+      id: 'identity-preview',
+      actions: ['manage'],
+    },
+    {
       id: 'production',
       actions: ['read', 'manage', 'approve', 'readAll', 'report'],
       configurationPages: ['production-setup', 'production-weighbills'],

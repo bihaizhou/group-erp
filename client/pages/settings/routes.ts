@@ -153,9 +153,9 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
             authz: {
               resource: {
                 type: 'settings',
-                id: 'authorization.permission-sets',
+                id: 'identity-preview',
               },
-              action: 'read',
+              action: 'manage',
             },
             navigation: { title: 'identityPreview.title', icon: Eye },
             breadcrumb: { title: 'identityPreview.title' },

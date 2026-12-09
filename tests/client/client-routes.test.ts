@@ -105,8 +105,15 @@ describe('app client routes', () => {
         'warehouse/settings/companies',
       ],
       ['/functions/procurement/suppliers', 'procurement/supplierCompanies'],
+      ['/functions/production/downtime', 'production/companies'],
+      ['/functions/production/equipment', 'production/companies'],
+      ['/functions/production/maintenance-plans', 'production/companies'],
+      ['/functions/production/overtime', 'production/companies'],
       ['/functions/production/overview', 'production/companies'],
       ['/functions/production/report', 'production/companies'],
+      ['/functions/production/schedules', 'production/companies'],
+      ['/functions/production/setup', 'production/companies'],
+      ['/functions/production/shift-reports', 'production/companies'],
       ['/functions/production/weighbills', 'slag/companies'],
       ['/functions/requisitions/overview', 'requisitions/requestCompanies'],
       ['/functions/requisitions/purposes', 'requisitions/purposeCompanies'],
@@ -172,16 +179,17 @@ describe('app client routes', () => {
       { name: 'production-overview', authorizedAs: 'production-overview' },
       { name: 'production-report', authorizedAs: 'production-report' },
       {
-        name: 'production-schedules',
-        authorizedAs: 'production-schedules',
-      },
-      {
         name: 'production-shift-reports',
         authorizedAs: 'production-shift-reports',
       },
       {
         name: 'production-weighbills',
         authorizedAs: 'production-weighbills',
+      },
+      { name: 'production-setup', authorizedAs: 'production-setup' },
+      {
+        name: 'production-schedules',
+        authorizedAs: 'production-schedules',
       },
       { name: 'production-equipment', authorizedAs: 'production-equipment' },
       {
@@ -190,7 +198,6 @@ describe('app client routes', () => {
       },
       { name: 'production-downtime', authorizedAs: 'production-downtime' },
       { name: 'production-overtime', authorizedAs: 'production-overtime' },
-      { name: 'production-setup', authorizedAs: 'production-setup' },
       { name: 'assets-list', authorizedAs: 'people-assets' },
       { name: 'hse-overview', authorizedAs: 'hse-overview' },
       { name: 'hse-incidents', authorizedAs: 'hse-incidents' },
@@ -232,7 +239,7 @@ describe('app client routes', () => {
       },
       {
         name: 'settingsIdentityPreview',
-        authorizedAs: 'settings:authorization.permission-sets',
+        authorizedAs: 'settings:identity-preview',
       },
     ]);
     const materialRoutes = authorizations.filter((route) =>

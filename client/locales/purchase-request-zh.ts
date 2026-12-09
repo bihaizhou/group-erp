@@ -337,4 +337,5 @@ export const requestUi = {
   companyInactive: '公司不可用，请联系管理员。',
   confirmCompanyChange: '确认更换',
   confirmRemove: '确认移除',
+  goCreatePurchaseOrder: '去新建采购单',
 };

@@ -81,7 +81,7 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         { id: 'pol-chem', skuId: 'sku-chem', unitPrice: '1800.00' },
         { id: 'pol-liner', skuId: 'sku-liner', unitPrice: '2500.00' },
       ],
-      salesCustomerPriceLists: [
+      salesPriceLists: [
         {
           id: 'pl-iron',
           subjectId: 'co-1',

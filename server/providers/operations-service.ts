@@ -107,6 +107,8 @@ type OverviewTableKey =
   | 'issues'
   | 'salesOrders'
   | 'purchaseOrders'
+  | 'salesOrderLines'
+  | 'purchaseOrderLines'
   | 'salesShipments'
   | 'purchaseReceipts'
   | 'maintenanceOrders'
@@ -128,6 +130,8 @@ const overviewTableKeys: ReadonlyArray<OverviewTableKey> = [
   'issues',
   'salesOrders',
   'purchaseOrders',
+  'salesOrderLines',
+  'purchaseOrderLines',
   'salesShipments',
   'purchaseReceipts',
   'maintenanceOrders',
@@ -148,6 +152,8 @@ const emptyOverviewTables = (): OverviewTables => ({
   issues: [],
   salesOrders: [],
   purchaseOrders: [],
+  salesOrderLines: [],
+  purchaseOrderLines: [],
   salesShipments: [],
   purchaseReceipts: [],
   maintenanceOrders: [],
@@ -392,7 +398,7 @@ export class OperationsService {
       !scope.sources || scope.sources[source];
     const specs: ReadonlyArray<{
       key: OverviewTableKey;
-      source: OperationsSource | null;
+      source: OperationsSource | ReadonlyArray<OperationsSource> | null;
       repository: string;
       limit: number;
       base: (f: FilterBuilder) => FilterNode[];
@@ -423,7 +429,7 @@ export class OperationsService {
       },
       {
         key: 'mappings',
-        source: 'production',
+        source: ['production', 'warehouse'],
         repository: 'prdUnitMaterials',
         limit: 5000,
         base: (f) => [f.string('status').eq('active')],
@@ -465,7 +471,7 @@ export class OperationsService {
         repository: 'hseCertificates',
         limit: 5000,
         base: (f) => [
-          f.date('expiresAt').notBefore(today),
+          f.string('status').eq('active'),
           f.date('expiresAt').notAfter(expiryLimit),
         ],
       },
@@ -501,6 +507,20 @@ export class OperationsService {
             ),
           ),
         ],
+      },
+      {
+        key: 'salesOrderLines',
+        source: 'sales',
+        repository: 'salesOrderLines',
+        limit: 50000,
+        base: (f) => [f.string('status').eq('active')],
+      },
+      {
+        key: 'purchaseOrderLines',
+        source: 'procurement',
+        repository: 'purchaseOrderLines',
+        limit: 50000,
+        base: (f) => [f.string('status').eq('active')],
       },
       {
         key: 'salesShipments',
@@ -566,7 +586,13 @@ export class OperationsService {
     const tables = {} as OverviewTables;
     await Promise.all(
       specs.map(async ({ key, source, repository, limit, base }) => {
-        if (source !== null && !can(source)) {
+        const permitted =
+          source === null
+            ? true
+            : typeof source === 'string'
+              ? can(source)
+              : source.some((s) => can(s));
+        if (!permitted) {
           tables[key] = [];
           return;
         }
@@ -579,7 +605,15 @@ export class OperationsService {
           },
           limit: limit + 1,
         })) as Record<string, unknown>[];
-        if (rows.length > limit) truncated.add(`${source ?? 'issues'}:${key}`);
+        if (rows.length > limit) {
+          const label =
+            source === null
+              ? 'issues'
+              : typeof source === 'string'
+                ? source
+                : source[0];
+          truncated.add(`${label}:${key}`);
+        }
         tables[key] = rows.length > limit ? rows.slice(0, limit) : rows;
       }),
     );
@@ -625,6 +659,8 @@ export class OperationsService {
       issues,
       salesOrders,
       purchaseOrders,
+      salesOrderLines,
+      purchaseOrderLines,
       salesShipments,
       purchaseReceipts,
       maintenanceOrders,
@@ -728,10 +764,40 @@ export class OperationsService {
     const limit = addDays(today, 90);
     const expiringCertificates = certificates.filter((row) => {
       const expiry = day(row.expiresAt);
-      return Boolean(expiry) && expiry >= today && expiry <= limit;
+      return text(row.status) === 'active' && Boolean(expiry) && expiry <= limit;
     });
-    const openOrder = (row: Record<string, unknown>) =>
-      ['draft', 'pending', 'approved'].includes(text(row.status));
+    const orderOpenMap = (lines: Record<string, unknown>[]) => {
+      const byOrder = new Map<string, { total: number; open: number }>();
+      for (const line of lines) {
+        if (text(line.status) && text(line.status) !== 'active') continue;
+        const oid = text(line.orderId);
+        if (!oid) continue;
+        const entry = byOrder.get(oid) ?? { total: 0, open: 0 };
+        entry.total += 1;
+        const remaining =
+          amount(line.baseQuantity) +
+          amount(line.replacementQuantity) -
+          amount(line.fulfilledQuantity) -
+          amount(line.closedQuantity);
+        if (remaining > 0n) entry.open += 1;
+        byOrder.set(oid, entry);
+      }
+      return byOrder;
+    };
+    const salesLineState = orderOpenMap(salesOrderLines);
+    const purchaseLineState = orderOpenMap(purchaseOrderLines);
+    const isOrderOpen = (
+      row: Record<string, unknown>,
+      state: Map<string, { total: number; open: number }>,
+    ) => {
+      const status = text(row.status);
+      if (status === 'draft' || status === 'pending') return true;
+      if (status !== 'approved') return false;
+      const lines = state.get(text(row.id));
+      // Orders with no line rows (e.g. minimal fixtures) stay counted as open;
+      // approved orders whose active lines are all fulfilled/closed are no longer open.
+      return !lines || lines.open > 0;
+    };
     const shippedToday = salesShipments.filter(
       (row) => day(row.occurredOn) === date && text(row.status) === 'posted',
     );
@@ -812,13 +878,17 @@ export class OperationsService {
         : null,
       sales: can('sales')
         ? {
-            openOrders: salesOrders.filter(openOrder).length,
+            openOrders: salesOrders.filter((row) =>
+              isOrderOpen(row, salesLineState),
+            ).length,
             shippedToday: shippedToday.length,
           }
         : null,
       procurement: can('procurement')
         ? {
-            openOrders: purchaseOrders.filter(openOrder).length,
+            openOrders: purchaseOrders.filter((row) =>
+              isOrderOpen(row, purchaseLineState),
+            ).length,
             receivedToday: receivedToday.length,
           }
         : null,
@@ -974,6 +1044,7 @@ export class OperationsService {
       principal,
       input.subjectId,
       scope,
+      true,
     );
     if (!subjectId || subjectId !== input.subjectId)
       throw new OperationsError('OPERATIONS_FORBIDDEN');
@@ -1061,7 +1132,8 @@ export class OperationsService {
         },
       });
     });
-    return this.target(saved ?? {});
+    const actuals = await this.targetActuals(subjectId, input.period);
+    return this.target(saved ?? {}, actuals);
   }
 
   private async targetActuals(subjectId: string, period: string) {
@@ -1126,6 +1198,7 @@ export class OperationsService {
         ? ((Number(actualMinor) / Number(targetMinor)) * 100).toFixed(1)
         : null;
     const progressPct = this.periodProgress(text(row.period));
+    const isRateMetric = metric === 'metalRate';
     const status:
       'no_data' | 'achieved' | 'on_track' | 'behind' | 'not_started' =
       actualValue === null || achievementPct === null
@@ -1136,9 +1209,13 @@ export class OperationsService {
             ? 'not_started'
             : progressPct >= 100
               ? 'behind'
-              : Number(achievementPct) >= progressPct
-                ? 'on_track'
-                : 'behind';
+              : isRateMetric
+                ? Number(achievementPct) >= 95
+                  ? 'on_track'
+                  : 'behind'
+                : Number(achievementPct) >= progressPct
+                  ? 'on_track'
+                  : 'behind';
     return {
       id: text(row.id),
       subjectId: text(row.subjectId),
@@ -1201,6 +1278,7 @@ export class OperationsService {
       principal,
       input.subjectId,
       scope,
+      true,
     );
     if (!subjectId)
       throw new OperationsError('OPERATIONS_INVALID', 'SUBJECT_REQUIRED');
@@ -1256,6 +1334,7 @@ export class OperationsService {
     scope: OperationsScope,
   ) {
     const existing = await this.getIssue(principal, id, scope);
+    await this.resolveSubject(principal, existing.subjectId, scope, true);
     if (Number(existing.version) !== input.version)
       throw new OperationsError('OPERATIONS_CONFLICT', 'VERSION_CONFLICT');
     if (existing.status === 'closed')
@@ -1274,16 +1353,26 @@ export class OperationsService {
       );
     if (input.status === 'closed' && !input.resolution?.trim())
       throw new OperationsError('OPERATIONS_INVALID', 'RESOLUTION_REQUIRED');
-    if (input.ownerId !== undefined)
+    let derivedOwnerName: string | undefined;
+    if (input.ownerId !== undefined) {
       await this.assertOwner(existing.subjectId, input.ownerId);
+      if (input.ownerId && !input.ownerName) {
+        const pos = await this.database
+          .repository('orgPositions')
+          .findOne({ filter: { id: input.ownerId } });
+        if (pos) derivedOwnerName = text(pos.name);
+      }
+    }
     const now = new Date();
     const status = input.status ?? existing.status;
-    await this.database.repository('opsIssues').updateOne({
+    const updated = await this.database.repository('opsIssues').updateOne({
       filter: { id, version: input.version },
       values: {
         ...(input.status ? { status: input.status } : {}),
         ...(input.severity ? { severity: input.severity } : {}),
-        ...(input.ownerName ? { ownerName: input.ownerName } : {}),
+        ...(input.ownerName || derivedOwnerName
+          ? { ownerName: input.ownerName ?? derivedOwnerName }
+          : {}),
         ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
         ...(input.dueAt ? { dueAt: input.dueAt } : {}),
         ...(input.resolution !== undefined
@@ -1297,6 +1386,8 @@ export class OperationsService {
         updatedAt: now,
       },
     });
+    if (!updated.record)
+      throw new OperationsError('OPERATIONS_CONFLICT', 'VERSION_CONFLICT');
     return this.getIssue(principal, id, scope);
   }
 

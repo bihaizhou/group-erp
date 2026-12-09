@@ -24,7 +24,12 @@ import {
   ui,
 } from './hooks.js';
 import { Loading, ErrorNotice, EmptyState } from './controls.js';
-import { pageFor, type ExecutionRecord, type Capabilities } from './model.js';
+import {
+  pageFor,
+  lineFacts,
+  type ExecutionRecord,
+  type Capabilities,
+} from './model.js';
 export default function ExecutionAction() {
   const { id: routeId, documentId, action = '' } = useParams(),
     id = documentId ?? routeId,
@@ -50,6 +55,7 @@ export default function ExecutionAction() {
     ),
     [reasonDraft, setReasonDraft] = useState<string | null>(null),
     [quantities, setQuantities] = useState<Record<string, string>>({}),
+    [prefilledCloseId, setPrefilledCloseId] = useState(''),
     [attempted, setAttempted] = useState(false),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(false),
@@ -59,19 +65,47 @@ export default function ExecutionAction() {
     [committed, setCommitted] = useState(false),
     lockRef = useRef(false),
     row = record.data?.data,
-    defaultReason =
-      ['submit', 'post'].includes(action) && row?.reason ? row.reason : '',
+    actionLabel = t(ui(`actions.${action}`)),
+    routine = ['submit', 'approve', 'post', 'start'].includes(action),
+    defaultReason = routine
+      ? row?.reason?.trim() || actionLabel
+      : '',
     reason = reasonDraft ?? defaultReason,
-    guard = useLeaveGuard(
+    defaultQuantities =
+      action === 'closeRemainder' && row
+        ? Object.fromEntries(
+            row.lines
+              .map((line) => {
+                const rem = lineFacts(line).remaining;
+                return rem && rem !== '0' && !rem.startsWith('-')
+                  ? ([line.id, rem] as const)
+                  : null;
+              })
+              .filter(
+                (entry): entry is readonly [string, string] => entry !== null,
+              ),
+          )
+        : {};
+  if (
+    action === 'closeRemainder' &&
+    row &&
+    prefilledCloseId !== row.id
+  ) {
+    setPrefilledCloseId(row.id);
+    setQuantities(defaultQuantities);
+  }
+  const guard = useLeaveGuard(
       !committed &&
-        !!((reasonDraft !== null && reasonDraft !== defaultReason) || Object.keys(quantities).length),
+        Boolean(
+          (reasonDraft !== null && reasonDraft !== defaultReason) ||
+            JSON.stringify(quantities) !== JSON.stringify(defaultQuantities),
+        ),
       busy,
       ownPath,
     ),
     cap = caps.data?.data.actions[action],
     allowed = cap?.visible && cap.enabled,
     back = { pathname: '..', search: location.search },
-    actionLabel = t(ui(`actions.${action}`)),
     danger = ['cancel', 'closeRemainder'].includes(action);
   const completeRead = async () => {
     const latest = await api.request<{ data: ExecutionRecord }>({
@@ -166,6 +200,10 @@ export default function ExecutionAction() {
           ?.focus();
         return;
       }
+    }
+    if (routine) {
+      void post();
+      return;
     }
     setConfirm(true);
   };
@@ -281,27 +319,34 @@ export default function ExecutionAction() {
             {!committed && (
               <>
                 {action === 'closeRemainder' &&
-                  row.lines.map((line) => (
-                    <Field key={line.id}>
-                      <FieldLabel htmlFor={`execution-close-${line.id}`}>
-                        {line.materialSnapshot.name} · {t(ui('baseQuantity'))}:{' '}
-                        {formatStockQuantity(line.baseQuantity, i18n.language)}{' '}
-                        {line.materialSnapshot.baseUnitName}
-                      </FieldLabel>
-                      <Input
-                        id={`execution-close-${line.id}`}
-                        inputMode='decimal'
-                        value={quantities[line.id] ?? ''}
-                        disabled={busy}
-                        onChange={(event) =>
-                          setQuantities((old) => ({
-                            ...old,
-                            [line.id]: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                  ))}
+                  row.lines.map((line) => {
+                    const remaining = lineFacts(line).remaining;
+                    return (
+                      <Field key={line.id}>
+                        <FieldLabel htmlFor={`execution-close-${line.id}`}>
+                          {line.materialSnapshot.name} ·{' '}
+                          {t(ui('remainingQuantity'))}:{' '}
+                          {formatStockQuantity(
+                            remaining ?? line.baseQuantity,
+                            i18n.language,
+                          )}{' '}
+                          {line.materialSnapshot.baseUnitName}
+                        </FieldLabel>
+                        <Input
+                          id={`execution-close-${line.id}`}
+                          inputMode='decimal'
+                          value={quantities[line.id] ?? ''}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setQuantities((old) => ({
+                              ...old,
+                              [line.id]: event.target.value,
+                            }))
+                          }
+                        />
+                      </Field>
+                    );
+                  })}
                 <Field data-invalid={attempted && !reason.trim()}>
                   <FieldLabel htmlFor='execution-action-reason'>
                     {t(ui('reason'))} *

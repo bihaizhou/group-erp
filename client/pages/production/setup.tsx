@@ -45,12 +45,12 @@ const materialRoles: ProductionMaterialRole[] = [
   'auxiliary',
 ];
 
-const emptyMaterial = (): MaterialDraft => ({
+const emptyMaterial = (defaultWarehouseId = ''): MaterialDraft => ({
   key: randomUuid(),
   skuId: '',
   role: 'product',
   outputType: 'metal',
-  defaultWarehouseId: '',
+  defaultWarehouseId,
   notes: '',
 });
 
@@ -112,6 +112,27 @@ function UnitEditor({
   const warehouses = setup.warehouses.filter(
     (warehouse) => warehouse.subjectId === unit.subjectId,
   );
+  const pickWarehouse = (
+    role: ProductionMaterialRole,
+    outputType: 'metal' | 'sand' | null,
+  ): string => {
+    if (warehouses.length === 1) return warehouses[0].id;
+    const matchBy = (keywords: string[]) =>
+      warehouses.find((w) => {
+        const hay = `${w.code} ${w.name}`.toUpperCase();
+        return keywords.some((kw) => hay.includes(kw));
+      })?.id ?? '';
+    if (role === 'feedstock') {
+      return matchBy(['RAW', 'SLAG', '原渣', '原料']);
+    }
+    if (role === 'auxiliary') {
+      return matchBy(['AUX', 'SPARE', '辅料', '备件']);
+    }
+    if (outputType === 'sand' || role === 'byproduct') {
+      return matchBy(['SAND', 'TAIL', '尾砂', '砂']);
+    }
+    return matchBy(['METAL', 'FINISHED', '金属', '成品']);
+  };
   const describeError = (error: unknown) => {
     const message = error instanceof Error ? error.message : '';
     if (message.includes('DUPLICATE_MATERIAL'))
@@ -239,20 +260,6 @@ function UnitEditor({
               />
             </label>
           ) : null}
-          <label className='grid gap-1 text-sm'>
-            <span>{t('production.setupFields.gatewayKey')}</span>
-            <Input
-              value={gatewayKey}
-              onChange={(event) => setGatewayKey(event.target.value)}
-            />
-          </label>
-          <label className='grid gap-1 text-sm'>
-            <span>{t('production.setupFields.fuxaPageKey')}</span>
-            <Input
-              value={fuxaPageKey}
-              onChange={(event) => setFuxaPageKey(event.target.value)}
-            />
-          </label>
           {showProfileField('status') ? (
             <label className='grid gap-1 text-sm'>
               <span>{t('production.setupFields.status')}</span>
@@ -273,6 +280,27 @@ function UnitEditor({
             </label>
           ) : null}
         </div>
+        <details className='rounded-lg border bg-muted/20 px-3 py-2'>
+          <summary className='cursor-pointer text-xs font-medium text-muted-foreground select-none'>
+            {t('production.setupFields.advancedIntegration')}
+          </summary>
+          <div className='mt-3 grid gap-3 sm:grid-cols-2'>
+            <label className='grid gap-1 text-sm'>
+              <span>{t('production.setupFields.gatewayKey')}</span>
+              <Input
+                value={gatewayKey}
+                onChange={(event) => setGatewayKey(event.target.value)}
+              />
+            </label>
+            <label className='grid gap-1 text-sm'>
+              <span>{t('production.setupFields.fuxaPageKey')}</span>
+              <Input
+                value={fuxaPageKey}
+                onChange={(event) => setFuxaPageKey(event.target.value)}
+              />
+            </label>
+          </div>
+        </details>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div>
             <p className='text-sm font-medium'>
@@ -285,7 +313,12 @@ function UnitEditor({
           <Button
             variant='outline'
             disabled={!access.canManage}
-            onClick={() => setRows((current) => [...current, emptyMaterial()])}
+            onClick={() =>
+              setRows((current) => [
+                ...current,
+                emptyMaterial(pickWarehouse('product', 'metal')),
+              ])
+            }
           >
             <Plus />
             {t('production.materialAdd')}
@@ -314,8 +347,8 @@ function UnitEditor({
                     {t('production.setupFields.notes')}
                   </th>
                 ) : null}
-                <th className='whitespace-nowrap px-3 py-2'>
-                  {t('production.actions', { defaultValue: '操作' })}
+                <th className='whitespace-nowrap px-3 py-2 text-right'>
+                  {t('production.actions')}
                 </th>
               </tr>
             </thead>
@@ -334,7 +367,7 @@ function UnitEditor({
                 <tr key={row.key} className='border-t'>
                   <td className='px-3 py-2'>
                     <select
-                      className={`${nativeSelectClass} min-w-[260px]`}
+                      className={`${nativeSelectClass} min-w-[220px] max-w-[260px]`}
                       value={row.skuId}
                       onChange={(event) =>
                         updateRow(index, { skuId: event.target.value })
@@ -352,21 +385,30 @@ function UnitEditor({
                     </select>
                   </td>
                   {showMaterialField('role') ? (
-                    <td className='px-3 py-2'>
+                    <td className='whitespace-nowrap px-3 py-2'>
                       <select
-                        className='h-8 rounded-lg border border-input bg-transparent px-2 text-sm'
+                        className={`${nativeSelectClass} min-w-28`}
                         value={row.role}
                         onChange={(event) => {
                           const role = event.target
                             .value as ProductionMaterialRole;
+                          const nextOutputType =
+                            role === 'product'
+                              ? 'metal'
+                              : role === 'byproduct'
+                                ? 'sand'
+                                : null;
                           updateRow(index, {
                             role,
-                            outputType:
-                              role === 'product'
-                                ? 'metal'
-                                : role === 'byproduct'
-                                  ? 'sand'
-                                  : null,
+                            outputType: nextOutputType,
+                            ...(row.defaultWarehouseId
+                              ? {}
+                              : {
+                                  defaultWarehouseId: pickWarehouse(
+                                    role,
+                                    nextOutputType,
+                                  ),
+                                }),
                           });
                         }}
                       >
@@ -378,16 +420,27 @@ function UnitEditor({
                       </select>
                     </td>
                   ) : null}
-                  <td className='px-3 py-2'>
+                  <td className='whitespace-nowrap px-3 py-2'>
                     {row.role === 'product' || row.role === 'byproduct' ? (
                       <select
-                        className='h-8 rounded-lg border border-input bg-transparent px-2 text-sm'
+                        className={`${nativeSelectClass} min-w-36`}
                         value={row.outputType ?? 'metal'}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const nextOutputType = event.target.value as
+                            | 'metal'
+                            | 'sand';
                           updateRow(index, {
-                            outputType: event.target.value as 'metal' | 'sand',
-                          })
-                        }
+                            outputType: nextOutputType,
+                            ...(row.defaultWarehouseId
+                              ? {}
+                              : {
+                                  defaultWarehouseId: pickWarehouse(
+                                    row.role,
+                                    nextOutputType,
+                                  ),
+                                }),
+                          });
+                        }}
                       >
                         <option value='metal'>
                           {t('production.outputTypes.metal')}
@@ -403,7 +456,7 @@ function UnitEditor({
                   {showMaterialField('defaultWarehouseId') ? (
                     <td className='px-3 py-2'>
                       <select
-                        className='h-8 min-w-44 rounded-lg border border-input bg-transparent px-2 text-sm'
+                        className={`${nativeSelectClass} min-w-40`}
                         value={row.defaultWarehouseId}
                         onChange={(event) =>
                           updateRow(index, {
@@ -425,6 +478,7 @@ function UnitEditor({
                   {showMaterialField('notes') ? (
                     <td className='px-3 py-2'>
                       <Input
+                        className='min-w-40'
                         value={row.notes}
                         onChange={(event) =>
                           updateRow(index, { notes: event.target.value })
@@ -432,9 +486,12 @@ function UnitEditor({
                       />
                     </td>
                   ) : null}
-                  <td className='px-3 py-2'>
+                  <td className='px-3 py-2 text-right'>
                     <Button
                       variant='ghost'
+                      size='icon-sm'
+                      aria-label={t('production.remove')}
+                      title={t('production.remove')}
                       disabled={!access.canManage}
                       onClick={() =>
                         setRows((current) =>
@@ -442,8 +499,7 @@ function UnitEditor({
                         )
                       }
                     >
-                      <Trash2 />
-                      {t('production.remove')}
+                      <Trash2 className='size-4' />
                     </Button>
                   </td>
                 </tr>
@@ -509,7 +565,7 @@ export default function ProductionSetupPage() {
     configuredUnit ??
     scopedUnits[0];
   return (
-    <PageContainer className='max-w-5xl'>
+    <PageContainer className='max-w-7xl'>
       <PageHeader
         title={t('production.setup')}
         description={t('production.setupDescription')}

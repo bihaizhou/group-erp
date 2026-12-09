@@ -1,7 +1,12 @@
 export type HseOption = { id: string; name: string };
 export type HseUnitOption = HseOption & { subjectId: string };
-export type HseEmployeeOption = HseOption & { code: string; subjectId: string };
+export type HseEmployeeOption = HseOption & {
+  code: string;
+  subjectId: string;
+  unitId?: string | null;
+};
 export type HseOptions = {
+  currentEmployeeId?: string | null;
   subjects: HseOption[];
   units: HseUnitOption[];
   employees: HseEmployeeOption[];
@@ -80,6 +85,7 @@ export type HseCertificate = {
   subjectId: string;
   subjectName: string;
   holderType: string;
+  holderId?: string | null;
   holderName: string;
   certType: string;
   certNo: string;
@@ -121,11 +127,13 @@ export type HseWorkPermit = {
   location: string;
   contractorId: string | null;
   applicantId: string;
+  applicantName?: string | null;
   validFrom: string;
   validTo: string;
   riskMeasures: string[];
   gasTest: Record<string, unknown> | null;
   approverId: string | null;
+  approverName?: string | null;
   approvedAt: string | null;
   status: string;
   linkedMaintenanceOrderId: string | null;
@@ -161,6 +169,7 @@ export type HseAction = {
   status: string;
   completedAt: string | null;
   verifiedBy: string | null;
+  verifiedByName?: string | null;
   verifiedAt: string | null;
   version: number;
 };
@@ -175,6 +184,9 @@ export type HseOverview = {
     hazardsOpen: number;
     hazardsOverdue: number;
     certificatesExpiring90: number;
+    actionsOpen?: number;
+    actionsOverdue?: number;
+    workPermitsActive?: number;
   };
   recentIncidents: HseIncident[];
   recentHazards: HseHazard[];

@@ -55,31 +55,21 @@ import {
   type ExecutionRecord,
   type Capabilities,
   type Page,
-  type StoredLine,
 } from './model.js';
-type QuantityCell = readonly [string, string | undefined];
-function quantityCells(
-  line: StoredLine,
-  order: boolean,
-  transfer: boolean,
-): QuantityCell[] {
-  if (order)
-    return [
-      ['fulfilledQuantity', line.fulfilledQuantity],
-      ['returnedQuantity', line.returnedQuantity],
-      ['netExecuted', lineFacts(line).net],
-      ['remainingQuantity', lineFacts(line).remaining],
-      ['closedQuantity', line.closedQuantity],
-    ];
-  if (transfer)
-    return [
-      ['dispatchedQuantity', line.dispatchedQuantity],
-      ['receivedQuantity', line.receivedQuantity],
-      ['discrepancyQuantity', line.discrepancyQuantity],
-      ['transit', lineFacts(line).transit],
-      ['remainingQuantity', lineFacts(line).transferRemaining],
-    ];
-  return [];
+function formatMoney(
+  value: string | null | undefined,
+  currency: string | undefined,
+  locale: string,
+) {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = Number(value);
+  const formatted = Number.isFinite(num)
+    ? new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
+      }).format(num)
+    : value;
+  return currency ? `${formatted} ${currency}` : formatted;
 }
 interface Audit {
   id: string;
@@ -170,32 +160,42 @@ export default function ExecutionDetail() {
         {t(ui(`actions.${action}`))}
       </Button>
     );
-  const detailLineFields = [
-    'material',
-    ...(config.kind === 'stockCounts'
-      ? ['baselineQuantity', 'countedQuantity', 'reason']
-      : ['quantity', 'baseQuantity']),
-    ...(isOrder(config)
-      ? [
-          ...(priceVisible ? ['unitPrice', 'amount'] : []),
-          'fulfilledQuantity',
-          'returnedQuantity',
-          'netExecuted',
-          'remainingQuantity',
-          'closedQuantity',
-        ]
-      : []),
-    ...(config.kind === 'stockTransfers'
-      ? [
-          'dispatchedQuantity',
-          'receivedQuantity',
-          'discrepancyQuantity',
-          'transit',
-          'remainingQuantity',
-        ]
-      : []),
-    ...(row?.kind ? ['quality'] : []),
-  ].filter((field) => field === 'material' || showLine(field));
+  const showQuantityColumn =
+      showLine('quantity') || showLine('baseQuantity'),
+    showOrderProgress =
+      showLine('fulfilledQuantity') ||
+      showLine('returnedQuantity') ||
+      showLine('netExecuted'),
+    showOrderRemainder =
+      showLine('remainingQuantity') || showLine('closedQuantity'),
+    showTransferDispatch = showLine('dispatchedQuantity') || showLine('transit'),
+    showTransferReceive =
+      showLine('receivedQuantity') || showLine('discrepancyQuantity'),
+    detailLineFields = [
+      'material',
+      ...(config.kind === 'stockCounts'
+        ? ['baselineQuantity', 'countedQuantity', 'reason'].filter(showLine)
+        : showQuantityColumn
+          ? ['quantity']
+          : []),
+      ...(isOrder(config)
+        ? [
+            ...(priceVisible
+              ? ['unitPrice', 'amount'].filter(showLine)
+              : []),
+            ...(showOrderProgress ? ['fulfilledQuantity'] : []),
+            ...(showOrderRemainder ? ['remainingQuantity'] : []),
+          ]
+        : []),
+      ...(config.kind === 'stockTransfers'
+        ? [
+            ...(showTransferDispatch ? ['dispatchedQuantity'] : []),
+            ...(showTransferReceive ? ['receivedQuantity'] : []),
+            ...(showLine('remainingQuantity') ? ['remainingQuantity'] : []),
+          ]
+        : []),
+      ...(row?.kind && showLine('quality') ? ['quality'] : []),
+    ];
   return (
     <>
       <RouteChildPage>
@@ -417,14 +417,34 @@ export default function ExecutionDetail() {
                       ...(row.evidence ? [['evidence', row.evidence]] : []),
                       ...(row.productionEvidence
                         ? [
+                            ...(row.productionEvidence.reference &&
+                            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
+                              row.productionEvidence.reference.trim(),
+                            )
+                              ? [
+                                  [
+                                    'productionReference',
+                                    row.productionEvidence.reference,
+                                  ],
+                                ]
+                              : []),
                             [
-                              'productionReference',
-                              row.productionEvidence.reference,
+                              'productionTitle',
+                              row.productionEvidence.title
+                                ?.replace(/\bday\b/gu, t('production.shiftDay'))
+                                .replace(
+                                  /\bnight\b/gu,
+                                  t('production.shiftNight'),
+                                ),
                             ],
-                            ['productionTitle', row.productionEvidence.title],
                             [
                               'productionDescription',
-                              row.productionEvidence.description,
+                              row.productionEvidence.description
+                                ?.replace(/\bday\b/gu, t('production.shiftDay'))
+                                .replace(
+                                  /\bnight\b/gu,
+                                  t('production.shiftNight'),
+                                ),
                             ],
                           ]
                         : []),
@@ -437,7 +457,7 @@ export default function ExecutionDetail() {
                       .map(([label, value]) => (
                         <div
                           key={label}
-                          className='grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-2'
+                          className='grid min-w-0 grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'
                         >
                           <dt className='text-sm text-muted-foreground'>
                             {t(ui(label!))}
@@ -455,8 +475,9 @@ export default function ExecutionDetail() {
                   <CardTitle className='flex items-baseline justify-between gap-4'>
                     <span>{t(ui('lines'))}</span>
                     {isOrder(config) && row.totalAmount ? (
-                      <span className='text-sm font-normal text-muted-foreground'>
-                        {t(ui('totalAmount'))}: {row.totalAmount} {row.currency}
+                      <span className='text-sm font-normal text-muted-foreground tabular-nums'>
+                        {t(ui('totalAmount'))}:{' '}
+                        {formatMoney(row.totalAmount, row.currency, i18n.language)}
                       </span>
                     ) : null}
                   </CardTitle>
@@ -471,141 +492,268 @@ export default function ExecutionDetail() {
                       }
                     />
                   ) : (
-                    <div className='overflow-hidden rounded-lg border'>
+                    <div className='overflow-x-auto rounded-lg border'>
                       <Table>
                         <TableHeader>
                           <TableRow>
                             {detailLineFields.map((field) => (
-                              <TableHead key={field}>{t(ui(field))}</TableHead>
+                              <TableHead
+                                key={field}
+                                className={
+                                  [
+                                    'quantity',
+                                    'unitPrice',
+                                    'amount',
+                                    'baselineQuantity',
+                                    'countedQuantity',
+                                    'fulfilledQuantity',
+                                    'remainingQuantity',
+                                    'dispatchedQuantity',
+                                    'receivedQuantity',
+                                  ].includes(field)
+                                    ? 'whitespace-nowrap text-right'
+                                    : 'whitespace-nowrap'
+                                }
+                              >
+                                {t(ui(field))}
+                              </TableHead>
                             ))}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {row.lines
                             .slice((linePage - 1) * 50, linePage * 50)
-                            .map((line) => (
-                              <TableRow key={line.id}>
-                                <TableCell className='max-w-sm'>
-                                  <p className='font-medium'>
-                                    {line.materialSnapshot.name ?? '—'}
-                                  </p>
-                                  <p className='mt-1 text-xs text-muted-foreground'>
-                                    {line.materialSnapshot.code} ·{' '}
-                                    {Object.values(
-                                      line.materialSnapshot.attributeValues ??
-                                        {},
-                                    ).join(' · ')}
-                                  </p>
-                                  {line.sourceSnapshot && (
-                                    <Link
-                                      className='mt-1 block text-xs text-primary underline-offset-4 hover:underline'
-                                      to={link(
-                                        `related/${line.sourceSnapshot.id}`,
-                                      )}
-                                    >
-                                      {line.sourceSnapshot.code}
-                                    </Link>
-                                  )}
-                                </TableCell>
-                                {config.kind === 'stockCounts' ? (
-                                  <>
-                                    {showLine('baselineQuantity') && (
-                                      <TableCell className='tabular-nums'>
-                                        {formatStockQuantity(
-                                          line.baselineQuantity ?? '0',
-                                          i18n.language,
-                                        )}{' '}
-                                        {line.materialSnapshot.baseUnitName}
-                                      </TableCell>
-                                    )}
-                                    {showLine('countedQuantity') && (
-                                      <TableCell className='tabular-nums'>
-                                        {line.actualQuantity === null ||
-                                        line.actualQuantity === undefined
-                                          ? '—'
-                                          : formatStockQuantity(
-                                              line.actualQuantity,
-                                              i18n.language,
-                                            )}{' '}
-                                        {line.materialSnapshot.baseUnitName}
-                                      </TableCell>
-                                    )}
-                                    {showLine('reason') && (
-                                      <TableCell>
-                                        <OverflowText
-                                          text={line.reason ?? '—'}
-                                          className='block max-w-xs truncate'
-                                        />
-                                      </TableCell>
-                                    )}
-                                  </>
-                                ) : (
-                                  <>
-                                    {showLine('quantity') && (
-                                      <TableCell className='whitespace-nowrap tabular-nums'>
-                                        {formatStockQuantity(
-                                          line.quantity,
-                                          i18n.language,
-                                        )}{' '}
-                                        {line.materialSnapshot.unitName}
-                                      </TableCell>
-                                    )}
-                                    {showLine('baseQuantity') && (
-                                      <TableCell className='whitespace-nowrap tabular-nums'>
-                                        {formatStockQuantity(
-                                          line.baseQuantity,
-                                          i18n.language,
-                                        )}{' '}
-                                        {line.materialSnapshot.baseUnitName}
-                                      </TableCell>
-                                    )}
-                                  </>
-                                )}
-                                {isOrder(config) &&
-                                  priceVisible &&
-                                  showLine('unitPrice') && (
-                                    <TableCell className='tabular-nums'>
-                                      {line.unitPrice ?? '—'} {row.currency}
-                                    </TableCell>
-                                  )}
-                                {isOrder(config) &&
-                                  priceVisible &&
-                                  showLine('amount') && (
-                                    <TableCell className='tabular-nums'>
-                                      {line.amount ?? '—'} {row.currency}
-                                    </TableCell>
-                                  )}
-                                {quantityCells(
-                                  line,
-                                  isOrder(config),
-                                  config.kind === 'stockTransfers',
-                                )
-                                  .filter(([field]) => showLine(field))
-                                  .map(([field, value]) => (
-                                    <TableCell
-                                      key={field}
-                                      className='whitespace-nowrap tabular-nums'
-                                    >
-                                      {value === undefined
-                                        ? '—'
-                                        : formatStockQuantity(
-                                            value,
-                                            i18n.language,
-                                          )}{' '}
-                                      {line.materialSnapshot.baseUnitName}
-                                    </TableCell>
-                                  ))}
-                                {row.kind && showLine('quality') && (
-                                  <TableCell>
-                                    {t(
-                                      ui(
-                                        `qualities.${line.quality ?? 'qualified'}`,
-                                      ),
+                            .map((line) => {
+                              const facts = lineFacts(line),
+                                baseUnit =
+                                  line.materialSnapshot.baseUnitName ?? '';
+                              return (
+                                <TableRow key={line.id}>
+                                  <TableCell className='max-w-xs'>
+                                    <p className='font-medium'>
+                                      {line.materialSnapshot.name ?? '—'}
+                                    </p>
+                                    <p className='mt-1 text-xs text-muted-foreground'>
+                                      {[
+                                        line.materialSnapshot.code,
+                                        ...Object.values(
+                                          line.materialSnapshot.attributeValues ??
+                                            {},
+                                        ),
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                    {line.sourceSnapshot && (
+                                      <Link
+                                        className='mt-1 block text-xs text-primary underline-offset-4 hover:underline'
+                                        to={link(
+                                          `related/${line.sourceSnapshot.id}`,
+                                        )}
+                                      >
+                                        {line.sourceSnapshot.code}
+                                      </Link>
                                     )}
                                   </TableCell>
-                                )}
-                              </TableRow>
-                            ))}
+                                  {config.kind === 'stockCounts' ? (
+                                    <>
+                                      {showLine('baselineQuantity') && (
+                                        <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                          {formatStockQuantity(
+                                            line.baselineQuantity ?? '0',
+                                            i18n.language,
+                                          )}{' '}
+                                          {baseUnit}
+                                        </TableCell>
+                                      )}
+                                      {showLine('countedQuantity') && (
+                                        <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                          {line.actualQuantity === null ||
+                                          line.actualQuantity === undefined
+                                            ? '—'
+                                            : `${formatStockQuantity(
+                                                line.actualQuantity,
+                                                i18n.language,
+                                              )} ${baseUnit}`}
+                                        </TableCell>
+                                      )}
+                                      {showLine('reason') && (
+                                        <TableCell>
+                                          <OverflowText
+                                            text={line.reason ?? '—'}
+                                            className='block max-w-xs truncate'
+                                          />
+                                        </TableCell>
+                                      )}
+                                    </>
+                                  ) : (
+                                    showQuantityColumn && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        {showLine('quantity') && (
+                                          <div>
+                                            {formatStockQuantity(
+                                              line.quantity,
+                                              i18n.language,
+                                            )}{' '}
+                                            {line.materialSnapshot.unitName}
+                                          </div>
+                                        )}
+                                        {showLine('baseQuantity') &&
+                                          (!showLine('quantity') ||
+                                            line.unitId !== line.baseUnitId ||
+                                            line.quantity !==
+                                              line.baseQuantity) && (
+                                            <div className='text-xs text-muted-foreground'>
+                                              {formatStockQuantity(
+                                                line.baseQuantity,
+                                                i18n.language,
+                                              )}{' '}
+                                              {baseUnit}
+                                            </div>
+                                          )}
+                                      </TableCell>
+                                    )
+                                  )}
+                                  {isOrder(config) &&
+                                    priceVisible &&
+                                    showLine('unitPrice') && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        {formatMoney(
+                                          line.unitPrice,
+                                          row.currency,
+                                          i18n.language,
+                                        )}
+                                      </TableCell>
+                                    )}
+                                  {isOrder(config) &&
+                                    priceVisible &&
+                                    showLine('amount') && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        {formatMoney(
+                                          line.amount,
+                                          row.currency,
+                                          i18n.language,
+                                        )}
+                                      </TableCell>
+                                    )}
+                                  {isOrder(config) && showOrderProgress && (
+                                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <div>
+                                        {line.fulfilledQuantity === undefined
+                                          ? '—'
+                                          : `${formatStockQuantity(line.fulfilledQuantity, i18n.language)} ${baseUnit}`}
+                                      </div>
+                                      {((showLine('returnedQuantity') &&
+                                        line.returnedQuantity &&
+                                        line.returnedQuantity !== '0') ||
+                                        (showLine('netExecuted') &&
+                                          facts.net !== undefined &&
+                                          facts.net !==
+                                            line.fulfilledQuantity)) && (
+                                        <div className='text-xs text-muted-foreground'>
+                                          {showLine('returnedQuantity') &&
+                                          line.returnedQuantity &&
+                                          line.returnedQuantity !== '0'
+                                            ? `${t(ui('returnedQuantity'))} ${formatStockQuantity(line.returnedQuantity, i18n.language)}`
+                                            : ''}
+                                          {showLine('returnedQuantity') &&
+                                          line.returnedQuantity &&
+                                          line.returnedQuantity !== '0' &&
+                                          showLine('netExecuted') &&
+                                          facts.net !== undefined
+                                            ? ' · '
+                                            : ''}
+                                          {showLine('netExecuted') &&
+                                          facts.net !== undefined &&
+                                          facts.net !== line.fulfilledQuantity
+                                            ? `${t(ui('netExecuted'))} ${formatStockQuantity(facts.net, i18n.language)}`
+                                            : ''}
+                                        </div>
+                                      )}
+                                    </TableCell>
+                                  )}
+                                  {isOrder(config) && showOrderRemainder && (
+                                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <div>
+                                        {facts.remaining === undefined
+                                          ? '—'
+                                          : `${formatStockQuantity(facts.remaining, i18n.language)} ${baseUnit}`}
+                                      </div>
+                                      {showLine('closedQuantity') &&
+                                        line.closedQuantity &&
+                                        line.closedQuantity !== '0' && (
+                                          <div className='text-xs text-muted-foreground'>
+                                            {t(ui('closedQuantity'))}{' '}
+                                            {formatStockQuantity(
+                                              line.closedQuantity,
+                                              i18n.language,
+                                            )}
+                                          </div>
+                                        )}
+                                    </TableCell>
+                                  )}
+                                  {config.kind === 'stockTransfers' &&
+                                    showTransferDispatch && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        <div>
+                                          {line.dispatchedQuantity === undefined
+                                            ? '—'
+                                            : `${formatStockQuantity(line.dispatchedQuantity, i18n.language)} ${baseUnit}`}
+                                        </div>
+                                        {showLine('transit') &&
+                                          facts.transit !== undefined &&
+                                          facts.transit !== '0' && (
+                                            <div className='text-xs text-muted-foreground'>
+                                              {t(ui('transit'))}{' '}
+                                              {formatStockQuantity(
+                                                facts.transit,
+                                                i18n.language,
+                                              )}
+                                            </div>
+                                          )}
+                                      </TableCell>
+                                    )}
+                                  {config.kind === 'stockTransfers' &&
+                                    showTransferReceive && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        <div>
+                                          {line.receivedQuantity === undefined
+                                            ? '—'
+                                            : `${formatStockQuantity(line.receivedQuantity, i18n.language)} ${baseUnit}`}
+                                        </div>
+                                        {showLine('discrepancyQuantity') &&
+                                          line.discrepancyQuantity &&
+                                          line.discrepancyQuantity !== '0' && (
+                                            <div className='text-xs text-muted-foreground'>
+                                              {t(ui('discrepancyQuantity'))}{' '}
+                                              {formatStockQuantity(
+                                                line.discrepancyQuantity,
+                                                i18n.language,
+                                              )}
+                                            </div>
+                                          )}
+                                      </TableCell>
+                                    )}
+                                  {config.kind === 'stockTransfers' &&
+                                    showLine('remainingQuantity') && (
+                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        {facts.transferRemaining === undefined
+                                          ? '—'
+                                          : `${formatStockQuantity(facts.transferRemaining, i18n.language)} ${baseUnit}`}
+                                      </TableCell>
+                                    )}
+                                  {row.kind && showLine('quality') && (
+                                    <TableCell className='whitespace-nowrap'>
+                                      {t(
+                                        ui(
+                                          `qualities.${line.quality ?? 'qualified'}`,
+                                        ),
+                                      )}
+                                    </TableCell>
+                                  )}
+                                </TableRow>
+                              );
+                            })}
                         </TableBody>
                       </Table>
                     </div>
@@ -649,7 +797,7 @@ export default function ExecutionDetail() {
                           >
                             <span>
                               <Link
-                                to={`/functions/requisitions/requests/${item.requestId}`}
+                                to={`/functions/procurement/requests/${item.requestId}`}
                                 className='text-primary underline-offset-4 hover:underline'
                               >
                                 {item.requestCode ?? item.requestId}
@@ -943,13 +1091,15 @@ function RelatedDocuments({
           ? 'salesOrderId'
           : config.kind === 'stockTransfers'
             ? 'transferId'
-            : 'originalDocumentId',
+            : config.kind === 'stockCounts'
+              ? 'countId'
+              : 'originalDocumentId',
     result = useExecutionQuery<Page<ExecutionRecord>>(
       'warehouse/documents',
       { subjectId: row.subjectId, [field]: row.id, page, pageSize: 10 },
-      read.can && config.kind !== 'stockCounts',
+      read.can,
     );
-  if (config.kind === 'stockCounts' || !read.can) return null;
+  if (!read.can) return null;
   return (
     <Card>
       <CardHeader>

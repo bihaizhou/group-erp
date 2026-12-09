@@ -30,6 +30,7 @@ type SkuCostRow = {
   skuId: string;
   skuCode: string;
   skuName: string;
+  unitName?: string;
   inboundQty: number;
   inboundCost: number;
   outboundQty: number;
@@ -131,6 +132,12 @@ export function MovingAverageCostDialog({
     );
   };
 
+  const formatMoney = (value: number) =>
+    value.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='sm:max-w-5xl'>
@@ -158,29 +165,23 @@ export function MovingAverageCostDialog({
           <div className='flex flex-wrap items-center gap-3 text-xs text-muted-foreground'>
             <span>
               {t('finance.costing.inboundSummary')}
-              <strong>
-                ¥{(report?.totals.inboundCost ?? 0).toLocaleString()}
-              </strong>
+              <strong>¥{formatMoney(report?.totals.inboundCost ?? 0)}</strong>
             </span>
             {(report?.totals.wipTransferCost ?? 0) > 0 ? (
               <span>
                 {t('finance.costing.wipTransferSummary')}
                 <strong>
-                  ¥{(report?.totals.wipTransferCost ?? 0).toLocaleString()}
+                  ¥{formatMoney(report?.totals.wipTransferCost ?? 0)}
                 </strong>
               </span>
             ) : null}
             <span>
               {t('finance.costing.outboundSummary')}
-              <strong>
-                ¥{(report?.totals.outboundCost ?? 0).toLocaleString()}
-              </strong>
+              <strong>¥{formatMoney(report?.totals.outboundCost ?? 0)}</strong>
             </span>
             <span>
               {t('finance.costing.endingSummary')}
-              <strong>
-                ¥{(report?.totals.endingValue ?? 0).toLocaleString()}
-              </strong>
+              <strong>¥{formatMoney(report?.totals.endingValue ?? 0)}</strong>
             </span>
             <Button
               size='sm'
@@ -229,6 +230,9 @@ export function MovingAverageCostDialog({
                     {t('finance.costing.colInboundQty')}
                   </TableHead>
                   <TableHead className='px-2.5 text-right text-xs'>
+                    {t('finance.costing.colInboundCost')}
+                  </TableHead>
+                  <TableHead className='px-2.5 text-right text-xs'>
                     {t('finance.costing.colOutboundQty')}
                   </TableHead>
                   <TableHead className='px-2.5 text-right text-xs'>
@@ -249,7 +253,7 @@ export function MovingAverageCostDialog({
                 {items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={8}
+                      colSpan={9}
                       className='py-8 text-center text-xs text-muted-foreground'
                     >
                       {t('finance.costing.empty')}
@@ -267,23 +271,27 @@ export function MovingAverageCostDialog({
                       >
                         {r.skuName}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
-                        {r.inboundQty}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        {r.inboundQty} {r.unitName ?? ''}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
-                        {r.outboundQty}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        ¥{formatMoney(r.inboundCost)}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
-                        ¥{r.outboundCost.toLocaleString()}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        {r.outboundQty} {r.unitName ?? ''}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
-                        {r.endingQty}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        ¥{formatMoney(r.outboundCost)}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs tabular-nums'>
-                        ¥{r.endingAvgUnitCost.toLocaleString()}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        {r.endingQty} {r.unitName ?? ''}
                       </TableCell>
-                      <TableCell className='px-2.5 text-right text-xs font-medium tabular-nums'>
-                        ¥{r.endingValue.toLocaleString()}
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                        ¥{formatMoney(r.endingAvgUnitCost)}
+                        {r.unitName ? `/${r.unitName}` : ''}
+                      </TableCell>
+                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs font-medium tabular-nums'>
+                        ¥{formatMoney(r.endingValue)}
                       </TableCell>
                     </TableRow>
                   ))
@@ -364,7 +372,10 @@ export function VoucherWorkbenchDialog({
         data: { filename: string; csv: string; count: number };
       }>({
         path: 'finance/vouchers/export',
-        query: { subjectId, period, format },
+        method: canManage ? 'POST' : 'GET',
+        ...(canManage
+          ? { json: { subjectId, period, format } }
+          : { query: { subjectId, period, format } }),
       }),
     onSuccess: (res) => {
       if (res.data.count === 0) {

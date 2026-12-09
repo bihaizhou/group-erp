@@ -19,17 +19,19 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import { databaseManagerToken } from '@nocobase/db';
-import { createHash, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import { accessFor } from '../providers/field-access.js';
 import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
 import { resourceFieldNames } from '../providers/field-catalog.js';
-import { warehouseCreate } from '../providers/execution-model.js';
 import { warehouseServiceToken } from '../providers/execution.js';
 import type { WarehouseAccess } from '../providers/warehouse-service.js';
-import { companyScopedWarehouseDraftAccess } from '../providers/company-scoped-policies.js';
+import {
+  cancelShiftReportStockDocuments,
+  syncShiftReportConsumeOutbounds,
+  syncShiftReportInbounds,
+} from '../providers/production-stock-sync.js';
 import {
   assertPeriodOpen,
   recordFinanceAudit,
@@ -37,6 +39,7 @@ import {
 import {
   attendanceQuery,
   attendanceSave,
+  attendanceSummaryQuery,
   downtimeCancel,
   downtimeClose,
   downtimeInput,
@@ -93,20 +96,6 @@ const errors = {
 };
 const object = z.record(z.string(), z.unknown());
 
-function productionInboundRequestKey(
-  reportId: string,
-  version: number,
-  warehouseId?: string,
-) {
-  // Stable across retries, distinct per warehouse for multi-warehouse splits,
-  // and distinct after a report is voided/reopened and confirmed again.
-  const seed = warehouseId
-    ? `production-inbound:${reportId}:${version}:${warehouseId}`
-    : `production-inbound:${reportId}:${version}`;
-  const hash = createHash('sha256').update(seed).digest('hex');
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
-
 function toApiError(error: ProductionError) {
   const status =
     error.code === 'PRODUCTION_FORBIDDEN'
@@ -140,6 +129,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       '/report-context',
       '/report',
       '/attendance',
+      '/attendance-summary',
       '/setup',
       '/setup/:unitId',
       '/schedules',
@@ -746,12 +736,32 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           );
         }
         const user = actor(c);
-        const data = await service.confirmShiftReport(
+        const scope = await scoped(c);
+        await service.confirmShiftReport(
           user,
           id,
           c.req.valid('json').version,
-          await scoped(c),
+          scope,
         );
+        // Auto-generate multi-warehouse production receipt(s) and feedstock /
+        // auxiliary consumption outbound(s) sequentially on confirmation (avoid
+        // parallel warehouse masterLock contention on SQLite single-conn pool).
+        const inboundResult = await syncShiftReportInbounds({
+          database,
+          service,
+          warehouse,
+          actor: user,
+          reportId: id,
+          scope,
+        });
+        const outboundResult = await syncShiftReportConsumeOutbounds({
+          database,
+          warehouse,
+          actor: user,
+          reportId: id,
+          allowEmpty: true,
+        });
+        const data = await service.getShiftReport(user, id, scope);
         if (reportRow && typeof reportRow.subjectId === 'string') {
           await recordFinanceAudit(database, {
             subjectId: reportRow.subjectId,
@@ -759,7 +769,12 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             entityId: id,
             action: 'create',
             actorId: user.id,
-            after: { status: 'confirmed', reportDate: reportRow.reportDate },
+            after: {
+              status: 'confirmed',
+              reportDate: reportRow.reportDate,
+              inboundDocumentIds: inboundResult.documentIds,
+              outboundDocumentIds: outboundResult.documentIds,
+            },
           });
         }
         return c.json({ data });
@@ -794,12 +809,26 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         }
         const user = actor(c);
         const payload = c.req.valid('json');
-        const data = await service.voidShiftReport(
+        const scope = await scoped(c);
+        // Validate void preconditions and collect linked unposted stock
+        // documents before mutating anything; posted documents still block void.
+        const prepared = await service.prepareShiftReportVoid(
           user,
           id,
           payload,
-          await scoped(c),
+          scope,
         );
+        await cancelShiftReportStockDocuments({
+          database,
+          warehouse,
+          actor: user,
+          subjectId: prepared.subjectId,
+          reportId: id,
+          reportVersion: payload.version,
+          reason: payload.reason,
+          documents: prepared.cancellableDocuments,
+        });
+        const data = await service.voidShiftReport(user, id, payload, scope);
         if (reportRow && typeof reportRow.subjectId === 'string') {
           await recordFinanceAudit(database, {
             subjectId: reportRow.subjectId,
@@ -809,7 +838,13 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             actorId: user.id,
             reason:
               typeof payload.reason === 'string' ? payload.reason : undefined,
-            after: { status: 'void', reportDate: reportRow.reportDate },
+            after: {
+              status: 'void',
+              reportDate: reportRow.reportDate,
+              cancelledStockDocumentIds: prepared.cancellableDocuments.map(
+                (doc) => doc.id,
+              ),
+            },
           });
         }
         return c.json({ data });
@@ -826,15 +861,31 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       apiValidator('json', shiftReportMutation),
-      async (c) =>
-        c.json({
+      async (c) => {
+        const { id } = c.req.valid('param');
+        const reportRow = (await database
+          .repository('prdShiftReports')
+          .findOne({ filter: { id } })) as Record<string, unknown> | null;
+        if (
+          reportRow &&
+          typeof reportRow.subjectId === 'string' &&
+          typeof reportRow.reportDate === 'string'
+        ) {
+          await assertPeriodOpen(
+            database,
+            reportRow.subjectId,
+            reportRow.reportDate,
+          );
+        }
+        return c.json({
           data: await service.reopenShiftReport(
             actor(c),
-            c.req.valid('param').id,
+            id,
             c.req.valid('json').version,
             await scoped(c),
           ),
-        }),
+        });
+      },
     );
 
     router.post(
@@ -847,6 +898,21 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       async (c) => {
+        const reportId = c.req.valid('param').id;
+        const reportRow = (await database
+          .repository('prdShiftReports')
+          .findOne({ filter: { id: reportId } })) as Record<string, unknown> | null;
+        if (
+          reportRow &&
+          typeof reportRow.subjectId === 'string' &&
+          typeof reportRow.reportDate === 'string'
+        ) {
+          await assertPeriodOpen(
+            database,
+            reportRow.subjectId,
+            reportRow.reportDate,
+          );
+        }
         const [create, receipt] = await Promise.all([
           c.get('authz').authorize({
             resource: { type: 'composite', id: 'warehouse.documents' },
@@ -858,107 +924,28 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           }),
         ]);
         const scope = await scoped(c);
-        const draft = await service.inboundDraft(
-          actor(c),
-          c.req.valid('param').id,
-          scope,
-        );
-        if (draft.documentId)
-          return c.json({
-            data: await service.getShiftReport(
-              actor(c),
-              draft.report.id,
-              scope,
-            ),
-          });
-        const subjectId = draft.report.subjectId;
-        // Either an authorized warehouse operator OR the production manager who
-        // passed `allowed('manage')` + company-scoped `service.inboundDraft`
-        // may create the initial draft document; posting still strictly belongs
-        // to warehouse operators + reviewers.
         const hasExplicitWarehouse =
           create.effect !== 'deny' &&
           receipt.effect !== 'deny' &&
           Boolean(create.conditions?.database) &&
           Boolean(receipt.conditions?.database);
-        const access: WarehouseAccess = hasExplicitWarehouse
+        const explicitAccess: WarehouseAccess | null = hasExplicitWarehouse
           ? {
               policies: create.conditions!.database!,
               types: { productionReceipt: receipt.conditions!.database! },
             }
-          : await companyScopedWarehouseDraftAccess(
-              database,
-              subjectId,
-              'productionReceipt',
-            );
-        // Group output lines by destination warehouse so multi-warehouse shift
-        // reports (e.g. metals -> metal warehouse, tailing sand -> raw yard)
-        // generate one production receipt draft per warehouse.
-        const byWarehouse = new Map<string, typeof draft.lines>();
-        for (const line of draft.lines) {
-          const group = byWarehouse.get(line.warehouseId) ?? [];
-          group.push(line);
-          byWarehouse.set(line.warehouseId, group);
-        }
-        const multiWarehouse = byWarehouse.size > 1;
-        for (const [warehouseId, groupLines] of byWarehouse.entries()) {
-          const requestKey = productionInboundRequestKey(
-            draft.report.id,
-            draft.report.version,
-            multiWarehouse ? warehouseId : undefined,
-          );
-          const document = await warehouse.save(
-            undefined,
-            warehouseCreate.parse({
-              requestKey,
-              content: {
-                kind: 'productionReceipt',
-                subjectId,
-                warehouseId,
-                occurredOn: draft.report.reportDate,
-                reason: `生产班报 ${draft.report.id}`,
-                notes: '',
-                productionEvidence: {
-                  reference: draft.report.id,
-                  title: `${draft.report.unitName} ${draft.report.reportDate} ${draft.report.shift}`,
-                  description: '由生产班报确认后自动生成，待仓库核对过账。',
-                  occurredOn: draft.report.reportDate,
-                  shiftReportId: draft.report.id,
-                },
-                lines: groupLines.map((line) => ({
-                  id: randomUUID(),
-                  selection: {
-                    kind: 'known' as const,
-                    subjectId,
-                    skuId: line.skuId,
-                    quantity: line.quantity,
-                    unitId: line.unitId,
-                  },
-                  quality: 'qualified' as const,
-                  notes: '',
-                })),
-              },
-            }),
-            actor(c),
-            access,
-          );
-          const documentId = typeof document.id === 'string' ? document.id : '';
-          if (!documentId)
-            throw new ProductionError(
-              'PRODUCTION_CONFLICT',
-              'INBOUND_DOCUMENT_MISSING',
-            );
-          await service.linkInbound(
-            actor(c),
-            draft.report.id,
-            documentId,
-            scope,
-            multiWarehouse ? warehouseId : undefined,
-            groupLines.map((line) => line.skuId),
-          );
-        }
+          : null;
+        await syncShiftReportInbounds({
+          database,
+          service,
+          warehouse,
+          actor: actor(c),
+          reportId,
+          scope,
+          explicitAccess,
+        });
         return c.json({
-          data: await service.getShiftReport(actor(c), draft.report.id, scope),
+          data: await service.getShiftReport(actor(c), reportId, scope),
         });
       },
     );
@@ -1154,6 +1141,25 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             actor(c),
             c.req.valid('param').id,
             c.req.valid('json'),
+            await scoped(c),
+          ),
+        }),
+    );
+
+    router.get(
+      '/attendance-summary',
+      allowed('read'),
+      describe(
+        'productionAttendanceSummary',
+        'Monthly attendance and approved overtime summary by person',
+        dataResponse(object),
+      ),
+      apiValidator('query', attendanceSummaryQuery),
+      async (c) =>
+        c.json({
+          data: await service.attendanceSummary(
+            actor(c),
+            c.req.valid('query'),
             await scoped(c),
           ),
         }),

@@ -1,17 +1,19 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useProductionAccess } from './access.js';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Timer } from 'lucide-react';
+import { CalendarCheck2, Download, RefreshCw, Timer } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { Button } from '#components/ui/button';
 import {
   Card,
+  CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
@@ -24,6 +26,16 @@ import {
   EmptyHeader,
   EmptyMedia,
 } from '#components/ui/empty';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '#components/ui/table';
+import { businessDate as currentBusinessDate } from '#lib/business-date';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
 import type {
   OvertimeStatus,
   ProductionOptions,
@@ -32,20 +44,60 @@ import type {
 
 type OptionsResult = { data: ProductionOptions };
 type OvertimeResult = { data: { records: ProductionOvertime[] } };
+type AttendanceSummaryRow = {
+  personId: string;
+  personName: string;
+  positionName: string;
+  unitId: string;
+  unitName: string;
+  presentShifts: number;
+  absentShifts: number;
+  leaveShifts: number;
+  restShifts: number;
+  approvedOvertimeHours: number;
+  pendingOvertimeHours: number;
+};
+type AttendanceSummaryResult = {
+  data: {
+    month: string;
+    rows: AttendanceSummaryRow[];
+    totals: {
+      people: number;
+      presentShifts: number;
+      absentShifts: number;
+      leaveShifts: number;
+      restShifts: number;
+      approvedOvertimeHours: number;
+    };
+  };
+};
+
+const overtimeStatusTone = (status: OvertimeStatus) =>
+  status === 'approved'
+    ? 'success'
+    : status === 'submitted' || status === 'rejected'
+      ? 'warning'
+      : 'neutral';
 
 export default function ProductionOvertimePage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
   const access = useProductionAccess();
   const pageFields = usePageFieldVisibility('production-overtime');
   const showField = (field: string) =>
     pageFields.visible('production.overtime', field);
   const canApprove = access.canApprove;
+  const [activeTab, setActiveTab] = useState<'overtime' | 'summary'>(
+    'overtime',
+  );
   const [unitId, setUnitId] = useState('');
   const [businessDate, setBusinessDate] = useState('');
+  const [summaryMonth, setSummaryMonth] = useState(() =>
+    currentBusinessDate().slice(0, 7),
+  );
   const [status, setStatus] = useState<OvertimeStatus | ''>('');
-  const [notice, setNotice] = useState('');
   const [rejectingId, setRejectingId] = useState('');
   const [rejectReason, setRejectReason] = useState('');
 
@@ -79,6 +131,22 @@ export default function ProductionOvertimePage() {
         signal,
       }),
   });
+  const summary = useQuery({
+    retry: false,
+    enabled: Boolean(selectedUnit) && activeTab === 'summary',
+    queryKey: ['production-attendance-summary', selectedUnit, summaryMonth],
+    queryFn: ({ signal }) =>
+      api.request<AttendanceSummaryResult>({
+        path: 'production/attendance-summary',
+        query: {
+          unitId: selectedUnit,
+          month: summaryMonth,
+        },
+        signal,
+      }),
+  });
+  const summaryData = summary.data?.data;
+  const summaryRows = summaryData?.rows ?? [];
   const records = overtime.data?.data.records ?? [];
   const submitted = records.filter((row) => row.status === 'submitted').length;
   const approved = records.filter((row) => row.status === 'approved').length;
@@ -86,6 +154,30 @@ export default function ProductionOvertimePage() {
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['production-overtime'] });
+    void queryClient.invalidateQueries({
+      queryKey: ['production-attendance-summary'],
+    });
+  };
+  const exportSummaryCsv = () => {
+    if (!summaryRows.length) return;
+    const csv = buildExcelCsv(summaryRows, [
+      { key: 'personName', label: t('production.person') },
+      { key: 'positionName', label: t('production.position') },
+      { key: 'unitName', label: t('production.unit') },
+      { key: 'presentShifts', label: t('production.attendanceSummaryPresent') },
+      { key: 'absentShifts', label: t('production.attendanceSummaryAbsent') },
+      { key: 'leaveShifts', label: t('production.attendanceSummaryLeave') },
+      { key: 'restShifts', label: t('production.attendanceSummaryRest') },
+      {
+        key: 'approvedOvertimeHours',
+        label: t('production.attendanceSummaryApprovedOt'),
+      },
+      {
+        key: 'pendingOvertimeHours',
+        label: t('production.attendanceSummaryPendingOt'),
+      },
+    ]);
+    downloadCsvFile(`production-attendance-${summaryMonth}.csv`, csv);
   };
 
   const decide = useMutation({
@@ -108,19 +200,25 @@ export default function ProductionOvertimePage() {
     onSuccess: (_result, variables) => {
       setRejectingId('');
       setRejectReason('');
-      setNotice(
-        variables.decision === 'approve'
-          ? t('production.overtimeApproved')
-          : t('production.overtimeRejected'),
-      );
+      toaster.show({
+        type: 'success',
+        title:
+          variables.decision === 'approve'
+            ? t('production.overtimeApproved')
+            : t('production.overtimeRejected'),
+      });
       refresh();
     },
     onError: (error) =>
-      setNotice(
-        error instanceof Error && error.message === 'SELF_APPROVAL'
-          ? t('production.error.SELF_APPROVAL')
-          : error.message,
-      ),
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error && error.message === 'SELF_APPROVAL'
+            ? t('production.error.SELF_APPROVAL')
+            : error instanceof Error
+              ? error.message
+              : t('production.actionFailed'),
+      }),
   });
 
   return (
@@ -129,40 +227,95 @@ export default function ProductionOvertimePage() {
         title={t('production.overtimeTitle')}
         description={t('production.overtimeDescription')}
         actions={
-          <div className='flex flex-wrap items-end gap-2'>
-            <label className='grid w-full gap-1 text-sm sm:w-40'>
-              <span className='text-muted-foreground'>
-                {t('production.unit')}
-              </span>
-              <select
-                className={`${nativeSelectClass} w-full sm:w-40`}
-                value={selectedUnit}
-                onChange={(event) => setUnitId(event.target.value)}
+          <div className='flex flex-wrap items-center gap-2'>
+            {activeTab === 'summary' ? (
+              <Button
+                variant='outline'
+                disabled={!summaryRows.length}
+                onClick={exportSummaryCsv}
               >
-                {units.map((unit) => (
-                  <option key={unit.id} value={unit.id}>
-                    {unit.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className='grid w-full gap-1 text-sm sm:w-40'>
+                <Download className='mr-1 size-4' />
+                {t('production.attendanceSummaryExport')}
+              </Button>
+            ) : null}
+            <Button variant='outline' onClick={refresh}>
+              <RefreshCw className='mr-1 size-4' />
+              {t('production.refresh')}
+            </Button>
+          </div>
+        }
+      />
+      <div
+        className='inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1'
+        role='tablist'
+      >
+        <button
+          type='button'
+          role='tab'
+          aria-selected={activeTab === 'overtime'}
+          onClick={() => setActiveTab('overtime')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+            activeTab === 'overtime'
+              ? 'bg-background text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Timer className='size-4' />
+          {t('production.overtimeTabApproval')}
+        </button>
+        <button
+          type='button'
+          role='tab'
+          aria-selected={activeTab === 'summary'}
+          onClick={() => setActiveTab('summary')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+            activeTab === 'summary'
+              ? 'bg-background text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <CalendarCheck2 className='size-4' />
+          {t('production.overtimeTabSummary')}
+        </button>
+      </div>
+      <ReadOnlyNotice
+        canManage={access.canManage}
+        canApprove={access.canApprove}
+      />
+      <div className='flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3'>
+        <label className='grid gap-1 text-xs'>
+          <span className='text-muted-foreground'>{t('production.unit')}</span>
+          <select
+            className={`${nativeSelectClass} w-48`}
+            value={selectedUnit}
+            onChange={(event) => setUnitId(event.target.value)}
+          >
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {activeTab === 'overtime' ? (
+          <>
+            <label className='grid gap-1 text-xs'>
               <span className='text-muted-foreground'>
                 {t('production.businessDate')}
               </span>
               <Input
                 type='date'
-                className='w-full sm:w-40'
+                className='w-40'
                 value={businessDate}
                 onChange={(event) => setBusinessDate(event.target.value)}
               />
             </label>
-            <label className='grid w-full gap-1 text-sm sm:w-40'>
+            <label className='grid gap-1 text-xs'>
               <span className='text-muted-foreground'>
                 {t('production.statusLabel')}
               </span>
               <select
-                className={`${nativeSelectClass} w-full sm:w-40`}
+                className={`${nativeSelectClass} w-40`}
                 value={status}
                 onChange={(event) =>
                   setStatus(event.target.value as OvertimeStatus | '')
@@ -183,32 +336,135 @@ export default function ProductionOvertimePage() {
                 ))}
               </select>
             </label>
-            <Button variant='outline' onClick={refresh}>
-              <RefreshCw className='mr-1 size-4' />
-              {t('production.refresh')}
-            </Button>
-          </div>
-        }
-      />
-      {notice ? (
-        <p className='mb-3 text-sm text-muted-foreground'>{notice}</p>
-      ) : null}
-      <ReadOnlyNotice
-        canManage={access.canManage}
-        canApprove={access.canApprove}
-      />
+          </>
+        ) : (
+          <label className='grid gap-1 text-xs'>
+            <span className='text-muted-foreground'>
+              {t('production.attendanceSummaryMonth')}
+            </span>
+            <Input
+              type='month'
+              className='w-40'
+              value={summaryMonth}
+              onChange={(event) => setSummaryMonth(event.target.value)}
+            />
+          </label>
+        )}
+      </div>
       {units.length === 0 ? (
-        <p className='mb-4 rounded-md border p-3 text-sm text-muted-foreground'>
+        <p className='rounded-md border p-3 text-sm text-muted-foreground'>
           {t('production.overtimeNoUnits')}{' '}
-          <a
+          <Link
             className='underline underline-offset-4'
-            href='/functions/production/setup'
+            to='/functions/production/setup'
           >
             {t('production.goProductionSetup')}
-          </a>
+          </Link>
         </p>
       ) : null}
 
+      {activeTab === 'summary' ? (
+        <>
+          <div className='mb-4 grid gap-3 sm:grid-cols-4'>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.attendanceSummaryPeople')}
+              </div>
+              <div className='text-2xl font-semibold'>
+                {summaryData?.totals.people ?? 0}
+              </div>
+            </div>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.attendanceSummaryPresent')}
+              </div>
+              <div className='text-2xl font-semibold'>
+                {summaryData?.totals.presentShifts ?? 0}
+              </div>
+            </div>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.attendanceSummaryAbsentLeave')}
+              </div>
+              <div className='text-2xl font-semibold'>
+                {(summaryData?.totals.absentShifts ?? 0) +
+                  (summaryData?.totals.leaveShifts ?? 0)}
+              </div>
+            </div>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.attendanceSummaryApprovedOt')}
+              </div>
+              <div className='text-2xl font-semibold'>
+                {summaryData?.totals.approvedOvertimeHours ?? 0}
+                {t('production.overtimeHourUnit')}
+              </div>
+            </div>
+          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('production.attendanceSummaryTitle')}</CardTitle>
+              <CardDescription>
+                {t('production.attendanceSummaryDescription')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {summaryRows.length > 0 ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('production.person')}</TableHead>
+                      <TableHead>{t('production.position')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryPresent')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryAbsent')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryLeave')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryRest')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryApprovedOt')}</TableHead>
+                      <TableHead>{t('production.attendanceSummaryPendingOt')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {summaryRows.map((row) => (
+                      <TableRow key={`${row.unitId}:${row.personId}`}>
+                        <TableCell className='font-medium'>
+                          {row.personName}
+                        </TableCell>
+                        <TableCell className='text-muted-foreground'>
+                          {row.positionName}
+                        </TableCell>
+                        <TableCell>{row.presentShifts}</TableCell>
+                        <TableCell>{row.absentShifts}</TableCell>
+                        <TableCell>{row.leaveShifts}</TableCell>
+                        <TableCell>{row.restShifts}</TableCell>
+                        <TableCell className='font-medium'>
+                          {row.approvedOvertimeHours}
+                          {t('production.overtimeHourUnit')}
+                        </TableCell>
+                        <TableCell className='text-muted-foreground'>
+                          {row.pendingOvertimeHours}
+                          {t('production.overtimeHourUnit')}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <Empty className='min-h-32 border border-dashed'>
+                  <EmptyHeader>
+                    <EmptyMedia variant='icon'>
+                      <CalendarCheck2 />
+                    </EmptyMedia>
+                    <EmptyDescription>
+                      {t('production.attendanceSummaryEmpty')}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      ) : (
+      <>
       <div className='mb-4 grid gap-3 sm:grid-cols-3'>
         <div className='rounded-md border p-3'>
           <div className='text-sm text-muted-foreground'>
@@ -246,15 +502,12 @@ export default function ProductionOvertimePage() {
                   </span>
                 </div>
                 {showField('status') ? (
-                  <span
-                    className={
-                      record.status === 'rejected'
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                    }
+                  <StatusBadge
+                    tone={overtimeStatusTone(record.status)}
+                    size='sm'
                   >
                     {t(`production.overtimeStatus_${record.status}`)}
-                  </span>
+                  </StatusBadge>
                 ) : null}
               </div>
               <div className='mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
@@ -370,6 +623,8 @@ export default function ProductionOvertimePage() {
           ) : null}
         </div>
       </Card>
+      </>
+      )}
     </PageContainer>
   );
 }

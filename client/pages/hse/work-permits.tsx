@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -35,6 +36,7 @@ import {
   HseStatus,
 } from './controls.js';
 import { nativeSelectClass } from '#components/native-controls';
+import { businessDate } from '#lib/business-date';
 import {
   workPermitStatusKeys,
   workPermitTypeKeys,
@@ -43,8 +45,18 @@ import {
   type HseWorkPermit,
 } from './model.js';
 
-const localInput = (value: string) =>
-  new Date(value).toISOString().slice(0, 16);
+const localInput = (value: string) => {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const suggestPermitNo = () =>
+  `WP-${businessDate().replace(/-/g, '')}-${Math.floor(Math.random() * 0xffff)
+    .toString(16)
+    .toUpperCase()
+    .padStart(4, '0')}`;
 
 const emptyForm = () => ({
   subjectId: '',
@@ -68,19 +80,23 @@ export default function HseWorkPermitsPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
   const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const subjectId = params.get('subjectId') ?? '';
   const [page, setPage] = useState(1);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(
+    () => params.get('status') ?? '',
+  );
   const [typeFilter, setTypeFilter] = useState('');
   const [open, setOpen] = useState(false);
+  const [detailRow, setDetailRow] = useState<HseWorkPermit | null>(null);
   const [editing, setEditing] = useState<HseWorkPermit | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [validationError, setValidationError] = useState('');
   const [transition, setTransition] = useState<{
     row: HseWorkPermit;
     action: 'submit' | 'approve' | 'reject' | 'close';
   } | null>(null);
   const [note, setNote] = useState('');
-  const [params] = useSearchParams(),
-    subjectId = params.get('subjectId') ?? '';
   const pageFields = usePageFieldVisibility('hse-work-permits');
   const showField = (field: string) =>
     pageFields.visible('hse.workPermit', field);
@@ -108,6 +124,9 @@ export default function HseWorkPermitsPage() {
   });
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
+  );
   const units = useMemo(
     () =>
       (options.data?.data.units ?? []).filter(
@@ -173,7 +192,8 @@ export default function HseWorkPermitsPage() {
   });
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...emptyForm(), subjectId });
+    setValidationError('');
+    setForm({ ...emptyForm(), subjectId, permitNo: suggestPermitNo() });
     setOpen(true);
   };
   const openEdit = (row: HseWorkPermit) => {
@@ -272,7 +292,7 @@ export default function HseWorkPermitsPage() {
           </select>
         </label>
         <label className='grid w-full gap-1 text-sm sm:w-40'>
-          <span>{t('hse.fields.type')}</span>
+          <span>{t('hse.fields.permitType')}</span>
           <select
             className={nativeSelectClass}
             value={typeFilter}
@@ -303,7 +323,7 @@ export default function HseWorkPermitsPage() {
                   <TableHead>{t('hse.fields.permitNo')}</TableHead>
                 ) : null}
                 {showField('type') ? (
-                  <TableHead>{t('hse.fields.type')}</TableHead>
+                  <TableHead>{t('hse.fields.permitType')}</TableHead>
                 ) : null}
                 <TableHead>{t('hse.fields.subject')}</TableHead>
                 {showField('location') ? (
@@ -349,11 +369,13 @@ export default function HseWorkPermitsPage() {
                   ) : null}
                   {showField('approverId') ? (
                     <TableCell>
-                      {row.approverId
-                        ? (options.data?.data.employees.find(
-                            (employee) => employee.id === row.approverId,
-                          )?.name ?? row.approverId)
-                        : '—'}
+                      {row.approverName
+                        ? row.approverName
+                        : row.approverId
+                          ? (options.data?.data.employees.find(
+                              (employee) => employee.id === row.approverId,
+                            )?.name ?? row.approverId)
+                          : '—'}
                     </TableCell>
                   ) : null}
                   {showField('status') ? (
@@ -361,10 +383,18 @@ export default function HseWorkPermitsPage() {
                       <HseStatus status={row.status} />
                     </TableCell>
                   ) : null}
-                  <TableCell className='text-right'>
-                    {row.status === 'draft' || row.status === 'rejected' ? (
+                  <TableCell className='whitespace-nowrap text-right'>
+                    <div className='inline-flex items-center justify-end gap-1'>
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        onClick={() => setDetailRow(row)}
+                      >
+                        {t('hse.detail')}
+                      </Button>
+                      {(row.status === 'draft' || row.status === 'rejected') &&
                       canManage ? (
-                        <div className='flex justify-end gap-2'>
+                        <>
                           <Button
                             size='sm'
                             variant='ghost'
@@ -379,38 +409,34 @@ export default function HseWorkPermitsPage() {
                           >
                             {t('hse.action.submitApproval')}
                           </Button>
-                        </div>
-                      ) : (
-                        '—'
-                      )
-                    ) : row.status === 'submitted' && canApprove ? (
-                      <div className='flex justify-end gap-2'>
+                        </>
+                      ) : row.status === 'submitted' && canApprove ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'reject')}
+                          >
+                            {t('hse.action.reject')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            onClick={() => openTransition(row, 'approve')}
+                          >
+                            {t('hse.action.approve')}
+                          </Button>
+                        </>
+                      ) : row.status === 'approved' &&
+                        (canManage || canApprove) ? (
                         <Button
                           size='sm'
                           variant='outline'
-                          onClick={() => openTransition(row, 'reject')}
+                          onClick={() => openTransition(row, 'close')}
                         >
-                          {t('hse.action.reject')}
+                          {t('hse.action.closePermit')}
                         </Button>
-                        <Button
-                          size='sm'
-                          onClick={() => openTransition(row, 'approve')}
-                        >
-                          {t('hse.action.approve')}
-                        </Button>
-                      </div>
-                    ) : row.status === 'approved' &&
-                      (canManage || canApprove) ? (
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={() => openTransition(row, 'close')}
-                      >
-                        {t('hse.action.closePermit')}
-                      </Button>
-                    ) : (
-                      '—'
-                    )}
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -465,22 +491,32 @@ export default function HseWorkPermitsPage() {
             <DialogTitle>
               {editing ? t('hse.edit') : t('hse.createWorkPermit')}
             </DialogTitle>
-            <DialogDescription>
-              {t('hse.createWorkPermitDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>
+                {t('hse.createWorkPermitDescription')}
+              </span>
+              {!editing && activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
             <div className='grid gap-2 sm:grid-cols-2'>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.permitNo')}</span>
+                <span>{t('hse.fields.permitNo')} *</span>
                 <Input
                   value={form.permitNo}
                   disabled={editing !== null}
-                  onChange={(event) => set('permitNo', event.target.value)}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('permitNo', event.target.value);
+                  }}
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.type')}</span>
+                <span>{t('hse.fields.permitType')} *</span>
                 <HseSelect
                   value={form.type}
                   onChange={(value) => set('type', value)}
@@ -491,10 +527,13 @@ export default function HseWorkPermitsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.location')}</span>
+                <span>{t('hse.fields.location')} *</span>
                 <Input
                   value={form.location}
-                  onChange={(event) => set('location', event.target.value)}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('location', event.target.value);
+                  }}
                 />
               </label>
               {showField('unitId') ? (
@@ -509,7 +548,7 @@ export default function HseWorkPermitsPage() {
                 </label>
               ) : null}
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.validFrom')}</span>
+                <span>{t('hse.fields.validFrom')} *</span>
                 <Input
                   type='datetime-local'
                   value={form.validFrom}
@@ -517,7 +556,7 @@ export default function HseWorkPermitsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.validTo')}</span>
+                <span>{t('hse.fields.validTo')} *</span>
                 <Input
                   type='datetime-local'
                   value={form.validTo}
@@ -526,21 +565,56 @@ export default function HseWorkPermitsPage() {
               </label>
             </div>
             <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.workDescription')}</span>
+              <span>{t('hse.fields.workDescription')} *</span>
               <Textarea
                 rows={3}
                 value={form.workDescription}
-                onChange={(event) => set('workDescription', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('workDescription', event.target.value);
+                }}
               />
             </label>
-            <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.riskMeasures')}</span>
+            <div className='grid gap-1.5 text-sm'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <span>{t('hse.fields.riskMeasures')} *</span>
+                <div className='flex flex-wrap items-center gap-1'>
+                  <span className='text-xs text-muted-foreground'>
+                    {t('hse.templateHint')}
+                  </span>
+                  {workPermitTypeKeys.map((key) => (
+                    <Button
+                      key={key}
+                      type='button'
+                      size='sm'
+                      variant={form.type === key ? 'secondary' : 'outline'}
+                      className='h-6 px-2 text-xs'
+                      onClick={() => {
+                        setValidationError('');
+                        setForm((current) => ({
+                          ...current,
+                          ...(editing ? {} : { type: key }),
+                          riskMeasures: t(`hse.permitTemplates.${key}`),
+                        }));
+                      }}
+                    >
+                      {t(`hse.workPermitType.${key}`)}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               <Textarea
                 rows={4}
                 value={form.riskMeasures}
-                onChange={(event) => set('riskMeasures', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('riskMeasures', event.target.value);
+                }}
               />
-            </label>
+            </div>
+            {validationError ? (
+              <p className='text-sm text-destructive'>{validationError}</p>
+            ) : null}
             {save.isError ? (
               <p className='text-sm text-destructive'>
                 {errorText(save.error)}
@@ -556,16 +630,22 @@ export default function HseWorkPermitsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
-              onClick={() => save.mutate()}
-              disabled={
-                save.isPending ||
-                (!editing && (!form.subjectId || !form.permitNo.trim())) ||
-                !form.workDescription.trim() ||
-                !form.location.trim() ||
-                !form.validFrom ||
-                !form.validTo ||
-                lines(form.riskMeasures).length === 0
-              }
+              onClick={() => {
+                if (
+                  (!editing && (!form.subjectId || !form.permitNo.trim())) ||
+                  !form.workDescription.trim() ||
+                  !form.location.trim() ||
+                  !form.validFrom ||
+                  !form.validTo ||
+                  lines(form.riskMeasures).length === 0
+                ) {
+                  setValidationError(t('hse.requiredFieldsMissing'));
+                  return;
+                }
+                setValidationError('');
+                save.mutate();
+              }}
+              disabled={save.isPending}
             >
               {save.isPending ? t('hse.saving') : t('hse.save')}
             </Button>
@@ -620,6 +700,116 @@ export default function HseWorkPermitsPage() {
               }
             >
               {advance.isPending ? t('hse.saving') : t('hse.save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={detailRow !== null}
+        onOpenChange={(value) => {
+          if (!value) setDetailRow(null);
+        }}
+      >
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-xl'>
+          <DialogHeader>
+            <DialogTitle>
+              {detailRow
+                ? `${t('hse.detailTitleWorkPermit')} · ${detailRow.permitNo}`
+                : t('hse.detailTitleWorkPermit')}
+            </DialogTitle>
+            <DialogDescription>
+              {detailRow
+                ? `${detailRow.subjectName} · ${t(`hse.status.${detailRow.status}`)}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {detailRow ? (
+            <div className='grid gap-3 text-sm'>
+              <div className='grid gap-x-4 gap-y-2 sm:grid-cols-2'>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.permitType')}
+                  </span>
+                  <p>{t(`hse.workPermitType.${detailRow.type}`)}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.location')}
+                  </span>
+                  <p>{detailRow.location}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.unit')}
+                  </span>
+                  <p>
+                    {detailRow.unitId
+                      ? (options.data?.data.units.find(
+                          (u) => u.id === detailRow.unitId,
+                        )?.name ?? '—')
+                      : '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.applicant')}
+                  </span>
+                  <p>{detailRow.applicantName || detailRow.applicantId}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.validFrom')}
+                  </span>
+                  <p>{stamp(detailRow.validFrom)}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.validTo')}
+                  </span>
+                  <p>{stamp(detailRow.validTo)}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.approver')}
+                  </span>
+                  <p>{detailRow.approverName || detailRow.approverId || '—'}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.approvedAt')}
+                  </span>
+                  <p>{stamp(detailRow.approvedAt)}</p>
+                </div>
+              </div>
+              <div>
+                <span className='text-muted-foreground'>
+                  {t('hse.fields.workDescription')}
+                </span>
+                <p className='mt-0.5 whitespace-pre-wrap'>
+                  {detailRow.workDescription}
+                </p>
+              </div>
+              <div>
+                <span className='text-muted-foreground'>
+                  {t('hse.fields.riskMeasures')}
+                </span>
+                <ol className='mt-1 list-decimal space-y-1 rounded-md border bg-muted/20 py-2 pr-3 pl-7 text-xs'>
+                  {detailRow.riskMeasures
+                    .reduce<{ key: string; text: string }[]>((acc, item) => {
+                      const seen = acc.filter((x) => x.text === item).length;
+                      acc.push({ key: `${item}::${seen}`, text: item });
+                      return acc;
+                    }, [])
+                    .map(({ key, text }) => (
+                      <li key={key}>{text}</li>
+                    ))}
+                </ol>
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setDetailRow(null)}>
+              {t('hse.cancel')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,5 +1,5 @@
 import { ApiError } from '@nocobase/app-server/router';
-import type { DatabaseManager } from '@nocobase/db';
+import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 import { randomUUID } from 'node:crypto';
 
 export type FinanceAuditEntityType =
@@ -38,7 +38,7 @@ export function periodOfDate(isoDate: string): string {
  * Gracefully skips if the `finPeriods` table is not present in older minimal test harnesses.
  */
 export async function assertPeriodOpen(
-  database: DatabaseManager,
+  database: DatabaseManager | DatabaseConnection,
   subjectId: string,
   businessDate: string,
 ): Promise<void> {
@@ -66,7 +66,7 @@ export async function assertPeriodOpen(
 }
 
 export async function recordFinanceAudit(
-  database: DatabaseManager,
+  database: DatabaseManager | DatabaseConnection,
   entry: {
     subjectId: string;
     entityType: FinanceAuditEntityType;

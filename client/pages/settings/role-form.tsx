@@ -487,18 +487,16 @@ function RoleEditor(): ReactElement {
         ...existing,
         [fieldKey]: valueOfState(state),
       };
-      const pruned = Object.fromEntries(
-        Object.entries(next).filter(([entryKey, value]) => {
-          const baseline = baselineOf(entryKey);
-          return (
-            value.visible !== baseline.visible ||
-            value.writable !== baseline.writable
-          );
-        }),
-      );
+      const hasChanges = Object.entries(next).some(([entryKey, value]) => {
+        const baseline = baselineOf(entryKey);
+        return (
+          value.visible !== baseline.visible ||
+          value.writable !== baseline.writable
+        );
+      });
       const rest = { ...current };
-      if (Object.keys(pruned).length === 0) delete rest[selectedPageKey];
-      else rest[selectedPageKey] = { fields: pruned };
+      if (!hasChanges) delete rest[selectedPageKey];
+      else rest[selectedPageKey] = { fields: next };
       return rest;
     });
   };

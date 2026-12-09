@@ -4,6 +4,7 @@ import {
   buildRouteNavigation,
   selectedNavigationId,
 } from '../../client/routing/route-navigation.js';
+import { collapseProductionShiftNavigation } from '../../client/lib/navigation-transform.js';
 
 const page = (name: string, path: string): AppClientRegisteredRoute => ({
   name,
@@ -61,6 +62,56 @@ describe('route navigation', () => {
     ];
     expect(selectedNavigationId(routes, '/orders/42')).toBe(
       'test:/orders:orders',
+    );
+  });
+
+  it('collapses production-report and production-shift-reports into one sidebar entry while preserving activeRouteKeys', () => {
+    const routes = [
+      {
+        ...page('production', '/functions/production'),
+        componentLoader: undefined,
+        children: [
+          page('production-overview', '/functions/production/overview'),
+          page('production-report', '/functions/production/report'),
+          page(
+            'production-shift-reports',
+            '/functions/production/shift-reports',
+          ),
+          page('production-weighbills', '/functions/production/weighbills'),
+        ],
+      },
+    ];
+    // User with both entry and review permissions sees one "生产班报" item opening entry first
+    const both = collapseProductionShiftNavigation(
+      buildRouteNavigation(routes, new Set()),
+    );
+    expect(both[0].children.map((c) => c.route.name)).toEqual([
+      'production-overview',
+      'production-report',
+      'production-weighbills',
+    ]);
+    expect(both[0].children[1].route.navigation?.title).toBe(
+      'production.shiftReportMenuTitle',
+    );
+    expect(both[0].children[1].activeRouteKeys).toEqual([
+      'test:/functions/production/report:production-report',
+      'test:/functions/production/shift-reports:production-shift-reports',
+    ]);
+
+    // Read-only viewer without production-report opens shift-reports directly under the same menu title
+    const viewerOnly = collapseProductionShiftNavigation(
+      buildRouteNavigation(
+        routes,
+        new Set(['test:/functions/production/report:production-report']),
+      ),
+    );
+    expect(viewerOnly[0].children.map((c) => c.route.name)).toEqual([
+      'production-overview',
+      'production-shift-reports',
+      'production-weighbills',
+    ]);
+    expect(viewerOnly[0].children[1].route.navigation?.title).toBe(
+      'production.shiftReportMenuTitle',
     );
   });
 });

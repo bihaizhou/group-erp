@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -35,11 +36,13 @@ import {
 import { randomUuid } from '#lib/random-id';
 import { businessClock, businessInstant } from '#lib/business-date';
 import { useSettingsLeave } from '../settings/hooks.js';
+import { ShiftReportTabs } from './shift-report-tabs.js';
 import type {
   AttendanceRoster,
   AttendanceStatus,
   DowntimeCategory,
   DowntimeImpact,
+  OvertimeCompensation,
   OvertimeType,
   ProductionReport,
   ProductionReportContext,
@@ -48,6 +51,7 @@ import type {
 
 type ReportForm = {
   runtimeMinutes: string;
+  runtimeEdited: boolean;
   downtimeMinutes: string;
   notes: string;
 };
@@ -70,6 +74,7 @@ type AttendanceDraft = {
 
 type DowntimeDraft = {
   id: string;
+  equipmentId: string;
   time: string;
   endTime: string;
   category: DowntimeCategory;
@@ -83,6 +88,7 @@ type OvertimeDraft = {
   personId: string;
   hours: string;
   type: OvertimeType;
+  compensation: OvertimeCompensation;
   reason: string;
 };
 
@@ -111,14 +117,63 @@ const downtimeCategories: DowntimeCategory[] = [
 ];
 const downtimeImpacts: DowntimeImpact[] = ['stop', 'speed_loss', 'other'];
 const overtimeTypes: OvertimeType[] = ['planned', 'temporary', 'holiday'];
+const overtimeCompensations: OvertimeCompensation[] = [
+  'none',
+  'time_off',
+  'pay',
+];
 
 const quantity = (value: string) => value.trim() || '0';
 const shanghaiTime = () => businessClock();
-/** A wall-clock time on the report date, read in the business timezone. */
-const instant = (date: string, time: string) => businessInstant(date, time);
+const addDays = (date: string, days: number): string => {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
+/** Resolve HH:mm on the report date, advancing pre-08:00 night-shift times to the next calendar day. */
+const shiftTimeDate = (
+  date: string,
+  shift: 'day' | 'night',
+  time: string,
+): string => {
+  const hour = Number((time || '00:00').split(':')[0] ?? 0);
+  return shift === 'night' && Number.isFinite(hour) && hour < 8
+    ? addDays(date, 1)
+    : date;
+};
+const resolveDowntimeRange = (
+  date: string,
+  shift: 'day' | 'night',
+  startTime: string,
+  endTime: string,
+): {
+  startedAt: string;
+  endedAt: string | undefined;
+  durationMinutes: number | null;
+} => {
+  const startDate = shiftTimeDate(date, shift, startTime);
+  const startedAt = businessInstant(startDate, startTime);
+  if (!endTime) {
+    return { startedAt, endedAt: undefined, durationMinutes: null };
+  }
+  let endDate = shiftTimeDate(date, shift, endTime);
+  let endedAt = businessInstant(endDate, endTime);
+  if (shift === 'night' && Date.parse(endedAt) < Date.parse(startedAt)) {
+    endDate = addDays(endDate, 1);
+    endedAt = businessInstant(endDate, endTime);
+  }
+  const diffMs = Date.parse(endedAt) - Date.parse(startedAt);
+  return {
+    startedAt,
+    endedAt,
+    durationMinutes:
+      Number.isFinite(diffMs) && diffMs > 0 ? Math.round(diffMs / 60000) : null,
+  };
+};
 const clock = (value: string) => businessClock(new Date(value));
 const emptyForm = (report: ShiftReport | null): ReportForm => ({
   runtimeMinutes: String(report?.runtimeMinutes ?? 0),
+  runtimeEdited: Boolean(report && report.runtimeMinutes > 0),
   downtimeMinutes: String(report?.downtimeMinutes ?? 0),
   notes: report?.notes ?? '',
 });
@@ -146,6 +201,10 @@ const fromRoster = (roster: AttendanceRoster): AttendanceDraft[] =>
 export default function ProductionReportPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const { can: canViewEquipment } = useCan({
+    resource: { type: 'page', id: 'production-equipment' },
+    action: 'access',
+  });
   const queryClient = useQueryClient();
   const context = useQuery({
     retry: false,
@@ -279,6 +338,30 @@ export default function ProductionReportPage() {
     setDirty(false);
   }, [data]);
 
+  const existingDowntime = data?.downtime.events ?? [];
+  const existingDowntimeMinutes = existingDowntime
+    .filter((event) => event.status !== 'cancelled')
+    .reduce((sum, event) => sum + Number(event.durationMinutes || 0), 0);
+  const pendingDowntimeMinutes = downtime.reduce((sum, row) => {
+    if (!row.endTime) return sum;
+    const range = resolveDowntimeRange(
+      activeDate,
+      activeShift,
+      row.time,
+      row.endTime,
+    );
+    return range.durationMinutes ? sum + range.durationMinutes : sum;
+  }, 0);
+  const hasDowntimeEvents =
+    existingDowntime.length > 0 || downtime.length > 0;
+  const effectiveDowntimeMinutes = hasDowntimeEvents
+    ? Math.min(1440, existingDowntimeMinutes + pendingDowntimeMinutes)
+    : Number(form.downtimeMinutes || 0);
+  const displayedRuntimeMinutes =
+    !form.runtimeEdited && (!data?.report || data.report.runtimeMinutes === 0)
+      ? String(Math.max(0, 720 - effectiveDowntimeMinutes))
+      : form.runtimeMinutes;
+
   const save = useMutation({
     retry: false,
     mutationFn: () => {
@@ -291,8 +374,8 @@ export default function ProductionReportPage() {
           ? {}
           : {
               report: {
-                runtimeMinutes: Number(form.runtimeMinutes || 0),
-                downtimeMinutes: Number(form.downtimeMinutes || 0),
+                runtimeMinutes: Number(displayedRuntimeMinutes || 0),
+                downtimeMinutes: effectiveDowntimeMinutes,
                 notes: form.notes.trim() || null,
                 materials: (data?.materials ?? []).map((material) => {
                   const draft = materialDrafts[material.skuId] ?? {
@@ -324,26 +407,33 @@ export default function ProductionReportPage() {
             overtimeMinutes: Math.round(Number(row.overtimeHours || 0) * 60),
             overtimeContent: row.overtimeContent.trim() || null,
           })),
-        downtime: downtime.map((row) => ({
-          id: row.id,
-          startedAt: instant(activeDate, row.time),
-          ...(row.endTime
-            ? { endedAt: instant(activeDate, row.endTime) }
-            : {}),
-          category: row.category,
-          impact: row.impact,
-          description: row.description.trim(),
-          ...(row.resolution.trim()
-            ? { resolution: row.resolution.trim() }
-            : {}),
-        })),
+        downtime: downtime.map((row) => {
+          const range = resolveDowntimeRange(
+            activeDate,
+            activeShift,
+            row.time,
+            row.endTime,
+          );
+          return {
+            id: row.id,
+            ...(row.equipmentId ? { equipmentId: row.equipmentId } : {}),
+            startedAt: range.startedAt,
+            ...(range.endedAt ? { endedAt: range.endedAt } : {}),
+            category: row.category,
+            impact: row.impact,
+            description: row.description.trim(),
+            ...(row.resolution.trim()
+              ? { resolution: row.resolution.trim() }
+              : {}),
+          };
+        }),
         overtime: overtime.map((row) => ({
           id: row.id,
           personId: row.personId,
           hours: Number(row.hours),
           type: row.type,
           reason: row.reason.trim(),
-          compensation: 'none',
+          compensation: row.compensation,
         })),
         maintenance: maintenance.map((row) => ({
           id: row.id,
@@ -452,6 +542,7 @@ export default function ProductionReportPage() {
     return (
       <PageContainer>
         <PageHeader title={title} />
+        <ShiftReportTabs active='report' />
         <Alert variant='destructive'>
           <AlertDescription>
             {t('production.reportNoEmployee')}
@@ -464,6 +555,7 @@ export default function ProductionReportPage() {
     return (
       <PageContainer>
         <PageHeader title={title} />
+        <ShiftReportTabs active='report' />
         <Alert variant='destructive'>
           <AlertDescription>
             {t('production.reportNoPosition')}
@@ -475,29 +567,11 @@ export default function ProductionReportPage() {
   const readOnly = !contextData.canManage;
   const locked =
     readOnly || Boolean(data?.report && data.report.status !== 'draft');
-  const existingDowntime = data?.downtime.events ?? [];
   const existingOvertime = data?.overtime.records ?? [];
   const equipment = data?.equipment ?? [];
   const existingMaintenance = data?.maintenance ?? [];
-  const totalMinutes = rows.reduce(
-    (total, row) => total + Math.round(Number(row.overtimeHours || 0) * 60),
-    0,
-  );
   const addDowntime = (draft: Omit<DowntimeDraft, 'id'>) => {
     setDowntime((current) => [...current, { ...draft, id: randomUuid() }]);
-    if (draft.endTime && !locked) {
-      const startMs = Date.parse(instant(activeDate, draft.time));
-      const endMs = Date.parse(instant(activeDate, draft.endTime));
-      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-        const addedMin = Math.round((endMs - startMs) / 60000);
-        setForm((current) => ({
-          ...current,
-          downtimeMinutes: String(
-            Math.min(1440, Number(current.downtimeMinutes || 0) + addedMin),
-          ),
-        }));
-      }
-    }
   };
   const addOvertime = (draft: Omit<OvertimeDraft, 'id'>) =>
     setOvertime((current) => [...current, { ...draft, id: randomUuid() }]);
@@ -510,6 +584,7 @@ export default function ProductionReportPage() {
         title={title}
         description={t('production.reportDescription')}
       />
+      <ShiftReportTabs active='report' />
       <Card>
         <CardContent className='space-y-3 py-4'>
           <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm'>
@@ -650,6 +725,53 @@ export default function ProductionReportPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-4'>
+              {data.weighbillSummary && data.weighbillSummary.trips > 0 ? (
+                <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm'>
+                  <span className='text-foreground'>
+                    {t('production.weighbillSummaryStrip', {
+                      trips: data.weighbillSummary.trips,
+                      net: data.weighbillSummary.netTons.toFixed(2),
+                      dry: data.weighbillSummary.dryTons.toFixed(2),
+                    })}
+                  </span>
+                  {!locked &&
+                  writeQuantity &&
+                  data.materials.some((m) => m.role === 'feedstock') ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      onClick={() => {
+                        const feedstocks = data.materials.filter(
+                          (m) => m.role === 'feedstock',
+                        );
+                        const target =
+                          feedstocks.find((m) => {
+                            const hay =
+                              `${m.skuCode ?? ''} ${m.skuName ?? ''}`.toUpperCase();
+                            return (
+                              hay.includes('SLAG') ||
+                              hay.includes('原渣') ||
+                              hay.includes('炉渣')
+                            );
+                          }) ?? feedstocks[0];
+                        if (!target || !data.weighbillSummary) return;
+                        updateMaterial(target.skuId, {
+                          quantity: String(data.weighbillSummary.netTons),
+                        });
+                        setNotice({
+                          key: selectionKey,
+                          text: t('production.weighbillFilledNotice', {
+                            net: data.weighbillSummary.netTons.toFixed(2),
+                          }),
+                        });
+                      }}
+                    >
+                      {t('production.weighbillFillFeedstock')}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {!data.materials.length ? (
                 <p className='text-sm text-muted-foreground'>
                   {t('production.reportNoMaterials')}
@@ -763,27 +885,26 @@ export default function ProductionReportPage() {
                       min='0'
                       max='1440'
                       disabled={locked}
-                      value={form.runtimeMinutes}
+                      value={displayedRuntimeMinutes}
                       onChange={(event) =>
-                        update({ runtimeMinutes: event.target.value })
+                        update({
+                          runtimeMinutes: event.target.value,
+                          runtimeEdited: true,
+                        })
                       }
                     />
                   </label>
                 ) : null}
                 {showShiftField('downtimeMinutes') ? (
-                  <label className='space-y-1 text-sm'>
+                  <div className='space-y-1 text-sm'>
                     <span>{t('production.downtimeMinutes')}</span>
-                    <Input
-                      type='number'
-                      min='0'
-                      max='1440'
-                      disabled={locked}
-                      value={form.downtimeMinutes}
-                      onChange={(event) =>
-                        update({ downtimeMinutes: event.target.value })
-                      }
-                    />
-                  </label>
+                    <div className={readOnlyValueClass}>
+                      {effectiveDowntimeMinutes}
+                    </div>
+                    <p className='text-xs text-muted-foreground'>
+                      {t('production.reportDowntimeAutoHint')}
+                    </p>
+                  </div>
                 ) : null}
               </div>
               {showShiftField('notes') ? (
@@ -800,11 +921,32 @@ export default function ProductionReportPage() {
           </Card>
 
           <Card>
-            <CardHeader>
-              <CardTitle>{t('production.reportAttendance')}</CardTitle>
-              <CardDescription>
-                {t('production.reportAttendanceHint')}
-              </CardDescription>
+            <CardHeader className='flex flex-row flex-wrap items-start justify-between gap-2'>
+              <div>
+                <CardTitle>{t('production.reportAttendance')}</CardTitle>
+                <CardDescription>
+                  {t('production.reportAttendanceHint')}
+                </CardDescription>
+              </div>
+              {!locked && rows.length > 0 ? (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  onClick={() => {
+                    setDirty(true);
+                    setRows((current) =>
+                      current.map((item) => ({
+                        ...item,
+                        status: 'present',
+                        absenceReason: '',
+                      })),
+                    );
+                  }}
+                >
+                  {t('production.markAllPresent')}
+                </Button>
+              ) : null}
             </CardHeader>
             <CardContent className='space-y-3'>
               {rows.length ? (
@@ -816,12 +958,6 @@ export default function ProductionReportPage() {
                       <TableHead>{t('production.statusLabel')}</TableHead>
                       {showAttendanceField('absenceReason') ? (
                         <TableHead>{t('production.absenceReason')}</TableHead>
-                      ) : null}
-                      {showAttendanceField('overtimeMinutes') ? (
-                        <TableHead>{t('production.overtimeHours')}</TableHead>
-                      ) : null}
-                      {showAttendanceField('overtimeContent') ? (
-                        <TableHead>{t('production.overtimeContent')}</TableHead>
                       ) : null}
                     </TableRow>
                   </TableHeader>
@@ -841,15 +977,7 @@ export default function ProductionReportPage() {
                             onChange={(event) => {
                               const status = event.target
                                 .value as AttendanceStatus;
-                              updateRow(row.personId, {
-                                status,
-                                ...(status === 'present' || status === 'rest'
-                                  ? {}
-                                  : {
-                                      overtimeHours: '',
-                                      overtimeContent: '',
-                                    }),
-                              });
+                              updateRow(row.personId, { status });
                             }}
                           >
                             {statuses.map((value) => (
@@ -875,39 +1003,6 @@ export default function ProductionReportPage() {
                             />
                           </TableCell>
                         ) : null}
-                        {showAttendanceField('overtimeMinutes') ? (
-                          <TableCell>
-                            <Input
-                              type='number'
-                              min='0'
-                              max='24'
-                              step='0.5'
-                              disabled={locked}
-                              value={row.overtimeHours}
-                              onChange={(event) =>
-                                updateRow(row.personId, {
-                                  overtimeHours: event.target.value,
-                                })
-                              }
-                            />
-                          </TableCell>
-                        ) : null}
-                        {showAttendanceField('overtimeContent') ? (
-                          <TableCell>
-                            <Input
-                              disabled={locked}
-                              value={row.overtimeContent}
-                              placeholder={t(
-                                'production.overtimeContentPlaceholder',
-                              )}
-                              onChange={(event) =>
-                                updateRow(row.personId, {
-                                  overtimeContent: event.target.value,
-                                })
-                              }
-                            />
-                          </TableCell>
-                        ) : null}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -918,12 +1013,7 @@ export default function ProductionReportPage() {
                 </p>
               )}
               <p className='text-xs text-muted-foreground'>
-                {t('production.reportOvertimeSummary', {
-                  people: rows.filter(
-                    (row) => Number(row.overtimeHours || 0) > 0,
-                  ).length,
-                  hours: totalMinutes / 60,
-                })}
+                {t('production.reportAttendanceOvertimeHint')}
               </p>
             </CardContent>
           </Card>
@@ -936,41 +1026,62 @@ export default function ProductionReportPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-3'>
-              {readOnly ? null : (
+              {locked ? null : (
                 <DowntimeComposer
+                  activeDate={activeDate}
+                  activeShift={activeShift}
+                  equipment={equipment}
                   onAdd={addDowntime}
                   visible={showDowntimeField}
                 />
               )}
               {downtime.length ? (
                 <ul className='space-y-1 text-sm'>
-                  {downtime.map((row) => (
-                    <li
-                      key={row.id}
-                      className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'
-                    >
-                      <span>
-                        {row.time}
-                        {row.endTime ? `–${row.endTime}` : ''} ·{' '}
-                        {showDowntimeField('category')
-                          ? `${t(`production.downtimeCategory_${row.category}`)} · `
-                          : ''}
-                        {row.description}
-                      </span>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='ghost'
-                        onClick={() =>
-                          setDowntime((current) =>
-                            current.filter((item) => item.id !== row.id),
-                          )
-                        }
+                  {downtime.map((row) => {
+                    const device = equipment.find(
+                      (item) => item.id === row.equipmentId,
+                    );
+                    const range = resolveDowntimeRange(
+                      activeDate,
+                      activeShift,
+                      row.time,
+                      row.endTime,
+                    );
+                    return (
+                      <li
+                        key={row.id}
+                        className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'
                       >
-                        <Trash2 className='size-4' />
-                      </Button>
-                    </li>
-                  ))}
+                        <span>
+                          {row.time}
+                          {row.endTime ? `–${row.endTime}` : ''}
+                          {range.durationMinutes
+                            ? ` (${range.durationMinutes} ${t('production.minuteUnit')})`
+                            : ''}
+                          {device ? ` · ${device.name}` : ''}
+                          {' · '}
+                          {showDowntimeField('category')
+                            ? `${t(`production.downtimeCategory_${row.category}`)} · `
+                            : ''}
+                          {row.description}
+                        </span>
+                        {locked ? null : (
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='ghost'
+                            onClick={() =>
+                              setDowntime((current) =>
+                                current.filter((item) => item.id !== row.id),
+                              )
+                            }
+                          >
+                            <Trash2 className='size-4' />
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
               {existingDowntime.length ? (
@@ -987,7 +1098,7 @@ export default function ProductionReportPage() {
                         {clock(row.startedAt)} · {row.description}
                       </span>
                       <span className='shrink-0 text-xs text-muted-foreground'>
-                        {row.durationMinutes} min ·{' '}
+                        {row.durationMinutes} {t('production.minuteUnit')} ·{' '}
                         {t(`production.downtimeStatus_${row.status}`)}
                       </span>
                     </div>
@@ -1005,7 +1116,7 @@ export default function ProductionReportPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-3'>
-              {readOnly || !equipment.length ? null : (
+              {locked || !equipment.length ? null : (
                 <MaintenanceComposer
                   equipment={equipment}
                   onAdd={addMaintenance}
@@ -1014,7 +1125,9 @@ export default function ProductionReportPage() {
               )}
               {!equipment.length ? (
                 <p className='text-sm text-muted-foreground'>
-                  {t('production.reportNoEquipment')}
+                  {canViewEquipment
+                    ? t('production.reportNoEquipment')
+                    : t('production.reportNoEquipmentNoAccess')}
                 </p>
               ) : null}
               {maintenance.length ? (
@@ -1040,18 +1153,20 @@ export default function ProductionReportPage() {
                           {' · '}
                           {row.description}
                         </span>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='ghost'
-                          onClick={() =>
-                            setMaintenance((current) =>
-                              current.filter((item) => item.id !== row.id),
-                            )
-                          }
-                        >
-                          <Trash2 className='size-4' />
-                        </Button>
+                        {locked ? null : (
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='ghost'
+                            onClick={() =>
+                              setMaintenance((current) =>
+                                current.filter((item) => item.id !== row.id),
+                              )
+                            }
+                          >
+                            <Trash2 className='size-4' />
+                          </Button>
+                        )}
                       </li>
                     );
                   })}
@@ -1097,7 +1212,7 @@ export default function ProductionReportPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-3'>
-              {readOnly ? null : (
+              {locked ? null : (
                 <OvertimeComposer
                   people={rows.map((row) => ({
                     personId: row.personId,
@@ -1119,21 +1234,25 @@ export default function ProductionReportPage() {
                         className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'
                       >
                         <span>
-                          {person?.personName ?? ''} · {row.hours}h ·{' '}
-                          {row.reason}
+                          {person?.personName ?? ''} · {row.hours}{' '}
+                          {t('production.hourUnit')} ·{' '}
+                          {t(`production.overtimeCompensation_${row.compensation}`)}{' '}
+                          · {row.reason}
                         </span>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='ghost'
-                          onClick={() =>
-                            setOvertime((current) =>
-                              current.filter((item) => item.id !== row.id),
-                            )
-                          }
-                        >
-                          <Trash2 className='size-4' />
-                        </Button>
+                        {locked ? null : (
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='ghost'
+                            onClick={() =>
+                              setOvertime((current) =>
+                                current.filter((item) => item.id !== row.id),
+                              )
+                            }
+                          >
+                            <Trash2 className='size-4' />
+                          </Button>
+                        )}
                       </li>
                     );
                   })}
@@ -1150,7 +1269,8 @@ export default function ProductionReportPage() {
                       className='flex items-center justify-between gap-2 border-t py-1.5 text-sm'
                     >
                       <span className='truncate'>
-                        {row.personName} · {row.hours}h · {row.reason}
+                        {row.personName} · {row.hours}{' '}
+                        {t('production.hourUnit')} · {row.reason}
                       </span>
                       <span className='shrink-0 text-xs text-muted-foreground'>
                         {t(`production.overtimeStatus_${row.status}`)}
@@ -1163,7 +1283,7 @@ export default function ProductionReportPage() {
           </Card>
 
           <div className='flex flex-wrap items-center gap-3'>
-            {!readOnly ? (
+            {!locked ? (
               <Button disabled={save.isPending} onClick={() => save.mutate()}>
                 <Save className='size-4' />
                 {save.isPending
@@ -1172,7 +1292,9 @@ export default function ProductionReportPage() {
               </Button>
             ) : (
               <p className='text-sm text-muted-foreground'>
-                {t('production.reportReadOnly')}
+                {readOnly
+                  ? t('production.reportReadOnly')
+                  : t('production.reportLocked')}
               </p>
             )}
             {noticeText ? (
@@ -1185,8 +1307,10 @@ export default function ProductionReportPage() {
                 className='text-sm text-primary underline-offset-4 hover:underline'
                 to='/functions/production/shift-reports'
               >
-                {t('production.shiftReports')}（
-                {t(`production.shiftReportStatus.${data.report.status}`)}）
+                {t('production.shiftReportsWithStatus', {
+                  label: t('production.shiftReports'),
+                  status: t(`production.shiftReportStatus.${data.report.status}`),
+                })}
               </Link>
             ) : null}
           </div>
@@ -1198,19 +1322,28 @@ export default function ProductionReportPage() {
 }
 
 function DowntimeComposer({
+  activeDate,
+  activeShift,
+  equipment,
   onAdd,
   visible,
 }: {
+  readonly activeDate: string;
+  readonly activeShift: 'day' | 'night';
+  readonly equipment: { id: string; code: string; name: string }[];
   readonly onAdd: (draft: Omit<DowntimeDraft, 'id'>) => void;
   readonly visible: (field: string) => boolean;
 }) {
   const { t } = useTranslation();
+  const [equipmentId, setEquipmentId] = useState('');
   const [time, setTime] = useState(shanghaiTime);
   const [endTime, setEndTime] = useState('');
   const [category, setCategory] = useState<DowntimeCategory>('equipment');
   const [impact, setImpact] = useState<DowntimeImpact>('stop');
   const [description, setDescription] = useState('');
   const [resolution, setResolution] = useState('');
+  const range = resolveDowntimeRange(activeDate, activeShift, time, endTime);
+  const invalidEnd = Boolean(endTime) && range.durationMinutes === null;
   return (
     <div className='space-y-2 rounded-md border p-3'>
       <div className='grid gap-2 sm:grid-cols-4'>
@@ -1266,6 +1399,23 @@ function DowntimeComposer({
             </select>
           </label>
         ) : null}
+        {equipment.length > 0 ? (
+          <label className='min-w-0 space-y-1 text-sm sm:col-span-2'>
+            <span>{t('production.equipmentName')}</span>
+            <select
+              className={nativeSelectClass}
+              value={equipmentId}
+              onChange={(event) => setEquipmentId(event.target.value)}
+            >
+              <option value=''>{t('production.downtimeNoEquipment')}</option>
+              {equipment.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.code} {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className='space-y-1 text-sm sm:col-span-2'>
           <span>{t('production.downtimeDescription')}</span>
           <Input
@@ -1281,29 +1431,48 @@ function DowntimeComposer({
           />
         </label>
       </div>
-      <Button
-        type='button'
-        size='sm'
-        variant='outline'
-        disabled={!description.trim()}
-        onClick={() => {
-          onAdd({
-            time,
-            endTime,
-            category,
-            impact,
-            description: description.trim(),
-            resolution: resolution.trim(),
-          });
-          setDescription('');
-          setResolution('');
-          setEndTime('');
-          setTime(shanghaiTime());
-        }}
-      >
-        <Plus className='size-4' />
-        {t('production.reportAdd')}
-      </Button>
+      <div className='flex flex-wrap items-center gap-3'>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          disabled={!description.trim() || invalidEnd}
+          onClick={() => {
+            onAdd({
+              equipmentId,
+              time,
+              endTime,
+              category,
+              impact,
+              description: description.trim(),
+              resolution: resolution.trim(),
+            });
+            setEquipmentId('');
+            setDescription('');
+            setResolution('');
+            setEndTime('');
+            setTime(shanghaiTime());
+          }}
+        >
+          <Plus className='size-4' />
+          {t('production.reportAdd')}
+        </Button>
+        {endTime ? (
+          <span
+            className={
+              invalidEnd
+                ? 'text-xs text-destructive'
+                : 'text-xs font-medium text-muted-foreground tabular-nums'
+            }
+          >
+            {invalidEnd
+              ? t('production.downtimeDurationInvalid')
+              : t('production.downtimeDurationLive', {
+                  minutes: range.durationMinutes ?? 0,
+                })}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1321,13 +1490,15 @@ function OvertimeComposer({
   const [personId, setPersonId] = useState('');
   const [hours, setHours] = useState('1');
   const [type, setType] = useState<OvertimeType>('temporary');
+  const [compensation, setCompensation] =
+    useState<OvertimeCompensation>('none');
   const [reason, setReason] = useState('');
   const selected = people.some((person) => person.personId === personId)
     ? personId
     : (people[0]?.personId ?? '');
   return (
     <div className='space-y-2 rounded-md border p-3'>
-      <div className='grid gap-2 sm:grid-cols-4'>
+      <div className='grid gap-2 sm:grid-cols-5'>
         <label className='min-w-0 space-y-1 text-sm'>
           <span>{t('production.person')}</span>
           <select
@@ -1369,6 +1540,22 @@ function OvertimeComposer({
             </select>
           </label>
         ) : null}
+        <label className='min-w-0 space-y-1 text-sm'>
+          <span>{t('production.overtimeCompensation')}</span>
+          <select
+            className={nativeSelectClass}
+            value={compensation}
+            onChange={(event) =>
+              setCompensation(event.target.value as OvertimeCompensation)
+            }
+          >
+            {overtimeCompensations.map((value) => (
+              <option key={value} value={value}>
+                {t(`production.overtimeCompensation_${value}`)}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className='space-y-1 text-sm'>
           <span>{t('production.overtimeReason')}</span>
           <Input
@@ -1383,7 +1570,13 @@ function OvertimeComposer({
         variant='outline'
         disabled={!selected || !reason.trim() || Number(hours) < 0.5}
         onClick={() => {
-          onAdd({ personId: selected, hours, type, reason: reason.trim() });
+          onAdd({
+            personId: selected,
+            hours,
+            type,
+            compensation,
+            reason: reason.trim(),
+          });
           setReason('');
         }}
       >

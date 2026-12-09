@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from '#components/ui/select';
 import { TableCell, TableRow } from '#components/ui/table';
+import { businessDate } from '#lib/business-date';
 
 type Unit = {
   id: string;
@@ -130,7 +131,7 @@ export default function ProductionOverviewPage() {
     selectedUnitId && units.some((unit) => unit.id === selectedUnitId)
       ? selectedUnitId
       : (units[0]?.id ?? '');
-  const [today] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [today] = useState(() => businessDate());
 
   const todayReports = useDashboardList<ShiftReport>(
     'production',

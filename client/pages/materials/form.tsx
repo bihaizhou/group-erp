@@ -97,6 +97,10 @@ export default function MaterialFormPage({
           ? `${pageId(kind)}-edit`
           : undefined;
   const record = useMaterialRecord(kind, id),
+    sourceRequest = useMaterialRecord(
+      'requests',
+      fromRequest ? params.sourceRequestId : undefined,
+    ),
     canWrite = useMaterialCan(kind),
     discard = useDiscardConfirm();
   const [busy, setBusy] = useState(false),
@@ -137,14 +141,19 @@ export default function MaterialFormPage({
     <p>{t('materials.http403')}</p>
   ) : record.isError ? (
     <ErrorNotice error={record.error} retry={() => void record.refetch()} />
-  ) : id && (!record.data || record.isFetching) ? (
+  ) : (id && (!record.data || record.isFetching)) ||
+    (fromRequest &&
+      params.sourceRequestId &&
+      !sourceRequest.isError &&
+      (!sourceRequest.data || sourceRequest.isFetching)) ? (
     <Loading />
   ) : (
     <RecordForm
-      key={`${kind}-${id ?? 'new'}`}
+      key={`${kind}-${id ?? params.sourceRequestId ?? 'new'}`}
       kind={kind}
       record={record.data?.data}
       sourceRequestId={fromRequest ? params.sourceRequestId : undefined}
+      sourceRequest={fromRequest ? sourceRequest.data?.data : undefined}
       pageKey={pageKey}
       onBusy={setBusy}
       onDirty={setDirty}
@@ -192,6 +201,7 @@ function RecordForm({
   kind,
   record,
   sourceRequestId,
+  sourceRequest,
   pageKey,
   onBusy,
   onDirty,
@@ -202,6 +212,7 @@ function RecordForm({
   kind: Kind;
   record?: Row;
   sourceRequestId?: string;
+  sourceRequest?: Row;
   pageKey?: string;
   onBusy: (v: boolean) => void;
   onDirty: (v: boolean) => void;
@@ -214,21 +225,43 @@ function RecordForm({
     pageFields.visible(`materials.${materialResources[kind]}`, spec.key),
   );
   const { t } = useTranslation(),
+    location = useLocation(),
     api = useApiClient(),
     toaster = useToaster(),
     refresh = useMaterialRefresh(),
     message = useMaterialError();
-  const [q, setQ] = useState(''),
+  const [fieldQuery, setFieldQuery] = useState<Record<string, string>>({}),
+    [activeSearchField, setActiveSearchField] = useState<string>(''),
     [error, setError] = useState<unknown>(),
     [conflict, setConflict] = useState(false),
     [gone, setGone] = useState(false);
+  const urlQueryName = useMemo(
+    () =>
+      kind === 'requests' && !record
+        ? (new URLSearchParams(location.search).get('q') ?? '').trim()
+        : '',
+    [kind, record, location.search],
+  );
   const active = Boolean(
     record && governed.includes(kind) && record.status === 'active',
   );
+  const requestNotes = sourceRequest
+    ? [
+        text(sourceRequest.specification),
+        text(sourceRequest.usage),
+        text(sourceRequest.notes),
+      ]
+        .filter(Boolean)
+        .join('；')
+    : '';
   const defaults: Record<string, unknown> = {
-    name: record?.name ?? '',
+    name:
+      record?.name ??
+      (text(sourceRequest?.requestedName) ||
+        text(sourceRequest?.name) ||
+        urlQueryName),
     code: record?.code ?? '',
-    notes: record?.notes ?? '',
+    notes: record?.notes ?? requestNotes,
     reason: '',
     attributeValues: record?.attributeValues ?? {},
     fields: record?.fields ?? [],
@@ -313,12 +346,47 @@ function RecordForm({
   const values = useWatch({ control: form.control }),
     busy = form.formState.isSubmitting;
   const selectedIds = referenceIds(values),
-    options = useMaterialOptions(kind, q, selectedIds);
+    options = useMaterialOptions(kind, '', selectedIds);
+  const activeFieldQuery = activeSearchField
+    ? (fieldQuery[activeSearchField] ?? '').trim()
+    : '';
+  const activeFieldSpec = fields[kind].find(
+    (spec) => spec.key === activeSearchField,
+  );
+  const activeFieldSource =
+    activeFieldSpec?.source ?? text(values.targetKind);
+  const activeFieldTruncated = Boolean(
+    activeFieldSource && options.data?.data[activeFieldSource]?.truncated,
+  );
+  const remoteOptions = useMaterialOptions(
+    kind,
+    activeFieldQuery,
+    selectedIds,
+    Boolean(activeFieldQuery && activeFieldTruncated),
+  );
   const names = options.data?.data.names?.rows ?? [],
     standard = names.find((v) => v.id === values.materialNameId),
     template = options.data?.data.templates?.rows.find(
       (v) => v.id === standard?.templateId,
     );
+  const proposedUnitText = text(sourceRequest?.proposedUnit).trim();
+  const unitRows = options.data?.data.units?.rows;
+  useEffect(() => {
+    if (kind !== 'skus' || record || !proposedUnitText || !unitRows?.length)
+      return;
+    if (form.formState.dirtyFields.baseUnitId) return;
+    if (text(form.getValues('baseUnitId'))) return;
+    const target = proposedUnitText.toLowerCase();
+    const matched = unitRows.find(
+      (unit) =>
+        unit.status === 'active' &&
+        (unit.name.trim().toLowerCase() === target ||
+          unit.code.trim().toLowerCase() === target),
+    );
+    if (matched) {
+      form.setValue('baseUnitId', matched.id, { shouldDirty: false });
+    }
+  }, [kind, record, proposedUnitText, unitRows, form]);
   const attrs = (template?.fields ?? []) as Attribute[],
     attrValues = (values.attributeValues ?? {}) as Record<string, string>,
     templateRows = (values.fields ?? []) as Attribute[];
@@ -604,22 +672,6 @@ function RecordForm({
                 )}
               </p>
             ) : null}
-            {!active && fields[kind].some((v) => v.type === 'ref') ? (
-              <Field>
-                <FieldLabel htmlFor='material-option-search'>
-                  {t('materials.findRelated')}
-                </FieldLabel>
-                <Input
-                  id='material-option-search'
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  maxLength={200}
-                />
-                <FieldDescription>
-                  {t('materials.relatedHelp')}
-                </FieldDescription>
-              </Field>
-            ) : null}
             {options.isError ? (
               <ErrorNotice
                 error={options.error}
@@ -640,7 +692,18 @@ function RecordForm({
                   control={form.control}
                   render={({ field, fieldState }) => {
                     const source = spec.source ?? text(values.targetKind);
-                    let rows = options.data?.data[source]?.rows ?? [];
+                    const term = (fieldQuery[spec.key] ?? '').trim();
+                    const useRemote =
+                      spec.type === 'ref' &&
+                      activeSearchField === spec.key &&
+                      Boolean(term) &&
+                      Boolean(options.data?.data[source]?.truncated);
+                    let rows =
+                      (useRemote
+                        ? remoteOptions.data?.data[source]?.rows
+                        : undefined) ??
+                      options.data?.data[source]?.rows ??
+                      [];
                     if (spec.key === 'responsiblePositionId') {
                       const units =
                         options.data?.data.orgUnits?.rows.filter(
@@ -650,6 +713,16 @@ function RecordForm({
                         units.some((unit) => unit.id === v.unitId),
                       );
                     }
+                    const termLower = term.toLowerCase();
+                    const filteredRows =
+                      spec.type === 'ref' && termLower && !useRemote
+                        ? rows.filter(
+                            (v) =>
+                              v.id === field.value ||
+                              v.name.toLowerCase().includes(termLower) ||
+                              (v.code ?? '').toLowerCase().includes(termLower),
+                          )
+                        : rows;
                     const items = [
                       { value: '', label: t('materials.choose') },
                       ...(spec.choices
@@ -657,7 +730,7 @@ function RecordForm({
                             value,
                             label: t(`materials.enums.${value}`),
                           }))
-                        : rows
+                        : filteredRows
                             .filter(
                               (v) =>
                                 v.id !== record?.id &&
@@ -676,6 +749,12 @@ function RecordForm({
                         value: text(field.value),
                         label: t('materials.unavailable'),
                       });
+                    const fieldDisabled =
+                      busy ||
+                      active ||
+                      (Boolean(record) &&
+                        spec.key === 'subjectId' &&
+                        kind === 'warehouses');
                     return (
                       <Field data-invalid={fieldState.invalid}>
                         <FieldLabel htmlFor={`material-form-${spec.key}`}>
@@ -690,6 +769,25 @@ function RecordForm({
                             </span>
                           ) : null}
                         </FieldLabel>
+                        {spec.type === 'ref' && !fieldDisabled ? (
+                          <Input
+                            id={`material-option-search-${spec.key}`}
+                            value={fieldQuery[spec.key] ?? ''}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setActiveSearchField(spec.key);
+                              setFieldQuery((current) => ({
+                                ...current,
+                                [spec.key]: nextVal,
+                              }));
+                            }}
+                            placeholder={t('materials.filterOptions', {
+                              label: t(`materials.fields.${spec.key}`),
+                            })}
+                            className='h-8 text-xs'
+                            maxLength={200}
+                          />
+                        ) : null}
                         <MaterialSelect
                           ref={field.ref}
                           id={`material-form-${spec.key}`}
@@ -702,14 +800,13 @@ function RecordForm({
                             if (spec.key === 'targetKind') set('targetId', '');
                             if (spec.key === 'materialNameId')
                               set('attributeValues', {});
-                          }}
-                          disabled={
-                            busy ||
-                            active ||
-                            (Boolean(record) &&
+                            if (
                               spec.key === 'subjectId' &&
-                              kind === 'warehouses')
-                          }
+                              kind === 'warehouses'
+                            )
+                              set('responsiblePositionId', '');
+                          }}
+                          disabled={fieldDisabled}
                           invalid={fieldState.invalid}
                         />
                         <FieldError errors={[fieldState.error]} />

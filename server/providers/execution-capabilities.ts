@@ -10,6 +10,7 @@ import {
 } from './execution-access.js';
 import { inventoryError as fail } from './inventory-quantity.js';
 import { executionRules } from './execution-workflow.js';
+import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
 
 const states: Record<string, readonly string[]> = {
   update: ['draft', 'counting'],
@@ -33,12 +34,6 @@ const states: Record<string, readonly string[]> = {
   quality: ['draft'],
   reverse: ['draft', 'posted'],
 };
-const controlled = new Set([
-  'productionReceipt',
-  'productionIssue',
-  'loss',
-  'transferDiscrepancy',
-]);
 /** Read-only hints. Every mutation independently repeats its actual guards. */
 export async function executionCapabilities(
   records: ExecutionRecords,
@@ -56,6 +51,10 @@ export async function executionCapabilities(
       { visible: boolean; enabled: boolean; reason?: string }
     > = {};
   await executionActor(c, records.users, actorId);
+  const stockDocRequiresReview =
+    kind === 'stockDocuments'
+      ? await stockDocumentRequiresReview(c, head)
+      : false;
   for (const [action, permission] of Object.entries(decisions)) {
     if (!permission) {
       actions[action] = { visible: false, enabled: false };
@@ -93,14 +92,18 @@ export async function executionCapabilities(
             'reassign',
             'revise',
           ].includes(action) &&
-          !controlled.has(text(head.kind))
+          !stockDocRequiresReview &&
+          !(
+            head.status === 'pending' &&
+            ['approve', 'return', 'withdraw', 'reassign'].includes(action)
+          )
         )
           continue;
         if (
           action === 'post' &&
-          (controlled.has(text(head.kind))
+          (stockDocRequiresReview
             ? head.status !== 'approved'
-            : head.status !== 'draft')
+            : head.status !== 'draft' && head.status !== 'approved')
         )
           continue;
       }

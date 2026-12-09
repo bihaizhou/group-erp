@@ -11,6 +11,8 @@ import { Field, FieldLabel, FieldError } from '#components/ui/field';
 import { Textarea } from '#components/ui/textarea';
 import { Spinner } from '#components/ui/spinner';
 import { Card, CardContent } from '#components/ui/card';
+import { CompanyIdentity } from '#components/company-scope';
+import { useCurrentCompany } from '../../company/use-company-scope.js';
 import {
   ErrorNotice,
   EmptyState,
@@ -39,9 +41,11 @@ export default function AttachCustomerRole() {
     refresh = useSupplierRefresh(),
     key = useRequestKey(),
     permission = useExecutionCan('sales.customers', 'addRole'),
-    [subjectId, setSubjectId] = useState(
+    scope = useCurrentCompany(),
+    [selectedSubjectId, setSelectedSubjectId] = useState(
       () => new URLSearchParams(location.search).get('subjectId') ?? '',
     ),
+    subjectId = scope?.id ?? selectedSubjectId,
     [partnerId, setPartnerId] = useState(''),
     [notes, setNotes] = useState(''),
     [attempted, setAttempted] = useState(false),
@@ -56,7 +60,7 @@ export default function AttachCustomerRole() {
     company = useExecutionQuery<{ data: Choice }>(
       `sales/customerCompanies/${subjectId}`,
       {},
-      !!subjectId && permission.can,
+      !scope && !!subjectId && permission.can,
     );
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -132,18 +136,25 @@ export default function AttachCustomerRole() {
               ))}
             <Card>
               <CardContent className='grid gap-5 pt-6 md:grid-cols-2'>
-                <ReferencePicker<Choice>
-                  id='customer-role-company'
-                  label={`${t(ui('company'))} *`}
-                  queryPath='sales/customerCompanies'
-                  value={subjectId}
-                  selected={company.data?.data}
-                  disabled={busy}
-                  error={
-                    attempted && !subjectId ? t(ui('required')) : undefined
-                  }
-                  onChange={setSubjectId}
-                />
+                {scope ? (
+                  <CompanyIdentity
+                    company={scope}
+                    hint={t('companyScope.fromIdentity')}
+                  />
+                ) : (
+                  <ReferencePicker<Choice>
+                    id='customer-role-company'
+                    label={`${t(ui('company'))} *`}
+                    queryPath='sales/customerCompanies'
+                    value={subjectId}
+                    selected={company.data?.data}
+                    disabled={busy}
+                    error={
+                      attempted && !subjectId ? t(ui('required')) : undefined
+                    }
+                    onChange={setSelectedSubjectId}
+                  />
+                )}
                 <ReferencePicker<Candidate>
                   id='customer-role-identity'
                   label={`${t('customers.chooseIdentity')} *`}

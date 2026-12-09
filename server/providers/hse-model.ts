@@ -392,7 +392,7 @@ export const hseActionUpdate = z.object({
 
 export const hseActionTransition = z.object({
   version,
-  action: z.enum(['complete', 'verify']),
+  action: z.enum(['complete', 'verify', 'return']),
   note: z.string().trim().max(2000).optional(),
 });
 

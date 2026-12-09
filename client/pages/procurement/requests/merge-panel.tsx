@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { Button } from '#components/ui/button';
 import {
@@ -37,6 +38,10 @@ export function MergePanel({
   businessDate?: string;
 }) {
   const { t, i18n } = useTranslation();
+  const { can: canCreateOrder } = useCan({
+    resource: { type: 'composite', id: 'procurement.orders' },
+    action: 'create',
+  });
   const { searchParams: params, updateParams } = useUrlSearch({
     resetParams: ['mergePage'],
   });
@@ -104,6 +109,18 @@ export function MergePanel({
           busy={result.isFetching}
           onClick={() => void result.refetch()}
         />
+        {canCreateOrder ? (
+          <Button
+            nativeButton={false}
+            render={
+              <Link
+                to={`/functions/procurement/orders/new${company ? `?subjectId=${encodeURIComponent(company)}` : ''}`}
+              />
+            }
+          >
+            去新建采购单
+          </Button>
+        ) : null}
       </div>
       {result.error ? (
         <ErrorNotice error={result.error} retry={() => void result.refetch()} />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import {
@@ -287,12 +288,14 @@ function PositionEditor({
   position,
   sets,
   templates,
+  canAssign,
   onSaved,
   onDirtyChange,
 }: {
   position: PositionSummary;
   sets: readonly PermissionSetOption[];
   templates: readonly TemplateSummary[];
+  canAssign: boolean;
   onSaved: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -631,7 +634,7 @@ function PositionEditor({
             type='button'
             className='flex-1 sm:flex-none'
             onClick={() => void save()}
-            disabled={!dirty || busy}
+            disabled={!canAssign || !dirty || busy}
           >
             {busy ? t('org.saving') : t('org.save')}
           </Button>
@@ -996,6 +999,11 @@ function TemplateManager({
 export default function PositionPermissionsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const assignAccess = useCan({
+    resource: { type: 'settings', id: 'authorization.permission-sets' },
+    action: 'assign',
+  });
+  const canAssign = assignAccess.can;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PositionFilter>('all');
   const filterItems = useMemo(
@@ -1088,15 +1096,17 @@ export default function PositionPermissionsPage() {
         title={t('org.positionPermissions')}
         description={t('org.positionPermissionsDescription')}
         actions={
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={() => setTemplatesOpen(true)}
-          >
-            <Layers className='size-4' />
-            {t('org.positionTemplateManage')}
-          </Button>
+          canAssign ? (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => setTemplatesOpen(true)}
+            >
+              <Layers className='size-4' />
+              {t('org.positionTemplateManage')}
+            </Button>
+          ) : null
         }
       />
 
@@ -1240,6 +1250,7 @@ export default function PositionPermissionsPage() {
               position={selected}
               sets={sets}
               templates={templates}
+              canAssign={canAssign}
               onSaved={async () => {
                 await query.refetch();
               }}

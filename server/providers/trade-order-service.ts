@@ -909,10 +909,9 @@ export class TradeOrderService {
             stockMicros(text(line.replacementQuantity))
         )
           return fail('STOCK_SOURCE_REMAINING_EXCEEDED');
+        const nextClosed = stockMicros(text(line.closedQuantity)) + amount;
         const values = {
-          closedQuantity: stockQuantity(
-            stockMicros(text(line.closedQuantity)) + amount,
-          ),
+          closedQuantity: stockQuantity(nextClosed),
           revision: Number(line.revision) + 1,
         };
         await executionWrite(
@@ -926,18 +925,73 @@ export class TradeOrderService {
         await c
           .repository(table)
           .updateOne({ filter: { id: item.lineId }, values });
+        if (kind === 'purchaseOrders') {
+          const activeAllocs = await c
+            .repository('purchaseAllocations')
+            .findMany({
+              filter: { orderLineId: item.lineId, status: 'active' },
+              sort: (s) => [s.field('id').desc()],
+              limit: 10001,
+            });
+          if (activeAllocs.length > 0) {
+            const maxActive =
+              stockMicros(text(line.baseQuantity)) +
+              stockMicros(text(line.replacementQuantity)) -
+              nextClosed;
+            const totalAllocated = activeAllocs.reduce(
+              (sum, row) => sum + stockMicros(text(row.baseQuantity)),
+              0n,
+            );
+            let excess =
+              totalAllocated > (maxActive > 0n ? maxActive : 0n)
+                ? totalAllocated - (maxActive > 0n ? maxActive : 0n)
+                : 0n;
+            if (excess > 0n) {
+              await this.allocationLocks(
+                c,
+                activeAllocs.map((row) => ({
+                  requestId: text(row.requestId),
+                  requestLineId: text(row.requestLineId),
+                  subjectId: text(row.subjectId),
+                })),
+              );
+              const now = new Date();
+              for (const alloc of activeAllocs) {
+                if (excess <= 0n) break;
+                const currentQty = stockMicros(text(alloc.baseQuantity));
+                if (currentQty <= excess) {
+                  await c.repository('purchaseAllocations').updateOne({
+                    filter: { id: text(alloc.id) },
+                    values: { status: 'cancelled', updatedAt: now },
+                  });
+                  excess -= currentQty;
+                } else {
+                  await c.repository('purchaseAllocations').updateOne({
+                    filter: { id: text(alloc.id) },
+                    values: {
+                      baseQuantity: stockQuantity(currentQty - excess),
+                      updatedAt: now,
+                    },
+                  });
+                  excess = 0n;
+                }
+              }
+            }
+          }
+        }
       }
     }
     if (operation === 'revise') {
       const [table] = executionLineCollections[kind];
       for (const line of lines)
-        await c.repository(table).updateOne({
-          filter: { id: text(line.id) },
-          values: {
-            closedQuantity: '0',
-            revision: Number(line.revision) + 1,
-          },
-        });
+        if (stockMicros(text(line.fulfilledQuantity)) === 0n && stockMicros(text(line.closedQuantity)) > 0n)
+          await c.repository(table).updateOne({
+            filter: { id: text(line.id) },
+            values: {
+              closedQuantity: '0',
+              revision: Number(line.revision) + 1,
+            },
+          });
     }
     if (operation === 'cancel' && kind === 'purchaseOrders') {
       const allocations = await c.repository('purchaseAllocations').findMany({

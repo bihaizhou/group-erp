@@ -46,9 +46,9 @@ export function AppSidebarFooter(): ReactElement {
   );
 
   return (
-    <SidebarFooter className='shrink-0 border-t border-sidebar-border bg-sidebar shadow-[0_-6px_12px_-6px_rgba(0,0,0,0.08)]'>
-      {/* The menu button's inset (`p-2`, `gap-2`), so the shield lines up with the menu icons above. */}
-      <div className='flex min-w-0 items-start gap-2 p-2 text-xs leading-5'>
+    <SidebarFooter className='shrink-0 border-t border-sidebar-border bg-sidebar py-1.5'>
+      {/* Compact single-block footer so expanded navigation keeps maximum viewport height at 1280×800. */}
+      <div className='flex min-w-0 items-center gap-2 px-2 py-1 text-xs leading-4'>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -79,10 +79,21 @@ export function AppSidebarFooter(): ReactElement {
           </TooltipContent>
         </Tooltip>
         <div className='min-w-0 flex-1 group-data-[collapsible=icon]:hidden'>
-          <p className='font-medium text-balance text-sidebar-foreground'>
+          <p
+            className='flex items-baseline gap-1.5'
+            title={`${templateName} ${versionLabel}`}
+          >
+            <span className='truncate font-medium text-sidebar-foreground'>
+              {templateName}
+            </span>
+            <span className='truncate font-normal text-muted-foreground'>
+              {versionLabel}
+            </span>
+          </p>
+          <p className='truncate text-[11px] leading-tight text-muted-foreground'>
             {buildFreely}
           </p>
-          <p className='text-balance text-muted-foreground'>
+          <p className='truncate text-[11px] leading-tight text-muted-foreground'>
             <Trans
               t={t}
               i18nKey='shell.reliability'
@@ -91,16 +102,6 @@ export function AppSidebarFooter(): ReactElement {
             >
               {brandLink} keeps it reliable.
             </Trans>
-          </p>
-          {/* Name and version stay on one line each; a long name is cut off, with the whole name as its title. */}
-          <p
-            className='mt-1 truncate text-muted-foreground'
-            title={templateName}
-          >
-            {templateName}
-          </p>
-          <p className='truncate text-muted-foreground' title={versionLabel}>
-            {versionLabel}
           </p>
         </div>
       </div>

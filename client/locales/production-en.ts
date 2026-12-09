@@ -21,7 +21,7 @@ export const production = {
     'The default warehouse must be an active warehouse of this company.',
   unitProfile: 'Unit profile',
   setupPolicy:
-    'Materials come from the active SKUs in the material center. Product and byproduct rows may name a default warehouse; one report may only receive into a single warehouse.',
+    'Materials come from active SKUs in the material center. Product and byproduct rows may name a default warehouse; confirming a shift report automatically splits and generates production receipt and consumption issue documents for direct warehouse posting.',
   setupFields: {
     lineCode: 'Line code',
     lineCodePlaceholder: 'e.g. L1',
@@ -44,6 +44,7 @@ export const production = {
     chooseMaterial: 'Choose a material',
     role: 'Role',
     outputType: 'Yield category',
+    advancedIntegration: 'Telemetry & SCADA integration (Advanced)',
   },
   materialRoles: {
     feedstock: 'Feedstock',
@@ -69,17 +70,25 @@ export const production = {
     sand: 'Sand / tailings',
   },
   shiftReportMaterials: 'Materials',
+  shiftReportMenuTitle: 'Shift reports',
+  shiftReportTabEntry: 'Shift entry',
+  shiftReportTabRecords: 'Review & history',
+  viewShiftReportDetail: 'Details',
+  shiftReportDetailTitle: 'Shift report details',
+  linkedStockDoc: 'Warehouse document',
+  docPostedLabel: 'Posted',
+  docReadyLabel: 'Ready to post',
   shiftReports: 'Shift report records',
   weighbills: 'Raw slag weighbills',
-  shiftReportsTitle: 'Shift report records',
+  shiftReportsTitle: 'Shift reports · Review & history',
   shiftReportsDescription:
-    'Review shift reports, confirm or void them, and draft warehouse receipts. New reports are entered on the production entry page.',
+    'Review shift reports and confirm or void them. Confirming automatically generates production receipt and material consumption issue documents for direct warehouse posting. New reports are entered on the production entry page.',
   shiftReportNew: 'New shift report',
   shiftReportNewDescription:
     'Enter actual shift data. Once confirmed, quantities are locked to keep warehouse and operations aligned.',
   recordFilter: 'Filter',
   shiftReportEntryHint:
-    'This page confirms, voids and receives reports; enter a new one in',
+    'This page confirms, voids and tracks reports; enter a new shift report in',
   reportDate: 'Production date',
   processedQuantity: 'Processed (t)',
   metalQuantity: 'Total metal (t)',
@@ -92,12 +101,13 @@ export const production = {
   confirmShiftReport: 'Confirm shift report',
   shiftReportSaved: 'Shift report saved as draft.',
   shiftReportSaveFailed: 'Could not save the shift report.',
-  shiftReportConfirmed: 'Shift report confirmed and output quantities frozen.',
+  shiftReportConfirmed:
+    'Shift report confirmed and linked inbound/consumption documents generated for warehouse posting.',
   shiftReportConfirmFailed:
     'Could not confirm the shift report. Check the output mappings first.',
   voidShiftReport: 'Void shift report',
   voidShiftReportDescription:
-    'Void only while no inbound receipt has been created, or after the receipt has been cancelled. A submitted or posted receipt must be handled in the warehouse first. The voided revision stays in correction history; reopen the report to correct and confirm it again.',
+    'Voiding automatically cancels unposted linked receipt and consumption issue documents. If any linked document is already posted, reverse it in Warehouse first. The voided revision stays in correction history; reopen the report to correct and confirm it again.',
   voidReason: 'Void reason',
   voidReasonPlaceholder: 'Explain why this shift report is voided',
   confirmVoid: 'Void report',
@@ -112,24 +122,26 @@ export const production = {
   shiftReportReopenFailed: 'Could not reopen the shift report.',
   viewInboundDraft: 'View receipt',
   viewPostedInbound: 'View posted receipt',
-  createInboundDraft: 'Create inbound draft',
-  createConsumeOutbound: 'Draft consumption issue',
+  createInboundDraft: 'Generate receipt',
+  createConsumeOutbound: 'Generate consumption issue',
   consumeOutboundCreated:
-    'Created {{count}} feedstock/auxiliary consumption outbound draft(s).',
+    'Created {{count}} feedstock/auxiliary consumption outbound document(s) ready for warehouse posting.',
   consumeOutboundFailed:
-    'Could not create consumption outbound draft. Check stock or period lock.',
-  viewOutboundDraft: 'View consumption draft',
+    'Could not create consumption outbound document. Check stock or period lock.',
+  viewOutboundDraft: 'View consumption issue',
   viewPostedOutbound: 'View posted consumption',
-  inboundDraftBadge: 'Receipt draft created',
+  inboundDraftBadge: 'Receipt ready to post',
   inboundPostedBadge: 'Receipt posted',
-  outboundDraftBadge: 'Consumption draft created',
+  outboundDraftBadge: 'Consumption ready to post',
   outboundPostedBadge: 'Consumption posted',
   outputSummaryCol: 'Outputs',
   downtimeRecoveryOptional: 'Recovery time (optional)',
   downtimeResolutionOptional: 'Resolution (if recovered)',
-  shiftReportInputs: 'Material inputs',
+  shiftReportInputs: 'Linked spare-parts issues',
   shiftReportInputsDescription:
-    'Record materials, consumables or spare parts used during the shift. Issue-linked inputs must reference a posted issue line; manual inputs require a reason. Inputs freeze when the report is confirmed.',
+    'Link posted spare-parts issue lines to this shift. Daily feedstock and auxiliary consumption is already entered in the shift report.',
+  issueInputOnlyHint:
+    'Select a posted warehouse issue document line to link (over-issue protection is enforced automatically).',
   shiftReportInputSaved: 'Material input saved.',
   shiftReportInputRemoved: 'Material input removed.',
   shiftReportInputFailed:
@@ -149,8 +161,9 @@ export const production = {
   addInput: 'Add material input',
   close: 'Close',
   shiftReportInboundHint:
-    'After creating the draft, submit, review and post it in Warehouse. A draft cannot be posted directly.',
-  shiftReportInboundCreated: 'Warehouse production receipt draft created.',
+    'Confirming a shift report automatically generates production receipt and feedstock/auxiliary consumption issue documents by default warehouse; warehouse staff can verify and post them directly without secondary approval.',
+  shiftReportInboundCreated:
+    'Warehouse production receipt generated and ready for warehouse posting.',
   shiftReportInboundFailed:
     'Could not create the inbound draft. Check warehouse permissions and output mappings.',
   shiftReportList: 'Shift report history',
@@ -188,6 +201,11 @@ export const production = {
   date: 'Date',
   saveSchedule: 'Save schedule',
   publishSchedule: 'Publish schedule',
+  saveAndPublishSchedule: 'Save & publish',
+  copyYesterdayShift: "Copy yesterday's shift",
+  copyYesterdaySuccess:
+    "Loaded {{count}} scheduled people from yesterday's shift. Review and save.",
+  copyYesterdayEmpty: "No schedule found for yesterday's same shift.",
   scheduleSaved: 'Schedule saved as draft.',
   schedulePublishSuccess:
     'Schedule published. The attendance board now uses this shift roster.',
@@ -252,8 +270,14 @@ export const production = {
   criticality: 'Criticality',
   equipmentStatus: 'Equipment status',
   addEquipment: 'Add equipment',
+  editEquipment: 'Edit',
+  editEquipmentTitle: 'Edit equipment',
   equipmentCreated: 'Equipment added.',
+  equipmentUpdated: 'Equipment updated.',
   equipmentEmpty: 'No equipment for this unit yet.',
+  equipmentLocation: 'Location',
+  equipmentNotes: 'Notes',
+  assetLinkAutoFill: 'Linked fixed asset (auto-fills code & name)',
   criticalityHigh: 'Critical',
   criticalityNormal: 'Normal',
   criticalityLow: 'Low',
@@ -285,6 +309,14 @@ export const production = {
   maintenanceStatus_cancelled: 'Cancelled',
   startRepair: 'Start repair',
   completeRepair: 'Complete',
+  completeRepairTitle: 'Complete work order',
+  completeRepairHint:
+    'Record root cause, resolution and downtime; completing returns the equipment to active.',
+  cause: 'Root cause',
+  causePlaceholder: 'Optional: direct cause of the fault',
+  solutionPlaceholder: 'Required: repair actions taken and verification',
+  orderDowntimeMinutes: 'Downtime (min)',
+  confirmComplete: 'Confirm completion',
   cancelOrder: 'Cancel',
   solution: 'Resolution',
   solutionRequired: 'Enter a resolution before completing.',
@@ -322,13 +354,14 @@ export const production = {
   planEveryDays: 'Every {{days}} days',
   planGenerateOrder: 'Generate work order',
   planOpenOrder: 'Open order {{orderNo}}',
+  planViewOrder: 'View order {{orderNo}}',
   planOrderCreated: 'Work order {{orderNo}} created.',
   planOrderExists: 'Plan already has open order {{orderNo}}.',
   planPause: 'Pause',
   planResume: 'Resume',
   planUpdated: 'Plan updated.',
   planEmpty: 'No maintenance plans for this unit yet.',
-  overtime: 'Overtime approvals',
+  overtime: 'Attendance & overtime',
   downtimeData: 'Downtime events',
   downtimeTitle: 'Downtime records',
   downtimePageDescription:
@@ -395,9 +428,25 @@ export const production = {
   overtimeNoUnits:
     'No production unit is available. Create a unit profile and output mapping first.',
   goProductionSetup: 'Go to unit profiles',
-  overtimeTitle: 'Overtime approvals',
+  overtimeTitle: 'Attendance & overtime',
   overtimeDescription:
-    'Review overtime requests and approve or reject them. Overtime is entered on the production entry page; HR reads the result only.',
+    'Approve shift overtime requests and review monthly attendance & approved overtime summaries for HR export.',
+  overtimeTabApproval: 'Overtime approvals',
+  overtimeTabSummary: 'Monthly attendance & overtime',
+  attendanceSummaryMonth: 'Month',
+  attendanceSummaryExport: 'Export CSV',
+  attendanceSummaryTitle: 'Monthly attendance & overtime summary',
+  attendanceSummaryDescription:
+    'Automatically aggregated from shift attendance records and approved overtime requests with zero duplicate entry.',
+  attendanceSummaryPeople: 'People',
+  attendanceSummaryPresent: 'Present shifts',
+  attendanceSummaryAbsent: 'Absent shifts',
+  attendanceSummaryLeave: 'Leave shifts',
+  attendanceSummaryRest: 'Rest shifts',
+  attendanceSummaryAbsentLeave: 'Absent / Leave',
+  attendanceSummaryApprovedOt: 'Approved OT',
+  attendanceSummaryPendingOt: 'Pending OT',
+  attendanceSummaryEmpty: 'No attendance or overtime records for this month.',
   overtimeFilter: 'Filter',
   overtimeFilterHint: 'Filter by production unit, date and status.',
   overtimeAllStatuses: 'All statuses',
@@ -434,9 +483,9 @@ export const production = {
   overtimeStatus_rejected: 'Rejected',
   overtimeStatus_cancelled: 'Cancelled',
   actionFailed: 'Action failed. Please check and retry.',
-  reportTitle: 'Production report',
+  reportTitle: 'Shift reports · Shift entry',
   reportDescription:
-    'Record output, attendance, downtime and overtime for one shift. The company, position, reporter and shift come from the account and the system clock.',
+    'Single entry point for shift leads: record feedstock/output quantities, attendance roll call, downtime events, maintenance requests, and overtime in one place.',
   reportIdentity: 'Reporting identity',
   reportIdentityHint:
     'Company, position and reporter come from the employee file and employment records; they are not selected here.',
@@ -457,10 +506,26 @@ export const production = {
   reportOutputHint:
     'Empty quantities count as 0; confirmed quantities no longer change from this page.',
   reportLocked:
-    'This report is confirmed or voided, so quantities are locked; downtime and overtime can still be added.',
+    'This report is confirmed or voided and locked from further edits.',
+  weighbillSummaryStrip:
+    "Today's raw slag weighbills: {{trips}} trips · Net {{net}} t · Dry {{dry}} t",
+  weighbillFillFeedstock: 'Fill raw slag feedstock',
+  weighbillFilledNotice: 'Filled raw slag feedstock with {{net}} t net weight.',
+  minuteUnit: 'min',
+  hourUnit: 'h',
+  downtimeDurationLive: 'Duration: {{minutes}} min',
+  downtimeDurationInvalid: 'Recovery time must be after start time',
+  overtimeCompensation: 'Compensation',
+  shiftReportsWithStatus: '{{label}} ({{status}})',
+  reportMaintenanceKind_repair: 'Repair',
+  reportMaintenanceKind_maintenance: 'Maintenance',
   reportAttendance: 'Shift attendance',
   reportAttendanceHint:
-    'People come from the published schedule, or from primary production positions when no schedule exists. Unrecorded rows do not block saving.',
+    'People come from the published schedule, or from primary production positions when no schedule exists. Record attendance status only without duplicating overtime.',
+  reportAttendanceOvertimeHint:
+    'Submit overtime once in the Shift Overtime card below; attendance and approved overtime automatically feed the monthly summary.',
+  reportDowntimeAutoHint:
+    'Automatically totaled from shift downtime events below.',
   reportDowntime: 'Shift downtime',
   reportDowntimeHint:
     'Downtime is recorded per event; times are read as Beijing time.',
@@ -471,6 +536,16 @@ export const production = {
   reportMaintenanceExisting: 'Orders recorded this shift',
   reportNoEquipment:
     'This unit has no equipment yet. Add equipment on the equipment page first.',
+  reportNoEquipmentNoAccess:
+    'No equipment is registered for this unit yet. Ask the production supervisor to register equipment first.',
+  equipmentRequiredError: 'Enter both the equipment code and equipment name.',
+  orderRequiredError: 'Select an equipment item and enter a description.',
+  assetLedgerLink: 'Fixed asset ledger',
+  assetLinkOptional: 'Linked fixed asset (optional)',
+  noAssetLink: 'No linked asset',
+  linkedAsset: 'Linked asset',
+  assetColumn: 'Fixed asset',
+  markAllPresent: 'Mark all present',
   maintenanceType: 'Type',
   reportOvertime: 'Shift overtime',
   reportOvertimeHint:
@@ -509,8 +584,19 @@ export const production = {
     retry: 'Retry',
     colNo: 'Weighbill no.',
     colDate: 'Date',
+    colNoDate: 'Weighbill / Date',
     colPlate: 'Plate no.',
     colSourcePlant: 'Source plant',
+    colPlateSource: 'Plate / Source plant',
+    colWeight: 'Net / Dry weight',
+    colSettlement: 'Settlement / Amount',
+    dryShort: 'Dry {{dry}} t · Moist. {{moisture}}%',
+    autoFillPlateHint:
+      'Auto-filled tare, plant and settlement defaults from vehicle history',
+    autoFillSourceHint:
+      'Auto-filled moisture and settlement defaults from plant history',
+    fieldNotes: 'Notes',
+    notesPlaceholder: 'Optional: trip notes or remarks',
     colGrossTons: 'Gross (t)',
     colTareTons: 'Tare (t)',
     colNetTons: 'Net (t)',
@@ -586,6 +672,14 @@ export const production = {
     close: 'Close',
     saving: 'Saving…',
     saveBtn: 'Save weighbill',
+    saveAndNextBtn: 'Save & add next truck',
+    plateRequiredError: 'Enter the vehicle plate number.',
+    sourceRequiredError: 'Enter the source incineration plant.',
+    grossRequiredError:
+      'Gross weight must be greater than 0 and greater than tare weight.',
+    tareRequiredError:
+      'Tare weight must be 0 or greater and less than gross weight.',
+    moistureRangeError: 'Moisture must be between 0% and 80%.',
     voidDialogTitle: 'Void weighbill · {{no}}',
     voidDialogDesc:
       'Weighbills are never physically deleted; voiding preserves the record, voids unsettled linked finance rows and logs the action.',

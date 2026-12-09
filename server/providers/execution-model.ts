@@ -52,6 +52,7 @@ export const executionQuery = executionPage
     salesOrderId: id.optional(),
     transferId: id.optional(),
     issueRequestId: id.optional(),
+    countId: id.optional(),
     originalDocumentId: id.optional(),
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),

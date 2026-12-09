@@ -366,6 +366,70 @@ export function quantityDifference(
     b = amount(baseline);
   return a !== undefined && b !== undefined ? decimal(a - b) : undefined;
 }
+/** Convert a base-unit remaining quantity into the source line's packaged unit when exact conversion applies. */
+export function exactSourceQuantity(
+  remainingBase: string,
+  numerator?: string | null,
+  denominator?: string | null,
+): string | undefined {
+  const base = amount(remainingBase);
+  if (base === undefined || base <= 0n) return undefined;
+  if (!numerator || !denominator || numerator === denominator)
+    return remainingBase;
+  const num = amount(numerator),
+    den = amount(denominator);
+  if (num === undefined || den === undefined || num <= 0n || den <= 0n)
+    return undefined;
+  const scaled = base * den;
+  if (scaled % num !== 0n) return undefined;
+  return decimal(scaled / num);
+}
+export function buildSourceInputLine(
+  kind: DocumentKind,
+  value: SourceLine,
+): InputLine | undefined {
+  const field = sourceLineField[kind];
+  if (!field) return undefined;
+  const defaultRemaining =
+    value.remainingQuantity && value.remainingQuantity !== '0'
+      ? value.remainingQuantity
+      : '';
+  const isReturnKind = [
+    'purchaseReturn',
+    'salesReturn',
+    'issueReturn',
+  ].includes(kind);
+  let prefillQty = '';
+  if (value.conversionMode === 'reference') {
+    prefillQty = isReturnKind ? defaultRemaining : '';
+  } else if (defaultRemaining) {
+    if (defaultRemaining === value.baseQuantity && value.quantity) {
+      prefillQty = value.quantity;
+    } else {
+      prefillQty =
+        exactSourceQuantity(
+          defaultRemaining,
+          value.numeratorSnapshot,
+          value.denominatorSnapshot,
+        ) ?? '';
+    }
+  }
+  return {
+    id: randomUuid(),
+    [field]: value.id,
+    quantity: prefillQty,
+    quality:
+      kind === 'salesReturn' ? 'inspection' : (value.quality ?? 'qualified'),
+    notes: '',
+    condition: '',
+    rejectedQuantity: '0',
+    replenishmentRequested: false,
+    ...(value.conversionMode === 'reference' &&
+    (kind === 'purchaseReceipt' || kind === 'salesShipment')
+      ? { baseQuantity: defaultRemaining }
+      : {}),
+  };
+}
 export interface ProductionEvidence {
   reference: string;
   title: string;
@@ -416,6 +480,8 @@ export interface SourceLine {
   unitRuleId?: string | null;
   quantity: string;
   baseQuantity: string;
+  numeratorSnapshot?: string;
+  denominatorSnapshot?: string;
   conversionMode?: 'exact' | 'reference';
   variancePercent?: string | null;
   remainingQuantity: string;
@@ -536,7 +602,9 @@ export function requestContent(page: ExecutionPage, draft: Draft) {
       sourceChannel: 'manual',
       sourceRef: draft.sourceRef.trim() || null,
       sourceDoc: draft.sourceDoc.trim() || null,
-      period: draft.period.trim() || null,
+      period:
+        draft.period.trim() ||
+        (draft.occurredOn ? draft.occurredOn.slice(0, 7) : null),
       currency: draft.currency.trim().toUpperCase(),
       deliveryOn: draft.deliveryOn || null,
       deliveryTerms: draft.deliveryTerms,

@@ -3,11 +3,12 @@ import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus } from 'lucide-react';
+import { Eye, Pencil, Plus } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { useSettingsAccess } from '#hooks/use-settings-access';
 import { businessDate } from '#hooks/business-date';
 import { operationsErrorKey } from './errors.js';
@@ -36,9 +37,20 @@ import type {
   OperationsOptions,
 } from './model.js';
 import { nativeSelectClass } from '#components/native-controls';
-import { OperationsIssueAttachments } from './issue-attachments.js';
+import {
+  OperationsIssueAttachments,
+  OperationsIssueAttachmentsInline,
+} from './issue-attachments.js';
 
 const today = () => businessDate();
+const severityTone = (severity: string) =>
+  severity === 'high' ? 'warning' : severity === 'medium' ? 'info' : 'neutral';
+const statusTone = (status: string) =>
+  status === 'closed'
+    ? 'success'
+    : status === 'in_progress'
+      ? 'info'
+      : 'warning';
 const emptyForm = () => ({
   sourceType: 'other',
   title: '',
@@ -75,6 +87,7 @@ export default function OperationsIssuesPage() {
   const [form, setForm] = useState(emptyForm);
   const [closing, setClosing] = useState<OperationsIssue | null>(null);
   const [editing, setEditing] = useState<OperationsIssue | null>(null);
+  const [detail, setDetail] = useState<OperationsIssue | null>(null);
   const [editForm, setEditForm] = useState(() => ({
     severity: 'medium',
     ownerId: '',
@@ -109,20 +122,28 @@ export default function OperationsIssuesPage() {
   const positions = (options.data?.data.positions ?? []).filter(
     (position) => position.subjectId === subjectId,
   );
+  const effectiveOwnerId =
+    form.ownerId || (positions.length === 1 ? positions[0].id : '');
+  const effectiveOwnerName =
+    form.ownerName || (positions.length === 1 ? positions[0].name : '');
+  const todayStr = today();
   const create = useMutation({
-    mutationFn: () => {
-      const { ownerId, ...fields } = form;
-      return api.request({
+    mutationFn: () =>
+      api.request({
         path: 'operations/issues',
         method: 'POST',
         json: {
-          ...fields,
+          sourceType: form.sourceType,
+          title: form.title,
+          description: form.description,
+          severity: form.severity,
+          businessDate: form.businessDate,
           subjectId,
           dueAt: form.dueAt,
-          ...(ownerId ? { ownerId } : {}),
+          ownerName: effectiveOwnerName,
+          ...(effectiveOwnerId ? { ownerId: effectiveOwnerId } : {}),
         },
-      });
-    },
+      }),
     onSuccess: () => {
       setOpen(false);
       setForm(emptyForm());
@@ -257,87 +278,123 @@ export default function OperationsIssuesPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(result?.items ?? []).map((issue) => (
-              <TableRow key={issue.id}>
-                <TableCell className='whitespace-nowrap font-mono text-xs'>
-                  {issue.code}
-                </TableCell>
-                <TableCell
-                  className='max-w-[180px] truncate'
-                  title={issue.title}
-                >
-                  {issue.title}
-                </TableCell>
-                {showField('businessDate') ? (
-                  <TableCell>{issue.businessDate ?? '—'}</TableCell>
-                ) : null}
-                {showField('sourceType') ? (
-                  <TableCell>
-                    {t(`operations.issueSource.${issue.sourceType}`)}
+            {(result?.items ?? []).map((issue) => {
+              const isOverdue =
+                issue.status !== 'closed' &&
+                Boolean(issue.dueAt) &&
+                issue.dueAt < todayStr;
+              return (
+                <TableRow key={issue.id}>
+                  <TableCell className='whitespace-nowrap font-mono text-xs'>
+                    <button
+                      type='button'
+                      className='text-primary hover:underline'
+                      onClick={() => setDetail(issue)}
+                    >
+                      {issue.code}
+                    </button>
                   </TableCell>
-                ) : null}
-                {showField('severity') ? (
-                  <TableCell>
-                    {t(`operations.issueSeverity.${issue.severity}`)}
+                  <TableCell
+                    className='min-w-48 max-w-72 whitespace-normal'
+                    title={issue.title}
+                  >
+                    <button
+                      type='button'
+                      className='line-clamp-2 text-left font-medium hover:text-primary hover:underline'
+                      onClick={() => setDetail(issue)}
+                    >
+                      {issue.title}
+                    </button>
                   </TableCell>
-                ) : null}
-                {showField('ownerName') ? (
-                  <TableCell>{issue.ownerName}</TableCell>
-                ) : null}
-                {showField('dueAt') ? (
-                  <TableCell>{issue.dueAt}</TableCell>
-                ) : null}
-                {showField('status') ? (
+                  {showField('businessDate') ? (
+                    <TableCell>{issue.businessDate ?? '—'}</TableCell>
+                  ) : null}
+                  {showField('sourceType') ? (
+                    <TableCell>
+                      {t(`operations.issueSource.${issue.sourceType}`)}
+                    </TableCell>
+                  ) : null}
+                  {showField('severity') ? (
+                    <TableCell>
+                      <StatusBadge tone={severityTone(issue.severity)} size='sm'>
+                        {t(`operations.issueSeverity.${issue.severity}`)}
+                      </StatusBadge>
+                    </TableCell>
+                  ) : null}
+                  {showField('ownerName') ? (
+                    <TableCell>{issue.ownerName}</TableCell>
+                  ) : null}
+                  {showField('dueAt') ? (
+                    <TableCell
+                      className={
+                        isOverdue ? 'font-medium text-destructive' : undefined
+                      }
+                    >
+                      {issue.dueAt}
+                    </TableCell>
+                  ) : null}
+                  {showField('status') ? (
+                    <TableCell>
+                      <StatusBadge tone={statusTone(issue.status)} size='sm'>
+                        {t(`operations.issueStatus.${issue.status}`)}
+                      </StatusBadge>
+                    </TableCell>
+                  ) : null}
                   <TableCell>
-                    {t(`operations.issueStatus.${issue.status}`)}
-                  </TableCell>
-                ) : null}
-                <TableCell>
-                  <div className='flex flex-wrap items-center gap-2'>
-                    <OperationsIssueAttachments
-                      issueId={issue.id}
-                      canWrite={access.canManage}
-                    />
-                    {issue.status === 'closed' ? null : (
-                      <div className='flex flex-wrap gap-2'>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          disabled={update.isPending}
-                          onClick={() => openEdit(issue)}
-                        >
-                          <Pencil className='mr-1 size-3.5' />
-                          {t('operations.issueEdit')}
-                        </Button>
-                        {issue.status === 'open' ? (
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => setDetail(issue)}
+                      >
+                        <Eye className='mr-1 size-3.5' />
+                        {t('operations.issueDetail')}
+                      </Button>
+                      <OperationsIssueAttachments
+                        issueId={issue.id}
+                        canWrite={access.canManage}
+                      />
+                      {!access.canManage || issue.status === 'closed' ? null : (
+                        <div className='flex flex-wrap gap-2'>
                           <Button
                             variant='outline'
                             size='sm'
                             disabled={update.isPending}
-                            onClick={() =>
-                              update.mutate({
-                                id: issue.id,
-                                version: issue.version,
-                                status: 'in_progress',
-                              })
-                            }
+                            onClick={() => openEdit(issue)}
                           >
-                            {t('operations.issueStart')}
+                            <Pencil className='mr-1 size-3.5' />
+                            {t('operations.issueEdit')}
                           </Button>
-                        ) : null}
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() => setClosing(issue)}
-                        >
-                          {t('operations.issueClose')}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+                          {issue.status === 'open' ? (
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              disabled={update.isPending}
+                              onClick={() =>
+                                update.mutate({
+                                  id: issue.id,
+                                  version: issue.version,
+                                  status: 'in_progress',
+                                })
+                              }
+                            >
+                              {t('operations.issueStart')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant='outline'
+                            size='sm'
+                            onClick={() => setClosing(issue)}
+                          >
+                            {t('operations.issueClose')}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
             {result && result.items.length === 0 ? (
               <TableRow>
                 <TableCell
@@ -460,7 +517,7 @@ export default function OperationsIssuesPage() {
                 <span>{t('operations.issueOwner')}</span>
                 <select
                   className={nativeSelectClass}
-                  value={form.ownerId}
+                  value={effectiveOwnerId}
                   onChange={(event) => {
                     const position = positions.find(
                       (item) => item.id === event.target.value,
@@ -520,8 +577,8 @@ export default function OperationsIssuesPage() {
                 !subjectId ||
                 !form.title.trim() ||
                 !form.description.trim() ||
-                !form.ownerId ||
-                !form.ownerName.trim()
+                !effectiveOwnerId ||
+                !effectiveOwnerName.trim()
               }
               onClick={() => create.mutate()}
             >
@@ -664,6 +721,122 @@ export default function OperationsIssuesPage() {
               }}
             >
               {t('operations.issueClose')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={Boolean(detail)}
+        onOpenChange={(value) => !value && setDetail(null)}
+      >
+        <DialogContent className='flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl'>
+          <DialogHeader className='shrink-0'>
+            <DialogTitle className='flex flex-wrap items-center gap-2'>
+              <span className='font-mono text-xs text-muted-foreground'>
+                {detail?.code}
+              </span>
+              <span>{detail?.title ?? t('operations.issueDetailTitle')}</span>
+            </DialogTitle>
+            <DialogDescription className='flex flex-wrap items-center gap-2 pt-1'>
+              {detail ? (
+                <>
+                  <StatusBadge tone={statusTone(detail.status)} size='sm'>
+                    {t(`operations.issueStatus.${detail.status}`)}
+                  </StatusBadge>
+                  <StatusBadge tone={severityTone(detail.severity)} size='sm'>
+                    {t(`operations.issueSeverity.${detail.severity}`)}
+                  </StatusBadge>
+                  {detail.status !== 'closed' &&
+                  detail.dueAt &&
+                  detail.dueAt < todayStr ? (
+                    <StatusBadge tone='warning' size='sm'>
+                      {t('operations.issueOverdueTag')}
+                    </StatusBadge>
+                  ) : null}
+                </>
+              ) : null}
+            </DialogDescription>
+          </DialogHeader>
+          {detail ? (
+            <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-sm'>
+              <div className='grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-2'>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('operations.issueOwner')}
+                  </div>
+                  <div className='font-medium'>{detail.ownerName || '—'}</div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('operations.issueSourceLabel')}
+                  </div>
+                  <div className='font-medium'>
+                    {t(`operations.issueSource.${detail.sourceType}`)}
+                    {detail.sourceId ? (
+                      <span className='ml-1.5 font-mono text-xs text-muted-foreground'>
+                        ({detail.sourceId})
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('operations.issueBusinessDate')}
+                  </div>
+                  <div className='font-medium'>
+                    {detail.businessDate ?? '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('operations.issueDue')}
+                  </div>
+                  <div
+                    className={
+                      detail.status !== 'closed' &&
+                      detail.dueAt &&
+                      detail.dueAt < todayStr
+                        ? 'font-medium text-destructive'
+                        : 'font-medium'
+                    }
+                  >
+                    {detail.dueAt || '—'}
+                  </div>
+                </div>
+                {detail.closedAt ? (
+                  <div className='sm:col-span-2'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('operations.issueClosedAt')}
+                    </div>
+                    <div className='font-medium'>{detail.closedAt}</div>
+                  </div>
+                ) : null}
+              </div>
+              <div className='space-y-1 rounded-md border p-3'>
+                <div className='text-xs font-medium text-muted-foreground'>
+                  {t('operations.issueDescription')}
+                </div>
+                <p className='whitespace-pre-wrap'>
+                  {detail.description || '—'}
+                </p>
+              </div>
+              {detail.resolution ? (
+                <div className='space-y-1 rounded-md border p-3'>
+                  <div className='text-xs font-medium text-muted-foreground'>
+                    {t('operations.issueResolution')}
+                  </div>
+                  <p className='whitespace-pre-wrap'>{detail.resolution}</p>
+                </div>
+              ) : null}
+              <OperationsIssueAttachmentsInline
+                issueId={detail.id}
+                canWrite={access.canManage}
+              />
+            </div>
+          ) : null}
+          <DialogFooter className='shrink-0 border-t pt-3'>
+            <Button variant='outline' onClick={() => setDetail(null)}>
+              {t('operations.close')}
             </Button>
           </DialogFooter>
         </DialogContent>

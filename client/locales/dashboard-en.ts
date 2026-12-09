@@ -121,6 +121,8 @@ export const dashboard = {
     todos: 'Warehouse actions',
     todosDescription: 'Start the document or check the stock you need.',
     todo: {
+      draftInbounds: 'Draft inbounds to post',
+      draftOutbounds: 'Draft outbounds to post',
       inbound: 'Create an inbound document',
       outbound: 'Create an outbound document',
       inventory: 'View stock',

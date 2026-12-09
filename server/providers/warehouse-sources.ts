@@ -69,6 +69,7 @@ export async function warehouseSources(
     page: number;
     pageSize: number;
     sourceId?: string;
+    excludeReserved?: boolean;
   },
   p: MaterialPolicies,
 ) {
@@ -169,6 +170,23 @@ export async function warehouseSources(
         remaining -= stockMicros(
           fulfillment ? text(fulfillment.issuedQuantity) : '0',
         );
+      }
+      if (
+        q.excludeReserved &&
+        (table === 'salesOrders' || table === 'materialIssueRequests')
+      ) {
+        const reservations = await c.repository('stockReservations').findMany({
+          filter:
+            table === 'salesOrders'
+              ? { sourceKind: 'sales', salesOrderLineId: text(line.id) }
+              : { sourceKind: 'issue', issueRequestLineId: text(line.id) },
+          limit: 1001,
+        });
+        const held = reservations.reduce(
+          (sum, row) => sum + stockMicros(text(row.remainingQuantity)),
+          0n,
+        );
+        remaining -= held;
       }
       if (table === 'stockTransfers')
         remaining =

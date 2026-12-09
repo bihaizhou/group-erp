@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
-import { CalendarClock, Plus, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, Plus, RefreshCw } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import {
   Card,
@@ -19,6 +20,8 @@ import { nativeSelectClass } from '#components/native-controls';
 import { useProductionAccess } from './access.js';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import type {
+  MaintenanceDueStatus,
+  MaintenancePlanStatus,
   MaintenancePlanType,
   ProductionEquipment,
   ProductionMaintenanceOrder,
@@ -32,17 +35,27 @@ type EquipmentResult = { data: { equipment: ProductionEquipment[] } };
 type PlansResult = { data: { plans: ProductionMaintenancePlan[] } };
 
 const today = () => businessDate();
+const dueStatusTone = (status: MaintenanceDueStatus) =>
+  status === 'overdue'
+    ? 'warning'
+    : status === 'due_soon'
+      ? 'info'
+      : status === 'ok'
+        ? 'success'
+        : 'neutral';
+const planStatusTone = (status: MaintenancePlanStatus) =>
+  status === 'active' ? 'success' : 'neutral';
 
 export default function ProductionMaintenancePlansPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
   const access = useProductionAccess();
   const pageFields = usePageFieldVisibility('production-maintenance-plans');
   const showField = (field: string) =>
     pageFields.visible('production.plan', field);
   const [unitId, setUnitId] = useState('');
-  const [notice, setNotice] = useState('');
   const [equipmentId, setEquipmentId] = useState('');
   const [name, setName] = useState('');
   const [planType, setPlanType] = useState<MaintenancePlanType>('preventive');
@@ -126,10 +139,15 @@ export default function ProductionMaintenancePlansPage() {
     onSuccess: () => {
       setName('');
       setChecklist('');
-      setNotice(t('production.planCreated'));
+      toaster.show({ type: 'success', title: t('production.planCreated') });
       refresh();
     },
-    onError: (error) => setNotice(error.message),
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.actionFailed'),
+      }),
   });
 
   const togglePlan = useMutation({
@@ -144,10 +162,15 @@ export default function ProductionMaintenancePlansPage() {
         },
       }),
     onSuccess: () => {
-      setNotice(t('production.planUpdated'));
+      toaster.show({ type: 'success', title: t('production.planUpdated') });
       refresh();
     },
-    onError: (error) => setNotice(error.message),
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.actionFailed'),
+      }),
   });
 
   const generateOrder = useMutation({
@@ -160,15 +183,22 @@ export default function ProductionMaintenancePlansPage() {
         },
       ),
     onSuccess: (result) => {
-      setNotice(
-        result.data.existing
+      toaster.show({
+        type: result.data.existing ? 'info' : 'success',
+        title: result.data.existing
           ? t('production.planOrderExists', { orderNo: result.data.orderNo })
           : t('production.planOrderCreated', { orderNo: result.data.orderNo }),
-      );
+      });
       refresh();
     },
-    onError: (error) => setNotice(error.message),
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.actionFailed'),
+      }),
   });
+  const equipmentOrderUrl = `/functions/production/equipment?unitId=${encodeURIComponent(selectedUnit)}${urlSubjectId ? `&subjectId=${encodeURIComponent(urlSubjectId)}` : ''}`;
 
   return (
     <PageContainer>
@@ -203,9 +233,6 @@ export default function ProductionMaintenancePlansPage() {
           </div>
         }
       />
-      {notice ? (
-        <p className='mb-3 text-sm text-muted-foreground'>{notice}</p>
-      ) : null}
       <ReadOnlyNotice
         canManage={access.canManage}
         canApprove={access.canApprove}
@@ -341,15 +368,16 @@ export default function ProductionMaintenancePlansPage() {
                     {plan.equipmentName}
                   </span>
                 </div>
-                <span
-                  className={
-                    plan.dueStatus === 'overdue'
-                      ? 'text-destructive'
-                      : 'text-muted-foreground'
-                  }
-                >
-                  {t(`production.planDue_${plan.dueStatus}`)}
-                </span>
+                <div className='flex items-center gap-1.5'>
+                  {showField('status') ? (
+                    <StatusBadge tone={planStatusTone(plan.status)} size='sm'>
+                      {t(`production.planStatus_${plan.status}`)}
+                    </StatusBadge>
+                  ) : null}
+                  <StatusBadge tone={dueStatusTone(plan.dueStatus)} size='sm'>
+                    {t(`production.planDue_${plan.dueStatus}`)}
+                  </StatusBadge>
+                </div>
               </div>
               <div className='mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
                 <span>
@@ -361,9 +389,6 @@ export default function ProductionMaintenancePlansPage() {
                 <span>
                   {t('production.planNextDue')}: {plan.nextDueOn}
                 </span>
-                {showField('status') ? (
-                  <span>{t(`production.planStatus_${plan.status}`)}</span>
-                ) : null}
                 {plan.lastCompletedOn ? (
                   <span>
                     {t('production.planLastCompleted')}: {plan.lastCompletedOn}
@@ -374,22 +399,32 @@ export default function ProductionMaintenancePlansPage() {
                 <p className='mt-1 text-muted-foreground'>{plan.checklist}</p>
               ) : null}
               <div className='mt-2 flex flex-wrap items-center gap-2'>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={
-                    !access.canManage ||
-                    plan.status !== 'active' ||
-                    generateOrder.isPending
-                  }
-                  onClick={() => generateOrder.mutate(plan)}
-                >
-                  {plan.openOrderNo
-                    ? t('production.planOpenOrder', {
-                        orderNo: plan.openOrderNo,
-                      })
-                    : t('production.planGenerateOrder')}
-                </Button>
+                {plan.openOrderNo ? (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    nativeButton={false}
+                    render={<Link to={equipmentOrderUrl} />}
+                  >
+                    {t('production.planViewOrder', {
+                      orderNo: plan.openOrderNo,
+                    })}
+                    <ArrowUpRight className='ml-1 size-3.5' />
+                  </Button>
+                ) : (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={
+                      !access.canManage ||
+                      plan.status !== 'active' ||
+                      generateOrder.isPending
+                    }
+                    onClick={() => generateOrder.mutate(plan)}
+                  >
+                    {t('production.planGenerateOrder')}
+                  </Button>
+                )}
                 <Button
                   size='sm'
                   variant='ghost'

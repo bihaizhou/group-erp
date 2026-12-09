@@ -56,6 +56,7 @@ export const people = {
   allStatuses: 'All statuses',
   viewTalentCard: 'Talent card',
   viewPersonnelRecord: 'Personnel record',
+  initiateChange: 'Initiate change',
   allCompanies: 'All companies',
   clearFilters: 'Clear filters',
   total: '{{count}} records',

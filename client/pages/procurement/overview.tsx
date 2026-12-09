@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ClipboardList, FileText, Truck } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -170,7 +170,14 @@ export default function ProcurementOverviewPage() {
           >
             {recentOrders.data?.map((row) => (
               <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
+                <TableCell className='font-medium'>
+                  <Link
+                    to={withCompany(`/functions/procurement/orders/${row.id}`)}
+                    className='text-primary underline-offset-4 hover:underline'
+                  >
+                    {row.code}
+                  </Link>
+                </TableCell>
                 <TableCell>{row.display?.partner?.name ?? '—'}</TableCell>
                 <TableCell>
                   <DashboardStatus status={row.status} />
@@ -206,7 +213,16 @@ export default function ProcurementOverviewPage() {
           >
             {recentRequests.data?.map((row) => (
               <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
+                <TableCell className='font-medium'>
+                  <Link
+                    to={withCompany(
+                      `/functions/procurement/requests/${row.id}`,
+                    )}
+                    className='text-primary underline-offset-4 hover:underline'
+                  >
+                    {row.code}
+                  </Link>
+                </TableCell>
                 <TableCell>{row.display?.requester?.name ?? '—'}</TableCell>
                 <TableCell>
                   <DashboardStatus status={row.status} />

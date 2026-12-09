@@ -177,6 +177,11 @@ export const overtimeQuery = z.strictObject({
   status: z.enum(overtimeStatuses).optional(),
 });
 
+export const attendanceSummaryQuery = z.strictObject({
+  unitId: z.string().uuid().optional(),
+  month: z.string().regex(/^\d{4}-\d{2}$/u),
+});
+
 export const overtimeInput = z.strictObject({
   unitId: z.string().uuid(),
   personId: z.string().uuid(),

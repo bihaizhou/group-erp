@@ -65,7 +65,14 @@ export class PeopleChecklist {
     for (const item of templates) {
       if (item.assets && employeeId) {
         const assets = await c.repository('assets').findMany({
-          filter: { custodianEmployeeId: employeeId, status: 'assigned' },
+          filter: (f) =>
+            f.and([
+              f.string('custodianEmployeeId').eq(employeeId),
+              f.or([
+                f.string('status').eq('assigned'),
+                f.string('status').eq('maintenance'),
+              ]),
+            ]),
           sort: (s) => [s.field('code').asc()],
           limit: 200,
         });

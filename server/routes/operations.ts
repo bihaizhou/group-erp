@@ -134,15 +134,19 @@ export function compositeSourceGranted(
     effect: string;
     conditions?: { database?: unknown };
   },
+  allowCompanyScoped = false,
 ): boolean {
   if (decision.effect === 'deny') return false;
   const database = decision.conditions?.database as
     Record<string, { read?: unknown }> | undefined;
   if (!database) return false;
   if (source === 'people' && !database[peopleTables.employees]) return false;
-  return Object.values(database).every((policy) =>
-    unrestrictedReadPolicy(policy.read),
-  );
+  const policies = Object.values(database);
+  if (policies.length === 0) return false;
+  if (allowCompanyScoped) {
+    return policies.every((policy) => policy.read !== false && policy.read != null);
+  }
+  return policies.every((policy) => unrestrictedReadPolicy(policy.read));
 }
 
 export const operationsRoutes: AppApiRouteContribution<Application> =
@@ -168,6 +172,13 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
     });
     const scoped = async (c: Context<Env>): Promise<OperationsScope> => {
       const context = c.get('authz');
+      const readAll =
+        (
+          await context.authorize({
+            resource: { type: 'settings', id: 'operations' },
+            action: 'readAll',
+          })
+        ).effect === 'permit';
       const granted = async (
         resource: { type: string; id: string },
         action: string,
@@ -180,15 +191,10 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         compositeSourceGranted(
           source,
           await context.authorize({ resource, action }),
+          !readAll,
         );
       return {
-        readAll:
-          (
-            await context.authorize({
-              resource: { type: 'settings', id: 'operations' },
-              action: 'readAll',
-            })
-          ).effect === 'permit',
+        readAll,
         sources: {
           hse: await granted({ type: 'settings', id: 'hse' }, 'read'),
           production: await granted(

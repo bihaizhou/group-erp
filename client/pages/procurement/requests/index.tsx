@@ -295,61 +295,91 @@ export default function RequestsPage() {
           >
             <OverflowText
               text={row.original.code}
-              className='block max-w-[155px] truncate'
+              className='block max-w-[140px] truncate font-mono text-xs'
             />
           </Link>
         ),
       },
-      {
-        id: 'company',
-        header: t(ui('company')),
-        cell: ({ row }) => truncate(row.original.display.company?.name ?? ''),
-      },
+      ...(group
+        ? [
+            {
+              id: 'company',
+              header: t(ui('company')),
+              cell: ({ row }: { row: { original: PurchaseRequest } }) =>
+                truncate(
+                  row.original.display.company?.name ?? '',
+                  'max-w-[120px]',
+                ),
+            },
+          ]
+        : []),
       {
         id: 'requester',
         header: t(ui('requester')),
-        cell: ({ row }) => truncate(row.original.display.requester?.name ?? ''),
-      },
-      {
-        id: 'unit',
-        header: t(ui('unit')),
-        cell: ({ row }) => truncate(row.original.display.unit?.name ?? ''),
+        cell: ({ row }) => {
+          const requester = row.original.display.requester?.name ?? '';
+          const unit = row.original.display.unit?.name ?? '';
+          return (
+            <div className='min-w-0 max-w-[130px]'>
+              <OverflowText
+                text={requester || '—'}
+                className='block truncate font-medium'
+              />
+              {unit ? (
+                <OverflowText
+                  text={unit}
+                  className='block truncate text-xs text-muted-foreground'
+                />
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: 'usage',
         header: t(ui('usage')),
-        cell: ({ row }) => truncate(row.original.usage),
+        cell: ({ row }) => truncate(row.original.usage, 'max-w-[160px]'),
       },
       {
         id: 'neededOn',
         header: () => sort('neededOn', 'neededOn'),
-        cell: ({ row }) =>
-          row.original.neededOn
-            ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
-                i18n.language,
-              )
-            : '—',
+        cell: ({ row }) => (
+          <span className='whitespace-nowrap tabular-nums'>
+            {row.original.neededOn
+              ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
+                  i18n.language,
+                )
+              : '—'}
+          </span>
+        ),
       },
       {
         id: 'status',
         header: t(ui('reviewState')),
-        cell: ({ row }) => <PurchaseStatus state={row.original.status} />,
-      },
-      {
-        id: 'identification',
-        header: t(ui('identificationState')),
         cell: ({ row }) => (
-          <Identification
-            value={row.original.identificationStatus}
-            lineCount={row.original.lineCount}
-          />
+          <div className='flex flex-col items-start gap-1'>
+            <PurchaseStatus state={row.original.status} />
+            {row.original.identificationStatus !== 'identified' &&
+              (row.original.lineCount ?? 0) > 0 && (
+                <Identification
+                  value={row.original.identificationStatus}
+                  lineCount={row.original.lineCount}
+                />
+              )}
+          </div>
         ),
       },
       {
         id: 'updatedAt',
         header: () => sort('updatedAt', 'updatedAt'),
-        cell: ({ row }) =>
-          new Date(row.original.updatedAt).toLocaleString(i18n.language),
+        cell: ({ row }) => (
+          <span className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'>
+            {new Intl.DateTimeFormat(i18n.language, {
+              dateStyle: 'short',
+              timeStyle: 'short',
+            }).format(new Date(row.original.updatedAt))}
+          </span>
+        ),
       },
       {
         id: 'actions',
@@ -484,7 +514,7 @@ export default function RequestsPage() {
                 className='w-full sm:w-52'
               />
               {readAll.can ? (
-                <div className='w-full sm:w-32'>
+                <div className='w-full sm:w-44'>
                   <PurchaseSelect
                     label={t(ui('company'))}
                     value={group ? 'all' : subjectId}
@@ -501,7 +531,7 @@ export default function RequestsPage() {
                   />
                 </div>
               ) : null}
-              <div className='w-full sm:w-32'>
+              <div className='w-full sm:w-40'>
                 <PurchaseSelect
                   label={t(ui('reviewState'))}
                   value={status || 'all'}
@@ -518,7 +548,7 @@ export default function RequestsPage() {
                   onChange={(v) => change('status', v === 'all' ? '' : v)}
                 />
               </div>
-              <div className='w-full sm:w-32'>
+              <div className='w-full sm:w-40'>
                 <PurchaseSelect
                   label={t(ui('identificationState'))}
                   value={identification || 'all'}
@@ -531,7 +561,7 @@ export default function RequestsPage() {
                   }
                 />
               </div>
-              <div className='w-full sm:w-28'>
+              <div className='w-full sm:w-36'>
                 <PurchaseSelect
                   label={t(ui('allRequests'))}
                   value={query.mine}

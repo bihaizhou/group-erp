@@ -307,7 +307,7 @@ export const inventoryRoutes: AppApiRouteContribution<Application> =
         c.json(
           await warehouseSources(
             records.db.connection(),
-            c.req.valid('query'),
+            { ...c.req.valid('query'), excludeReserved: true },
             p(c),
           ),
         ),

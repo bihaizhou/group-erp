@@ -310,4 +310,5 @@ export const requestUi = {
   companyInactive: '公司不可用，请联系管理员。',
   confirmCompanyChange: '确认更换',
   confirmRemove: '确认移除',
+  goWarehouseIssue: '去仓库发料',
 };

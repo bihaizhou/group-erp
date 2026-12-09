@@ -436,7 +436,15 @@ export default function InventoryReservation() {
                       disabled={busy || !current}
                       onChange={(value) => {
                         setLineId(value);
-                        setQuantity('');
+                        const picked = (current?.lines ?? []).find(
+                          (item) => item.id === value,
+                        );
+                        setQuantity(
+                          picked?.remainingQuantity &&
+                            picked.remainingQuantity !== '0'
+                            ? picked.remainingQuantity
+                            : '',
+                        );
                       }}
                     />
                   </Field>

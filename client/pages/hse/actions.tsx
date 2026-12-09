@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -40,8 +41,13 @@ import {
   actionSourceTypeKeys,
   actionStatusKeys,
   type HseAction,
+  type HseHazard,
+  type HseIncident,
+  type HseInspection,
   type HseOptions,
   type HsePage,
+  type HseTrainingRecord,
+  type HseWorkPermit,
 } from './model.js';
 
 const emptyForm = () => ({
@@ -59,19 +65,42 @@ export default function HseActionsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
   const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const subjectId = params.get('subjectId') ?? '';
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() =>
+    Boolean(params.get('sourceId') || params.get('sourceType')),
+  );
   const [editing, setEditing] = useState<HseAction | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(() => {
+    const base = emptyForm();
+    const prefillSourceType = params.get('sourceType');
+    const prefillSourceId = params.get('sourceId');
+    const prefillUnitId = params.get('unitId');
+    const prefillOwnerId = params.get('ownerId');
+    const prefillDueAt = params.get('dueAt');
+    const prefillDesc = params.get('description');
+    return {
+      ...base,
+      subjectId,
+      ...(prefillSourceType &&
+      (actionSourceTypeKeys as readonly string[]).includes(prefillSourceType)
+        ? { sourceType: prefillSourceType }
+        : {}),
+      ...(prefillSourceId ? { sourceId: prefillSourceId } : {}),
+      ...(prefillUnitId ? { unitId: prefillUnitId } : {}),
+      ...(prefillOwnerId ? { ownerId: prefillOwnerId } : {}),
+      ...(prefillDueAt ? { dueAt: prefillDueAt } : {}),
+      ...(prefillDesc ? { description: prefillDesc } : {}),
+    };
+  });
   const [transition, setTransition] = useState<{
     row: HseAction;
-    action: 'complete' | 'verify';
+    action: 'complete' | 'verify' | 'return';
   } | null>(null);
   const [note, setNote] = useState('');
-  const [params] = useSearchParams(),
-    subjectId = params.get('subjectId') ?? '';
   const pageFields = usePageFieldVisibility('hse-actions');
   const showField = (field: string) => pageFields.visible('hse.action', field);
   const options = useQuery({
@@ -99,6 +128,104 @@ export default function HseActionsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
+  );
+  const sourceEndpointMap: Record<string, string> = {
+    hazard: 'hse/hazards',
+    incident: 'hse/incidents',
+    inspection: 'hse/inspections',
+    permit: 'hse/work-permits',
+    training: 'hse/training-records',
+  };
+  const sourceEndpoint = sourceEndpointMap[form.sourceType];
+  const sourceRecordsQuery = useQuery({
+    retry: false,
+    enabled: open && !editing && Boolean(sourceEndpoint),
+    queryKey: [
+      'hse-action-source-picker',
+      form.sourceType,
+      form.subjectId || subjectId,
+    ],
+    queryFn: async ({ signal }) => {
+      if (!sourceEndpoint) return [] as { id: string; label: string }[];
+      const query = {
+        ...(form.subjectId || subjectId
+          ? { subjectId: form.subjectId || subjectId }
+          : {}),
+        page: 1,
+        pageSize: 100,
+      };
+      if (form.sourceType === 'hazard') {
+        const res = await api.request<HsePage<HseHazard>>({
+          path: sourceEndpoint,
+          query,
+          signal,
+        });
+        return (res.data ?? []).map((row) => ({
+          id: row.id,
+          label: `${row.location || t('hse.actionSource.hazard')} · ${row.description.slice(0, 40)}`,
+        }));
+      }
+      if (form.sourceType === 'incident') {
+        const res = await api.request<HsePage<HseIncident>>({
+          path: sourceEndpoint,
+          query,
+          signal,
+        });
+        return (res.data ?? []).map((row) => ({
+          id: row.id,
+          label: `${row.incidentNo} · ${row.description.slice(0, 40)}`,
+        }));
+      }
+      if (form.sourceType === 'inspection') {
+        const res = await api.request<HsePage<HseInspection>>({
+          path: sourceEndpoint,
+          query,
+          signal,
+        });
+        return (res.data ?? []).map((row) => ({
+          id: row.id,
+          label: `${t(`hse.inspectionType.${row.type}`)} · ${row.plannedAt} · ${row.inspectorName || row.id.slice(0, 8)}`,
+        }));
+      }
+      if (form.sourceType === 'permit') {
+        const res = await api.request<HsePage<HseWorkPermit>>({
+          path: sourceEndpoint,
+          query,
+          signal,
+        });
+        return (res.data ?? []).map((row) => ({
+          id: row.id,
+          label: `${row.permitNo} · ${row.location}`,
+        }));
+      }
+      const res = await api.request<HsePage<HseTrainingRecord>>({
+        path: sourceEndpoint,
+        query,
+        signal,
+      });
+      return (res.data ?? []).map((row) => ({
+        id: row.id,
+        label: `${row.personName} · ${row.courseName}`,
+      }));
+    },
+  });
+  const sourceRecordOptions = sourceRecordsQuery.data ?? [];
+  const clearPrefillParams = () => {
+    if (
+      params.has('sourceType') ||
+      params.has('sourceId') ||
+      params.has('unitId') ||
+      params.has('ownerId') ||
+      params.has('dueAt') ||
+      params.has('description')
+    ) {
+      const next = new URLSearchParams();
+      if (subjectId) next.set('subjectId', subjectId);
+      setParams(next, { replace: true });
+    }
+  };
   const units = useMemo(
     () =>
       (options.data?.data.units ?? []).filter(
@@ -113,6 +240,10 @@ export default function HseActionsPage() {
       ),
     [options.data?.data.employees, form.subjectId],
   );
+  const effectiveOwnerName =
+    form.ownerName.trim() ||
+    employees.find((item) => item.id === form.ownerId)?.name ||
+    '';
   const save = useMutation({
     retry: false,
     mutationFn: () => {
@@ -120,7 +251,7 @@ export default function HseActionsPage() {
         unitId: form.unitId || null,
         description: form.description,
         ownerId: form.ownerId || null,
-        ownerName: form.ownerName,
+        ownerName: effectiveOwnerName,
         dueAt: form.dueAt || null,
       };
       return editing
@@ -144,6 +275,7 @@ export default function HseActionsPage() {
       setOpen(false);
       setEditing(null);
       setForm(emptyForm());
+      clearPrefillParams();
       void queryClient.invalidateQueries({ queryKey: ['hse-actions'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
     },
@@ -193,9 +325,13 @@ export default function HseActionsPage() {
       ...current,
       ownerId: id,
       ownerName: employee?.name ?? current.ownerName,
+      unitId: current.unitId || employee?.unitId || '',
     }));
   };
-  const openTransition = (row: HseAction, action: 'complete' | 'verify') => {
+  const openTransition = (
+    row: HseAction,
+    action: 'complete' | 'verify' | 'return',
+  ) => {
     setNote('');
     setTransition({ row, action });
   };
@@ -205,6 +341,9 @@ export default function HseActionsPage() {
     'UNIT_NOT_IN_COMPANY',
     'OWNER_NOT_FOUND',
     'OWNER_NOT_IN_COMPANY',
+    'SOURCE_NOT_FOUND',
+    'SOURCE_NOT_IN_COMPANY',
+    'RETURN_NOTE_REQUIRED',
     'ACTION_STATE',
     'ACTION_LOCKED',
     'SELF_VERIFICATION',
@@ -357,7 +496,7 @@ export default function HseActionsPage() {
                   ) : null}
                   {showField('verifiedBy') ? (
                     <TableCell className='text-xs text-muted-foreground'>
-                      {row.verifiedBy || '—'}
+                      {row.verifiedByName || row.verifiedBy || '—'}
                     </TableCell>
                   ) : null}
                   <TableCell className='text-right'>
@@ -379,12 +518,21 @@ export default function HseActionsPage() {
                         </Button>
                       </div>
                     ) : row.status === 'completed' && canApprove ? (
-                      <Button
-                        size='sm'
-                        onClick={() => openTransition(row, 'verify')}
-                      >
-                        {t('hse.action.verify')}
-                      </Button>
+                      <div className='flex justify-end gap-2'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => openTransition(row, 'return')}
+                        >
+                          {t('hse.returnForCorrection')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          onClick={() => openTransition(row, 'verify')}
+                        >
+                          {t('hse.action.verify')}
+                        </Button>
+                      </div>
                     ) : (
                       '—'
                     )}
@@ -436,14 +584,25 @@ export default function HseActionsPage() {
           ) : null}
         </div>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) clearPrefillParams();
+        }}
+      >
         <DialogContent className='sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>
               {editing ? t('hse.edit') : t('hse.createAction')}
             </DialogTitle>
-            <DialogDescription>
-              {t('hse.createActionDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>{t('hse.createActionDescription')}</span>
+              {!editing && activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -452,7 +611,13 @@ export default function HseActionsPage() {
                 <span>{t('hse.fields.sourceType')}</span>
                 <HseSelect
                   value={form.sourceType}
-                  onChange={(value) => set('sourceType', value)}
+                  onChange={(value) =>
+                    setForm((current) => ({
+                      ...current,
+                      sourceType: value,
+                      sourceId: '',
+                    }))
+                  }
                   options={actionSourceTypeKeys.map((key) => ({
                     id: key,
                     name: t(`hse.actionSource.${key}`),
@@ -461,11 +626,32 @@ export default function HseActionsPage() {
               </label>
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.sourceId')}</span>
-                <Input
-                  value={form.sourceId}
-                  disabled={editing !== null}
-                  onChange={(event) => set('sourceId', event.target.value)}
-                />
+                {editing !== null || form.sourceType === 'other' ? (
+                  <Input
+                    value={form.sourceId}
+                    disabled={editing !== null}
+                    onChange={(event) => set('sourceId', event.target.value)}
+                  />
+                ) : (
+                  <select
+                    className={nativeSelectClass}
+                    value={form.sourceId}
+                    onChange={(event) => set('sourceId', event.target.value)}
+                  >
+                    <option value=''>{t('hse.selectSourceRecord')}</option>
+                    {form.sourceId &&
+                    !sourceRecordOptions.some(
+                      (item) => item.id === form.sourceId,
+                    ) ? (
+                      <option value={form.sourceId}>{form.sourceId}</option>
+                    ) : null}
+                    {sourceRecordOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.owner')}</span>
@@ -527,7 +713,7 @@ export default function HseActionsPage() {
                 (!editing && !form.subjectId) ||
                 !form.sourceId.trim() ||
                 !form.description.trim() ||
-                !form.ownerName.trim() ||
+                !effectiveOwnerName ||
                 !form.ownerId
               }
             >
@@ -546,7 +732,9 @@ export default function HseActionsPage() {
           <DialogHeader>
             <DialogTitle>
               {transition
-                ? t(`hse.action.${transition.action}`)
+                ? transition.action === 'return'
+                  ? t('hse.returnForCorrection')
+                  : t(`hse.action.${transition.action}`)
                 : t('hse.fields.actions')}
             </DialogTitle>
             <DialogDescription>
@@ -578,7 +766,10 @@ export default function HseActionsPage() {
             </Button>
             <Button
               onClick={() => advance.mutate()}
-              disabled={advance.isPending}
+              disabled={
+                advance.isPending ||
+                (transition?.action === 'return' && !note.trim())
+              }
             >
               {advance.isPending ? t('hse.saving') : t('hse.save')}
             </Button>

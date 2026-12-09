@@ -68,6 +68,7 @@ export async function warehousePosting(
       totalReturnedQuantity: string;
       shippedQuantity: string;
       shipmentOrderQuantity: string;
+      unitPrice?: string | null;
     }[] = [],
     originalHeaders = new Map<string, RepositoryRecord>();
   let receivableHeader: {
@@ -325,16 +326,57 @@ export async function warehousePosting(
           const shipmentCache = cache('stockDocumentLines', row.originalLineId);
           const shipmentLine = shipmentCache.row;
           if (text(shipmentLine.salesOrderLineId)) {
+            const shipmentId = text(shipmentLine.documentId);
+            const orderLineId = text(shipmentLine.salesOrderLineId);
+            const peerLines = await c
+              .repository('stockDocumentLines')
+              .findMany({
+                filter: {
+                  documentId: shipmentId,
+                  salesOrderLineId: orderLineId,
+                  status: 'active',
+                },
+                limit: 101,
+              });
+            let totalShippedBase = 0n;
+            let totalShippedOrder = 0n;
+            let totalReturnedBase = 0n;
+            for (const peer of peerLines) {
+              totalShippedBase += stockMicros(text(peer.baseQuantity));
+              totalShippedOrder += stockMicros(text(peer.quantity));
+              const peerCache = caches.get(
+                `stockDocumentLines:${text(peer.id)}`,
+              );
+              totalReturnedBase += peerCache
+                ? value(peerCache, 'returnedQuantity')
+                : stockMicros(text(peer.returnedQuantity));
+            }
+            let frozenPrice: string | null | undefined;
+            if (text(shipmentLine.salesOrderId)) {
+              try {
+                const approved = await approvedTradeLine(
+                  c,
+                  'salesOrders',
+                  text(shipmentLine.salesOrderId),
+                  orderLineId,
+                  text(head.subjectId),
+                );
+                frozenPrice =
+                  approved.frozen.unitPrice === null ||
+                  approved.frozen.unitPrice === undefined
+                    ? null
+                    : text(approved.frozen.unitPrice);
+              } catch {
+                frozenPrice = undefined;
+              }
+            }
             receivableRestores.push({
-              shipmentId: text(shipmentLine.documentId),
-              orderLineId: text(shipmentLine.salesOrderLineId),
-              totalReturnedQuantity: stockQuantity(
-                value(shipmentCache, 'returnedQuantity'),
-              ),
-              shippedQuantity: stockQuantity(
-                stockMicros(text(shipmentLine.baseQuantity)),
-              ),
-              shipmentOrderQuantity: text(shipmentLine.quantity),
+              shipmentId,
+              orderLineId,
+              totalReturnedQuantity: stockQuantity(totalReturnedBase),
+              shippedQuantity: stockQuantity(totalShippedBase),
+              shipmentOrderQuantity: stockQuantity(totalShippedOrder),
+              ...(frozenPrice !== undefined ? { unitPrice: frozenPrice } : {}),
             });
           }
         }
@@ -418,18 +460,33 @@ export async function warehousePosting(
         );
         sourceReturn(line, amount);
         if (head.kind === 'salesReturn' && text(prior.salesOrderLineId)) {
-          const returnedLine = cache(
-            'stockDocumentLines',
-            line.originalLineId,
-          );
+          const shipmentId = text(prior.documentId);
+          const orderLineId = text(prior.salesOrderLineId);
+          const peerLines = await c.repository('stockDocumentLines').findMany({
+            filter: {
+              documentId: shipmentId,
+              salesOrderLineId: orderLineId,
+              status: 'active',
+            },
+            limit: 101,
+          });
+          let totalShippedBase = 0n;
+          let totalReturnedBase = 0n;
+          for (const peer of peerLines) {
+            totalShippedBase += stockMicros(text(peer.baseQuantity));
+            const peerCache = caches.get(
+              `stockDocumentLines:${text(peer.id)}`,
+            );
+            totalReturnedBase += peerCache
+              ? value(peerCache, 'returnedQuantity')
+              : stockMicros(text(peer.returnedQuantity));
+          }
           receivableReturns.push({
-            shipmentId: text(prior.documentId),
-            orderLineId: text(prior.salesOrderLineId),
+            shipmentId,
+            orderLineId,
             returnedQuantity: stockQuantity(amount),
-            totalReturnedQuantity: stockQuantity(
-              value(returnedLine, 'returnedQuantity'),
-            ),
-            shippedQuantity: stockQuantity(stockMicros(text(prior.baseQuantity))),
+            totalReturnedQuantity: stockQuantity(totalReturnedBase),
+            shippedQuantity: stockQuantity(totalShippedBase),
           });
         }
         if (isStock)
@@ -549,7 +606,11 @@ export async function warehousePosting(
         return fail('STOCK_RETURN_REMAINING_EXCEEDED');
     } else if (
       item.table === 'stockIssueFulfillments' &&
-      value(item, 'returnedQuantity') > value(item, 'issuedQuantity')
+      (value(item, 'returnedQuantity') > value(item, 'issuedQuantity') ||
+        (head.kind === 'reversal' &&
+          original?.kind === 'issue' &&
+          stockMicros(text(item.row.receivedQuantity ?? '0')) >
+            value(item, 'issuedQuantity') - value(item, 'returnedQuantity')))
     )
       return fail('STOCK_REVERSE_DEPENDENCIES');
   }
@@ -573,8 +634,9 @@ export async function warehousePosting(
               revision: Number(item.row.revision) + 1,
             },
           });
-      for (const id of affectedIssues) await refreshIssueFulfillment(c, id);
       const actorId = text(head.postedBy) || text(head.updatedBy);
+      for (const id of affectedIssues)
+        await refreshIssueFulfillment(c, id, actorId);
       if (head.kind === 'salesShipment' && receivableHeader)
         await postShipmentReceivables(c, {
           documentId: text(head.id),
@@ -610,6 +672,7 @@ export async function warehousePosting(
           totalReturnedQuantity: restored.totalReturnedQuantity,
           shippedQuantity: restored.shippedQuantity,
           shipmentOrderQuantity: restored.shipmentOrderQuantity,
+          unitPrice: restored.unitPrice,
           actorId,
         });
       if (head.kind === 'initial') {

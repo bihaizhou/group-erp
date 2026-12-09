@@ -526,6 +526,7 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               subjectId: z.string().uuid(),
               skuId: z.string().uuid().optional(),
               excludeOrderId: z.string().uuid().optional(),
+              requestId: z.string().uuid().optional(),
               requestLineId: z.string().uuid().optional(),
             }),
           ),
@@ -541,6 +542,7 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 f.and([
                   f.string('subjectId').eq(q.subjectId),
                   f.string('status').eq('approved'),
+                  ...(q.requestId ? [f.string('id').eq(q.requestId)] : []),
                   ...(q.q
                     ? [f.string('code').includes(q.q, { mode: 'insensitive' })]
                     : []),
@@ -607,6 +609,12 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 requestId: row.requestId,
                 requestVersionId: parent.approvedVersionId,
                 code: parent.code,
+                skuId: row.skuId,
+                baseUnitId: row.baseUnitId,
+                unitId: row.unitId,
+                unitRuleId: row.unitRuleId ?? null,
+                numeratorSnapshot: row.numeratorSnapshot ?? null,
+                denominatorSnapshot: row.denominatorSnapshot ?? null,
                 material: row.materialSnapshot,
                 baseQuantity: row.baseQuantity,
                 allocatedQuantity: stockQuantity(used),

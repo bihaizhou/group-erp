@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -80,6 +81,7 @@ export default function HseIncidentsPage() {
   const [open, setOpen] = useState(false);
   const [detailRow, setDetailRow] = useState<HseIncident | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [validationError, setValidationError] = useState('');
   const [transition, setTransition] = useState<{
     row: HseIncident;
     action: 'investigate' | 'rectify' | 'submit' | 'verify' | 'return';
@@ -167,6 +169,9 @@ export default function HseIncidentsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (form.subjectId || subjectId),
+  );
   const transitionSubjectId = transition?.row.subjectId;
   const employeeOptions = options.data?.data.employees;
   const employees = useMemo(
@@ -388,14 +393,14 @@ export default function HseIncidentsPage() {
                   <TableHead>{t('hse.fields.status')}</TableHead>
                 )}
                 <TableHead>{t('hse.fields.lastAction')}</TableHead>
-                <TableHead className='text-right'>
+                <TableHead className='sticky right-0 bg-background text-right'>
                   {t('hse.fields.actions')}
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow key={row.id} className='group'>
                   {showField('incidentNo') && (
                     <TableCell
                       className='max-w-[150px] truncate font-mono text-xs'
@@ -455,37 +460,43 @@ export default function HseIncidentsPage() {
                   <TableCell className='max-w-[110px] truncate text-xs text-muted-foreground'>
                     {lastAction(row)}
                   </TableCell>
-                  <TableCell className='sticky right-0 whitespace-nowrap bg-card text-right'>
-                    <Button
-                      size='sm'
-                      variant='ghost'
-                      onClick={() => setDetailRow(row)}
-                    >
-                      {t('hse.detail')}
-                    </Button>
-                    <HseAttachments
-                      scope='incident'
-                      scopeId={row.id}
-                      canWrite={canManage || canReport}
-                    />
-                    {row.status === 'reported' && canManage ? (
+                  <TableCell className='sticky right-0 whitespace-nowrap bg-background text-right group-hover:bg-muted/50'>
+                    <div className='inline-flex items-center justify-end gap-1'>
                       <Button
                         size='sm'
-                        variant='outline'
-                        onClick={() => openTransition(row, 'investigate')}
+                        variant='ghost'
+                        onClick={() => setDetailRow(row)}
                       >
-                        {t('hse.investigate')}
+                        {t('hse.detail')}
                       </Button>
-                    ) : row.status === 'investigating' && canManage ? (
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={() => openTransition(row, 'rectify')}
-                      >
-                        {t('hse.rectify')}
-                      </Button>
-                    ) : row.status === 'rectifying' && canManage ? (
-                      <div className='flex justify-end gap-2'>
+                      <HseAttachments
+                        scope='incident'
+                        scopeId={row.id}
+                        canWrite={canManage || canReport}
+                      />
+                      {row.status !== 'closed' && (canManage || canReport) ? (
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          nativeButton={false}
+                          render={
+                            <Link
+                              to={`/functions/hse/actions?subjectId=${encodeURIComponent(row.subjectId)}&sourceType=incident&sourceId=${encodeURIComponent(row.id)}${row.unitId ? `&unitId=${encodeURIComponent(row.unitId)}` : ''}${row.ownerId ? `&ownerId=${encodeURIComponent(row.ownerId)}` : ''}${row.dueAt ? `&dueAt=${encodeURIComponent(row.dueAt)}` : ''}&description=${encodeURIComponent(row.description.slice(0, 200))}`}
+                            />
+                          }
+                        >
+                          {t('hse.createActionLink')}
+                        </Button>
+                      ) : null}
+                      {row.status === 'reported' && canManage ? (
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => openTransition(row, 'investigate')}
+                        >
+                          {t('hse.investigate')}
+                        </Button>
+                      ) : row.status === 'investigating' && canManage ? (
                         <Button
                           size='sm'
                           variant='outline'
@@ -493,33 +504,41 @@ export default function HseIncidentsPage() {
                         >
                           {t('hse.rectify')}
                         </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => openTransition(row, 'submit')}
-                        >
-                          {t('hse.submitVerification')}
-                        </Button>
-                      </div>
-                    ) : row.status === 'verifying' && canApprove ? (
-                      <div className='flex justify-end gap-2'>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => openTransition(row, 'return')}
-                        >
-                          {t('hse.returnForCorrection')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          onClick={() => openTransition(row, 'verify')}
-                        >
-                          {t('hse.verifyClose')}
-                        </Button>
-                      </div>
-                    ) : (
-                      '—'
-                    )}
+                      ) : row.status === 'rectifying' && canManage ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'rectify')}
+                          >
+                            {t('hse.rectify')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'submit')}
+                          >
+                            {t('hse.submitVerification')}
+                          </Button>
+                        </>
+                      ) : row.status === 'verifying' && canApprove ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'return')}
+                          >
+                            {t('hse.returnForCorrection')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            onClick={() => openTransition(row, 'verify')}
+                          >
+                            {t('hse.verifyClose')}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -572,8 +591,13 @@ export default function HseIncidentsPage() {
         <DialogContent className='sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>{t('hse.createIncident')}</DialogTitle>
-            <DialogDescription>
-              {t('hse.createIncidentDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>{t('hse.createIncidentDescription')}</span>
+              {activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -588,7 +612,7 @@ export default function HseIncidentsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.occurredAt')}</span>
+                <span>{t('hse.fields.occurredAt')} *</span>
                 <Input
                   type='datetime-local'
                   value={form.occurredAt}
@@ -596,10 +620,13 @@ export default function HseIncidentsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.location')}</span>
+                <span>{t('hse.fields.location')} *</span>
                 <Input
                   value={form.location}
-                  onChange={(event) => set('location', event.target.value)}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('location', event.target.value);
+                  }}
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
@@ -648,11 +675,14 @@ export default function HseIncidentsPage() {
               )}
             </div>
             <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.description')}</span>
+              <span>{t('hse.fields.description')} *</span>
               <Textarea
                 rows={4}
                 value={form.description}
-                onChange={(event) => set('description', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('description', event.target.value);
+                }}
               />
             </label>
             {showField('environmentalRelease') && (
@@ -667,6 +697,9 @@ export default function HseIncidentsPage() {
                 {t('hse.fields.environmentalRelease')}
               </label>
             )}
+            {validationError ? (
+              <p className='text-sm text-destructive'>{validationError}</p>
+            ) : null}
             {create.isError ? (
               <p className='text-sm text-destructive'>
                 {errorText(create.error)}
@@ -682,13 +715,19 @@ export default function HseIncidentsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
-              onClick={() => create.mutate()}
-              disabled={
-                create.isPending ||
-                !form.subjectId ||
-                !form.location.trim() ||
-                !form.description.trim()
-              }
+              onClick={() => {
+                if (
+                  !form.subjectId ||
+                  !form.location.trim() ||
+                  !form.description.trim()
+                ) {
+                  setValidationError(t('hse.requiredFieldsMissing'));
+                  return;
+                }
+                setValidationError('');
+                create.mutate();
+              }}
+              disabled={create.isPending}
             >
               {create.isPending ? t('hse.saving') : t('hse.save')}
             </Button>

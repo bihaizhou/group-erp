@@ -1,5 +1,6 @@
 import type { InventoryRow } from './inventory.js';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { ArrowDown, ArrowUp, Trash2, Plus } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '#components/ui/card';
@@ -8,8 +9,15 @@ import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 import { Checkbox } from '#components/ui/checkbox';
 import { Field, FieldLabel, FieldError } from '#components/ui/field';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '#components/ui/table';
 import { formatStockQuantity } from '#lib/stock-quantity';
-import { randomUuid } from '#lib/random-id';
 import { useDiscard, useExecutionQuery, ui } from './hooks.js';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import {
@@ -23,6 +31,7 @@ import { MaterialLine } from './material-line.js';
 import {
   isOrder,
   quantityDifference,
+  buildSourceInputLine,
   newLine,
   sourceLineField,
   type Draft,
@@ -148,7 +157,17 @@ export function LineEditor({
   pageKey?: string;
 }) {
   const { t, i18n } = useTranslation(),
-    pageFields = usePageFieldVisibility(pageKey ?? `${config.page}-edit`),
+    api = useApiClient(),
+    draftRef = useRef(draft),
+    onChangeRef = useRef(onChange),
+    manualPricesRef = useRef<Set<string>>(new Set()),
+    autoPricesRef = useRef<Set<string>>(new Set()),
+    [unpricedLines, setUnpricedLines] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    draftRef.current = draft;
+    onChangeRef.current = onChange;
+  }, [draft, onChange]);
+  const pageFields = usePageFieldVisibility(pageKey ?? `${config.page}-edit`),
     unitPriceWritable = pageFields.writable(
       'execution.document.line',
       'unitPrice',
@@ -163,11 +182,112 @@ export function LineEditor({
         draft.kind,
       ),
     pageSize = count ? 50 : 100,
-    replace = (line: InputLine) =>
+    priceLookupKey =
+      config.kind === 'salesOrders' &&
+      unitPriceWritable &&
+      draft.subjectId &&
+      draft.partnerId
+        ? `${draft.subjectId}|${draft.partnerId}|${draft.occurredOn}|${draft.lines
+            .map((row) => `${row.id}:${row.selection?.skuId ?? ''}`)
+            .join(',')}`
+        : '';
+
+  useEffect(() => {
+    if (!priceLookupKey) return;
+    let cancelled = false;
+    const current = draftRef.current;
+    const targets = current.lines
+      .filter(
+        (row) =>
+          Boolean(row.selection?.skuId) && !manualPricesRef.current.has(row.id),
+      )
+      .map((row) => ({ id: row.id, skuId: row.selection!.skuId }));
+    if (!targets.length) return;
+    void Promise.all(
+      targets.map(async (target) => {
+        try {
+          const res = await api.request<{
+            data: { unitPrice: string | null } | null;
+          }>({
+            path: 'sales/price-lists/resolve',
+            query: {
+              subjectId: current.subjectId,
+              customerId: current.partnerId,
+              skuId: target.skuId,
+              ...(current.occurredOn ? { date: current.occurredOn } : {}),
+            },
+          });
+          return { ...target, resolved: res.data?.unitPrice ?? null };
+        } catch {
+          return { ...target, resolved: undefined };
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const latest = draftRef.current;
+      if (
+        latest.subjectId !== current.subjectId ||
+        latest.partnerId !== current.partnerId ||
+        latest.occurredOn !== current.occurredOn
+      )
+        return;
+      let changed = false;
+      const nextUnpriced: Record<string, boolean> = {};
+      const nextLines = latest.lines.map((row) => {
+        const match = results.find(
+          (item) =>
+            item.id === row.id && item.skuId === (row.selection?.skuId ?? ''),
+        );
+        if (!match || match.resolved === undefined) return row;
+        if (manualPricesRef.current.has(row.id)) return row;
+        if (match.resolved) {
+          nextUnpriced[row.id] = false;
+          if (!row.unitPrice || autoPricesRef.current.has(row.id)) {
+            autoPricesRef.current.add(row.id);
+            if (row.unitPrice !== match.resolved) {
+              changed = true;
+              return { ...row, unitPrice: match.resolved };
+            }
+          }
+        } else {
+          nextUnpriced[row.id] = true;
+          if (autoPricesRef.current.has(row.id) && row.unitPrice) {
+            autoPricesRef.current.delete(row.id);
+            changed = true;
+            return { ...row, unitPrice: null };
+          }
+        }
+        return row;
+      });
+      if (Object.keys(nextUnpriced).length) {
+        setUnpricedLines((old) => ({ ...old, ...nextUnpriced }));
+      }
+      if (changed) {
+        onChangeRef.current({ ...latest, lines: nextLines });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, priceLookupKey]);
+
+  const replace = (line: InputLine) => {
+      const prevLine = draft.lines.find((row) => row.id === line.id);
+      const prevSkuId = prevLine?.selection?.skuId ?? '';
+      const nextSkuId = line.selection?.skuId ?? '';
+      let nextLine = line;
+      if (nextSkuId !== prevSkuId) {
+        manualPricesRef.current.delete(line.id);
+        if (autoPricesRef.current.has(line.id)) {
+          autoPricesRef.current.delete(line.id);
+          nextLine = { ...line, unitPrice: null };
+        }
+      }
       onChange({
         ...draft,
-        lines: draft.lines.map((row) => (row.id === line.id ? line : row)),
-      }),
+        lines: draft.lines.map((row) => (row.id === line.id ? nextLine : row)),
+      });
+    },
     remove = async (line: InputLine) => {
       if (
         await discard.ask(
@@ -198,76 +318,99 @@ export function LineEditor({
       );
     },
     addSource = (value: SourceLine) => {
-      if (!sourceField) return;
+      const built = buildSourceInputLine(draft.kind, value);
+      if (!built) return;
       onChange({
         ...draft,
-        lines: [
-          ...draft.lines,
-          {
-            id: randomUuid(),
-            [sourceField]: value.id,
-            quantity: '',
-            quality:
-              draft.kind === 'salesReturn'
-                ? 'inspection'
-                : (value.quality ?? 'qualified'),
-            notes: '',
-            condition: '',
-            rejectedQuantity: '0',
-            replenishmentRequested: false,
-            ...(value.conversionMode === 'reference' &&
-            (draft.kind === 'purchaseReceipt' || draft.kind === 'salesShipment')
-              ? { baseQuantity: '' }
-              : {}),
-          },
-        ],
+        lines: [...draft.lines, built],
       });
     },
     updateField = (
       line: InputLine,
       field: keyof InputLine,
       value: string | boolean | null,
-    ) => replace({ ...line, [field]: value });
+    ) => replace({ ...line, [field]: value }),
+    hasBlankCountLines =
+      count &&
+      initial?.status === 'counting' &&
+      draft.lines.some(
+        (line) =>
+          (line.actualQuantity === null ||
+            line.actualQuantity === undefined ||
+            line.actualQuantity === '') &&
+          initial.lines.some((stored) => stored.id === line.id),
+      ),
+    fillBlankWithBaseline = () => {
+      if (!initial) return;
+      const byId = new Map(initial.lines.map((item) => [item.id, item]));
+      onChange({
+        ...draft,
+        lines: draft.lines.map((line) => {
+          if (
+            line.actualQuantity !== null &&
+            line.actualQuantity !== undefined &&
+            line.actualQuantity !== ''
+          )
+            return line;
+          const stored = byId.get(line.id);
+          if (!stored || stored.baselineQuantity === undefined) return line;
+          return { ...line, actualQuantity: stored.baselineQuantity };
+        }),
+      });
+    };
   return (
     <>
       <Card>
         <CardHeader>
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <CardTitle>{t(ui('lines'))}</CardTitle>
-            {(known || count || draft.kind === 'qualityTransfer') &&
-              draft.kind !== 'reversal' &&
-              (!count || initial?.status === 'counting') && (
+            <div className='flex flex-wrap items-center gap-2'>
+              {hasBlankCountLines && (
                 <Button
                   type='button'
-                  variant='outline'
-                  disabled={
-                    busy ||
-                    !draft.subjectId ||
-                    draft.lines.length >= (count ? 10000 : 100)
-                  }
-                  onClick={() => {
-                    const value = newLine(draft.subjectId);
-                    if (count) {
-                      value.actualQuantity = null;
-                      value.skuId = '';
-                      value.selection = undefined;
-                      value.reason = '';
-                    }
-                    if (draft.kind === 'qualityTransfer') {
-                      value.selection = undefined;
-                      value.sourceBalanceId = '';
-                      value.quantity = '';
-                      value.targetQuality = 'qualified';
-                    }
-                    onChange({ ...draft, lines: [...draft.lines, value] });
-                    if (count)
-                      setPage(Math.ceil((draft.lines.length + 1) / pageSize));
-                  }}
+                  variant='secondary'
+                  size='sm'
+                  disabled={busy}
+                  onClick={fillBlankWithBaseline}
                 >
-                  <Plus />
-                  {t(ui('addLine'))}
+                  {t(ui('fillBlankWithBaseline'))}
                 </Button>
               )}
+              {(known || count || draft.kind === 'qualityTransfer') &&
+                draft.kind !== 'reversal' &&
+                (!count || initial?.status === 'counting') && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    disabled={
+                      busy ||
+                      !draft.subjectId ||
+                      draft.lines.length >= (count ? 10000 : 100)
+                    }
+                    onClick={() => {
+                      const value = newLine(draft.subjectId);
+                      if (count) {
+                        value.actualQuantity = null;
+                        value.skuId = '';
+                        value.selection = undefined;
+                        value.reason = '';
+                      }
+                      if (draft.kind === 'qualityTransfer') {
+                        value.selection = undefined;
+                        value.sourceBalanceId = '';
+                        value.quantity = '';
+                        value.targetQuality = 'qualified';
+                      }
+                      onChange({ ...draft, lines: [...draft.lines, value] });
+                      if (count)
+                        setPage(Math.ceil((draft.lines.length + 1) / pageSize));
+                    }}
+                  >
+                    <Plus />
+                    {t(ui('addLine'))}
+                  </Button>
+                )}
+            </div>
           </div>
         </CardHeader>
         <CardContent className='grid min-w-0 gap-5'>
@@ -317,11 +460,205 @@ export function LineEditor({
             </fieldset>
           )}
           {!draft.lines.length && (
-            <EmptyState type={source ? 'noSelection' : 'noLines'} />
+            <EmptyState
+              type={count ? 'noCount' : source ? 'noSelection' : 'noLines'}
+            />
           )}
-          {draft.lines
-            .slice((page - 1) * pageSize, page * pageSize)
-            .map((line, index) => {
+          {count && draft.lines.length > 0 && (
+            <div className='overflow-x-auto rounded-lg border'>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t(ui('material'))}</TableHead>
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('quality'))}
+                    </TableHead>
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t(ui('baselineQuantity'))}
+                    </TableHead>
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('countedQuantity'))}
+                    </TableHead>
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t(ui('difference'))}
+                    </TableHead>
+                    <TableHead>{t(ui('differenceReason'))}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {draft.lines
+                    .slice((page - 1) * pageSize, page * pageSize)
+                    .map((line, index) => {
+                      const prefix = `line-${line.id}-`,
+                        stored = initial?.lines.find(
+                          (row) => row.id === line.id,
+                        ),
+                        baselineQty = stored?.baselineQuantity ?? '0',
+                        diff = quantityDifference(
+                          line.actualQuantity,
+                          baselineQty,
+                        ),
+                        unitName = stored?.materialSnapshot.baseUnitName ?? '',
+                        label =
+                          stored?.materialSnapshot.name ??
+                          t(ui('lineNumber'), {
+                            number: (page - 1) * pageSize + index + 1,
+                          });
+                      return (
+                        <TableRow key={line.id}>
+                          <TableCell className='min-w-48 align-top'>
+                            {stored ? (
+                              <div>
+                                <p className='font-medium'>
+                                  {stored.materialSnapshot.name}
+                                </p>
+                                <p className='font-mono text-xs text-muted-foreground'>
+                                  {stored.materialSnapshot.code}
+                                </p>
+                              </div>
+                            ) : (
+                              <MaterialLine
+                                apiPath={apiPath}
+                                subjectId={draft.subjectId}
+                                line={line}
+                                onChange={replace}
+                                count
+                                errors={errors}
+                                disabled={busy}
+                              />
+                            )}
+                          </TableCell>
+                          <TableCell className='whitespace-nowrap align-top'>
+                            {stored ? (
+                              <span className='text-sm'>
+                                {t(
+                                  ui(`qualities.${line.quality ?? 'qualified'}`),
+                                )}
+                              </span>
+                            ) : (
+                              <div className='w-28'>
+                                <StaticSelect
+                                  label={t(ui('quality'))}
+                                  value={line.quality ?? 'qualified'}
+                                  items={[
+                                    'qualified',
+                                    'inspection',
+                                    'frozen',
+                                  ].map((value) => ({
+                                    value,
+                                    label: t(ui(`qualities.${value}`)),
+                                  }))}
+                                  disabled={busy}
+                                  onChange={(value) =>
+                                    updateField(line, 'quality', value)
+                                  }
+                                />
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className='whitespace-nowrap text-right align-top tabular-nums'>
+                            {formatStockQuantity(baselineQty, i18n.language)}{' '}
+                            {unitName}
+                          </TableCell>
+                          <TableCell className='align-top'>
+                            <div className='flex items-center gap-1.5'>
+                              <Input
+                                id={`${prefix}quantity`}
+                                aria-label={`${label} · ${t(ui('countedQuantity'))}`}
+                                inputMode='decimal'
+                                className='w-28 tabular-nums'
+                                value={line.actualQuantity ?? ''}
+                                disabled={busy}
+                                aria-invalid={!!errors[`${prefix}quantity`]}
+                                onChange={(event) =>
+                                  updateField(
+                                    line,
+                                    'actualQuantity',
+                                    event.target.value || null,
+                                  )
+                                }
+                              />
+                              {stored && (
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  className='shrink-0'
+                                  disabled={busy}
+                                  onClick={() =>
+                                    updateField(
+                                      line,
+                                      'actualQuantity',
+                                      baselineQty,
+                                    )
+                                  }
+                                >
+                                  {t(ui('matchBaseline'))}
+                                </Button>
+                              )}
+                            </div>
+                            {errors[`${prefix}quantity`] && (
+                              <FieldError className='mt-1'>
+                                {t(ui(errors[`${prefix}quantity`]))}
+                              </FieldError>
+                            )}
+                          </TableCell>
+                          <TableCell
+                            className={`whitespace-nowrap text-right align-top tabular-nums ${
+                              diff && diff !== '0'
+                                ? diff.startsWith('-')
+                                  ? 'font-medium text-destructive'
+                                  : 'font-medium text-primary'
+                                : 'text-muted-foreground'
+                            }`}
+                          >
+                            {diff !== undefined
+                              ? `${diff !== '0' && !diff.startsWith('-') ? '+' : ''}${formatStockQuantity(diff, i18n.language)} ${unitName}`
+                              : '—'}
+                          </TableCell>
+                          <TableCell className='min-w-44 align-top'>
+                            <div className='flex items-center gap-1.5'>
+                              <Input
+                                id={`${prefix}reason`}
+                                aria-label={`${label} · ${t(ui('differenceReason'))}`}
+                                maxLength={3000}
+                                value={line.reason ?? ''}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  updateField(
+                                    line,
+                                    'reason',
+                                    event.target.value,
+                                  )
+                                }
+                              />
+                              {!stored && (
+                                <Button
+                                  type='button'
+                                  variant='ghost'
+                                  size='icon-sm'
+                                  disabled={busy}
+                                  aria-label={t(ui('removeNamedLine'), {
+                                    name: label,
+                                  })}
+                                  onClick={() => void remove(line)}
+                                >
+                                  <Trash2 />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          {!count &&
+            draft.lines
+              .slice((page - 1) * pageSize, page * pageSize)
+              .map((line, index) => {
               const prefix = `line-${line.id}-`,
                 stored = initial?.lines.find((row) => row.id === line.id),
                 material = snapshot(line),
@@ -428,111 +765,6 @@ export function LineEditor({
                       onChange={replace}
                       error={errors[`${prefix}quantity`]}
                     />
-                  ) : count ? (
-                    <>
-                      {stored ? (
-                        <div className='text-sm'>
-                          <p className='font-medium'>
-                            {stored.materialSnapshot.name} ·{' '}
-                            {stored.materialSnapshot.code}
-                          </p>
-                          <p className='mt-1 text-muted-foreground'>
-                            {t(ui('baselineQuantity'))}:{' '}
-                            {formatStockQuantity(
-                              stored.baselineQuantity ?? '0',
-                              i18n.language,
-                            )}{' '}
-                            {stored.materialSnapshot.baseUnitName} ·{' '}
-                            {t(ui(`qualities.${line.quality ?? 'qualified'}`))}
-                          </p>
-                        </div>
-                      ) : (
-                        <>
-                          <MaterialLine
-                            apiPath={apiPath}
-                            subjectId={draft.subjectId}
-                            line={line}
-                            onChange={replace}
-                            count
-                            errors={errors}
-                            disabled={busy}
-                          />
-                          <Field>
-                            <FieldLabel>{t(ui('quality'))}</FieldLabel>
-                            <StaticSelect
-                              label={t(ui('quality'))}
-                              value={line.quality ?? 'qualified'}
-                              items={['qualified', 'inspection', 'frozen'].map(
-                                (value) => ({
-                                  value,
-                                  label: t(ui(`qualities.${value}`)),
-                                }),
-                              )}
-                              disabled={busy}
-                              onChange={(value) =>
-                                updateField(line, 'quality', value)
-                              }
-                            />
-                          </Field>
-                        </>
-                      )}
-                      {quantityDifference(
-                        line.actualQuantity,
-                        stored?.baselineQuantity ?? '0',
-                      ) !== undefined && (
-                        <p className='text-sm tabular-nums'>
-                          {t(ui('difference'))}:{' '}
-                          {formatStockQuantity(
-                            quantityDifference(
-                              line.actualQuantity,
-                              stored?.baselineQuantity ?? '0',
-                            )!,
-                            i18n.language,
-                          )}{' '}
-                          {stored?.materialSnapshot.baseUnitName ?? ''}
-                        </p>
-                      )}
-                      <div className='grid gap-4 sm:grid-cols-2'>
-                        <Field data-invalid={!!errors[`${prefix}quantity`]}>
-                          <FieldLabel htmlFor={`${prefix}quantity`}>
-                            {t(ui('countedQuantity'))} *
-                          </FieldLabel>
-                          <Input
-                            id={`${prefix}quantity`}
-                            inputMode='decimal'
-                            value={line.actualQuantity ?? ''}
-                            disabled={busy}
-                            aria-invalid={!!errors[`${prefix}quantity`]}
-                            onChange={(event) =>
-                              updateField(
-                                line,
-                                'actualQuantity',
-                                event.target.value || null,
-                              )
-                            }
-                          />
-                          {errors[`${prefix}quantity`] && (
-                            <FieldError>
-                              {t(ui(errors[`${prefix}quantity`]))}
-                            </FieldError>
-                          )}
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor={`${prefix}reason`}>
-                            {t(ui('reason'))}
-                          </FieldLabel>
-                          <Input
-                            id={`${prefix}reason`}
-                            maxLength={3000}
-                            value={line.reason ?? ''}
-                            disabled={busy}
-                            onChange={(event) =>
-                              updateField(line, 'reason', event.target.value)
-                            }
-                          />
-                        </Field>
-                      </div>
-                    </>
                   ) : (
                     <>
                       <p className='text-sm text-muted-foreground'>
@@ -686,7 +918,11 @@ export function LineEditor({
                                     requestId: option.requestId,
                                     requestLineId: option.id,
                                     requestVersionId: option.requestVersionId,
-                                    baseQuantity: '',
+                                    baseQuantity:
+                                      option.remainingQuantity &&
+                                      option.remainingQuantity !== '0'
+                                        ? option.remainingQuantity
+                                        : '',
                                   },
                                 ],
                               });
@@ -706,19 +942,42 @@ export function LineEditor({
                           value={line.unitPrice ?? ''}
                           disabled={busy || !unitPriceWritable}
                           aria-invalid={!!errors[`${prefix}unitPrice`]}
-                          onChange={(event) =>
+                          onChange={(event) => {
+                            manualPricesRef.current.add(line.id);
+                            autoPricesRef.current.delete(line.id);
+                            setUnpricedLines((old) =>
+                              old[line.id] ? { ...old, [line.id]: false } : old,
+                            );
                             updateField(
                               line,
                               'unitPrice',
                               event.target.value || null,
-                            )
-                          }
+                            );
+                          }}
                         />
                         {errors[`${prefix}unitPrice`] && (
                           <FieldError>
                             {t(ui(errors[`${prefix}unitPrice`]))}
                           </FieldError>
                         )}
+                        {config.kind === 'salesOrders' &&
+                          unitPriceWritable &&
+                          unpricedLines[line.id] &&
+                          !line.unitPrice && (
+                            <p className='text-xs text-muted-foreground'>
+                              {t(ui('noPriceListHint'))}
+                            </p>
+                          )}
+                        {config.kind === 'salesOrders' &&
+                        draft.subjectId &&
+                        draft.warehouseId &&
+                        line.selection?.skuId ? (
+                          <SalesLineStockHint
+                            subjectId={draft.subjectId}
+                            warehouseId={draft.warehouseId}
+                            skuId={line.selection.skuId}
+                          />
+                        ) : null}
                         {(() => {
                           const qty = Number(
                             line.selection?.quantity ?? line.quantity ?? '',
@@ -735,7 +994,8 @@ export function LineEditor({
                           const subtotal = Math.round(qty * price * 100) / 100;
                           return (
                             <p className='text-xs text-muted-foreground tabular-nums'>
-                              {t(ui('amount'))}: {subtotal} {draft.currency}
+                              {t(ui('amount'))}: {subtotal.toLocaleString()}{' '}
+                              {draft.currency}
                             </p>
                           );
                         })()}
@@ -842,7 +1102,7 @@ export function LineEditor({
                       <FieldLabel htmlFor={`${prefix}notes`}>
                         {t(ui('notes'))}
                       </FieldLabel>
-                      <Textarea
+                      <Input
                         id={`${prefix}notes`}
                         value={line.notes}
                         maxLength={6000}
@@ -865,10 +1125,72 @@ export function LineEditor({
               onPage={setPage}
             />
           )}
+          {isOrder(config) && draft.lines.length > 0 && (() => {
+            const total = draft.lines.reduce((acc, row) => {
+              const qty = Number(row.selection?.quantity ?? row.quantity ?? '');
+              const price = Number(row.unitPrice ?? '');
+              if (
+                !row.unitPrice ||
+                !Number.isFinite(qty) ||
+                !Number.isFinite(price) ||
+                qty <= 0 ||
+                price < 0
+              )
+                return acc;
+              return acc + Math.round(qty * price * 100);
+            }, 0);
+            if (total <= 0) return null;
+            return (
+              <div className='flex items-center justify-end gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm font-medium tabular-nums'>
+                <span className='text-muted-foreground'>
+                  {t(ui('orderTotal'))}:
+                </span>
+                <span>
+                  {(total / 100).toLocaleString(i18n.language, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  {draft.currency}
+                </span>
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
       {discard.dialog}
     </>
+  );
+}
+
+function SalesLineStockHint({
+  subjectId,
+  warehouseId,
+  skuId,
+}: {
+  subjectId: string;
+  warehouseId: string;
+  skuId: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const inv = useExecutionQuery<Page<InventoryRow>>(
+    'warehouse/inventory',
+    { subjectId, warehouseId, skuId, page: 1, pageSize: 10 },
+    Boolean(subjectId && warehouseId && skuId),
+  );
+  if (inv.isPending || inv.error) return null;
+  const rows = inv.data?.data ?? [];
+  const totalAvailable = rows.reduce((sum, r) => {
+    const val = Number(r.available ?? r.quantity ?? 0);
+    return Number.isFinite(val) ? sum + val : sum;
+  }, 0);
+  const unit = rows[0]?.material?.baseUnitName ?? '';
+  return (
+    <p className='text-xs text-muted-foreground tabular-nums'>
+      {t(ui('availableStock'))}:{' '}
+      <strong className='text-foreground'>
+        {formatStockQuantity(String(totalAvailable), i18n.language)} {unit}
+      </strong>
+    </p>
   );
 }
 

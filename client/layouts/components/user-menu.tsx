@@ -122,9 +122,20 @@ export function UserMenu(): ReactElement {
 }
 
 function getInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return '?';
+  }
+  // When a display name carries a role prefix like "项目采购员(郑采购)" or "一线操作工（赵大勇）",
+  // extract the person's actual name inside parentheses so different plant users don't all show "项".
+  const inner = /[（(]([^()（）]+)[)）]\s*$/u.exec(trimmed)?.[1]?.trim();
+  const target = inner || trimmed;
+  const words = target.split(/\s+/).filter(Boolean);
   if (words.length === 0) {
     return '?';
+  }
+  if (words.length === 1 && /[\u4e00-\u9fff]/u.test(words[0])) {
+    return words[0][0] ?? '?';
   }
   return words
     .slice(0, 2)

@@ -113,6 +113,13 @@ export function FloatingChat(): ReactElement | null {
         panel.openChat({ conversationId: known });
         return;
       }
+      // Check whether any active agent exists before creating a conversation,
+      // preventing noisy HTTP 400 errors for accounts/environments without enabled agents.
+      const availableAgents = await api.agents().catch(() => []);
+      if (!availableAgents.some((a) => a.id === 'online')) {
+        panel.openChat();
+        return;
+      }
       const created = await api.createConversation({
         agentId: 'online',
         title: assistant.title,

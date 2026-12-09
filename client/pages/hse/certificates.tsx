@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { nativeSelectClass } from '#components/native-controls';
@@ -100,6 +101,9 @@ export default function HseCertificatesPage() {
   });
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (form.subjectId || subjectId),
+  );
   const employees = useMemo(
     () =>
       (options.data?.data.employees ?? []).filter(
@@ -230,7 +234,15 @@ export default function HseCertificatesPage() {
             {canManage ? (
               <Button
                 onClick={() => {
-                  setForm({ ...emptyForm(), subjectId });
+                  const companyName =
+                    (options.data?.data.subjects ?? []).find(
+                      (s) => s.id === subjectId,
+                    )?.name ?? '';
+                  setForm({
+                    ...emptyForm(),
+                    subjectId,
+                    holderName: companyName,
+                  });
                   setOpen(true);
                 }}
               >
@@ -437,8 +449,15 @@ export default function HseCertificatesPage() {
         <DialogContent className='sm:max-w-xl'>
           <DialogHeader>
             <DialogTitle>{t('hse.createCertificate')}</DialogTitle>
-            <DialogDescription>
-              {t('hse.createCertificateDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>
+                {t('hse.createCertificateDescription')}
+              </span>
+              {activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -448,7 +467,16 @@ export default function HseCertificatesPage() {
                   <span>{t('hse.fields.holderType')}</span>
                   <HseSelect
                     value={form.holderType}
-                    onChange={(value) => set('holderType', value)}
+                    onChange={(value) =>
+                      setForm((current) => ({
+                        ...current,
+                        holderType: value,
+                        holderName:
+                          value === 'company' && !current.holderName.trim()
+                            ? (activeCompany?.name ?? '')
+                            : current.holderName,
+                      }))
+                    }
                     options={[
                       { id: 'company', name: t('hse.holderType.company') },
                       { id: 'person', name: t('hse.holderType.person') },

@@ -228,9 +228,6 @@ export default function RequestsPage() {
     });
   };
   const columns: ColumnDef<IssueRequest>[] = (() => {
-    const truncate = (value: string, width = 'max-w-[120px]') => (
-      <OverflowText text={value || '—'} className={`block ${width} truncate`} />
-    );
     const sort = (field: string, label: string) => (
       <Button
         size='sm'
@@ -261,7 +258,7 @@ export default function RequestsPage() {
           >
             <OverflowText
               text={row.original.code}
-              className='block max-w-[150px] truncate'
+              className='block max-w-[135px] truncate font-mono text-xs'
             />
           </Link>
         ),
@@ -269,52 +266,85 @@ export default function RequestsPage() {
       {
         id: 'requester',
         header: t(ui('requester')),
-        cell: ({ row }) => truncate(row.original.display.requester?.name ?? ''),
-      },
-      {
-        id: 'recipient',
-        header: t(ui('recipient')),
-        cell: ({ row }) => truncate(row.original.display.recipient?.name ?? ''),
-      },
-      {
-        id: 'purpose',
-        header: t(ui('purpose')),
-        cell: ({ row }) =>
-          truncate(
-            (row.original.purposeSnapshot as { name?: string } | null)?.name ??
-              '',
-          ),
-      },
-      {
-        id: 'unit',
-        header: t(ui('unit')),
-        cell: ({ row }) => truncate(row.original.display.unit?.name ?? ''),
+        cell: ({ row }) => {
+          const requester = row.original.display.requester?.name ?? '';
+          const recipient = row.original.display.recipient?.name ?? '';
+          const unit = row.original.display.unit?.name ?? '';
+          const people =
+            recipient && recipient !== requester
+              ? `${requester || '—'} → ${recipient}`
+              : requester || recipient || '—';
+          return (
+            <div className='min-w-0 max-w-[140px]'>
+              <OverflowText text={people} className='block truncate font-medium' />
+              {unit ? (
+                <OverflowText
+                  text={unit}
+                  className='block truncate text-xs text-muted-foreground'
+                />
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: 'usage',
         header: t(ui('usage')),
-        cell: ({ row }) => truncate(row.original.usage),
+        cell: ({ row }) => {
+          const purpose =
+            (row.original.purposeSnapshot as { name?: string } | null)?.name ??
+            '';
+          const usage = row.original.usage ?? '';
+          return (
+            <div className='min-w-0 max-w-[160px]'>
+              <OverflowText
+                text={purpose || usage || '—'}
+                className='block truncate'
+              />
+              {purpose && usage ? (
+                <OverflowText
+                  text={usage}
+                  className='block truncate text-xs text-muted-foreground'
+                />
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: 'neededOn',
         header: () => sort('neededOn', 'neededOn'),
-        cell: ({ row }) =>
-          row.original.neededOn
-            ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
-                i18n.language,
-              )
-            : '—',
+        cell: ({ row }) => (
+          <span className='whitespace-nowrap tabular-nums'>
+            {row.original.neededOn
+              ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
+                  i18n.language,
+                )
+              : '—'}
+          </span>
+        ),
       },
       {
         id: 'status',
         header: t(ui('reviewState')),
-        cell: ({ row }) => <IssueStatus state={row.original.status} />,
+        cell: ({ row }) => (
+          <div className='flex flex-col items-start gap-1'>
+            <IssueStatus state={row.original.status} />
+            {row.original.identificationStatus !== 'identified' &&
+              (row.original.lineCount ?? 0) > 0 && (
+                <Identification
+                  value={row.original.identificationStatus}
+                  lineCount={row.original.lineCount}
+                />
+              )}
+          </div>
+        ),
       },
       {
         id: 'fulfillment',
         header: t(ui('fulfillment')),
         cell: ({ row }) => (
-          <span className='text-sm'>
+          <span className='whitespace-nowrap text-sm'>
             {t(
               ui(
                 row.original.fulfillmentStatus === 'open'
@@ -330,20 +360,16 @@ export default function RequestsPage() {
         ),
       },
       {
-        id: 'identification',
-        header: t(ui('identificationState')),
-        cell: ({ row }) => (
-          <Identification
-            value={row.original.identificationStatus}
-            lineCount={row.original.lineCount}
-          />
-        ),
-      },
-      {
         id: 'updatedAt',
         header: () => sort('updatedAt', 'updatedAt'),
-        cell: ({ row }) =>
-          new Date(row.original.updatedAt).toLocaleString(i18n.language),
+        cell: ({ row }) => (
+          <span className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'>
+            {new Intl.DateTimeFormat(i18n.language, {
+              dateStyle: 'short',
+              timeStyle: 'short',
+            }).format(new Date(row.original.updatedAt))}
+          </span>
+        ),
       },
       {
         id: 'actions',
@@ -446,7 +472,7 @@ export default function RequestsPage() {
                 maxLength={200}
                 className='w-full sm:max-w-xs'
               />
-              <div className='w-full sm:w-36'>
+              <div className='w-full sm:w-40'>
                 <IssueSelect
                   label={t(ui('reviewState'))}
                   value={status || 'all'}
@@ -463,7 +489,7 @@ export default function RequestsPage() {
                   onChange={(v) => change('status', v === 'all' ? '' : v)}
                 />
               </div>
-              <div className='w-full sm:w-36'>
+              <div className='w-full sm:w-40'>
                 <IssueSelect
                   label={t(ui('identificationState'))}
                   value={identification || 'all'}

@@ -12,6 +12,7 @@ import {
   useParams,
   useResolvedPath,
 } from 'react-router';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { PageContainer } from '#components/page-container';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -169,7 +170,13 @@ export default function RequestDetail() {
               .filter((hint): hint is string => !!hint),
           ),
         ];
-  const actionList = (['update', ...transitions, 'copy'] as Action[]).filter(
+  const { can: canCreateOrder } = useCan({
+      resource: { type: 'composite', id: 'procurement.orders' },
+      action: 'create',
+    }),
+    canCreatePurchaseOrder =
+      !related && !!row && row.status === 'approved' && canCreateOrder,
+    actionList = (['update', ...transitions, 'copy'] as Action[]).filter(
       (action) => capsFor(action).cap?.visible,
     ),
     enabledActions = actionList.filter((action) => capsFor(action).enabled),
@@ -223,9 +230,21 @@ export default function RequestDetail() {
           <Loading kind='detail' />
         ) : row && !terminal ? (
           <div className='flex flex-col gap-6'>
-            {showActions && (
+            {(showActions || canCreatePurchaseOrder) && (
               <div className='flex flex-wrap items-center gap-2'>
                 {enabledActions.map(operation)}
+                {canCreatePurchaseOrder && row ? (
+                  <Button
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to={`/functions/procurement/orders/new?subjectId=${encodeURIComponent(row.subjectId)}&requestId=${encodeURIComponent(row.id)}`}
+                      />
+                    }
+                  >
+                    {t(ui('goCreatePurchaseOrder'))}
+                  </Button>
+                ) : null}
                 {disabledActions.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant='outline' />}>

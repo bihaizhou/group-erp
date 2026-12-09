@@ -176,17 +176,27 @@ export const executionSettingsRoutes: AppApiRouteContribution<Application> =
             await records.masterLock(tx);
             await executionCompany(tx, input.subjectId, p);
             for (const selection of input.values.reviewerSelections) {
-              const exists =
-                selection.type === 'position'
-                  ? await repo(tx, 'orgPositions', p).exists({
-                      filter: { id: selection.referenceId, status: 'active' },
-                    })
-                  : await repo(tx, 'personnelEmployees', p).exists({
-                      filter: {
-                        accountId: selection.referenceId,
-                        status: 'active',
-                      },
-                    });
+              let exists = false;
+              if (selection.type === 'position') {
+                const pos = await repo(tx, 'orgPositions', p).findOne({
+                  filter: { id: selection.referenceId, status: 'active' },
+                });
+                if (pos) {
+                  exists = await repo(tx, 'orgUnits', p).exists({
+                    filter: {
+                      id: text(pos.unitId),
+                      subjectId: input.subjectId,
+                      status: 'active',
+                    },
+                  });
+                }
+              } else {
+                exists = await reviews.reviewers.eligible(
+                  tx,
+                  selection.referenceId,
+                  input.subjectId,
+                );
+              }
               if (!exists)
                 return fail(
                   'STOCK_REVIEW_REFERENCE_UNAVAILABLE',

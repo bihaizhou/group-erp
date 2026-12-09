@@ -368,4 +368,5 @@ export const requestUi = {
   companyInactive: 'This company is unavailable. Contact an administrator.',
   confirmCompanyChange: 'Confirm change',
   confirmRemove: 'Confirm removal',
+  goCreatePurchaseOrder: 'Create purchase order',
 };

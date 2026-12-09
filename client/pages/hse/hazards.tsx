@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { nativeSelectClass } from '#components/native-controls';
@@ -43,10 +44,21 @@ import {
   hazardSourceKeys,
   hazardStatusKeys,
   type HseHazard,
+  type HseInspection,
   type HseOptions,
   type HsePage,
 } from './model.js';
 import { HseDetailDialog } from './detail-dialog.js';
+
+function addDaysYmd(ymd: string, days: number): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return date.toISOString().slice(0, 10);
+}
+
+const suggestedDueAt = (level: string, baseDate = businessDate()) =>
+  addDaysYmd(baseDate, level === 'major' ? 3 : 7);
 
 const emptyForm = () => ({
   subjectId: '',
@@ -57,7 +69,7 @@ const emptyForm = () => ({
   location: '',
   discoveredAt: businessDate(),
   ownerId: '',
-  dueAt: '',
+  dueAt: suggestedDueAt('general'),
   rectification: '',
   sourceRef: '',
   inspectorId: '',
@@ -69,12 +81,32 @@ export default function HseHazardsPage() {
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('hse-hazards');
   const showField = (field: string) => pageFields.visible('hse.hazard', field);
+  const [params, setParams] = useSearchParams();
+  const subjectId = params.get('subjectId') ?? '';
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() =>
+    Boolean(params.get('sourceRef') || params.get('source')),
+  );
   const [detailRow, setDetailRow] = useState<HseHazard | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(() => {
+    const base = emptyForm();
+    const prefillSource = params.get('source');
+    const prefillSourceRef = params.get('sourceRef');
+    const prefillUnitId = params.get('unitId');
+    return {
+      ...base,
+      subjectId,
+      ...(prefillSource &&
+      (hazardSourceKeys as readonly string[]).includes(prefillSource)
+        ? { source: prefillSource }
+        : {}),
+      ...(prefillSourceRef ? { sourceRef: prefillSourceRef } : {}),
+      ...(prefillUnitId ? { unitId: prefillUnitId } : {}),
+    };
+  });
+  const [validationError, setValidationError] = useState('');
   const [transition, setTransition] = useState<{
     row: HseHazard;
     action: 'startRectification' | 'submitVerification' | 'verify' | 'return';
@@ -83,8 +115,6 @@ export default function HseHazardsPage() {
   const [note, setNote] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [dueAt, setDueAt] = useState('');
-  const [params] = useSearchParams(),
-    subjectId = params.get('subjectId') ?? '';
   const [exporting, setExporting] = useState(false);
   const exportRows = async () => {
     if (exporting) return;
@@ -150,6 +180,39 @@ export default function HseHazardsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const currentEmployeeId = options.data?.data.currentEmployeeId ?? '';
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (form.subjectId || subjectId),
+  );
+  const inspectionsQuery = useQuery({
+    retry: false,
+    enabled: open && form.source === 'inspection',
+    queryKey: ['hse-inspections-picker', form.subjectId || subjectId],
+    queryFn: ({ signal }) =>
+      api.request<HsePage<HseInspection>>({
+        path: 'hse/inspections',
+        query: {
+          ...(form.subjectId || subjectId
+            ? { subjectId: form.subjectId || subjectId }
+            : {}),
+          page: 1,
+          pageSize: 100,
+        },
+        signal,
+      }),
+  });
+  const inspectionOptions = inspectionsQuery.data?.data ?? [];
+  const clearPrefillParams = () => {
+    if (
+      params.has('source') ||
+      params.has('sourceRef') ||
+      params.has('unitId')
+    ) {
+      const next = new URLSearchParams();
+      if (subjectId) next.set('subjectId', subjectId);
+      setParams(next, { replace: true });
+    }
+  };
   const employees = useMemo(
     () =>
       (options.data?.data.employees ?? []).filter(
@@ -205,6 +268,7 @@ export default function HseHazardsPage() {
     onSuccess: () => {
       setOpen(false);
       setForm(emptyForm());
+      clearPrefillParams();
       invalidate();
     },
   });
@@ -300,7 +364,19 @@ export default function HseHazardsPage() {
             {canManage || canReport ? (
               <Button
                 onClick={() => {
-                  setForm({ ...emptyForm(), subjectId });
+                  const defaultInspector = (
+                    options.data?.data.employees ?? []
+                  ).find(
+                    (emp) =>
+                      emp.id === currentEmployeeId &&
+                      (!subjectId || emp.subjectId === subjectId),
+                  );
+                  setValidationError('');
+                  setForm({
+                    ...emptyForm(),
+                    subjectId,
+                    inspectorId: defaultInspector?.id ?? '',
+                  });
                   setOpen(true);
                 }}
               >
@@ -431,59 +507,73 @@ export default function HseHazardsPage() {
                   <TableCell className='text-xs text-muted-foreground'>
                     {lastAction(row)}
                   </TableCell>
-                  <TableCell className='text-right'>
-                    <Button
-                      size='sm'
-                      variant='ghost'
-                      onClick={() => setDetailRow(row)}
-                    >
-                      {t('hse.detail')}
-                    </Button>
-                    <HseAttachments
-                      scope='hazard'
-                      scopeId={row.id}
-                      canWrite={canManage || canReport}
-                    />
-                    {row.status === 'open' && canManage ? (
+                  <TableCell className='whitespace-nowrap text-right'>
+                    <div className='inline-flex items-center justify-end gap-1'>
                       <Button
                         size='sm'
-                        variant='outline'
-                        onClick={() =>
-                          openTransition(row, 'startRectification')
-                        }
+                        variant='ghost'
+                        onClick={() => setDetailRow(row)}
                       >
-                        {t('hse.startRectification')}
+                        {t('hse.detail')}
                       </Button>
-                    ) : row.status === 'rectifying' && canManage ? (
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={() =>
-                          openTransition(row, 'submitVerification')
-                        }
-                      >
-                        {t('hse.submitRectification')}
-                      </Button>
-                    ) : row.status === 'verifying' && canApprove ? (
-                      <span className='inline-flex gap-2'>
+                      <HseAttachments
+                        scope='hazard'
+                        scopeId={row.id}
+                        canWrite={canManage || canReport}
+                      />
+                      {row.status !== 'closed' && (canManage || canReport) ? (
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          nativeButton={false}
+                          render={
+                            <Link
+                              to={`/functions/hse/actions?subjectId=${encodeURIComponent(row.subjectId)}&sourceType=hazard&sourceId=${encodeURIComponent(row.id)}${row.unitId ? `&unitId=${encodeURIComponent(row.unitId)}` : ''}${row.ownerId ? `&ownerId=${encodeURIComponent(row.ownerId)}` : ''}${row.dueAt ? `&dueAt=${encodeURIComponent(row.dueAt)}` : ''}&description=${encodeURIComponent(row.description.slice(0, 200))}`}
+                            />
+                          }
+                        >
+                          {t('hse.createActionLink')}
+                        </Button>
+                      ) : null}
+                      {row.status === 'open' && canManage ? (
                         <Button
                           size='sm'
                           variant='outline'
-                          onClick={() => openTransition(row, 'verify')}
+                          onClick={() =>
+                            openTransition(row, 'startRectification')
+                          }
                         >
-                          {t('hse.closeHazard')}
+                          {t('hse.startRectification')}
                         </Button>
+                      ) : row.status === 'rectifying' && canManage ? (
                         <Button
                           size='sm'
                           variant='outline'
-                          onClick={() => openTransition(row, 'return')}
+                          onClick={() =>
+                            openTransition(row, 'submitVerification')
+                          }
                         >
-                          {t('hse.returnHazard')}
+                          {t('hse.submitRectification')}
                         </Button>
-                      </span>
-                    ) : (
-                      '—'
-                    )}
+                      ) : row.status === 'verifying' && canApprove ? (
+                        <>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'verify')}
+                          >
+                            {t('hse.closeHazard')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => openTransition(row, 'return')}
+                          >
+                            {t('hse.returnHazard')}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -532,12 +622,23 @@ export default function HseHazardsPage() {
           ) : null}
         </div>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) clearPrefillParams();
+        }}
+      >
         <DialogContent className='sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>{t('hse.createHazard')}</DialogTitle>
-            <DialogDescription>
-              {t('hse.createHazardDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>{t('hse.createHazardDescription')}</span>
+              {activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -565,17 +666,46 @@ export default function HseHazardsPage() {
               {form.source === 'inspection' ? (
                 <label className='grid gap-1.5 text-sm'>
                   <span>{t('hse.fields.sourceRef')}</span>
-                  <Input
+                  <select
+                    className={nativeSelectClass}
                     value={form.sourceRef}
                     onChange={(event) => set('sourceRef', event.target.value)}
-                  />
+                  >
+                    <option value=''>{t('hse.selectInspection')}</option>
+                    {form.sourceRef &&
+                    !inspectionOptions.some(
+                      (item) => item.id === form.sourceRef,
+                    ) ? (
+                      <option value={form.sourceRef}>{form.sourceRef}</option>
+                    ) : null}
+                    {inspectionOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {`${t(`hse.inspectionType.${item.type}`)} · ${item.plannedAt} · ${item.inspectorName || item.id.slice(0, 8)}`}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               ) : null}
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.level')}</span>
                 <HseSelect
                   value={form.level}
-                  onChange={(value) => set('level', value)}
+                  onChange={(value) => {
+                    setForm((current) => {
+                      const prevDefault = suggestedDueAt(
+                        current.level,
+                        current.discoveredAt || businessDate(),
+                      );
+                      const nextDue =
+                        !current.dueAt || current.dueAt === prevDefault
+                          ? suggestedDueAt(
+                              value,
+                              current.discoveredAt || businessDate(),
+                            )
+                          : current.dueAt;
+                      return { ...current, level: value, dueAt: nextDue };
+                    });
+                  }}
                   options={hazardLevelKeys.map((key) => ({
                     id: key,
                     name: t(`hse.hazardLevel.${key}`),
@@ -583,14 +713,17 @@ export default function HseHazardsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.location')}</span>
+                <span>{t('hse.fields.location')} *</span>
                 <Input
                   value={form.location}
-                  onChange={(event) => set('location', event.target.value)}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('location', event.target.value);
+                  }}
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.discoveredAt')}</span>
+                <span>{t('hse.fields.discoveredAt')} *</span>
                 <Input
                   type='date'
                   value={form.discoveredAt}
@@ -598,10 +731,18 @@ export default function HseHazardsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.owner')}</span>
+                <span>{t('hse.fields.owner')} *</span>
                 <HseSelect
                   value={form.ownerId}
-                  onChange={(value) => set('ownerId', value)}
+                  onChange={(value) => {
+                    setValidationError('');
+                    const employee = employees.find((e) => e.id === value);
+                    setForm((current) => ({
+                      ...current,
+                      ownerId: value,
+                      unitId: current.unitId || employee?.unitId || '',
+                    }));
+                  }}
                   options={employees}
                   placeholder={t('hse.selectOwner')}
                 />
@@ -627,34 +768,16 @@ export default function HseHazardsPage() {
               </label>
             </div>
             <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.description')}</span>
+              <span>{t('hse.fields.description')} *</span>
               <Textarea
                 rows={3}
                 value={form.description}
-                onChange={(event) => set('description', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('description', event.target.value);
+                }}
               />
             </label>
-            {transition?.action === 'startRectification' ? (
-              <>
-                <label className='grid gap-1.5 text-sm'>
-                  <span>{t('hse.fields.owner')}</span>
-                  <HseSelect
-                    value={ownerId}
-                    onChange={setOwnerId}
-                    options={transitionEmployees}
-                    placeholder={t('hse.selectOwner')}
-                  />
-                </label>
-                <label className='grid gap-1.5 text-sm'>
-                  <span>{t('hse.fields.dueAt')}</span>
-                  <Input
-                    type='date'
-                    value={dueAt}
-                    onChange={(event) => setDueAt(event.target.value)}
-                  />
-                </label>
-              </>
-            ) : null}
             {showField('rectification') && (
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.rectification')}</span>
@@ -665,6 +788,9 @@ export default function HseHazardsPage() {
                 />
               </label>
             )}
+            {validationError ? (
+              <p className='text-sm text-destructive'>{validationError}</p>
+            ) : null}
             {create.isError ? (
               <p className='text-sm text-destructive'>
                 {errorText(create.error)}
@@ -680,14 +806,20 @@ export default function HseHazardsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
-              onClick={() => create.mutate()}
-              disabled={
-                create.isPending ||
-                !form.subjectId ||
-                !form.location.trim() ||
-                !form.description.trim() ||
-                !form.ownerId
-              }
+              onClick={() => {
+                if (
+                  !form.subjectId ||
+                  !form.location.trim() ||
+                  !form.description.trim() ||
+                  !form.ownerId
+                ) {
+                  setValidationError(t('hse.requiredFieldsMissing'));
+                  return;
+                }
+                setValidationError('');
+                create.mutate();
+              }}
+              disabled={create.isPending}
             >
               {create.isPending ? t('hse.saving') : t('hse.save')}
             </Button>
@@ -712,6 +844,27 @@ export default function HseHazardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
+            {transition?.action === 'startRectification' ? (
+              <>
+                <label className='grid gap-1.5 text-sm'>
+                  <span>{t('hse.fields.owner')}</span>
+                  <HseSelect
+                    value={ownerId}
+                    onChange={setOwnerId}
+                    options={transitionEmployees}
+                    placeholder={t('hse.selectOwner')}
+                  />
+                </label>
+                <label className='grid gap-1.5 text-sm'>
+                  <span>{t('hse.fields.dueAt')}</span>
+                  <Input
+                    type='date'
+                    value={dueAt}
+                    onChange={(event) => setDueAt(event.target.value)}
+                  />
+                </label>
+              </>
+            ) : null}
             {transition?.action === 'submitVerification' ? (
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.rectification')}</span>

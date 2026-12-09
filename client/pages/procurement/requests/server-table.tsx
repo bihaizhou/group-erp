@@ -77,8 +77,8 @@ export function ServerTable({
                   key={head.id}
                   className={
                     head.column.id === 'actions'
-                      ? 'sticky right-0 bg-muted/50'
-                      : undefined
+                      ? 'w-12 text-right'
+                      : 'whitespace-nowrap'
                   }
                 >
                   {flexRender(head.column.columnDef.header, head.getContext())}
@@ -112,7 +112,7 @@ export function ServerTable({
                     key={cell.id}
                     className={
                       cell.column.id === 'actions'
-                        ? 'sticky right-0 bg-card shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.08)]'
+                        ? 'w-12 text-right'
                         : undefined
                     }
                   >

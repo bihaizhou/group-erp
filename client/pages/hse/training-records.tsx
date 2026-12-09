@@ -8,6 +8,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import {
@@ -38,6 +39,7 @@ import { businessDate } from '#lib/business-date';
 import {
   trainingCourseTypeKeys,
   trainingStatusKeys,
+  type HseCertificate,
   type HseOptions,
   type HsePage,
   type HseTrainingRecord,
@@ -98,6 +100,40 @@ export default function HseTrainingRecordsPage() {
   });
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
+  const activeCompany = (options.data?.data.subjects ?? []).find(
+    (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
+  );
+  const certificatesQuery = useQuery({
+    retry: false,
+    enabled: open,
+    queryKey: ['hse-certificates-picker', form.subjectId || subjectId],
+    queryFn: ({ signal }) =>
+      api.request<HsePage<HseCertificate>>({
+        path: 'hse/certificates',
+        query: {
+          ...(form.subjectId || subjectId
+            ? { subjectId: form.subjectId || subjectId }
+            : {}),
+          page: 1,
+          pageSize: 100,
+        },
+        signal,
+      }),
+  });
+  const selectedEmployeeRaw = (options.data?.data.employees ?? []).find(
+    (employee) => employee.id === form.personId,
+  );
+  const certificateOptions = useMemo(() => {
+    const all = certificatesQuery.data?.data ?? [];
+    if (!form.personId) return all;
+    return all.filter(
+      (cert) =>
+        cert.holderId === form.personId ||
+        (cert.holderType === 'person' &&
+          selectedEmployeeRaw &&
+          cert.holderName === selectedEmployeeRaw.name),
+    );
+  }, [certificatesQuery.data?.data, form.personId, selectedEmployeeRaw]);
   const employees = useMemo(
     () =>
       (options.data?.data.employees ?? [])
@@ -380,8 +416,15 @@ export default function HseTrainingRecordsPage() {
             <DialogTitle>
               {editing ? t('hse.edit') : t('hse.createTrainingRecord')}
             </DialogTitle>
-            <DialogDescription>
-              {t('hse.createTrainingRecordDescription')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>
+                {t('hse.createTrainingRecordDescription')}
+              </span>
+              {!editing && activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
@@ -429,12 +472,28 @@ export default function HseTrainingRecordsPage() {
               {showField('certificateId') ? (
                 <label className='grid gap-1.5 text-sm'>
                   <span>{t('hse.fields.certificateId')}</span>
-                  <Input
+                  <select
+                    className={nativeSelectClass}
                     value={form.certificateId}
                     onChange={(event) =>
                       set('certificateId', event.target.value)
                     }
-                  />
+                  >
+                    <option value=''>{t('hse.selectCertificate')}</option>
+                    {form.certificateId &&
+                    !certificateOptions.some(
+                      (cert) => cert.id === form.certificateId,
+                    ) ? (
+                      <option value={form.certificateId}>
+                        {form.certificateId}
+                      </option>
+                    ) : null}
+                    {certificateOptions.map((cert) => (
+                      <option key={cert.id} value={cert.id}>
+                        {`${cert.certNo} · ${t(`hse.certificateType.${cert.certType}`)} · ${cert.holderName}`}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               ) : null}
             </div>

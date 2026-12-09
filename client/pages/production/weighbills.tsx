@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
@@ -64,6 +64,7 @@ type Weighbill = {
   settlementMode: 'disposal_fee' | 'purchase_cost';
   unitPrice: string;
   amount: string;
+  warehouseId?: string | null;
   stockDocumentId: string | null;
   status: string;
   sourceChannel?: string;
@@ -190,9 +191,37 @@ export default function ProductionWeighbillsPage() {
   const urlSubjectId = params.get('subjectId') ?? '';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [searchText, setSearchText] = useState('');
+  const [filters, setFilters] = useState({
+    subjectKey: urlSubjectId,
+    dateFrom: '',
+    dateTo: '',
+    searchText: '',
+  });
+  const dateFrom = filters.subjectKey === urlSubjectId ? filters.dateFrom : '';
+  const dateTo = filters.subjectKey === urlSubjectId ? filters.dateTo : '';
+  const searchText =
+    filters.subjectKey === urlSubjectId ? filters.searchText : '';
+  const setDateFrom = (value: string) =>
+    setFilters((cur) => ({
+      ...(cur.subjectKey === urlSubjectId
+        ? cur
+        : { subjectKey: urlSubjectId, dateFrom: '', dateTo: '', searchText: '' }),
+      dateFrom: value,
+    }));
+  const setDateTo = (value: string) =>
+    setFilters((cur) => ({
+      ...(cur.subjectKey === urlSubjectId
+        ? cur
+        : { subjectKey: urlSubjectId, dateFrom: '', dateTo: '', searchText: '' }),
+      dateTo: value,
+    }));
+  const setSearchText = (value: string) =>
+    setFilters((cur) => ({
+      ...(cur.subjectKey === urlSubjectId
+        ? cur
+        : { subjectKey: urlSubjectId, dateFrom: '', dateTo: '', searchText: '' }),
+      searchText: value,
+    }));
 
   const { can: canManageProd } = useCan({
     resource: { type: 'settings', id: 'production' },
@@ -201,10 +230,6 @@ export default function ProductionWeighbillsPage() {
   const { can: canReportWeighbill } = useCan({
     resource: { type: 'settings', id: 'production' },
     action: 'report',
-  });
-  const { can: canManageFinance } = useCan({
-    resource: { type: 'settings', id: 'finance' },
-    action: 'manage',
   });
   const { can: canWarehouseCreate } = useCan({
     resource: { type: 'composite', id: 'warehouse.documents' },
@@ -215,7 +240,7 @@ export default function ProductionWeighbillsPage() {
     action: 'access',
   });
   const canCreateWeighbill = canManageProd || canReportWeighbill;
-  const canVoidWeighbill = canManageProd || canManageFinance;
+  const canVoidWeighbill = canManageProd;
   const canCreateInbound = canCreateWeighbill || canWarehouseCreate;
 
   const setup = useQuery({
@@ -236,6 +261,19 @@ export default function ProductionWeighbillsPage() {
   const companyWarehouses = warehouses.filter(
     (w) => !subjectId || w.subjectId === subjectId,
   );
+  // Prefer the raw slag yard over alphabetical first warehouse (which could be finished eco-sand yard!).
+  const rawSlagWarehouseDefault =
+    companyWarehouses.find((w) => {
+      const text = `${w.code} ${w.name}`.toUpperCase();
+      return (
+        text.includes('RAW') ||
+        text.includes('SLAG') ||
+        w.name.includes('原渣') ||
+        w.name.includes('原料')
+      );
+    })?.id ??
+    companyWarehouses[0]?.id ??
+    '';
   const slagSkuDefault =
     skus.find((s) => s.code.toUpperCase().includes('SLAG'))?.id ??
     skus[0]?.id ??
@@ -258,6 +296,12 @@ export default function ProductionWeighbillsPage() {
   });
 
   const [open, setOpen] = useState(false);
+  const [keepOpenAfterSave, setKeepOpenAfterSave] = useState(false);
+  const [formSubmitted, setFormSubmitted] = useState(false);
+  const [touchedFields, setTouchedFields] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [autoFillHint, setAutoFillHint] = useState<'' | 'plate' | 'source'>('');
   const [voidRow, setVoidRow] = useState<Weighbill | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [importOpen, setImportOpen] = useState(false);
@@ -294,12 +338,21 @@ export default function ProductionWeighbillsPage() {
 
   const gross = Number(form.grossTons) || 0;
   const tare = Number(form.tareTons) || 0;
-  const moisture = Number(form.moisturePct) || 0;
+  const moisture = Number(form.moisturePct);
+  const moistureValid =
+    form.moisturePct.trim() === '' ||
+    (Number.isFinite(moisture) && moisture >= 0 && moisture <= 80);
+  const safeMoisture = moistureValid && Number.isFinite(moisture) ? moisture : 0;
   const price = Number(form.unitPrice) || 0;
-  const previewNet = Math.max(0, Math.round((gross - tare) * 1000) / 1000);
+  const weightsValid = gross > 0 && tare >= 0 && gross > tare;
+  const previewNet = weightsValid
+    ? Math.max(0, Math.round((gross - tare) * 1000) / 1000)
+    : 0;
   const previewDry =
-    Math.round(previewNet * (1 - moisture / 100) * 1000) / 1000;
-  const previewAmt = Math.round(previewNet * price * 100) / 100;
+    weightsValid && moistureValid
+      ? Math.round(previewNet * (1 - safeMoisture / 100) * 1000) / 1000
+      : 0;
+  const previewAmt = weightsValid ? Math.round(previewNet * price * 100) / 100 : 0;
 
   const create = useMutation({
     mutationFn: () =>
@@ -313,10 +366,10 @@ export default function ProductionWeighbillsPage() {
           plateNo: form.plateNo.trim(),
           sourceName: form.sourceName.trim(),
           skuId: form.skuId || slagSkuDefault || null,
-          warehouseId: form.warehouseId || companyWarehouses[0]?.id || null,
+          warehouseId: form.warehouseId || rawSlagWarehouseDefault || null,
           grossTons: gross,
           tareTons: tare,
-          moisturePct: moisture,
+          moisturePct: safeMoisture,
           settlementMode: form.settlementMode,
           unitPrice: price,
           autoSettlement: form.autoSettlement,
@@ -324,7 +377,21 @@ export default function ProductionWeighbillsPage() {
         },
       }),
     onSuccess: (res) => {
-      setOpen(false);
+      setFormSubmitted(false);
+      setTouchedFields(new Set());
+      setAutoFillHint('');
+      if (keepOpenAfterSave) {
+        setForm((old) => ({
+          ...old,
+          plateNo: '',
+          grossTons: '',
+          tareTons: '',
+          notes: '',
+        }));
+      } else {
+        setOpen(false);
+      }
+      setKeepOpenAfterSave(false);
       void queryClient.invalidateQueries({ queryKey: ['slag-weighbills'] });
       void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
       toaster.show({
@@ -427,7 +494,7 @@ export default function ProductionWeighbillsPage() {
         method: 'POST',
         json: {
           subjectId,
-          warehouseId: companyWarehouses[0]?.id ?? null,
+          warehouseId: rawSlagWarehouseDefault || null,
           skuId: slagSkuDefault || null,
           rows,
         },
@@ -456,15 +523,15 @@ export default function ProductionWeighbillsPage() {
     },
   });
 
-  const handleCreate = (e: FormEvent) => {
+  const handleCreate = (e: FormEvent, saveAndNext = false) => {
     e.preventDefault();
+    setFormSubmitted(true);
+    setKeepOpenAfterSave(saveAndNext);
     if (
       !subjectId ||
       !form.plateNo.trim() ||
       !form.sourceName.trim() ||
-      gross <= 0 ||
-      tare < 0 ||
-      gross <= tare
+      !weightsValid
     ) {
       toaster.show({
         type: 'error',
@@ -472,7 +539,7 @@ export default function ProductionWeighbillsPage() {
       });
       return;
     }
-    if (moisture < 0 || moisture > 80 || price < 0) {
+    if (!moistureValid || price < 0) {
       toaster.show({
         type: 'error',
         title: t('production.weighbillUi.validationMoistureError'),
@@ -506,7 +573,102 @@ export default function ProductionWeighbillsPage() {
     e.target.value = '';
   };
 
-  const items = list.data?.data.items ?? [];
+  const rawItems = list.data?.data.items;
+  const items = useMemo(() => rawItems ?? [], [rawItems]);
+  const lastByPlate = useMemo(() => {
+    const map = new Map<string, Weighbill>();
+    for (const row of items) {
+      if (row.status === 'void') continue;
+      const key = row.plateNo.trim().toUpperCase();
+      if (key && !map.has(key)) map.set(key, row);
+    }
+    return map;
+  }, [items]);
+  const lastBySource = useMemo(() => {
+    const map = new Map<string, Weighbill>();
+    for (const row of items) {
+      if (row.status === 'void') continue;
+      const key = row.sourceName.trim();
+      if (key && !map.has(key)) map.set(key, row);
+    }
+    return map;
+  }, [items]);
+  const plateSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(items.map((r) => r.plateNo.trim()).filter(Boolean)),
+      ).slice(0, 30),
+    [items],
+  );
+  const sourceSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(items.map((r) => r.sourceName.trim()).filter(Boolean)),
+      ).slice(0, 30),
+    [items],
+  );
+  const markTouched = (field: string) =>
+    setTouchedFields((prev) => {
+      if (prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.add(field);
+      return next;
+    });
+  const handlePlateChange = (value: string) => {
+    const matched = lastByPlate.get(value.trim().toUpperCase());
+    if (!matched) {
+      setForm((cur) => ({ ...cur, plateNo: value }));
+      return;
+    }
+    setForm((cur) => ({
+      ...cur,
+      plateNo: value,
+      tareTons: touchedFields.has('tareTons')
+        ? cur.tareTons
+        : String(matched.tareTons ?? cur.tareTons),
+      sourceName: touchedFields.has('sourceName')
+        ? cur.sourceName
+        : matched.sourceName || cur.sourceName,
+      moisturePct: touchedFields.has('moisturePct')
+        ? cur.moisturePct
+        : String(matched.moisturePct ?? cur.moisturePct),
+      settlementMode: touchedFields.has('settlementMode')
+        ? cur.settlementMode
+        : matched.settlementMode,
+      unitPrice: touchedFields.has('unitPrice')
+        ? cur.unitPrice
+        : String(matched.unitPrice ?? cur.unitPrice),
+      warehouseId:
+        !touchedFields.has('warehouseId') &&
+        matched.warehouseId &&
+        companyWarehouses.some((w) => w.id === matched.warehouseId)
+          ? matched.warehouseId
+          : cur.warehouseId,
+    }));
+    setAutoFillHint('plate');
+  };
+  const handleSourceChange = (value: string) => {
+    markTouched('sourceName');
+    const matched = lastBySource.get(value.trim());
+    if (!matched) {
+      setForm((cur) => ({ ...cur, sourceName: value }));
+      return;
+    }
+    setForm((cur) => ({
+      ...cur,
+      sourceName: value,
+      moisturePct: touchedFields.has('moisturePct')
+        ? cur.moisturePct
+        : String(matched.moisturePct ?? cur.moisturePct),
+      settlementMode: touchedFields.has('settlementMode')
+        ? cur.settlementMode
+        : matched.settlementMode,
+      unitPrice: touchedFields.has('unitPrice')
+        ? cur.unitPrice
+        : String(matched.unitPrice ?? cur.unitPrice),
+    }));
+    setAutoFillHint('source');
+  };
   const summary = list.data?.data.summary ?? {
     count: 0,
     netTons: 0,
@@ -646,10 +808,15 @@ export default function ProductionWeighbillsPage() {
               <Button
                 disabled={!subjectId}
                 onClick={() => {
+                  setFormSubmitted(false);
+                  setTouchedFields(new Set());
+                  setAutoFillHint('');
                   setForm((old) => ({
                     ...old,
                     warehouseId:
-                      old.warehouseId || companyWarehouses[0]?.id || '',
+                      companyWarehouses.some((w) => w.id === old.warehouseId)
+                        ? old.warehouseId
+                        : rawSlagWarehouseDefault,
                     skuId: old.skuId || slagSkuDefault,
                   }));
                   setOpen(true);
@@ -795,39 +962,21 @@ export default function ProductionWeighbillsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colNo')}
+                  {t('production.weighbillUi.colNoDate')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colDate')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colPlate')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colSourcePlant')}
+                  {t('production.weighbillUi.colPlateSource')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap text-right'>
-                  {t('production.weighbillUi.colNetTons')}
+                  {t('production.weighbillUi.colWeight')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap text-right'>
-                  {t('production.weighbillUi.colMoisture')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap text-right'>
-                  {t('production.weighbillUi.colDryTons')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colMode')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap text-right'>
-                  {t('production.weighbillUi.colAmount')}
-                </TableHead>
-                <TableHead className='whitespace-nowrap'>
-                  {t('production.weighbillUi.colChannel')}
+                  {t('production.weighbillUi.colSettlement')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap'>
                   {t('production.weighbillUi.colStatus')}
                 </TableHead>
-                <TableHead className='sticky right-0 whitespace-nowrap bg-card text-right'>
+                <TableHead className='whitespace-nowrap text-right'>
                   {t('production.weighbillUi.colActions')}
                 </TableHead>
               </TableRow>
@@ -836,7 +985,7 @@ export default function ProductionWeighbillsPage() {
               {items.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={12}
+                    colSpan={6}
                     className='py-10 text-center text-sm text-muted-foreground'
                   >
                     <Scale className='mx-auto mb-2 size-6 opacity-50' />
@@ -855,83 +1004,97 @@ export default function ProductionWeighbillsPage() {
                       key={row.id}
                       className={isVoid ? 'opacity-60' : undefined}
                     >
-                      <TableCell className='whitespace-nowrap font-mono text-xs'>
-                        {row.weighbillNo}
+                      <TableCell className='align-top'>
+                        <div className='font-mono text-xs font-medium'>
+                          {row.weighbillNo}
+                        </div>
+                        <div className='mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground'>
+                          <span>{row.businessDate}</span>
+                          <StatusBadge
+                            tone={
+                              row.sourceChannel === 'device'
+                                ? 'info'
+                                : 'neutral'
+                            }
+                            size='sm'
+                            title={
+                              row.deviceId
+                                ? t('production.weighbillUi.deviceTooltip', {
+                                    id: row.deviceId,
+                                  })
+                                : undefined
+                            }
+                          >
+                            {row.sourceChannel === 'device'
+                              ? t('production.weighbillUi.channelDevice')
+                              : row.sourceChannel === 'import'
+                                ? t('production.weighbillUi.channelImport')
+                                : t('production.weighbillUi.channelManual')}
+                          </StatusBadge>
+                        </div>
                       </TableCell>
-                      <TableCell className='whitespace-nowrap'>
-                        {row.businessDate}
-                      </TableCell>
-                      <TableCell className='whitespace-nowrap font-medium'>
-                        {row.plateNo}
-                      </TableCell>
-                      <TableCell
-                        className='max-w-[160px] truncate'
-                        title={row.sourceName}
-                      >
-                        {row.sourceName}
-                      </TableCell>
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                        {row.netTons}
-                      </TableCell>
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                        {row.moisturePct}%
-                      </TableCell>
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                        {row.dryTons}
-                      </TableCell>
-                      <TableCell className='whitespace-nowrap'>
-                        <StatusBadge
-                          tone={
-                            row.settlementMode === 'disposal_fee'
-                              ? 'info'
-                              : 'neutral'
-                          }
-                          size='sm'
+                      <TableCell className='max-w-[200px] align-top'>
+                        <div className='font-medium'>{row.plateNo}</div>
+                        <div
+                          className='truncate text-xs text-muted-foreground'
+                          title={row.sourceName}
                         >
-                          {row.settlementMode === 'disposal_fee'
-                            ? t('production.weighbillUi.modeDisposal')
-                            : t('production.weighbillUi.modePurchase')}
-                        </StatusBadge>
+                          {row.sourceName}
+                        </div>
                       </TableCell>
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                        ¥{Number(row.amount).toLocaleString()}
+                      <TableCell className='text-right align-top tabular-nums'>
+                        <div className='font-medium'>
+                          {row.netTons} {t('production.weighbillUi.tonUnit')}
+                        </div>
+                        <div className='text-xs text-muted-foreground'>
+                          {t('production.weighbillUi.dryShort', {
+                            dry: row.dryTons,
+                            moisture: row.moisturePct,
+                          })}
+                        </div>
                       </TableCell>
-                      <TableCell className='whitespace-nowrap'>
-                        <StatusBadge
-                          tone={
-                            row.sourceChannel === 'device' ? 'info' : 'neutral'
-                          }
-                          size='sm'
-                          title={
-                            row.deviceId
-                              ? t('production.weighbillUi.deviceTooltip', {
-                                  id: row.deviceId,
-                                })
-                              : undefined
-                          }
-                        >
-                          {row.sourceChannel === 'device'
-                            ? t('production.weighbillUi.channelDevice')
-                            : row.sourceChannel === 'import'
-                              ? t('production.weighbillUi.channelImport')
-                              : t('production.weighbillUi.channelManual')}
-                        </StatusBadge>
+                      <TableCell className='text-right align-top tabular-nums'>
+                        <div className='flex justify-end'>
+                          <StatusBadge
+                            tone={
+                              row.settlementMode === 'disposal_fee'
+                                ? 'info'
+                                : 'neutral'
+                            }
+                            size='sm'
+                          >
+                            {row.settlementMode === 'disposal_fee'
+                              ? t('production.weighbillUi.modeDisposal')
+                              : t('production.weighbillUi.modePurchase')}
+                          </StatusBadge>
+                        </div>
+                        <div className='mt-0.5 font-medium'>
+                          ¥{Number(row.amount).toLocaleString()}
+                        </div>
                       </TableCell>
-                      <TableCell className='whitespace-nowrap'>
-                        <StatusBadge
-                          tone={isVoid ? 'warning' : 'success'}
-                          size='sm'
-                        >
-                          {isVoid
-                            ? t('production.weighbillUi.statusVoid')
-                            : t('production.weighbillUi.statusActive')}
-                        </StatusBadge>
+                      <TableCell className='align-top'>
+                        <div className='flex flex-col items-start gap-1'>
+                          <StatusBadge
+                            tone={isVoid ? 'warning' : 'success'}
+                            size='sm'
+                          >
+                            {isVoid
+                              ? t('production.weighbillUi.statusVoid')
+                              : t('production.weighbillUi.statusActive')}
+                          </StatusBadge>
+                          {!isVoid && row.stockDocumentId ? (
+                            <StatusBadge tone='info' size='sm'>
+                              {t('production.weighbillUi.inboundDraftBadge')}
+                            </StatusBadge>
+                          ) : null}
+                        </div>
                       </TableCell>
-                      <TableCell className='sticky right-0 whitespace-nowrap bg-card text-right'>
-                        <div className='inline-flex items-center gap-1.5'>
+                      <TableCell className='text-right align-top'>
+                        <div className='inline-flex items-center justify-end gap-1'>
                           <Button
                             size='sm'
                             variant='ghost'
+                            className='px-2'
                             title={t('production.weighbillUi.printTooltip')}
                             onClick={() =>
                               printWeighbillTicket(t, i18n.language, row)
@@ -944,22 +1107,17 @@ export default function ProductionWeighbillsPage() {
                             row.stockDocumentId ? (
                               canViewInbounds ? (
                                 <Link
-                                  className='text-xs text-primary hover:underline'
+                                  className='px-1.5 text-xs text-primary hover:underline'
                                   to={`/functions/warehouse/inbounds/${row.stockDocumentId}${companySuffix}`}
                                 >
                                   {t('production.weighbillUi.viewInbound')}
                                 </Link>
-                              ) : (
-                                <StatusBadge tone='info' size='sm'>
-                                  {t(
-                                    'production.weighbillUi.inboundDraftBadge',
-                                  )}
-                                </StatusBadge>
-                              )
+                              ) : null
                             ) : canCreateInbound ? (
                               <Button
                                 size='sm'
                                 variant='outline'
+                                className='px-2'
                                 disabled={inbound.isPending}
                                 onClick={() => inbound.mutate(row.id)}
                               >
@@ -972,7 +1130,7 @@ export default function ProductionWeighbillsPage() {
                             <Button
                               size='sm'
                               variant='ghost'
-                              className='text-destructive hover:text-destructive'
+                              className='px-2 text-destructive hover:text-destructive'
                               onClick={() => {
                                 setVoidRow(row);
                                 setVoidReason('');
@@ -1004,7 +1162,11 @@ export default function ProductionWeighbillsPage() {
               {t('production.weighbillUi.createDialogDesc')}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreate} className='grid gap-3 sm:grid-cols-2'>
+          <form
+            noValidate
+            onSubmit={(e) => handleCreate(e, false)}
+            className='grid gap-3 sm:grid-cols-2'
+          >
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
                 {t('production.weighbillUi.fieldBusinessDate')}
@@ -1023,24 +1185,53 @@ export default function ProductionWeighbillsPage() {
                 {t('production.weighbillUi.fieldPlate')}
               </span>
               <Input
+                list='weighbill-plate-suggestions'
                 placeholder={t('production.weighbillUi.platePlaceholder')}
                 value={form.plateNo}
-                onChange={(e) => setForm({ ...form, plateNo: e.target.value })}
+                aria-invalid={formSubmitted && !form.plateNo.trim()}
+                onChange={(e) => handlePlateChange(e.target.value)}
                 required
               />
+              <datalist id='weighbill-plate-suggestions'>
+                {plateSuggestions.map((plate) => (
+                  <option key={plate} value={plate} />
+                ))}
+              </datalist>
+              {formSubmitted && !form.plateNo.trim() ? (
+                <span className='text-xs text-destructive'>
+                  {t('production.weighbillUi.plateRequiredError')}
+                </span>
+              ) : null}
             </label>
+            {autoFillHint ? (
+              <p className='text-xs text-primary sm:col-span-2'>
+                {autoFillHint === 'plate'
+                  ? t('production.weighbillUi.autoFillPlateHint')
+                  : t('production.weighbillUi.autoFillSourceHint')}
+              </p>
+            ) : null}
             <label className='grid gap-1 text-sm sm:col-span-2'>
               <span className='text-muted-foreground'>
                 {t('production.weighbillUi.fieldSourcePlant')}
               </span>
               <Input
+                list='weighbill-source-suggestions'
                 placeholder={t('production.weighbillUi.sourcePlantPlaceholder')}
                 value={form.sourceName}
-                onChange={(e) =>
-                  setForm({ ...form, sourceName: e.target.value })
-                }
+                aria-invalid={formSubmitted && !form.sourceName.trim()}
+                onChange={(e) => handleSourceChange(e.target.value)}
                 required
               />
+              <datalist id='weighbill-source-suggestions'>
+                {sourceSuggestions.map((src) => (
+                  <option key={src} value={src} />
+                ))}
+              </datalist>
+              {formSubmitted && !form.sourceName.trim() ? (
+                <span className='text-xs text-destructive'>
+                  {t('production.weighbillUi.sourceRequiredError')}
+                </span>
+              ) : null}
             </label>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
@@ -1049,12 +1240,23 @@ export default function ProductionWeighbillsPage() {
               <Input
                 type='number'
                 step='0.001'
+                min='0'
                 value={form.grossTons}
+                aria-invalid={
+                  (formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
+                  !weightsValid
+                }
                 onChange={(e) =>
                   setForm({ ...form, grossTons: e.target.value })
                 }
                 required
               />
+              {(formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
+              !weightsValid ? (
+                <span className='text-xs text-destructive'>
+                  {t('production.weighbillUi.grossRequiredError')}
+                </span>
+              ) : null}
             </label>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
@@ -1063,10 +1265,24 @@ export default function ProductionWeighbillsPage() {
               <Input
                 type='number'
                 step='0.001'
+                min='0'
                 value={form.tareTons}
-                onChange={(e) => setForm({ ...form, tareTons: e.target.value })}
+                aria-invalid={
+                  (formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
+                  (tare < 0 || (gross > 0 && tare >= gross))
+                }
+                onChange={(e) => {
+                  markTouched('tareTons');
+                  setForm({ ...form, tareTons: e.target.value });
+                }}
                 required
               />
+              {(formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
+              (tare < 0 || (gross > 0 && tare >= gross)) ? (
+                <span className='text-xs text-destructive'>
+                  {t('production.weighbillUi.tareRequiredError')}
+                </span>
+              ) : null}
             </label>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
@@ -1075,11 +1291,20 @@ export default function ProductionWeighbillsPage() {
               <Input
                 type='number'
                 step='0.1'
+                min='0'
+                max='80'
                 value={form.moisturePct}
-                onChange={(e) =>
-                  setForm({ ...form, moisturePct: e.target.value })
-                }
+                aria-invalid={!moistureValid}
+                onChange={(e) => {
+                  markTouched('moisturePct');
+                  setForm({ ...form, moisturePct: e.target.value });
+                }}
               />
+              {!moistureValid ? (
+                <span className='text-xs text-destructive'>
+                  {t('production.weighbillUi.moistureRangeError')}
+                </span>
+              ) : null}
             </label>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
@@ -1088,14 +1313,15 @@ export default function ProductionWeighbillsPage() {
               <select
                 className={nativeSelectClass}
                 value={form.settlementMode}
-                onChange={(e) =>
+                onChange={(e) => {
+                  markTouched('settlementMode');
                   setForm({
                     ...form,
                     settlementMode: e.target.value as
                       | 'disposal_fee'
                       | 'purchase_cost',
-                  })
-                }
+                  });
+                }}
               >
                 <option value='disposal_fee'>
                   {t('production.weighbillUi.modeDisposalLong')}
@@ -1113,9 +1339,10 @@ export default function ProductionWeighbillsPage() {
                 type='number'
                 step='0.01'
                 value={form.unitPrice}
-                onChange={(e) =>
-                  setForm({ ...form, unitPrice: e.target.value })
-                }
+                onChange={(e) => {
+                  markTouched('unitPrice');
+                  setForm({ ...form, unitPrice: e.target.value });
+                }}
               />
             </label>
             <label className='grid gap-1 text-sm'>
@@ -1125,9 +1352,10 @@ export default function ProductionWeighbillsPage() {
               <select
                 className={nativeSelectClass}
                 value={form.warehouseId}
-                onChange={(e) =>
-                  setForm({ ...form, warehouseId: e.target.value })
-                }
+                onChange={(e) => {
+                  markTouched('warehouseId');
+                  setForm({ ...form, warehouseId: e.target.value });
+                }}
               >
                 <option value=''>
                   {t('production.weighbillUi.chooseWarehouse')}
@@ -1138,6 +1366,16 @@ export default function ProductionWeighbillsPage() {
                   </option>
                 ))}
               </select>
+            </label>
+            <label className='grid gap-1 text-sm sm:col-span-2'>
+              <span className='text-muted-foreground'>
+                {t('production.weighbillUi.fieldNotes')}
+              </span>
+              <Input
+                placeholder={t('production.weighbillUi.notesPlaceholder')}
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
             </label>
             <div className='rounded-md bg-muted/40 px-3 py-2 text-xs sm:col-span-2'>
               {t('production.weighbillUi.livePreview', {
@@ -1163,6 +1401,14 @@ export default function ProductionWeighbillsPage() {
                 onClick={() => setOpen(false)}
               >
                 {t('production.weighbillUi.cancel')}
+              </Button>
+              <Button
+                type='button'
+                variant='secondary'
+                disabled={create.isPending}
+                onClick={(e) => handleCreate(e, true)}
+              >
+                {t('production.weighbillUi.saveAndNextBtn')}
               </Button>
               <Button type='submit' disabled={create.isPending}>
                 {create.isPending

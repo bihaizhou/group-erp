@@ -62,6 +62,12 @@ export function useExecutionRefresh() {
     cache.invalidateQueries({ queryKey: ['execution'], refetchType: 'active' });
 }
 const messages: Record<string, string> = {
+  SALES_PRICE_LIST_OVERLAP: 'priceListOverlap',
+  SALES_PRICE_LIST_CONFLICT: 'conflict',
+  SALES_PAYMENT_EXCEEDS: 'paymentExceeds',
+  SALES_RECEIVABLE_CONFLICT: 'conflict',
+  SALES_RECEIVABLE_VOID: 'receivableVoid',
+  PERIOD_CLOSED: 'periodClosed',
   STOCK_VERSION_CONFLICT: 'conflict',
   CONFIGURATION_CONFLICT: 'conflict',
   STOCK_COUNT_FROZEN: 'frozen',
@@ -116,6 +122,9 @@ export function useExecutionError() {
         error.reason?.includes('INACTIVE')
       )
         return t(ui('unavailable'));
+    }
+    if (error instanceof Error && error.message) {
+      return error.message;
     }
     return t(ui('failed'));
   };

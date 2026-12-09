@@ -70,13 +70,24 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
       },
       { replace: true },
     );
+  if (items.length <= 1) {
+    return (
+      <div
+        className='flex min-w-0 max-w-44 shrink items-center gap-1.5 px-2 py-1 text-sm font-medium text-muted-foreground lg:max-w-56 sm:gap-2'
+        title={fullLabel}
+      >
+        <Building2 className='size-4 shrink-0' />
+        <span className='truncate'>{label}</span>
+      </div>
+    );
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
             variant='ghost'
-            className='min-w-0 max-w-44 shrink gap-1.5 sm:max-w-72 sm:gap-2'
+            className='min-w-0 max-w-44 shrink gap-1.5 lg:max-w-56 sm:gap-2'
             title={fullLabel}
             aria-label={t('companyScope.switchCompany')}
           >

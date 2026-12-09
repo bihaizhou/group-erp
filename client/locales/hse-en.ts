@@ -53,6 +53,41 @@ export const hse = {
   detail: 'Details',
   detailTitleIncident: 'Incident details',
   detailTitleHazard: 'Hazard details',
+  detailTitleInspection: 'Inspection details',
+  detailTitleWorkPermit: 'Work permit details',
+  toHazard: 'Create hazard',
+  createActionLink: 'Assign action',
+  completeAndToHazard: 'Complete & create hazard',
+  selectInspection: 'Select inspection',
+  selectSourceRecord: 'Select source record',
+  selectCertificate: 'Select certificate',
+  templateHint: 'Quick templates:',
+  inspectionTemplates: {
+    routine:
+      '1. Equipment guards and interlocks intact\n2. Fire extinguishers valid and unobstructed\n3. PPE worn properly by operators\n4. Walkways clear with no leaks or spills',
+    special:
+      '1. Special equipment inspections and relief valves current\n2. Electrical panels closed, grounded, no ad-hoc wiring\n3. Hazardous chemicals stored with spill trays and labels\n4. High-risk permits approved with active site watch',
+    comprehensive:
+      '1. Process parameters and online monitoring within limits\n2. Dust, noise, wastewater and exhaust systems running normally\n3. Emergency kits, eyewash stations and exit signs intact\n4. Previous inspection findings and hazards closed',
+    follow_up:
+      '1. Verify corrective actions for prior findings\n2. Re-inspect physical safeguards and operating state\n3. Confirm preventive controls and documentation complete',
+  },
+  permitTemplates: {
+    hot_work:
+      'Clear combustibles within 10 m and cover with fire blankets\nStage at least 2 valid fire extinguishers with dedicated fire watch\nComplete flammable gas test prior to ignition\nMaintain 30-minute post-work fire watch',
+    confined_space:
+      'Ventilate, test atmosphere, then enter\nContinuously monitor O2, LEL and toxic gas levels\nAssign standby attendant with rescue gear and comms\nApply LOTO isolation and low-voltage safety lighting',
+    work_at_height:
+      'Wear inspected harness anchored above shoulder height\nVerify scaffold/platform stability and guardrails\nBarricade drop zone beneath work area\nTether hand tools; prohibit throwing items',
+    lifting:
+      'Verify crane, slings and rigging rated and within load limit\nConfirm ground stability and outrigger pads\nAssign certified rigger/signalperson\nBarricade lift zone; no personnel under suspended load',
+    electrical:
+      'De-energize, test for zero energy, ground and apply LOTO\nLicensed electrician wearing rated insulating PPE\nUse GFCI-protected distribution panels\nElevate or protect cables from traffic and water',
+    excavation:
+      'Locate underground utilities and hand-dig test pits\nSlope or shore trench walls against collapse\nInstall perimeter barricades and night warning lights\nProvide dewatering and keep loads back from trench edge',
+    other:
+      'Complete pre-job hazard briefing and JSA\nApply isolation and area barricades\nEnsure required PPE is worn throughout work\nClean up site and restore safety devices on completion',
+  },
   history: 'History',
   noHistory: 'No history yet',
   yes: 'Yes',
@@ -61,6 +96,7 @@ export const hse = {
   saving: 'Saving…',
   cancel: 'Cancel',
   saveFailed: 'Could not save. Try again later.',
+  requiredFieldsMissing: 'Please fill in all required (*) fields before saving.',
   previous: 'Previous',
   next: 'Next',
   pageOf: 'Page {{page}} of {{pages}} · {{total}} records',
@@ -131,6 +167,8 @@ export const hse = {
     subject: 'Company',
     unit: 'Line',
     type: 'Type',
+    inspectionType: 'Inspection type',
+    permitType: 'Permit type',
     severity: 'Severity',
     location: 'Location',
     description: 'Description',

@@ -210,12 +210,13 @@ export async function computeFinanceSummarySql(
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS rec_total,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' THEN ${numExpr(dialect, fp.cols.paidAmount)} ELSE 0 END), 0) AS rec_paid,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'manual' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_pay,
-      COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'purchase_order' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_pay
+      COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'purchase_order' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_pay,
+      COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' AND ${fp.cols.sourceType} = 'manual' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_rec
     FROM ${fp.tableSql}
     ${fpWhere.whereSql}
   `;
 
-  // 4. Sales receivables & payments SQL aggregation (uses shipment document occurredOn)
+  // 4. Sales receivables (by shipment date) & sales payments (by actual payment date paidAt)
   const recv = resolveTable(conn, 'salesReceivables', [
     'id',
     'subjectId',
@@ -224,7 +225,11 @@ export async function computeFinanceSummarySql(
     'amount',
   ]);
   const sdoc = resolveTable(conn, 'stockDocuments', ['id', 'occurredOn']);
-  const sp = resolveTable(conn, 'salesPayments', ['receivableId', 'amount']);
+  const sp = resolveTable(conn, 'salesPayments', [
+    'receivableId',
+    'amount',
+    'paidAt',
+  ]);
   const recvWhere = buildWhere(
     `r.${recv.cols.subjectId}`,
     `d.${sdoc.cols.occurredOn}`,
@@ -237,13 +242,17 @@ export async function computeFinanceSummarySql(
     LEFT JOIN ${sdoc.tableSql} d ON r.${recv.cols.documentId} = d.${sdoc.cols.id}
     ${recvWhere.whereSql}
   `;
+  const spWhere = buildWhere(
+    `r.${recv.cols.subjectId}`,
+    `p.${sp.cols.paidAt}`,
+    [`r.${recv.cols.status} <> 'void'`],
+  );
   const spSql = `
     SELECT
       COALESCE(SUM(${numExpr(dialect, `p.${sp.cols.amount}`)}), 0) AS paid_total
     FROM ${sp.tableSql} p
     INNER JOIN ${recv.tableSql} r ON p.${sp.cols.receivableId} = r.${recv.cols.id}
-    LEFT JOIN ${sdoc.tableSql} d ON r.${recv.cols.documentId} = d.${sdoc.cols.id}
-    ${recvWhere.whereSql}
+    ${spWhere.whereSql}
   `;
 
   // 5. Effective Sales Orders & Purchase Orders SQL aggregation
@@ -289,7 +298,7 @@ export async function computeFinanceSummarySql(
     client.raw(srSql, srWhere.bindings),
     client.raw(fpSql, fpWhere.bindings),
     client.raw(recvSql, recvWhere.bindings),
-    client.raw(spSql, recvWhere.bindings),
+    client.raw(spSql, spWhere.bindings),
     client.raw(soSql, soBindings),
     client.raw(poSql, poBindings),
   ]);
@@ -329,10 +338,12 @@ export async function computeFinanceSummarySql(
 
   const manualPayableAmount = toCents(fpRow.manual_pay);
   const poPayableAmount = toCents(fpRow.po_pay);
+  const manualReceivableAmount = toCents(fpRow.manual_rec);
 
   const baseTons = maxTons(processedTons, intakeNetTons);
   const recognizedSales = maxMoney(salesReceivableTotal, salesOrderAmount);
-  const totalRevenue = disposalFeeRevenue + recognizedSales;
+  const totalRevenue =
+    disposalFeeRevenue + recognizedSales + manualReceivableAmount;
   const totalCost =
     rawSlagPurchaseCost +
     manualPayableAmount +

@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Copy } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
 import { useSettingsAccess } from '#hooks/use-settings-access';
 import { businessMonth } from '#hooks/business-date';
 import { operationsErrorKey } from './errors.js';
@@ -25,10 +27,25 @@ import { nativeSelectClass } from '#components/native-controls';
 
 const metrics = ['processed', 'metal', 'sand', 'metalRate'] as const;
 const currentPeriod = () => businessMonth();
+const previousPeriod = (ym: string): string => {
+  const [year, month] = ym.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return ym;
+  const d = new Date(Date.UTC(year, month - 2, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+const targetStatusTone = (status: string) =>
+  status === 'achieved'
+    ? 'success'
+    : status === 'on_track'
+      ? 'info'
+      : status === 'behind'
+        ? 'warning'
+        : 'neutral';
 
 export default function OperationsTargetsPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('operations-targets');
   const showField = (field: string) =>
@@ -47,7 +64,10 @@ export default function OperationsTargetsPage() {
     subjectId = params.get('subjectId') ?? '';
   const [period, setPeriod] = useState(currentPeriod);
   const [metric, setMetric] = useState<(typeof metrics)[number]>('processed');
-  const [value, setValue] = useState('');
+  const [valueDraft, setValueDraft] = useState<{
+    key: string;
+    value: string;
+  } | null>(null);
   const [error, setError] = useState('');
   const targets = useQuery({
     retry: false,
@@ -62,6 +82,14 @@ export default function OperationsTargetsPage() {
         signal,
       }),
   });
+  const selectionKey = `${subjectId}:${period}:${metric}`;
+  const existingTarget = (targets.data?.data.items ?? []).find(
+    (item) => item.metric === metric,
+  );
+  const value =
+    valueDraft && valueDraft.key === selectionKey
+      ? valueDraft.value
+      : (existingTarget?.targetValue ?? '');
   const save = useMutation({
     mutationFn: () =>
       api.request({
@@ -76,6 +104,52 @@ export default function OperationsTargetsPage() {
       }),
     onSuccess: async () => {
       setError('');
+      setValueDraft(null);
+      toaster.show({ type: 'success', title: t('operations.targetSaved') });
+      await queryClient.invalidateQueries({ queryKey: ['operations-targets'] });
+    },
+    onError: (reason) => setError(operationsErrorKey(reason)),
+  });
+  const copyPrevious = useMutation({
+    mutationFn: async () => {
+      const prev = previousPeriod(period);
+      const res = await api.request<{ data: OperationsTargets }>({
+        path: 'operations/targets',
+        query: {
+          ...(subjectId ? { subjectId } : {}),
+          period: prev,
+        },
+      });
+      const prevItems = res.data.items ?? [];
+      if (!prevItems.length) return 0;
+      for (const item of prevItems) {
+        await api.request({
+          path: 'operations/targets',
+          method: 'PUT',
+          json: {
+            subjectId,
+            period,
+            metric: item.metric,
+            targetValue: item.targetValue,
+          },
+        });
+      }
+      return prevItems.length;
+    },
+    onSuccess: async (count) => {
+      setError('');
+      setValueDraft(null);
+      if (count === 0) {
+        toaster.show({
+          type: 'warning',
+          title: t('operations.copyPreviousEmpty'),
+        });
+        return;
+      }
+      toaster.show({
+        type: 'success',
+        title: t('operations.copyPreviousSuccess', { count }),
+      });
       await queryClient.invalidateQueries({ queryKey: ['operations-targets'] });
     },
     onError: (reason) => setError(operationsErrorKey(reason)),
@@ -98,7 +172,10 @@ export default function OperationsTargetsPage() {
               <Input
                 type='month'
                 value={period}
-                onChange={(event) => setPeriod(event.target.value)}
+                onChange={(event) => {
+                  setPeriod(event.target.value);
+                  setValueDraft(null);
+                }}
               />
             </label>
             <label className='text-sm'>
@@ -110,7 +187,7 @@ export default function OperationsTargetsPage() {
                 value={metric}
                 onChange={(event) => {
                   setMetric(event.target.value as (typeof metrics)[number]);
-                  setValue('');
+                  setValueDraft(null);
                 }}
               >
                 {metrics.map((item) => (
@@ -127,7 +204,12 @@ export default function OperationsTargetsPage() {
               <Input
                 inputMode='decimal'
                 value={value}
-                onChange={(event) => setValue(event.target.value)}
+                onChange={(event) =>
+                  setValueDraft({
+                    key: selectionKey,
+                    value: event.target.value,
+                  })
+                }
                 placeholder='0'
               />
             </label>
@@ -138,6 +220,17 @@ export default function OperationsTargetsPage() {
               onClick={() => save.mutate()}
             >
               {t('operations.saveTarget')}
+            </Button>
+            <Button
+              type='button'
+              variant='outline'
+              disabled={
+                !access.canManage || !subjectId || copyPrevious.isPending
+              }
+              onClick={() => copyPrevious.mutate()}
+            >
+              <Copy className='mr-1 size-4' />
+              {t('operations.copyPreviousMonth')}
             </Button>
           </fieldset>
         </div>
@@ -201,7 +294,9 @@ export default function OperationsTargetsPage() {
               ) : null}
               {showField('status') ? (
                 <TableCell>
-                  {t(`operations.targetStatus_${target.status}`)}
+                  <StatusBadge tone={targetStatusTone(target.status)} size='sm'>
+                    {t(`operations.targetStatus_${target.status}`)}
+                  </StatusBadge>
                 </TableCell>
               ) : null}
               {showField('updatedAt') ? (

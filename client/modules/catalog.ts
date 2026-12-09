@@ -17,7 +17,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 
 export interface AccessCheck {
-  readonly type: 'page' | 'settings';
+  readonly type: 'page' | 'settings' | 'composite';
   readonly id: string;
   readonly action: string;
 }
@@ -127,6 +127,8 @@ export const workbenchModules: readonly WorkbenchModule[] = [
       ['sales-overview', '/functions/sales/overview'],
       ['sales-orders', '/functions/sales/orders'],
       ['sales-customers', '/functions/sales/customers'],
+      ['sales-price-lists', '/functions/sales/prices'],
+      ['sales-receivables', '/functions/sales/receivables'],
       ['sales-settings', '/functions/sales/settings'],
     ],
   ),
@@ -168,9 +170,13 @@ export const workbenchModules: readonly WorkbenchModule[] = [
   ),
   module('hse', 'hse.title', 'materials.moduleDescriptions.hse', ShieldCheck, [
     ['hse-overview', '/functions/hse'],
-    ['hse-incidents', '/functions/hse/incidents'],
+    ['hse-inspections', '/functions/hse/inspections'],
     ['hse-hazards', '/functions/hse/hazards'],
+    ['hse-work-permits', '/functions/hse/work-permits'],
+    ['hse-incidents', '/functions/hse/incidents'],
     ['hse-certificates', '/functions/hse/certificates'],
+    ['hse-training-records', '/functions/hse/training-records'],
+    ['hse-actions', '/functions/hse/actions'],
   ]),
   module('assets', 'assets.title', 'assets.subtitle', Boxes, [
     ['people-assets', '/functions/assets'],

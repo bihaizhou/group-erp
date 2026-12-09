@@ -28,13 +28,13 @@ import type { WarehouseAccess } from '../providers/warehouse-service.js';
 import { currentCompanyForUser } from '../providers/company-identity.js';
 import { isSuperAdmin } from '../providers/super-admin.js';
 import { companyScopedWarehouseDraftAccess } from '../providers/company-scoped-policies.js';
+import { syncShiftReportConsumeOutbounds } from '../providers/production-stock-sync.js';
 import {
   calcDryTonsMilli,
   calcIncludedTaxCents,
   formatMoney,
   formatScaled,
   formatTons,
-  minMoney,
   moneyNumber,
   multiplyQtyPriceToCents,
   parseScaled,
@@ -86,11 +86,6 @@ const text = (value: unknown) =>
     : typeof value === 'number' || typeof value === 'boolean'
       ? String(value)
       : '';
-
-const num = (value: unknown) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
 
 function deterministicUuid(seed: string) {
   const hash = createHash('sha256').update(seed).digest('hex');
@@ -209,6 +204,7 @@ const payableImportBody = z.strictObject({
 
 const payableSettle = z.strictObject({
   amount: z.number().positive(),
+  settledAt: z.iso.date().optional(),
   invoiceNo: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
 });
@@ -439,6 +435,117 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           name: text(row.name),
         },
       ];
+    };
+
+    const isStockDocumentReversed = async (docId: string): Promise<boolean> => {
+      const posting = (await database
+        .repository('stockPostings')
+        .findOne({ filter: { documentId: docId } })) as Row | null;
+      if (!posting?.id) return false;
+      const reversal = (await database
+        .repository('stockPostings')
+        .findOne({
+          filter: { reversesPostingId: text(posting.id) },
+        })) as Row | null;
+      return Boolean(reversal?.id);
+    };
+
+    const tryAutoWeighbillInbound = async (
+      wbRow: Record<string, unknown>,
+      actorUser: { id: string },
+    ): Promise<Record<string, unknown>> => {
+      const wbId = text(wbRow.id);
+      const wbSubjectId = text(wbRow.subjectId);
+      if (text(wbRow.stockDocumentId)) return wbRow;
+      let warehouseId = text(wbRow.warehouseId);
+      let skuId = text(wbRow.skuId);
+      if (!warehouseId) {
+        const wh = await database
+          .repository('warehouses')
+          .findOne({ filter: { subjectId: wbSubjectId, status: 'active' } });
+        warehouseId = text(wh?.id);
+      }
+      if (!skuId) {
+        for (const candidateCode of ['SLAG-RAW', 'SLAG01']) {
+          const found = await database
+            .repository('materialSkus')
+            .findOne({ filter: { code: candidateCode } });
+          if (found?.id) {
+            skuId = text(found.id);
+            break;
+          }
+        }
+      }
+      const sku = skuId
+        ? await database
+            .repository('materialSkus')
+            .findOne({ filter: { id: skuId } })
+        : null;
+      if (
+        !warehouseId ||
+        !sku?.id ||
+        !sku.baseUnitId ||
+        text(sku.status) !== 'active' ||
+        text(sku.managementMode) !== 'stock'
+      ) {
+        return wbRow;
+      }
+      const access = await companyScopedWarehouseDraftAccess(
+        database,
+        wbSubjectId,
+        'productionReceipt',
+      );
+      const doc = await warehouse.save(
+        undefined,
+        warehouseCreate.parse({
+          requestKey: deterministicUuid(`slag-weighbill-inbound:${wbId}`),
+          content: {
+            kind: 'productionReceipt',
+            subjectId: wbSubjectId,
+            warehouseId,
+            occurredOn: text(wbRow.businessDate),
+            reason: `原渣过磅入厂 ${text(wbRow.weighbillNo)}`,
+            notes: `来源：${text(wbRow.sourceName)} / 车牌：${text(wbRow.plateNo)} / 含水率：${text(wbRow.moisturePct)}%`,
+            productionEvidence: {
+              reference: text(wbRow.weighbillNo),
+              title: `原渣过磅 ${text(wbRow.weighbillNo)} (${text(wbRow.plateNo)})`,
+              description: `由原渣过磅单自动生成，净重 ${text(wbRow.netTons)} 吨（折干 ${text(wbRow.dryTons)} 吨），免二次审批，待仓库核对过账。`,
+              occurredOn: text(wbRow.businessDate),
+            },
+            lines: [
+              {
+                id: randomUUID(),
+                selection: {
+                  kind: 'known' as const,
+                  subjectId: wbSubjectId,
+                  skuId: text(sku.id),
+                  quantity: text(wbRow.netTons),
+                  unitId: text(sku.baseUnitId),
+                },
+                quality: 'qualified' as const,
+                notes: '',
+              },
+            ],
+          },
+        }),
+        actorUser,
+        access,
+      );
+      const docId = typeof doc.id === 'string' ? doc.id : '';
+      await database.repository('prdSlagWeighbills').updateOne({
+        filter: { id: wbId },
+        values: {
+          stockDocumentId: docId,
+          warehouseId,
+          skuId: text(sku.id),
+          updatedAt: new Date().toISOString(),
+        } as never,
+      });
+      return (
+        (await database
+          .repository('prdSlagWeighbills')
+          .findOne({ filter: { id: wbId } })) ?? wbRow
+      );
     };
 
     const slagRouter = new Hono<Env>();
@@ -766,9 +873,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        const created = await database
+        let created: Record<string, unknown> | undefined = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
+        if (created) {
+          created = await tryAutoWeighbillInbound(created, user);
+        }
         await recordFinanceAudit(database, {
           subjectId: input.subjectId,
           entityType: 'weighbill',
@@ -823,30 +933,41 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        // Block voiding if linked warehouse inbound document is already submitted/approved/posted;
-        // if it is still an unsubmitted draft, cancel it atomically so warehouse cannot post a voided weighbill.
+        // Block voiding only if linked warehouse inbound document is already posted;
+        // any unposted linked document (draft/pending/approved) is cascade-cancelled via warehouse.fire.
         const linkedDocId = text(wb.stockDocumentId);
-        let linkedDraftDocId: string | null = null;
+        let linkedCancellableDoc: {
+          id: string;
+          revision: number;
+          lifecycleVersion: number;
+        } | null = null;
         if (linkedDocId) {
-          const stockDoc = (await database
+          const stockDoc = await database
             .repository('stockDocuments')
-            .findOne({ filter: { id: linkedDocId } })) as Row | null;
+            .findOne({ filter: { id: linkedDocId } });
           const docStatus = text(stockDoc?.status);
           if (stockDoc && docStatus && docStatus !== 'cancelled') {
-            if (docStatus === 'draft') {
-              linkedDraftDocId = linkedDocId;
+            if (docStatus === 'posted') {
+              const reversed = await isStockDocumentReversed(linkedDocId);
+              if (!reversed) {
+                throw new ApiError({
+                  status: 'ABORTED',
+                  domain: 'slag',
+                  reason: 'WEIGHBILL_STOCK_ACTIVE',
+                  message: '关联原渣入库单已正式过账入库，请先在仓库模块红字冲销入库单后再作废磅单。',
+                });
+              }
             } else {
-              throw new ApiError({
-                status: 'ABORTED',
-                domain: 'slag',
-                reason: 'WEIGHBILL_STOCK_ACTIVE',
-                message: `关联原渣入库单（状态：${docStatus}）已进入审批或已正式过账入库，请先在仓库模块撤回或红字冲销入库单后再作废磅单。`,
-              });
+              linkedCancellableDoc = {
+                id: linkedDocId,
+                revision: Number(stockDoc.revision ?? 1),
+                lifecycleVersion: Number(stockDoc.lifecycleVersion ?? 1),
+              };
             }
           }
         }
 
-        // Block voiding if linked finance settlement already has money collected/paid
+        // Block voiding only if an active (non-void, non-reversed, non-reversal-voucher) finance settlement has paidAmount > 0
         const linkedPayables = (await database
           .repository('finPayables')
           .findMany({
@@ -854,7 +975,15 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             limit: 50,
           })) as unknown as Row[];
         for (const p of linkedPayables) {
-          if (text(p.status) !== 'void' && toCents(p.paidAmount) > 0n) {
+          const pst = text(p.status);
+          if (
+            pst === 'void' ||
+            pst === 'reversed' ||
+            Boolean(p.reversedFromId)
+          ) {
+            continue;
+          }
+          if (toCents(p.paidAmount) > 0n) {
             throw new ApiError({
               status: 'ABORTED',
               domain: 'slag',
@@ -866,15 +995,26 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
         const now = new Date().toISOString();
         const user = actor(c);
-        if (linkedDraftDocId) {
-          await database.repository('stockDocuments').updateOne({
-            filter: { id: linkedDraftDocId },
-            values: {
-              status: 'cancelled',
-              notes: `关联原渣过磅单 ${text(wb.weighbillNo)} 已作废：${reason}`,
-              updatedAt: now,
-            } as never,
-          });
+        if (linkedCancellableDoc) {
+          const cancelAccess = await companyScopedWarehouseDraftAccess(
+            database,
+            subjectId,
+            'productionReceipt',
+          );
+          await warehouse.fire(
+            linkedCancellableDoc.id,
+            'cancel',
+            {
+              version: linkedCancellableDoc.revision,
+              lifecycleVersion: linkedCancellableDoc.lifecycleVersion,
+              reason: `关联原渣过磅单 ${text(wb.weighbillNo)} 已作废：${reason}`.slice(0, 500),
+              requestKey: deterministicUuid(
+                `slag-weighbill-void-cancel:${id}:${linkedCancellableDoc.id}`,
+              ),
+            },
+            user,
+            cancelAccess,
+          );
         }
         await database.repository('prdSlagWeighbills').updateOne({
           filter: { id },
@@ -889,7 +1029,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         });
 
         for (const p of linkedPayables) {
-          if (text(p.status) !== 'void') {
+          const pst = text(p.status);
+          if (pst !== 'void' && pst !== 'reversed' && !p.reversedFromId) {
             await database.repository('finPayables').updateOne({
               filter: { id: text(p.id) },
               values: {
@@ -1049,9 +1190,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        const created = await database
+        let created: Record<string, unknown> | undefined = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
+        if (created) {
+          created = await tryAutoWeighbillInbound(created, { id: actorId });
+        }
         await recordFinanceAudit(database, {
           subjectId: input.subjectId,
           entityType: 'weighbill',
@@ -1177,6 +1321,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 } as never,
               });
             }
+            const createdRow = await database
+              .repository('prdSlagWeighbills')
+              .findOne({ filter: { id } });
+            if (createdRow) {
+              await tryAutoWeighbillInbound(createdRow, user);
+            }
             imported += 1;
           } catch (err) {
             rowErrors.push({
@@ -1268,8 +1418,20 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '已作废的过磅单不可生成入库草稿。',
           });
         }
-        if (wb.stockDocumentId) {
-          return c.json({ data: wb });
+        const previousDocId = text(wb.stockDocumentId);
+        if (previousDocId) {
+          const existingDoc = (await database
+            .repository('stockDocuments')
+            .findOne({ filter: { id: previousDocId } })) as Row | null;
+          const existingStatus = text(existingDoc?.status);
+          const isStale =
+            !existingDoc ||
+            existingStatus === 'cancelled' ||
+            (existingStatus === 'posted' &&
+              (await isStockDocumentReversed(previousDocId)));
+          if (!isStale) {
+            return c.json({ data: wb });
+          }
         }
         let warehouseId = text(wb.warehouseId);
         let skuId = text(wb.skuId);
@@ -1316,7 +1478,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const doc = await warehouse.save(
           undefined,
           warehouseCreate.parse({
-            requestKey: deterministicUuid(`slag-weighbill-inbound:${id}`),
+            requestKey: deterministicUuid(
+              previousDocId
+                ? `slag-weighbill-inbound:${id}:after:${previousDocId}`
+                : `slag-weighbill-inbound:${id}`,
+            ),
             content: {
               kind: 'productionReceipt',
               subjectId,
@@ -1327,7 +1493,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               productionEvidence: {
                 reference: text(wb.weighbillNo),
                 title: `原渣过磅 ${text(wb.weighbillNo)} (${text(wb.plateNo)})`,
-                description: `由原渣过磅单自动生成，净重 ${text(wb.netTons)} 吨（折干 ${text(wb.dryTons)} 吨）。`,
+                description: `由原渣过磅单自动生成，净重 ${text(wb.netTons)} 吨（折干 ${text(wb.dryTons)} 吨），免二次审批，待仓库核对过账。`,
                 occurredOn: text(wb.businessDate),
               },
               lines: [
@@ -1416,162 +1582,22 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           await resolveScopedSubject(c, subjectId, ['production'], true);
         }
         await assertPeriodOpen(database, subjectId, text(report.reportDate));
-        const materials = (await database
-          .repository('prdShiftReportMaterials')
-          .findMany({
-            filter: { reportId: id },
-            limit: 100,
-          })) as Row[];
-        const consumed = materials.filter(
-          (m) =>
-            (text(m.role) === 'feedstock' || text(m.role) === 'auxiliary') &&
-            num(m.quantity) > 0,
-        );
-        if (!consumed.length) {
-          throw new ApiError({
-            status: 'INVALID_ARGUMENT',
-            domain: 'slag',
-            reason: 'NO_CONSUMED_MATERIALS',
-            message: '该班报没有需要扣减的原料或辅料消耗记录。',
-          });
-        }
-        // Idempotent short-circuit if all consumed lines already point to active outbound documents
-        const existingDocIds = [
-          ...new Set(
-            consumed.map((m) => text(m.stockDocumentId)).filter(Boolean),
-          ),
-        ];
-        if (existingDocIds.length > 0) {
-          const existingDocs = (await Promise.all(
-            existingDocIds.map((docId) =>
-              database
-                .repository('stockDocuments')
-                .findOne({ filter: { id: docId } }),
-            ),
-          )) as (Row | null)[];
-          const activeIds = existingDocs
-            .filter((d) => d && text(d.status) !== 'cancelled')
-            .map((d) => text(d!.id));
-          if (
-            activeIds.length > 0 &&
-            consumed.every((m) => activeIds.includes(text(m.stockDocumentId)))
-          ) {
-            return c.json({ data: { documentIds: activeIds } });
-          }
-        }
-        const unitConfigs = (await database
-          .repository('prdUnitMaterials')
-          .findMany({
-            filter: { unitId: text(report.unitId) },
-            limit: 100,
-          })) as Row[];
-        const whBySku = new Map(
-          unitConfigs.map((u) => [text(u.skuId), text(u.defaultWarehouseId)]),
-        );
-        const fallbackWh = body.warehouseId
-          ? body.warehouseId
-          : text(
-              (
-                (await database.repository('warehouses').findOne({
-                  filter: { subjectId, status: 'active' },
-                })) as Row | null
-              )?.id,
-            );
-        const byWh = new Map<
-          string,
-          { materialRowIds: string[]; skuId: string; quantity: string; unitId: string }[]
-        >();
-        for (const m of consumed) {
-          const sku = (await database
-            .repository('materialSkus')
-            .findOne({ filter: { id: text(m.skuId) } })) as Row | null;
-          if (!sku?.baseUnitId) continue;
-          const whId = whBySku.get(text(m.skuId)) || fallbackWh;
-          if (!whId) continue;
-          const arr = byWh.get(whId) ?? [];
-          arr.push({
-            materialRowIds: [text(m.id)],
-            skuId: text(m.skuId),
-            quantity: text(m.quantity),
-            unitId: text(sku.baseUnitId),
-          });
-          byWh.set(whId, arr);
-        }
-        if (!byWh.size) {
-          throw new ApiError({
-            status: 'INVALID_ARGUMENT',
-            domain: 'slag',
-            reason: 'WAREHOUSE_REQUIRED',
-            message: '请先为原料/辅料配置默认仓库或启用至少一个仓库。',
-          });
-        }
-        const access: WarehouseAccess = hasExplicitWarehouse
+        const explicitAccess: WarehouseAccess | null = hasExplicitWarehouse
           ? {
               policies: create.conditions!.database!,
               types: { productionIssue: outbound.conditions!.database! },
             }
-          : await companyScopedWarehouseDraftAccess(
-              database,
-              subjectId,
-              'productionIssue',
-            );
-        const createdIds: string[] = [];
-        const now = new Date().toISOString();
-        const user = actor(c);
-        for (const [whId, lines] of byWh.entries()) {
-          const doc = await warehouse.save(
-            undefined,
-            warehouseCreate.parse({
-              requestKey: deterministicUuid(`shift-consume-out:${id}:v${text(report.version)}:${whId}`),
-              content: {
-                kind: 'productionIssue',
-                subjectId,
-                warehouseId: whId,
-                occurredOn: text(report.reportDate),
-                reason: `生产班报原料/辅料消耗 ${text(report.reportDate)}`,
-                notes: `班报 ID: ${id}`,
-                productionEvidence: {
-                  reference: id,
-                  title: `生产班报消耗 ${text(report.reportDate)}`,
-                  description: '由已确认生产班报自动生成原料/辅料消耗出库草稿。',
-                  occurredOn: text(report.reportDate),
-                  shiftReportId: id,
-                },
-                lines: lines.map((line) => ({
-                  id: randomUUID(),
-                  selection: {
-                    kind: 'known' as const,
-                    subjectId,
-                    skuId: line.skuId,
-                    quantity: line.quantity,
-                    unitId: line.unitId,
-                  },
-                  quality: 'qualified' as const,
-                  notes: '班报消耗自动扣减',
-                })),
-              },
-            }),
-            user,
-            access,
-          );
-          if (typeof doc.id === 'string' && doc.id) {
-            createdIds.push(doc.id);
-            for (const line of lines) {
-              for (const matRowId of line.materialRowIds) {
-                if (!matRowId) continue;
-                await database.repository('prdShiftReportMaterials').updateOne({
-                  filter: { id: matRowId },
-                  values: {
-                    stockDocumentId: doc.id,
-                    updatedBy: user.id,
-                    updatedAt: now,
-                  } as never,
-                });
-              }
-            }
-          }
-        }
-        return c.json({ data: { documentIds: createdIds } });
+          : null;
+        const result = await syncShiftReportConsumeOutbounds({
+          database,
+          warehouse,
+          actor: { type: 'user', id: actor(c).id },
+          reportId: id,
+          warehouseId: body.warehouseId,
+          explicitAccess,
+          allowEmpty: false,
+        });
+        return c.json({ data: result });
       },
     );
 
@@ -1864,7 +1890,16 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           ),
           findAllChunked(database, 'businessPartners', undefined, 500),
         ]);
-        const existingSourceIds = new Set(existing.map((r) => text(r.sourceId)));
+        const existingSourceIds = new Set(
+          existing
+            .filter(
+              (r) =>
+                text(r.status) !== 'void' &&
+                text(r.status) !== 'reversed' &&
+                !r.reversedFromId,
+            )
+            .map((r) => text(r.sourceId)),
+        );
         const partnerNames = new Map(
           partners.map((p) => [text(p.id), text(p.name)]),
         );
@@ -1982,37 +2017,66 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         }
         const subjectId = text(row.subjectId);
         await resolveScopedSubject(c, subjectId, ['finance'], true);
-        await assertPeriodOpen(database, subjectId, text(row.businessDate));
-        const st = text(row.status);
-        if (st === 'paid' || st === 'void' || st === 'reversed') {
-          throw new ApiError({
-            status: 'INVALID_ARGUMENT',
-            domain: 'finance',
-            reason: 'PAYABLE_ALREADY_CLOSED',
-            message: '该结算记录已结清、已红冲或已作废，不可重复核销。',
-          });
-        }
-        const totalCents = toCents(row.amount);
-        const paidCents = toCents(row.paidAmount);
-        const deltaCents = toCents(input.amount);
-        const nextPaidCents = minMoney(paidCents + deltaCents, totalCents);
-        const nextStatus = nextPaidCents >= totalCents ? 'paid' : 'partial';
+        const settledAt =
+          input.settledAt ??
+          new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date());
+        await assertPeriodOpen(database, subjectId, settledAt);
         const user = actor(c);
-        await database.repository('finPayables').updateOne({
-          filter: { id },
-          values: {
-            paidAmount: formatMoney(nextPaidCents),
-            invoiceNo: input.invoiceNo ?? row.invoiceNo ?? null,
-            status: nextStatus,
-            notes: input.notes
-              ? [text(row.notes), input.notes].filter(Boolean).join('；')
-              : row.notes,
-            updatedAt: new Date().toISOString(),
-          } as never,
+
+        const updated = await database.transaction(async (tx) => {
+          const fresh = (await tx
+            .repository('finPayables')
+            .findOne({ filter: { id } })) as Row | null;
+          if (!fresh) {
+            throw new ApiError({
+              status: 'NOT_FOUND',
+              domain: 'finance',
+              reason: 'PAYABLE_NOT_FOUND',
+              message: '结算记录不存在。',
+            });
+          }
+          const st = text(fresh.status);
+          if (st === 'paid' || st === 'void' || st === 'reversed') {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              domain: 'finance',
+              reason: 'PAYABLE_ALREADY_CLOSED',
+              message: '该结算记录已结清、已红冲或已作废，不可重复核销。',
+            });
+          }
+          const totalCents = toCents(fresh.amount);
+          const paidCents = toCents(fresh.paidAmount);
+          const deltaCents = toCents(input.amount);
+          const remainingCents = totalCents - paidCents;
+          if (deltaCents > remainingCents) {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              domain: 'finance',
+              reason: 'SETTLEMENT_EXCEEDS_REMAINING',
+              message: `本次核销金额 ¥${formatMoney(deltaCents)} 超出剩余未结金额 ¥${formatMoney(remainingCents)}。`,
+            });
+          }
+          const nextPaidCents = paidCents + deltaCents;
+          const nextStatus = nextPaidCents >= totalCents ? 'paid' : 'partial';
+          const settleNote = input.notes
+            ? `${settledAt} 核销：${input.notes}`
+            : input.settledAt
+              ? `${settledAt} 核销 ¥${formatMoney(deltaCents)}`
+              : '';
+          await tx.repository('finPayables').updateOne({
+            filter: { id },
+            values: {
+              paidAmount: formatMoney(nextPaidCents),
+              invoiceNo: input.invoiceNo ?? fresh.invoiceNo ?? null,
+              status: nextStatus,
+              notes: settleNote
+                ? [text(fresh.notes), settleNote].filter(Boolean).join('；')
+                : fresh.notes,
+              updatedAt: new Date().toISOString(),
+            } as never,
+          });
+          return tx.repository('finPayables').findOne({ filter: { id } });
         });
-        const updated = await database
-          .repository('finPayables')
-          .findOne({ filter: { id } });
         await recordFinanceAudit(database, {
           subjectId,
           entityType: 'payable',
@@ -2020,7 +2084,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           entityNo: text(row.payableNo),
           action: 'settle',
           actorId: user.id,
-          reason: input.notes ?? null,
+          reason: input.notes ?? `核销日期 ${settledAt}`,
           before: row,
           after: updated,
         });
@@ -2116,46 +2180,53 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const revNo = `REV-${revDate.replace(/-/g, '')}-${revId.slice(0, 6).toUpperCase()}`;
         const taxCents = toCents(row.taxAmount);
 
-        await database.repository('finPayables').updateOne({
-          filter: { id },
-          values: {
-            status: 'reversed',
-            voidReason: reason,
-            voidedBy: user.id,
-            voidedAt: now,
-            updatedAt: now,
-          } as never,
-        });
+        const { origUpdated, revCreated } = await database.transaction(
+          async (tx) => {
+            await tx.repository('finPayables').updateOne({
+              filter: { id },
+              values: {
+                status: 'reversed',
+                voidReason: reason,
+                voidedBy: user.id,
+                voidedAt: now,
+                updatedAt: now,
+              } as never,
+            });
 
-        await database.repository('finPayables').createOne({
-          values: {
-            id: revId,
-            subjectId,
-            payableNo: revNo,
-            sourceType: text(row.sourceType) || 'manual',
-            sourceId: row.sourceId ?? null,
-            reversedFromId: id,
-            counterpartyName: text(row.counterpartyName),
-            direction: text(row.direction) || 'payable',
-            businessDate: revDate,
-            dueDate: null,
-            amount: formatMoney(-origAmountCents),
-            paidAmount: formatMoney(-paidCents),
-            taxRate: text(row.taxRate || '0.00'),
-            taxAmount: formatMoney(-taxCents),
-            invoiceNo: row.invoiceNo ?? null,
-            status: 'paid',
-            notes: `红冲原单 ${text(row.payableNo)}：${reason}`,
-            createdBy: user.id,
-            createdAt: now,
-            updatedAt: now,
-          } as never,
-        });
+            await tx.repository('finPayables').createOne({
+              values: {
+                id: revId,
+                subjectId,
+                payableNo: revNo,
+                sourceType: text(row.sourceType) || 'manual',
+                sourceId: row.sourceId ?? null,
+                reversedFromId: id,
+                counterpartyName: text(row.counterpartyName),
+                direction: text(row.direction) || 'payable',
+                businessDate: revDate,
+                dueDate: null,
+                amount: formatMoney(-origAmountCents),
+                paidAmount: formatMoney(-paidCents),
+                taxRate: text(row.taxRate || '0.00'),
+                taxAmount: formatMoney(-taxCents),
+                invoiceNo: row.invoiceNo ?? null,
+                status: 'paid',
+                notes: `红冲原单 ${text(row.payableNo)}：${reason}`,
+                createdBy: user.id,
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+            });
 
-        const [origUpdated, revCreated] = await Promise.all([
-          database.repository('finPayables').findOne({ filter: { id } }),
-          database.repository('finPayables').findOne({ filter: { id: revId } }),
-        ]);
+            const originalRow = await tx
+              .repository('finPayables')
+              .findOne({ filter: { id } });
+            const reversalRow = await tx
+              .repository('finPayables')
+              .findOne({ filter: { id: revId } });
+            return { origUpdated: originalRow, revCreated: reversalRow };
+          },
+        );
 
         await recordFinanceAudit(database, {
           subjectId,
@@ -2383,7 +2454,27 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         )
           .sort((a, b) => text(b.createdAt).localeCompare(text(a.createdAt)))
           .slice(0, query.limit);
-        return c.json({ data: { items: rows } });
+        const actorIds = [
+          ...new Set(rows.map((r) => text(r.actorId)).filter(Boolean)),
+        ];
+        const actorNames = new Map<string, string>();
+        for (const id of actorIds) {
+          const user = await database
+            .repository('user')
+            .findOne({ filter: { id } })
+            .catch(() => null);
+          if (user) {
+            actorNames.set(
+              id,
+              text(user.name) || text(user.username) || text(user.email) || id,
+            );
+          }
+        }
+        const enriched = rows.map((r) => ({
+          ...r,
+          actorName: actorNames.get(text(r.actorId)) ?? text(r.actorId) ?? '—',
+        }));
+        return c.json({ data: { items: enriched } });
       },
     );
 
@@ -2476,6 +2567,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         }
         const input = c.req.valid('json');
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        await assertPeriodOpen(database, input.subjectId, `${input.period}-01`);
         const result = await generatePeriodVouchers(
           database,
           input.subjectId,
@@ -2486,10 +2578,54 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
     );
 
+    const exportVouchersPayload = async (
+      subjectId: string,
+      period: string,
+      format: 'kingdee' | 'yonyou',
+    ) => {
+      const company = (await database
+        .repository('orgSubjects')
+        .findOne({ filter: { id: subjectId } })) as Row | null;
+      const companyCode = text(company?.code) || subjectId.slice(0, 8);
+
+      const vouchers = (
+        await findAllChunked(
+          database,
+          'finVouchers',
+          { subjectId, period },
+          200,
+        )
+      ).sort((a, b) => text(a.voucherNo).localeCompare(text(b.voucherNo)));
+
+      const hydrated = await Promise.all(
+        vouchers.map(async (v) => {
+          const lines = (
+            (await database.repository('finVoucherLines').findMany({
+              filter: { voucherId: text(v.id) },
+              limit: 100,
+            })) as unknown as Row[]
+          ).sort((a, b) => Number(a.lineNo ?? 0) - Number(b.lineNo ?? 0));
+          return { ...v, lines };
+        }),
+      );
+
+      const csv = formatVouchersForExternalErp(format, companyCode, hydrated);
+      return {
+        vouchers,
+        payload: {
+          format,
+          period,
+          count: hydrated.length,
+          filename: `${format === 'kingdee' ? '金蝶云星空' : '用友U8NC'}-凭证-${companyCode}-${period}.csv`,
+          csv,
+        },
+      };
+    };
+
     finRouter.get(
       '/vouchers/export',
       describeRoute({
-        summary: 'Export monthly double-entry vouchers to Kingdee or Yonyou CSV',
+        summary: 'Read-only export of monthly double-entry vouchers to Kingdee or Yonyou CSV',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', voucherExportQuery),
@@ -2505,39 +2641,41 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           false,
         );
         const subjectId = scopedSubjectId || query.subjectId;
-        const company = (await database
-          .repository('orgSubjects')
-          .findOne({ filter: { id: subjectId } })) as Row | null;
-        const companyCode = text(company?.code) || subjectId.slice(0, 8);
-
-        const vouchers = (
-          await findAllChunked(
-            database,
-            'finVouchers',
-            { subjectId, period: query.period },
-            200,
-          )
-        ).sort((a, b) => text(a.voucherNo).localeCompare(text(b.voucherNo)));
-
-        const hydrated = await Promise.all(
-          vouchers.map(async (v) => {
-            const lines = (
-              (await database.repository('finVoucherLines').findMany({
-                filter: { voucherId: text(v.id) },
-                limit: 100,
-              })) as unknown as Row[]
-            ).sort((a, b) => Number(a.lineNo ?? 0) - Number(b.lineNo ?? 0));
-            return { ...v, lines };
-          }),
-        );
-
-        const csv = formatVouchersForExternalErp(
+        const { payload } = await exportVouchersPayload(
+          subjectId,
+          query.period,
           query.format,
-          companyCode,
-          hydrated,
+        );
+        return c.json({ data: payload });
+      },
+    );
+
+    finRouter.post(
+      '/vouchers/export',
+      describeRoute({
+        summary: 'Export monthly double-entry vouchers and mark draft vouchers as exported',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('json', voucherExportQuery),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) {
+          throw denied('finance');
+        }
+        const input = c.req.valid('json');
+        const canMarkExported = await permits(c, 'settings', 'finance', 'manage');
+        const scopedSubjectId = await resolveScopedSubject(
+          c,
+          input.subjectId,
+          ['finance'],
+          canMarkExported,
+        );
+        const subjectId = scopedSubjectId || input.subjectId;
+        const { vouchers, payload } = await exportVouchersPayload(
+          subjectId,
+          input.period,
+          input.format,
         );
         const now = new Date().toISOString();
-        const canMarkExported = await permits(c, 'settings', 'finance', 'manage');
         if (canMarkExported && vouchers.length > 0) {
           for (const v of vouchers) {
             if (text(v.status) === 'draft') {
@@ -2545,7 +2683,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 filter: { id: text(v.id) },
                 values: {
                   status: 'exported',
-                  exportedFormat: query.format,
+                  exportedFormat: input.format,
                   exportedAt: now,
                   updatedAt: now,
                 } as never,
@@ -2553,15 +2691,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             }
           }
         }
-        return c.json({
-          data: {
-            format: query.format,
-            period: query.period,
-            count: hydrated.length,
-            filename: `${query.format === 'kingdee' ? '金蝶云星空' : '用友U8NC'}-凭证-${companyCode}-${query.period}.csv`,
-            csv,
-          },
-        });
+        return c.json({ data: payload });
       },
     );
 

@@ -299,13 +299,43 @@ export class PeopleService {
         ];
       }),
     );
+    const mainPolicy = policies[peopleTables[kind]] as
+      | { read?: unknown }
+      | undefined;
+    const isUnrestrictedRead =
+      mainPolicy?.read === true ||
+      (mainPolicy?.read !== null &&
+        typeof mainPolicy?.read === 'object' &&
+        (mainPolicy.read as { scope?: unknown }).scope === true);
+    const employeeEntry = entries.find(([k]) => k === 'employees');
+    const visibleSubjectIds = new Set(
+      (employeeEntry?.[1]?.rows ?? [])
+        .map((r) => (typeof r.subjectId === 'string' ? r.subjectId : ''))
+        .filter(Boolean),
+    );
     for (const table of Object.keys(orgReadColumns)) {
       if (!policies[table]) return fail('PEOPLE_FORBIDDEN');
       const repo = this.db.repository(table).withPolicy(policies[table]);
-      const [rows, total] = await Promise.all([
+      const [rawRows, rawTotal] = await Promise.all([
         repo.findMany({ limit: 1000 }),
         repo.count(),
       ]);
+      // For company-scoped HR roles (e.g. plant HR specialist), never leak other
+      // group companies into the company dropdowns when creating employees/changes.
+      const rows =
+        table === 'orgSubjects' &&
+        !isUnrestrictedRead &&
+        visibleSubjectIds.size > 0
+          ? rawRows.filter(
+              (r) => typeof r.id === 'string' && visibleSubjectIds.has(r.id),
+            )
+          : rawRows;
+      const total =
+        table === 'orgSubjects' &&
+        !isUnrestrictedRead &&
+        visibleSubjectIds.size > 0
+          ? rows.length
+          : rawTotal;
       entries.push([table, { rows, total, truncated: total > rows.length }]);
     }
     if (includeAccounts) {
@@ -584,6 +614,30 @@ export class PeopleService {
             filter: { id: result.id },
             values: { subjectId: result.subjectId },
           });
+      }
+      if (kind === 'employees') {
+        const previousAccountId = previous
+          ? scalar((previous.data as JsonObject | undefined)?.accountId)
+          : '';
+        const nextAccountId = scalar(
+          (result.data as JsonObject | undefined)?.accountId,
+        );
+        if (previousAccountId !== nextAccountId) {
+          if (previousAccountId) {
+            await syncAccountPositionPermissions(
+              c,
+              previousAccountId,
+              this.timeZone,
+            );
+          }
+          if (nextAccountId) {
+            await syncAccountPositionPermissions(
+              c,
+              nextAccountId,
+              this.timeZone,
+            );
+          }
+        }
       }
       return peopleView(result);
     });
@@ -2189,10 +2243,90 @@ export class PeopleService {
           filter: { custodianEmployeeId: person.id, status: 'maintenance' },
         }));
       if (outstandingAssets > 0) return fail('PEOPLE_ASSETS_OUTSTANDING');
-      for (const record of currentAssignments)
-        await close('assignments', record);
+      const openOrFutureAssignments = assignments.filter((record) => {
+        const end = scalar(record.data.endDate);
+        return !end || end > d.effectiveDate;
+      });
+      for (const record of openOrFutureAssignments) {
+        const start = scalar(record.data.startDate);
+        if (start > d.effectiveDate) {
+          const next = {
+            ...record,
+            status: 'inactive',
+            data: { ...record.data, endDate: start },
+            revision: record.revision + 1,
+            updatedAt: new Date(),
+          };
+          await c.repository('personnelAssignments').updateOne({
+            filter: { id: record.id },
+            values: {
+              status: next.status,
+              data: next.data,
+              revision: next.revision,
+              updatedAt: next.updatedAt,
+            },
+          });
+          await this.audit(
+            c,
+            'assignments',
+            record,
+            next,
+            actor,
+            `change ${row.code}`,
+            'end',
+          );
+        } else {
+          await close('assignments', record);
+        }
+      }
       for (const record of currentEmployment)
         await close('employments', record);
+      const pendingChanges = await c.repository('personnelChanges').findMany({
+        filter: (f) =>
+          f.and([
+            f.string('personId').eq(person.id),
+            f.or([
+              f.string('status').eq('draft'),
+              f.string('status').eq('pending'),
+              f.string('status').eq('approved'),
+            ]),
+          ]),
+        limit: 200,
+      });
+      for (const other of pendingChanges) {
+        const otherId = scalar(other.id);
+        if (otherId === row.id) continue;
+        await this.approval.close(
+          c,
+          otherId,
+          'cancelled',
+          actor,
+          `员工已办理离职（${row.code}）`,
+        );
+        const nextOther = {
+          ...other,
+          status: 'cancelled',
+          revision: Number(other.revision) + 1,
+          updatedAt: new Date(),
+        };
+        await c.repository('personnelChanges').updateOne({
+          filter: { id: otherId },
+          values: {
+            status: nextOther.status,
+            revision: nextOther.revision,
+            updatedAt: nextOther.updatedAt,
+          },
+        });
+        await this.audit(
+          c,
+          'changes',
+          asRow(other),
+          nextOther as unknown as PeopleRow,
+          actor,
+          `员工已办理离职（${row.code}）`,
+          'cancel',
+        );
+      }
       await this.closeEmployee(c, person, actor, `change ${row.code}`);
       const card = await c
         .repository('hrProfiles')
@@ -2436,13 +2570,87 @@ export class PeopleService {
       );
       audits = { rows, total, truncated: total > records.length };
     }
+    const today = this.businessDate();
+    const thirtyDaysAgo = new Date(`${today}T00:00:00Z`);
+    thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
+    const fromDate = thirtyDaysAgo.toISOString().slice(0, 10);
+    const horizon90 = new Date(`${today}T00:00:00Z`);
+    horizon90.setUTCDate(horizon90.getUTCDate() + 90);
+    const horizon90Date = horizon90.toISOString().slice(0, 10);
+    let attendanceSummary = {
+      days: 30,
+      total: 0,
+      present: 0,
+      absent: 0,
+      leave: 0,
+      rest: 0,
+      overtimeMinutes: 0,
+    };
+    let hseCertificates: {
+      id: string;
+      certType: string;
+      certNo: string;
+      expiresAt: string;
+      status: string;
+    }[] = [];
+    try {
+      const [attRows, certRows] = await Promise.all([
+        c.repository('prdAttendance').findMany({
+          filter: (f) =>
+            f.and([
+              f.string('personId').eq(personId),
+              f.date('workDate').notBefore(fromDate),
+            ]),
+          limit: 200,
+        }),
+        c.repository('hseCertificates').findMany({
+          filter: { holderType: 'person', holderId: personId },
+          sort: (s) => [s.field('expiresAt').asc()],
+          limit: 100,
+        }),
+      ]);
+      const nextAttendance = { ...attendanceSummary };
+      for (const att of attRows) {
+        nextAttendance.total += 1;
+        const st = scalar(att.status);
+        if (st === 'present') nextAttendance.present += 1;
+        else if (st === 'absent') nextAttendance.absent += 1;
+        else if (st === 'leave') nextAttendance.leave += 1;
+        else if (st === 'rest') nextAttendance.rest += 1;
+        nextAttendance.overtimeMinutes += Number(att.overtimeMinutes ?? 0);
+      }
+      attendanceSummary = nextAttendance;
+      hseCertificates = certRows.map((cert) => {
+        const stored = scalar(cert.status);
+        const exp = scalar(cert.expiresAt).slice(0, 10);
+        const derived =
+          stored !== 'active'
+            ? stored
+            : exp && exp < today
+              ? 'expired'
+              : exp && exp <= horizon90Date
+                ? 'expiring'
+                : 'active';
+        return {
+          id: scalar(cert.id),
+          certType: scalar(cert.certType),
+          certNo: scalar(cert.certNo),
+          expiresAt: exp,
+          status: derived,
+        };
+      });
+    } catch {
+      // Cross-module summary tables are optional in isolated unit tests.
+    }
     return {
       person: peopleView(person),
-      asOf: this.businessDate(),
+      asOf: today,
       employments,
       assignments,
       changes,
       audits,
+      attendanceSummary,
+      hseCertificates,
     };
   }
   async overview(policies: PeoplePolicies) {

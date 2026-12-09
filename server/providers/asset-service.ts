@@ -339,7 +339,21 @@ export class AssetService {
     principal: AssetPrincipal,
     row: Row,
     scope: AssetScope,
+    write = false,
   ) {
+    if (write) {
+      try {
+        const resolved = await this.resolveSubject(
+          principal,
+          text(row.subjectId),
+          scope,
+          true,
+        );
+        return !!resolved && resolved === text(row.subjectId);
+      } catch {
+        return false;
+      }
+    }
     if (scope.readAll) return true;
     const company = await currentCompanyForUser(
       this.database,
@@ -361,6 +375,13 @@ export class AssetService {
       scope,
       true,
     ))!;
+    if (input.sourceDocumentId) {
+      const doc = await this.database
+        .repository('stockDocuments')
+        .findOne({ filter: { id: input.sourceDocumentId } });
+      if (!doc || text(doc.subjectId) !== subjectId)
+        throw new AssetError('ASSET_INVALID', 'SOURCE_DOCUMENT_INVALID');
+    }
     const custodian = input.custodianEmployeeId
       ? await this.employee(input.custodianEmployeeId)
       : null;
@@ -449,10 +470,25 @@ export class AssetService {
   ) {
     if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
     const { version, ...values } = input;
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
     await this.database.transaction(async (c) => {
       const row = await c.repository('assets').findOne({ filter: { id } });
-      if (!row || !(await this.allowedSubject(principal, row, scope)))
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
         throw new AssetError('ASSET_NOT_FOUND');
+      if (values.sourceDocumentId) {
+        const doc = await c
+          .repository('stockDocuments')
+          .findOne({ filter: { id: values.sourceDocumentId } });
+        if (!doc || text(doc.subjectId) !== text(row.subjectId))
+          throw new AssetError('ASSET_INVALID', 'SOURCE_DOCUMENT_INVALID');
+      }
       if (text(row.status) === 'scrapped')
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
       if (row.scrapPending === true)
@@ -492,9 +528,17 @@ export class AssetService {
     if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
     const employee = await this.employee(input.employeeId);
     if (!employee) throw new AssetError('ASSET_INVALID', 'EMPLOYEE_NOT_ACTIVE');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
     await this.database.transaction(async (c) => {
       const row = await c.repository('assets').findOne({ filter: { id } });
-      if (!row || !(await this.allowedSubject(principal, row, scope)))
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
         throw new AssetError('ASSET_NOT_FOUND');
       if (text(row.status) === 'scrapped')
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
@@ -542,9 +586,17 @@ export class AssetService {
     scope: AssetScope,
   ) {
     if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
     await this.database.transaction(async (c) => {
       const row = await c.repository('assets').findOne({ filter: { id } });
-      if (!row || !(await this.allowedSubject(principal, row, scope)))
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
         throw new AssetError('ASSET_NOT_FOUND');
       if (row.scrapPending === true)
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAP_PENDING');
@@ -678,9 +730,17 @@ export class AssetService {
     scope: AssetScope,
   ) {
     if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
     await this.database.transaction(async (c) => {
       const row = await c.repository('assets').findOne({ filter: { id } });
-      if (!row || !(await this.allowedSubject(principal, row, scope)))
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
         throw new AssetError('ASSET_NOT_FOUND');
       if (text(row.status) === 'scrapped')
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
@@ -721,9 +781,17 @@ export class AssetService {
     scope: AssetScope,
   ) {
     if (!scope.approve) throw new AssetError('ASSET_FORBIDDEN');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
     await this.database.transaction(async (c) => {
       const row = await c.repository('assets').findOne({ filter: { id } });
-      if (!row || !(await this.allowedSubject(principal, row, scope)))
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
         throw new AssetError('ASSET_NOT_FOUND');
       if (row.scrapPending !== true)
         throw new AssetError('ASSET_INVALID', 'ASSET_SCRAP_NOT_PENDING');
@@ -767,13 +835,47 @@ export class AssetService {
         actorId: principal.id,
         note: input.note ?? (text(row.scrapReason) || null),
       });
+      if (input.approve) {
+        const linkedEquipment = await c
+          .repository('prdEquipment')
+          .findMany({ filter: { assetId: id }, limit: 200 });
+        const nowIso = new Date().toISOString();
+        for (const eq of linkedEquipment) {
+          const eqId = text(eq.id);
+          if (text(eq.status) !== 'retired') {
+            await c.repository('prdEquipment').updateMany({
+              filter: { id: eqId },
+              values: {
+                status: 'retired',
+                updatedBy: principal.id,
+                updatedAt: nowIso,
+              } as never,
+            });
+          }
+          await c.repository('prdMaintenancePlans').updateMany({
+            filter: { equipmentId: eqId, status: 'active' },
+            values: {
+              status: 'paused',
+              updatedBy: principal.id,
+              updatedAt: nowIso,
+            } as never,
+          });
+        }
+      }
     });
     return this.detail(principal, id, scope);
   }
 
   async employeeAssets(employeeId: string) {
     const rows = await this.database.repository('assets').findMany({
-      filter: { custodianEmployeeId: employeeId, status: 'assigned' },
+      filter: (f) =>
+        f.and([
+          f.string('custodianEmployeeId').eq(employeeId),
+          f.or([
+            f.string('status').eq('assigned'),
+            f.string('status').eq('maintenance'),
+          ]),
+        ]),
       sort: (s) => [s.field('code').asc()],
       limit: 1000,
     });
@@ -782,7 +884,14 @@ export class AssetService {
 
   async outstandingForEmployee(employeeId: string) {
     return this.database.repository('assets').count({
-      filter: { custodianEmployeeId: employeeId, status: 'assigned' },
+      filter: (f) =>
+        f.and([
+          f.string('custodianEmployeeId').eq(employeeId),
+          f.or([
+            f.string('status').eq('assigned'),
+            f.string('status').eq('maintenance'),
+          ]),
+        ]),
     });
   }
 }

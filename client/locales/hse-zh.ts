@@ -39,6 +39,41 @@ export const hse = {
   detail: '详情',
   detailTitleIncident: '事件详情',
   detailTitleHazard: '隐患详情',
+  detailTitleInspection: '检查记录详情',
+  detailTitleWorkPermit: '作业票详情',
+  toHazard: '转隐患',
+  createActionLink: '下发整改',
+  completeAndToHazard: '完成并转隐患',
+  selectInspection: '选择检查记录',
+  selectSourceRecord: '选择来源单据',
+  selectCertificate: '选择关联证照',
+  templateHint: '一键填充模板：',
+  inspectionTemplates: {
+    routine:
+      '1. 设备运行状态及安全防护罩完好\n2. 现场消防器材在有效期内且无遮挡\n3. 作业人员按规定佩戴劳保用品\n4. 现场通道畅通、无跑冒滴漏',
+    special:
+      '1. 特种设备检验报告及安全阀在有效期内\n2. 电气柜门关闭、接地可靠、无私拉乱接\n3. 危化品存储双人双锁、防泄漏托盘与标识齐全\n4. 高危作业票审批与现场监护到位',
+    comprehensive:
+      '1. 工艺运行参数与在线监测数据正常\n2. 粉尘、噪声及废水废气治理设施正常运行\n3. 应急物资、洗眼器与疏散标识完好\n4. 前期隐患与检查整改项已闭环',
+    follow_up:
+      '1. 核验前期发现隐患的整改措施落实情况\n2. 复查整改部位现场防护与运行状态\n3. 确认防复发长效措施及台账记录完整',
+  },
+  permitTemplates: {
+    hot_work:
+      '清除动火点 10 米内可燃物并覆盖防火毯\n现场配备不少于 2 具合格灭火器并设专人监护\n作业前完成可燃气体检测合格\n作业结束后留守检查 30 分钟确认无余火',
+    confined_space:
+      '严格执行先通风、再检测、后作业流程\n连续监测氧含量、可燃气体及有毒有害气体\n出入口设专人监护并配备应急救援与通讯装备\n落实能量隔离、盲板封堵与低电压安全照明',
+    work_at_height:
+      '作业人员系挂合格五点式安全带并做到高挂低用\n检查脚手架或登高平台稳固性及防滑护栏\n作业区下方设置警戒线与防坠落警示标识\n工具使用防坠绳固定，严禁上下抛掷物品',
+    lifting:
+      '核验起重机、钢丝绳与吊具检验合格且不超载\n确认作业地面承载力及支腿垫板稳固\n设持证司索指挥人员统一信号指挥\n划定吊装警戒区，严禁人员在吊物下停留',
+    electrical:
+      '执行停电、验电、挂接地线及上锁挂牌（LOTO）\n电工持有效特种作业操作证并穿戴绝缘护具\n临时用电落实三级配电两级漏电保护\n敷设电缆架空或穿管保护，严禁碾压浸泡',
+    excavation:
+      '作业前核查地下管线、电缆图纸并人工探挖\n超过规定深度设置放坡或支护防止坍塌\n基坑周边设置防护栏杆及夜间警示灯\n配备排水措施并严禁在坑边堆载重物',
+    other:
+      '作业前完成现场风险辨识与安全技术交底\n落实能量隔离与区域警戒措施\n作业人员规范佩戴所需个体防护装备\n完工后清理现场并恢复安全设施',
+  },
   history: '办理历史',
   noHistory: '暂无办理记录',
   yes: '是',
@@ -47,6 +82,7 @@ export const hse = {
   saving: '保存中…',
   cancel: '取消',
   saveFailed: '保存失败，请稍后重试。',
+  requiredFieldsMissing: '请先完善标有 * 的必填项后再保存。',
   previous: '上一页',
   next: '下一页',
   pageOf: '第 {{page}} / {{pages}} 页 · 共 {{total}} 条',
@@ -115,6 +151,8 @@ export const hse = {
     subject: '公司',
     unit: '产线',
     type: '事件类型',
+    inspectionType: '检查类型',
+    permitType: '作业类型',
     severity: '严重程度',
     location: '地点',
     description: '描述',

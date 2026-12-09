@@ -29,6 +29,7 @@ import {
   stockDeltaMicros,
   stockPrecision,
 } from './inventory-quantity.js';
+import { assertPeriodOpen } from './finance-governance.js';
 
 const id = z.string().uuid();
 const inputSchema = z.strictObject({
@@ -223,6 +224,7 @@ export class InventoryService {
       )
     )
       return fail('STOCK_NOT_APPROVED');
+    await assertPeriodOpen(c, text(document.subjectId), text(document.occurredOn));
     const entries = await port.prepare(c, document, lines);
     if (entries.length > 200) return fail('STOCK_LINES_INVALID');
     const modes = new Map<string, string>();
@@ -656,7 +658,8 @@ export class InventoryService {
     await this.remember(c, input, fingerprint, postingId);
     const result = { postingId, documentId: input.documentId, replayed: false };
     await port.posted(c, document, result);
-    for (const id of issueIds) await refreshIssueFulfillment(c, id);
+    for (const id of issueIds)
+      await refreshIssueFulfillment(c, id, input.actorId);
     return result;
   }
   private async remember(

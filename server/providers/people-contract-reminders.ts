@@ -45,7 +45,7 @@ export class ContractReminders {
     const due = rows
       .map((row) => ({
         id: text(row.id),
-        employeeId: text(row.employeeId),
+        employeeId: text(row.personId) || text(row.employeeId),
         name: text(row.name),
         data: (row.data ?? {}) as Record<string, unknown>,
         subjectId: text(row.subjectId),
@@ -71,7 +71,8 @@ export class ContractReminders {
     const accounts = new Map(
       employees.map((row) => [
         text(row.id),
-        text((row.data as Record<string, unknown> | undefined)?.accountId),
+        text(row.accountId) ||
+          text((row.data as Record<string, unknown> | undefined)?.accountId),
       ]),
     );
     const supervisors = await this.supervisorAccounts(employeeIds, today);

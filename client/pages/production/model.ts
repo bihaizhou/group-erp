@@ -289,6 +289,9 @@ export type ProductionEquipment = {
   status: EquipmentStatus;
   location: string | null;
   commissionedOn: string | null;
+  assetId?: string | null;
+  assetCode?: string | null;
+  assetName?: string | null;
   notes: string | null;
   version: number;
   updatedAt: string;
@@ -451,6 +454,12 @@ export type ProductionMaintenance = {
   reportedAt: string;
 };
 
+export type ProductionWeighbillSummary = {
+  trips: number;
+  netTons: number;
+  dryTons: number;
+};
+
 export type ProductionReport = {
   unit: { id: string; code: string; name: string; subjectId: string };
   reportDate: string;
@@ -462,4 +471,5 @@ export type ProductionReport = {
   attendance: AttendanceRoster;
   downtime: ProductionDowntimePage;
   overtime: { records: ProductionOvertime[] };
+  weighbillSummary?: ProductionWeighbillSummary;
 };

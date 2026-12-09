@@ -312,12 +312,8 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
       selections: chain[index].selections.filter((_, i) => i !== position),
     });
   const reset = () => {
-    setChains(structuredClone(settings.values.approvalChains));
-    setChecklists(
-      structuredClone(
-        settings.values.checklists ?? settings.defaults.checklists,
-      ),
-    );
+    setChains(structuredClone(savedState.chains));
+    setChecklists(structuredClone(savedState.checklists));
     setInvalid(null);
     setError(undefined);
   };
@@ -392,7 +388,12 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
       setRevision(response.data.revision);
       setChains(structuredClone(response.data.values.approvalChains));
       setChecklists(structuredClone(response.data.values.checklists));
-      setSaved(JSON.stringify(response.data.values));
+      setSaved(
+        JSON.stringify({
+          chains: response.data.values.approvalChains,
+          checklists: response.data.values.checklists,
+        }),
+      );
       setInvalid(null);
       toaster.show({ type: 'success', title: t('people.approvalSaved') });
     } catch (e) {

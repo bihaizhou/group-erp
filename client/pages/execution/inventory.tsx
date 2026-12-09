@@ -4,11 +4,17 @@ import { Link, Outlet, useLocation } from 'react-router';
 import { ApiClientError } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Plus } from 'lucide-react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import { Button } from '#components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '#components/ui/dropdown-menu';
 import { Input } from '#components/ui/input';
 import { SupplyChainTable } from '#components/supply-chain-table';
 import { StatusBadge } from '#components/status-badge';
@@ -177,10 +183,16 @@ export default function InventoryPage() {
   });
   const quantity = (field: keyof InventoryRow, row: InventoryRow) => {
       const value = row[field];
+      const normalized =
+        typeof value === 'string' && value.trim() !== ''
+          ? value
+          : field === 'reservedQuantity' || field === 'available'
+            ? '0'
+            : null;
       return (
         <span className='whitespace-nowrap tabular-nums'>
-          {typeof value === 'string'
-            ? formatStockQuantity(value, i18n.language)
+          {normalized !== null
+            ? formatStockQuantity(normalized, i18n.language)
             : '—'}{' '}
           {row.material?.baseUnitName ?? ''}
         </span>
@@ -196,8 +208,12 @@ export default function InventoryPage() {
           <div className='max-w-xs'>
             <p className='font-medium'>{row.original.material?.name ?? '—'}</p>
             <p className='mt-1 text-xs text-muted-foreground'>
-              {row.original.material?.code ?? '—'} ·{' '}
-              {row.original.material?.specification ?? ''}
+              {[
+                row.original.material?.code,
+                row.original.material?.specification,
+              ]
+                .filter(Boolean)
+                .join(' · ') || '—'}
             </p>
           </div>
         ),
@@ -355,47 +371,60 @@ export default function InventoryPage() {
         enableSorting: false,
         cell: ({ row }) =>
           view === 'balances' || view === 'reconcile' ? (
-            <div className='flex gap-2'>
+            <div className='flex items-center gap-1'>
               <Button
                 variant='ghost'
                 size='sm'
+                className='shrink-0'
                 nativeButton={false}
                 render={<Link to={facts(row.original, 'movements')} />}
               >
                 {t(ui('movements'))}
               </Button>
-              {!row.original.transferId &&
-                qualityAction.can &&
-                documentCreate.can && (
-                  <Button
-                    variant='ghost'
-                    size='sm'
-                    nativeButton={false}
+              {!row.original.transferId && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
                     render={
-                      <Link
-                        to={{
-                          pathname: '/functions/warehouse/inbounds/new',
-                          search: new URLSearchParams({
-                            subjectId: row.original.subjectId,
-                            warehouseId: row.original.warehouseId ?? '',
-                            kind: 'qualityTransfer',
-                          }).toString(),
-                        }}
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
+                        aria-label={t(ui('rowActions'), {
+                          name:
+                            row.original.material?.name ??
+                            row.original.material?.code ??
+                            '',
+                        })}
                       />
                     }
                   >
-                    {t(ui('actions.quality'))}
-                  </Button>
-                )}
-              {!row.original.transferId && (
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  nativeButton={false}
-                  render={<Link to={facts(row.original, 'reservations')} />}
-                >
-                  {t(ui('reservations'))}
-                </Button>
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align='end' className='w-auto min-w-36'>
+                    {qualityAction.can && documentCreate.can && (
+                      <DropdownMenuItem
+                        render={
+                          <Link
+                            to={{
+                              pathname: '/functions/warehouse/inbounds/new',
+                              search: new URLSearchParams({
+                                subjectId: row.original.subjectId,
+                                warehouseId: row.original.warehouseId ?? '',
+                                kind: 'qualityTransfer',
+                              }).toString(),
+                            }}
+                          />
+                        }
+                      >
+                        {t(ui('actions.quality'))}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      render={<Link to={facts(row.original, 'reservations')} />}
+                    >
+                      {t(ui('reservations'))}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
             </div>
           ) : view === 'reservations' &&

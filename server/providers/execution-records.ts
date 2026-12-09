@@ -304,6 +304,7 @@ export class ExecutionRecords {
               'salesOrderId',
               'transferId',
               'issueRequestId',
+              'countId',
               'originalDocumentId',
             ].flatMap((key) => {
               const value = q[key as keyof ExecutionQuery];

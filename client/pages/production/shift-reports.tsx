@@ -8,6 +8,7 @@ import { StatusBadge } from '#components/status-badge';
 import {
   Ban,
   CheckCircle2,
+  Eye,
   PackagePlus,
   RefreshCw,
   RotateCcw,
@@ -44,6 +45,7 @@ import {
   TableRow,
 } from '#components/ui/table';
 import { useProductionAccess } from './access.js';
+import { ShiftReportTabs } from './shift-report-tabs.js';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import type {
   ProductionSetup,
@@ -97,6 +99,7 @@ export default function ProductionShiftReportsPage() {
   const [reportDate, setReportDate] = useState('');
   const [notice, setNotice] = useState('');
   const [voidingRow, setVoidingRow] = useState<ShiftReport | null>(null);
+  const [detailRow, setDetailRow] = useState<ShiftReport | null>(null);
   const [inputsRow, setInputsRow] = useState<ShiftReport | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const setup = useQuery({
@@ -260,6 +263,7 @@ export default function ProductionShiftReportsPage() {
           </Button>
         }
       />
+      <ShiftReportTabs active='records' />
       {notice ? (
         <p className='text-sm text-muted-foreground' role='status'>
           {notice}
@@ -341,7 +345,7 @@ export default function ProductionShiftReportsPage() {
                 {showField('status') ? (
                   <TableHead>{t('production.statusLabel')}</TableHead>
                 ) : null}
-                <TableHead />
+                <TableHead>{t('production.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -404,8 +408,13 @@ export default function ProductionShiftReportsPage() {
                     (m.role === 'feedstock' || m.role === 'auxiliary') &&
                     Number(m.quantity) > 0,
                 );
-                const hasActiveStockDocs =
-                  linkedInbounds.length > 0 || linkedOutbounds.length > 0;
+                const hasPostedStockDocs =
+                  linkedInbounds.some(
+                    (doc) => doc.stockDocumentStatus === 'posted',
+                  ) ||
+                  linkedOutbounds.some(
+                    (doc) => doc.stockDocumentStatus === 'posted',
+                  );
                 const companySuffix = urlSubjectId
                   ? `?subjectId=${encodeURIComponent(urlSubjectId)}`
                   : '';
@@ -423,8 +432,11 @@ export default function ProductionShiftReportsPage() {
                           : t('production.shiftNight')}
                       </TableCell>
                     ) : null}
-                    <TableCell className='max-w-72 align-top'>
-                      <span className='line-clamp-2 text-sm'>
+                    <TableCell className='min-w-44 max-w-64 whitespace-normal align-top'>
+                      <span
+                        className='line-clamp-2 text-sm'
+                        title={materialSummary(row)}
+                      >
                         {materialSummary(row)}
                       </span>
                     </TableCell>
@@ -455,8 +467,16 @@ export default function ProductionShiftReportsPage() {
                         ) : null}
                       </TableCell>
                     ) : null}
-                    <TableCell>
-                      <div className='flex flex-wrap items-center gap-2'>
+                    <TableCell className='whitespace-normal'>
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          onClick={() => setDetailRow(row)}
+                        >
+                          <Eye className='size-4' />
+                          {t('production.viewShiftReportDetail')}
+                        </Button>
                         {row.status === 'draft' && access.canApprove ? (
                           <Button
                             size='sm'
@@ -484,21 +504,29 @@ export default function ProductionShiftReportsPage() {
                                   {linkedInbounds.length > 1 ? ` #${idx + 1}` : ''}
                                 </Link>
                               ) : (
-                                <StatusBadge
+                                <button
                                   key={doc.stockDocumentId}
-                                  tone={
-                                    doc.stockDocumentStatus === 'posted'
-                                      ? 'success'
-                                      : 'info'
-                                  }
+                                  type='button'
+                                  onClick={() => setDetailRow(row)}
+                                  className='cursor-pointer'
                                 >
-                                  {t(
-                                    doc.stockDocumentStatus === 'posted'
-                                      ? 'production.inboundPostedBadge'
-                                      : 'production.inboundDraftBadge',
-                                  )}
-                                  {linkedInbounds.length > 1 ? ` #${idx + 1}` : ''}
-                                </StatusBadge>
+                                  <StatusBadge
+                                    tone={
+                                      doc.stockDocumentStatus === 'posted'
+                                        ? 'success'
+                                        : 'info'
+                                    }
+                                  >
+                                    {t(
+                                      doc.stockDocumentStatus === 'posted'
+                                        ? 'production.inboundPostedBadge'
+                                        : 'production.inboundDraftBadge',
+                                    )}
+                                    {linkedInbounds.length > 1
+                                      ? ` #${idx + 1}`
+                                      : ''}
+                                  </StatusBadge>
+                                </button>
                               ),
                             )
                           : null}
@@ -531,21 +559,29 @@ export default function ProductionShiftReportsPage() {
                                   {linkedOutbounds.length > 1 ? ` #${idx + 1}` : ''}
                                 </Link>
                               ) : (
-                                <StatusBadge
+                                <button
                                   key={doc.stockDocumentId}
-                                  tone={
-                                    doc.stockDocumentStatus === 'posted'
-                                      ? 'success'
-                                      : 'info'
-                                  }
+                                  type='button'
+                                  onClick={() => setDetailRow(row)}
+                                  className='cursor-pointer'
                                 >
-                                  {t(
-                                    doc.stockDocumentStatus === 'posted'
-                                      ? 'production.outboundPostedBadge'
-                                      : 'production.outboundDraftBadge',
-                                  )}
-                                  {linkedOutbounds.length > 1 ? ` #${idx + 1}` : ''}
-                                </StatusBadge>
+                                  <StatusBadge
+                                    tone={
+                                      doc.stockDocumentStatus === 'posted'
+                                        ? 'success'
+                                        : 'info'
+                                    }
+                                  >
+                                    {t(
+                                      doc.stockDocumentStatus === 'posted'
+                                        ? 'production.outboundPostedBadge'
+                                        : 'production.outboundDraftBadge',
+                                    )}
+                                    {linkedOutbounds.length > 1
+                                      ? ` #${idx + 1}`
+                                      : ''}
+                                  </StatusBadge>
+                                </button>
                               ),
                             )
                           : null}
@@ -563,7 +599,7 @@ export default function ProductionShiftReportsPage() {
                           </Button>
                         ) : null}
                         {row.status === 'confirmed' &&
-                        !hasActiveStockDocs &&
+                        !hasPostedStockDocs &&
                         access.canApprove ? (
                           <Button
                             size='sm'
@@ -614,6 +650,26 @@ export default function ProductionShiftReportsPage() {
           </Table>
         </CardContent>
       </Card>
+      {detailRow ? (
+        <ShiftReportDetailDialog
+          row={detailRow}
+          canApprove={access.canApprove}
+          canViewInbounds={canViewInbounds}
+          canViewOutbounds={canViewOutbounds}
+          companySuffix={
+            urlSubjectId
+              ? `?subjectId=${encodeURIComponent(urlSubjectId)}`
+              : ''
+          }
+          confirming={confirm.isPending}
+          onConfirm={(target) => {
+            confirm.mutate(target, {
+              onSuccess: () => setDetailRow(null),
+            });
+          }}
+          onClose={() => setDetailRow(null)}
+        />
+      ) : null}
       {inputsRow ? (
         <ShiftReportInputsDialog
           row={inputsRow}
@@ -682,6 +738,251 @@ export default function ProductionShiftReportsPage() {
   );
 }
 
+function stockDiff(stock: string | null | undefined, book: string | null | undefined) {
+  if (!stock || book === null || book === undefined) return '—';
+  const value = Number(stock) - Number(book);
+  if (!Number.isFinite(value)) return '—';
+  const formatted = value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  return `${value > 0 ? '+' : ''}${formatted === '-0' ? '0' : formatted}`;
+}
+
+function ShiftReportDetailDialog({
+  row,
+  canApprove,
+  canViewInbounds,
+  canViewOutbounds,
+  companySuffix,
+  confirming,
+  onConfirm,
+  onClose,
+}: {
+  row: ShiftReport;
+  canApprove: boolean;
+  canViewInbounds: boolean;
+  canViewOutbounds: boolean;
+  companySuffix: string;
+  confirming: boolean;
+  onConfirm: (row: ShiftReport) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const detail = useQuery({
+    retry: false,
+    queryKey: ['production-shift-report', row.id],
+    queryFn: ({ signal }) =>
+      api.request<{ data: ShiftReport }>({
+        path: `production/shift-reports/${row.id}`,
+        signal,
+      }),
+  });
+  const current = detail.data?.data ?? row;
+  const groups = (
+    ['feedstock', 'auxiliary', 'product', 'byproduct'] as const
+  )
+    .map((role) => ({
+      role,
+      rows: (current.materials ?? []).filter((m) => m.role === role),
+    }))
+    .filter((g) => g.rows.length > 0);
+  const inputs = current.inputs ?? [];
+
+  return (
+    <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
+      <DialogContent className='flex max-h-[85vh] flex-col overflow-hidden sm:max-w-4xl'>
+        <DialogHeader className='shrink-0'>
+          <DialogTitle>
+            {t('production.shiftReportDetailTitle')} · {current.reportDate}{' '}
+            {current.shift === 'day'
+              ? t('production.shiftDay')
+              : t('production.shiftNight')}
+          </DialogTitle>
+          <DialogDescription>
+            {current.unitName ? `${current.unitName} · ` : ''}
+            {t(`production.shiftReportStatus.${current.status}`)}
+          </DialogDescription>
+        </DialogHeader>
+        <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-sm'>
+          <div className='grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-4'>
+            <div>
+              <div className='text-xs text-muted-foreground'>
+                {t('production.runtimeMinutes')}
+              </div>
+              <div className='font-medium'>
+                {current.runtimeMinutes} {t('production.minuteUnit')}
+              </div>
+            </div>
+            <div>
+              <div className='text-xs text-muted-foreground'>
+                {t('production.downtimeMinutes')}
+              </div>
+              <div className='font-medium'>
+                {current.downtimeMinutes} {t('production.minuteUnit')}
+              </div>
+            </div>
+            <div>
+              <div className='text-xs text-muted-foreground'>
+                {t('production.processedQuantity')}
+              </div>
+              <div className='font-medium'>{current.processedQuantity}</div>
+            </div>
+            <div>
+              <div className='text-xs text-muted-foreground'>
+                {t('production.metalQuantity')} / {t('production.sandQuantity')}
+              </div>
+              <div className='font-medium'>
+                {current.metalQuantity} / {current.sandQuantity}
+              </div>
+            </div>
+          </div>
+          {current.notes ? (
+            <div className='rounded-md border p-3'>
+              <div className='mb-1 text-xs text-muted-foreground'>
+                {t('production.notes')}
+              </div>
+              <div>{current.notes}</div>
+            </div>
+          ) : null}
+          {groups.map((group) => (
+            <div key={group.role} className='space-y-1.5'>
+              <div className='font-medium'>
+                {t(`production.materialRoles.${group.role}`)}
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('production.materialName')}</TableHead>
+                    <TableHead>{t('production.materialQuantity')}</TableHead>
+                    <TableHead>{t('production.materialStock')}</TableHead>
+                    <TableHead>{t('production.materialBook')}</TableHead>
+                    <TableHead>{t('production.materialDifference')}</TableHead>
+                    <TableHead>{t('production.linkedStockDoc')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {group.rows.map((m) => {
+                    const isConsume =
+                      m.role === 'feedstock' || m.role === 'auxiliary';
+                    const canLink = isConsume
+                      ? canViewOutbounds
+                      : canViewInbounds;
+                    const docPath = isConsume
+                      ? `/functions/warehouse/outbounds/${m.stockDocumentId}${companySuffix}`
+                      : `/functions/warehouse/inbounds/${m.stockDocumentId}${companySuffix}`;
+                    const docStatus =
+                      'stockDocumentStatus' in m
+                        ? (m.stockDocumentStatus as string | null)
+                        : null;
+                    return (
+                      <TableRow key={m.id}>
+                        <TableCell>
+                          {m.skuCode ? `${m.skuCode} ` : ''}
+                          {m.skuName ?? m.skuId}{' '}
+                          <span className='text-xs text-muted-foreground'>
+                            {m.unit}
+                          </span>
+                        </TableCell>
+                        <TableCell className='font-medium'>
+                          {m.quantity}
+                        </TableCell>
+                        <TableCell>{m.stockQuantity ?? '—'}</TableCell>
+                        <TableCell className='text-muted-foreground'>
+                          {m.bookQuantity ?? '—'}
+                        </TableCell>
+                        <TableCell>
+                          {stockDiff(m.stockQuantity, m.bookQuantity)}
+                        </TableCell>
+                        <TableCell>
+                          {m.stockDocumentId && docStatus !== 'cancelled' ? (
+                            canLink ? (
+                              <Link
+                                className='text-primary hover:underline'
+                                to={docPath}
+                              >
+                                {docStatus === 'posted'
+                                  ? t('production.docPostedLabel')
+                                  : t('production.docReadyLabel')}
+                              </Link>
+                            ) : (
+                              <StatusBadge
+                                tone={
+                                  docStatus === 'posted' ? 'success' : 'info'
+                                }
+                              >
+                                {docStatus === 'posted'
+                                  ? t('production.docPostedLabel')
+                                  : t('production.docReadyLabel')}
+                              </StatusBadge>
+                            )
+                          ) : (
+                            '—'
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          ))}
+          {inputs.length > 0 ? (
+            <div className='space-y-1.5'>
+              <div className='font-medium'>
+                {t('production.shiftReportInputs')}
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('production.material')}</TableHead>
+                    <TableHead>{t('production.quantity')}</TableHead>
+                    <TableHead>{t('production.inputSource')}</TableHead>
+                    <TableHead>{t('production.notes')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {inputs.map((inp) => (
+                    <TableRow key={inp.id}>
+                      <TableCell>
+                        {inp.skuName || inp.skuCode || inp.skuId}
+                      </TableCell>
+                      <TableCell>
+                        {inp.quantity} {inp.unit ?? ''}
+                      </TableCell>
+                      <TableCell>
+                        {t(
+                          `production.shiftReportInputSource.${inp.sourceType}`,
+                        )}
+                        {inp.stockDocumentCode
+                          ? ` · ${inp.stockDocumentCode}`
+                          : ''}
+                      </TableCell>
+                      <TableCell>{inp.note || '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter className='shrink-0 border-t pt-3'>
+          {current.status === 'draft' && canApprove ? (
+            <Button
+              disabled={confirming}
+              onClick={() => onConfirm(current)}
+            >
+              <CheckCircle2 className='size-4' />
+              {t('production.confirmShiftReport')}
+            </Button>
+          ) : null}
+          <Button variant='outline' onClick={onClose}>
+            {t('production.close')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ShiftReportInputsDialog({
   row,
   onClose,
@@ -694,11 +995,12 @@ function ShiftReportInputsDialog({
   const { t } = useTranslation();
   const api = useApiClient();
   const [report, setReport] = useState(row);
-  const [mode, setMode] = useState<'manual' | 'issue'>('manual');
-  const [materialId, setMaterialId] = useState('');
   const [documentId, setDocumentId] = useState('');
   const [lineId, setLineId] = useState('');
-  const [quantity, setQuantity] = useState('');
+  const [quantityDraft, setQuantityDraft] = useState<{
+    lineId: string;
+    value: string;
+  } | null>(null);
   const [note, setNote] = useState('');
   const [notice, setNotice] = useState('');
   const detail = useQuery({
@@ -721,13 +1023,15 @@ function ShiftReportInputsDialog({
   });
   const current = detail.data?.data ?? report;
   const inputs = current.inputs ?? [];
-  const materials = options.data?.data.materials ?? [];
   const documents = options.data?.data.issueDocuments ?? [];
-  const activeMaterialId = materialId || materials[0]?.id || '';
   const activeDocumentId = documentId || documents[0]?.id || '';
   const document = documents.find((item) => item.id === activeDocumentId);
   const activeLineId = lineId || document?.lines[0]?.id || '';
   const line = document?.lines.find((item) => item.id === activeLineId);
+  const quantity =
+    quantityDraft && quantityDraft.lineId === activeLineId
+      ? quantityDraft.value
+      : (line?.quantity ?? '');
   const apply = (next: ShiftReport) => {
     setReport(next);
     void detail.refetch();
@@ -739,30 +1043,21 @@ function ShiftReportInputsDialog({
       api.request<{ data: ShiftReport }>({
         path: `production/shift-reports/${row.id}/inputs`,
         method: 'POST',
-        json:
-          mode === 'manual'
-            ? {
-                version: current.version,
-                sourceType: 'manual',
-                skuId: activeMaterialId,
-                quantity,
-                note,
-              }
-            : {
-                version: current.version,
-                sourceType: 'issue',
-                skuId: line?.skuId,
-                quantity,
-                note: note || null,
-                issueRequestId: line?.issueRequestId,
-                issueRequestLineId: line?.issueRequestLineId,
-                stockDocumentId: activeDocumentId,
-                stockDocumentLineId: activeLineId,
-              },
+        json: {
+          version: current.version,
+          sourceType: 'issue',
+          skuId: line?.skuId,
+          quantity,
+          note: note || null,
+          issueRequestId: line?.issueRequestId,
+          issueRequestLineId: line?.issueRequestLineId,
+          stockDocumentId: activeDocumentId,
+          stockDocumentLineId: activeLineId,
+        },
       }),
     onSuccess: ({ data }) => {
       setNotice(t('production.shiftReportInputSaved'));
-      setQuantity('');
+      setQuantityDraft(null);
       setNote('');
       apply(data);
     },
@@ -860,74 +1155,47 @@ function ShiftReportInputsDialog({
         </Table>
         {canEdit ? (
           <div className='space-y-3 rounded-md border p-3'>
-            <div className='flex gap-2'>
-              <Button
-                size='sm'
-                variant={mode === 'manual' ? 'default' : 'outline'}
-                onClick={() => setMode('manual')}
-              >
-                {t('production.manualInput')}
-              </Button>
-              <Button
-                size='sm'
-                variant={mode === 'issue' ? 'default' : 'outline'}
-                onClick={() => setMode('issue')}
-              >
-                {t('production.issueInput')}
-              </Button>
+            <div className='text-xs text-muted-foreground'>
+              {t('production.issueInputOnlyHint')}
             </div>
-            {mode === 'manual' ? (
+            <div className='grid gap-2 md:grid-cols-2'>
               <label className='block space-y-1 text-sm'>
-                <span>{t('production.material')}</span>
+                <span>{t('production.issueDocument')}</span>
                 <select
                   className={nativeSelectClass}
-                  value={activeMaterialId}
-                  onChange={(event) => setMaterialId(event.target.value)}
+                  value={activeDocumentId}
+                  onChange={(event) => {
+                    setDocumentId(event.target.value);
+                    setLineId('');
+                    setQuantityDraft(null);
+                  }}
                 >
-                  {materials.map((item) => (
+                  {documents.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.code} {item.name}
-                      {item.unit ? ` (${item.unit})` : ''}
+                      {item.code} {item.occurredOn}
                     </option>
                   ))}
                 </select>
               </label>
-            ) : (
-              <div className='grid gap-2 md:grid-cols-2'>
-                <label className='block space-y-1 text-sm'>
-                  <span>{t('production.issueDocument')}</span>
-                  <select
-                    className={nativeSelectClass}
-                    value={activeDocumentId}
-                    onChange={(event) => {
-                      setDocumentId(event.target.value);
-                      setLineId('');
-                    }}
-                  >
-                    {documents.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.code} {item.occurredOn}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className='block space-y-1 text-sm'>
-                  <span>{t('production.issueLine')}</span>
-                  <select
-                    className={nativeSelectClass}
-                    value={activeLineId}
-                    onChange={(event) => setLineId(event.target.value)}
-                  >
-                    {document?.lines.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.skuCode} {item.skuName} · {item.quantity}{' '}
-                        {item.unit ?? ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
+              <label className='block space-y-1 text-sm'>
+                <span>{t('production.issueLine')}</span>
+                <select
+                  className={nativeSelectClass}
+                  value={activeLineId}
+                  onChange={(event) => {
+                    setLineId(event.target.value);
+                    setQuantityDraft(null);
+                  }}
+                >
+                  {document?.lines.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.skuCode} {item.skuName} · {item.quantity}{' '}
+                      {item.unit ?? ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <div className='grid gap-2 md:grid-cols-3'>
               <label className='block space-y-1 text-sm'>
                 <span>{t('production.quantity')}</span>
@@ -936,7 +1204,12 @@ function ShiftReportInputsDialog({
                   min='0'
                   step='0.000001'
                   value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
+                  onChange={(event) =>
+                    setQuantityDraft({
+                      lineId: activeLineId,
+                      value: event.target.value,
+                    })
+                  }
                 />
               </label>
               <label className='block space-y-1 text-sm md:col-span-2'>
@@ -949,12 +1222,7 @@ function ShiftReportInputsDialog({
             </div>
             <Button
               size='sm'
-              disabled={
-                add.isPending ||
-                !quantity ||
-                !activeMaterialId ||
-                (mode === 'issue' && (!activeLineId || !line))
-              }
+              disabled={add.isPending || !quantity || !activeLineId || !line}
               onClick={() => add.mutate()}
             >
               <PackagePlus className='size-4' />

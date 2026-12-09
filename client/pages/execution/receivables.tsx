@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { Download, Printer } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
+import { DatePicker } from '#components/date-picker';
 import {
   buildExcelCsv,
   downloadCsvFile,
   escapeHtml,
   printHtmlVoucher,
 } from '#lib/data-exchange';
+import { businessDate } from '#lib/business-date';
 import { PageHeader } from '#components/page-header';
+import { ReadOnlyNotice } from '#components/read-only-notice';
 import { StatusBadge } from '#components/status-badge';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -44,7 +48,6 @@ import {
 } from './controls.js';
 import {
   ui,
-  useExecutionCan,
   useExecutionQuery,
   useExecutionRefresh,
 } from './hooks.js';
@@ -65,6 +68,7 @@ type Receivable = {
   customer: Choice | null;
   order: Choice | null;
   document: Choice | null;
+  sku?: Choice | null;
 };
 type Payment = {
   id: string;
@@ -86,18 +90,33 @@ const tone = (status: string) =>
         ? ('warning' as const)
         : ('neutral' as const);
 
+const formatAmount = (value: string | null | undefined, locale: string) => {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return value;
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+};
+
 export default function ReceivablesPage() {
   const { t, i18n } = useTranslation(),
     [params] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '',
+    today = businessDate(),
     [status, setStatus] = useState(''),
     [customerId, setCustomerId] = useState(''),
     [customer, setCustomer] = useState<Choice | null>(null),
     [page, setPage] = useState(1),
     [detailId, setDetailId] = useState(''),
     [paymentOpen, setPaymentOpen] = useState(false),
+    [editOpen, setEditOpen] = useState(false),
+    [editAmount, setEditAmount] = useState(''),
+    [editDueDate, setEditDueDate] = useState(''),
+    [editNote, setEditNote] = useState(''),
     [amount, setAmount] = useState(''),
-    [paidAt, setPaidAt] = useState(() => new Date().toISOString().slice(0, 10)),
+    [paidAt, setPaidAt] = useState(() => businessDate()),
     [method, setMethod] = useState('bank_transfer'),
     [reference, setReference] = useState(''),
     [note, setNote] = useState(''),
@@ -106,12 +125,11 @@ export default function ReceivablesPage() {
     api = useApiClient(),
     toast = useToaster(),
     refresh = useExecutionRefresh(),
-    canSalesWrite = useExecutionCan('sales.orders', 'update').can,
     { can: canFinanceManage } = useCan({
       resource: { type: 'settings', id: 'finance' },
       action: 'manage',
     }),
-    canWrite = canSalesWrite || canFinanceManage;
+    canWrite = canFinanceManage;
   const list = useExecutionQuery<Page>(
     'sales/receivables',
     {
@@ -128,9 +146,44 @@ export default function ReceivablesPage() {
     {},
     Boolean(subjectId && detailId),
   );
+  const openEdit = () => {
+    const row = detail.data?.data;
+    if (!row) return;
+    setEditAmount(row.priced ? row.amount : '');
+    setEditDueDate(row.dueDate ?? '');
+    setEditNote('');
+    setFormError(undefined);
+    setEditOpen(true);
+  };
+  const submitEdit = async () => {
+    const row = detail.data?.data;
+    if (!row) return;
+    setPending(true);
+    setFormError(undefined);
+    try {
+      await api.request({
+        path: `sales/receivables/${detailId}`,
+        method: 'PATCH',
+        json: {
+          ...(!row.priced && editAmount.trim()
+            ? { amount: editAmount.trim() }
+            : {}),
+          dueDate: editDueDate.trim() || null,
+          ...(editNote.trim() ? { note: editNote.trim() } : {}),
+        },
+      });
+      setEditOpen(false);
+      void refresh();
+      toast.show({ type: 'success', title: t(ui('receivables.updatedToast')) });
+    } catch (error) {
+      setFormError(error);
+    } finally {
+      setPending(false);
+    }
+  };
   const openPayment = () => {
     setAmount(detail.data?.data.outstanding ?? '');
-    setPaidAt(new Date().toISOString().slice(0, 10));
+    setPaidAt(businessDate());
     setMethod('bank_transfer');
     setReference('');
     setNote('');
@@ -166,6 +219,18 @@ export default function ReceivablesPage() {
   const pageFields = usePageFieldVisibility('sales-receivables');
   const showField = (field: string) =>
     pageFields.visible('sales.receivable', field);
+  const isOverdue = (row: Receivable) =>
+    Boolean(
+      row.dueDate &&
+        row.status !== 'paid' &&
+        row.status !== 'void' &&
+        Number(row.outstanding) > 0 &&
+        row.dueDate < today,
+    );
+  const documentUrl = (documentId: string) =>
+    `/functions/warehouse/outbounds/${encodeURIComponent(documentId)}?subjectId=${encodeURIComponent(subjectId)}`;
+  const orderUrl = (orderId: string) =>
+    `/functions/sales/orders/${encodeURIComponent(orderId)}?subjectId=${encodeURIComponent(subjectId)}`;
   return (
     <PageContainer>
       <PageHeader
@@ -183,17 +248,17 @@ export default function ReceivablesPage() {
                   {
                     key: 'documentId',
                     label: t(ui('receivables.document')),
-                    value: (r) => r.document?.code ?? r.documentId,
+                    value: (r) => r.document?.code ?? '—',
                   },
                   {
                     key: 'orderId',
                     label: t(ui('receivables.order')),
-                    value: (r) => r.order?.code ?? r.orderId,
+                    value: (r) => r.order?.code ?? '—',
                   },
                   {
                     key: 'customerId',
                     label: t(ui('receivables.customer')),
-                    value: (r) => r.customer?.name ?? r.customerId,
+                    value: (r) => r.customer?.name ?? '—',
                   },
                   { key: 'amount', label: t(ui('receivables.amount')) },
                   { key: 'paidAmount', label: t(ui('receivables.paid')) },
@@ -209,7 +274,7 @@ export default function ReceivablesPage() {
                   },
                 ]);
                 downloadCsvFile(
-                  `${t(ui('receivables.exportFilename'))}-${new Date().toISOString().slice(0, 10)}.csv`,
+                  `${t(ui('receivables.exportFilename'))}-${today}.csv`,
                   csv,
                 );
               }}
@@ -244,11 +309,11 @@ export default function ReceivablesPage() {
                       ${rows
                         .map(
                           (r) => `<tr>
-                            <td>${escapeHtml(r.document?.code ?? r.documentId)}</td>
-                            <td>${escapeHtml(r.customer?.name ?? r.customerId)}</td>
-                            <td class="num">${escapeHtml(r.amount)} ${escapeHtml(r.currency)}</td>
-                            <td class="num">${escapeHtml(r.paidAmount)}</td>
-                            <td class="num">${escapeHtml(r.outstanding)}</td>
+                            <td>${escapeHtml(r.document?.code ?? '—')}</td>
+                            <td>${escapeHtml(r.customer?.name ?? '—')}</td>
+                            <td class="num">${escapeHtml(formatAmount(r.amount, i18n.language))} ${escapeHtml(r.currency)}</td>
+                            <td class="num">${escapeHtml(formatAmount(r.paidAmount, i18n.language))}</td>
+                            <td class="num">${escapeHtml(formatAmount(r.outstanding, i18n.language))}</td>
                             <td>${escapeHtml(t(ui(`receivableStatus.${r.status}`)))}</td>
                           </tr>`,
                         )
@@ -271,6 +336,7 @@ export default function ReceivablesPage() {
           </div>
         }
       />
+      <ReadOnlyNotice canManage={canWrite} />
       <div className='flex flex-wrap items-end gap-3'>
         <div className='flex w-52 flex-col gap-1.5'>
           <Label>{t(ui('receivables.status'))}</Label>
@@ -313,89 +379,159 @@ export default function ReceivablesPage() {
       ) : list.isLoading ? (
         <Loading />
       ) : !list.data?.data.length ? (
-        <EmptyState type={status || customerId ? 'noMatches' : 'empty'} />
+        status || customerId ? (
+          <EmptyState type='noMatches' />
+        ) : (
+          <div className='flex min-h-48 flex-col items-center justify-center rounded-lg border px-6 py-10 text-center'>
+            <p className='text-sm font-medium'>
+              {t(ui('receivables.emptyTitle'))}
+            </p>
+            <p className='mt-1 text-sm text-muted-foreground'>
+              {t(ui('receivables.emptyHint'))}
+            </p>
+          </div>
+        )
       ) : (
         <>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {showField('documentId') && (
-                  <TableHead>{t(ui('receivables.document'))}</TableHead>
-                )}
-                {showField('customerId') && (
-                  <TableHead>{t(ui('receivables.customer'))}</TableHead>
-                )}
-                {showField('amount') && (
-                  <TableHead className='text-right'>
-                    {t(ui('receivables.amount'))}
-                  </TableHead>
-                )}
-                {showField('paid') && (
-                  <TableHead className='text-right'>
-                    {t(ui('receivables.paid'))}
-                  </TableHead>
-                )}
-                {showField('outstanding') && (
-                  <TableHead className='text-right'>
-                    {t(ui('receivables.outstanding'))}
-                  </TableHead>
-                )}
-                {showField('status') && (
-                  <TableHead>{t(ui('receivables.status'))}</TableHead>
-                )}
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.data.data.map((row) => (
-                <TableRow key={row.id}>
+          <div className='overflow-x-auto rounded-lg border'>
+            <Table>
+              <TableHeader>
+                <TableRow>
                   {showField('documentId') && (
-                    <TableCell>
-                      {row.document?.code ?? row.order?.code ?? row.id}
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('receivables.document'))}
+                    </TableHead>
                   )}
+                  <TableHead className='whitespace-nowrap'>
+                    {t(ui('receivables.material'))}
+                  </TableHead>
                   {showField('customerId') && (
-                    <TableCell>
-                      {row.customer
-                        ? `${row.customer.code} · ${row.customer.name}`
-                        : row.customerId}
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('receivables.customer'))}
+                    </TableHead>
                   )}
                   {showField('amount') && (
-                    <TableCell className='text-right'>
-                      {row.amount} {row.currency}
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t(ui('receivables.amount'))}
+                    </TableHead>
                   )}
                   {showField('paid') && (
-                    <TableCell className='text-right'>
-                      {row.paidAmount}
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t(ui('receivables.paid'))}
+                    </TableHead>
                   )}
                   {showField('outstanding') && (
-                    <TableCell className='text-right'>
-                      {row.outstanding}
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t(ui('receivables.outstanding'))}
+                    </TableHead>
+                  )}
+                  {showField('dueDate') && (
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('receivables.dueDate'))}
+                    </TableHead>
                   )}
                   {showField('status') && (
-                    <TableCell>
-                      <StatusBadge tone={tone(row.status)}>
-                        {t(ui(`receivableStatus.${row.status}`))}
-                      </StatusBadge>
-                    </TableCell>
+                    <TableHead className='whitespace-nowrap'>
+                      {t(ui('receivables.status'))}
+                    </TableHead>
                   )}
-                  <TableCell className='text-right'>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => setDetailId(row.id)}
-                    >
-                      {t(ui('receivables.detail'))}
-                    </Button>
-                  </TableCell>
+                  <TableHead />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {list.data.data.map((row) => (
+                  <TableRow key={row.id}>
+                    {showField('documentId') && (
+                      <TableCell
+                        className='max-w-44 truncate font-mono text-xs'
+                        title={row.document?.code ?? row.order?.code ?? undefined}
+                      >
+                        {row.document?.code ? (
+                          <Link
+                            to={documentUrl(row.documentId)}
+                            className='font-medium text-primary underline-offset-4 hover:underline'
+                          >
+                            {row.document.code}
+                          </Link>
+                        ) : row.order?.code ? (
+                          <Link
+                            to={orderUrl(row.orderId)}
+                            className='font-medium text-primary underline-offset-4 hover:underline'
+                          >
+                            {row.order.code}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                    )}
+                    <TableCell className='whitespace-nowrap font-medium'>
+                      {row.sku ? row.sku.name : '—'}
+                    </TableCell>
+                    {showField('customerId') && (
+                      <TableCell
+                        className='max-w-44 truncate'
+                        title={
+                          row.customer
+                            ? `${row.customer.code} · ${row.customer.name}`
+                            : undefined
+                        }
+                      >
+                        {row.customer
+                          ? `${row.customer.code} · ${row.customer.name}`
+                          : '—'}
+                      </TableCell>
+                    )}
+                    {showField('amount') && (
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {formatAmount(row.amount, i18n.language)} {row.currency}
+                      </TableCell>
+                    )}
+                    {showField('paid') && (
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {formatAmount(row.paidAmount, i18n.language)}{' '}
+                        {row.currency}
+                      </TableCell>
+                    )}
+                    {showField('outstanding') && (
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {formatAmount(row.outstanding, i18n.language)}{' '}
+                        {row.currency}
+                      </TableCell>
+                    )}
+                    {showField('dueDate') && (
+                      <TableCell className='whitespace-nowrap tabular-nums'>
+                        <div className='flex items-center gap-1.5'>
+                          <span>{row.dueDate ?? '—'}</span>
+                          {isOverdue(row) && (
+                            <Badge variant='destructive'>
+                              {t(ui('receivables.overdue'))}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                    )}
+                    {showField('status') && (
+                      <TableCell className='whitespace-nowrap'>
+                        <StatusBadge tone={tone(row.status)}>
+                          {t(ui(`receivableStatus.${row.status}`))}
+                        </StatusBadge>
+                      </TableCell>
+                    )}
+                    <TableCell className='whitespace-nowrap text-right'>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => setDetailId(row.id)}
+                      >
+                        {t(ui('receivables.detail'))}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
           <Pagination
             page={page}
             total={list.data.meta.total}
@@ -432,13 +568,45 @@ export default function ReceivablesPage() {
                   <div className='text-muted-foreground'>
                     {t(ui('receivables.document'))}
                   </div>
-                  <div>{detail.data.data.document?.code ?? '—'}</div>
+                  <div className='font-mono text-xs'>
+                    {detail.data.data.document?.code ? (
+                      <Link
+                        to={documentUrl(detail.data.data.documentId)}
+                        className='font-medium text-primary underline-offset-4 hover:underline'
+                      >
+                        {detail.data.data.document.code}
+                      </Link>
+                    ) : (
+                      '—'
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className='text-muted-foreground'>
                     {t(ui('receivables.order'))}
                   </div>
-                  <div>{detail.data.data.order?.code ?? '—'}</div>
+                  <div className='font-mono text-xs'>
+                    {detail.data.data.order?.code ? (
+                      <Link
+                        to={orderUrl(detail.data.data.orderId)}
+                        className='font-medium text-primary underline-offset-4 hover:underline'
+                      >
+                        {detail.data.data.order.code}
+                      </Link>
+                    ) : (
+                      '—'
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-muted-foreground'>
+                    {t(ui('receivables.material'))}
+                  </div>
+                  <div className='font-medium'>
+                    {detail.data.data.sku
+                      ? `${detail.data.data.sku.code} · ${detail.data.data.sku.name}`
+                      : '—'}
+                  </div>
                 </div>
                 <div>
                   <div className='text-muted-foreground'>
@@ -450,23 +618,43 @@ export default function ReceivablesPage() {
                 </div>
                 <div>
                   <div className='text-muted-foreground'>
+                    {t(ui('receivables.dueDate'))}
+                  </div>
+                  <div className='flex items-center gap-1.5 tabular-nums'>
+                    <span>{detail.data.data.dueDate ?? '—'}</span>
+                    {isOverdue(detail.data.data) && (
+                      <Badge variant='destructive'>
+                        {t(ui('receivables.overdue'))}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-muted-foreground'>
                     {t(ui('receivables.amount'))}
                   </div>
-                  <div>
-                    {detail.data.data.amount} {detail.data.data.currency}
+                  <div className='tabular-nums'>
+                    {formatAmount(detail.data.data.amount, i18n.language)}{' '}
+                    {detail.data.data.currency}
                   </div>
                 </div>
                 <div>
                   <div className='text-muted-foreground'>
                     {t(ui('receivables.paid'))}
                   </div>
-                  <div>{detail.data.data.paidAmount}</div>
+                  <div className='tabular-nums'>
+                    {formatAmount(detail.data.data.paidAmount, i18n.language)}{' '}
+                    {detail.data.data.currency}
+                  </div>
                 </div>
                 <div>
                   <div className='text-muted-foreground'>
                     {t(ui('receivables.outstanding'))}
                   </div>
-                  <div>{detail.data.data.outstanding}</div>
+                  <div className='tabular-nums'>
+                    {formatAmount(detail.data.data.outstanding, i18n.language)}{' '}
+                    {detail.data.data.currency}
+                  </div>
                 </div>
               </div>
               {!detail.data.data.priced ? (
@@ -479,13 +667,22 @@ export default function ReceivablesPage() {
                   <h3 className='text-sm font-medium'>
                     {t(ui('receivables.payments'))}
                   </h3>
-                  {canWrite &&
-                  detail.data.data.status !== 'void' &&
-                  detail.data.data.outstanding !== '0' ? (
-                    <Button size='sm' onClick={openPayment}>
-                      {t(ui('receivables.registerPayment'))}
-                    </Button>
-                  ) : null}
+                  <div className='flex items-center gap-2'>
+                    {canWrite && detail.data.data.status !== 'void' ? (
+                      <Button size='sm' variant='outline' onClick={openEdit}>
+                        {detail.data.data.priced
+                          ? t(ui('receivables.editDueDate'))
+                          : t(ui('receivables.editAmountAndDueDate'))}
+                      </Button>
+                    ) : null}
+                    {canWrite &&
+                    detail.data.data.status !== 'void' &&
+                    detail.data.data.outstanding !== '0' ? (
+                      <Button size='sm' onClick={openPayment}>
+                        {t(ui('receivables.registerPayment'))}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
                 {!detail.data.data.payments.length ? (
                   <p className='text-sm text-muted-foreground'>
@@ -514,8 +711,9 @@ export default function ReceivablesPage() {
                               ? t(ui(`receivables.methods.${payment.method}`))
                               : payment.method}
                           </TableCell>
-                          <TableCell className='text-right'>
-                            {payment.amount}
+                          <TableCell className='text-right tabular-nums'>
+                            {formatAmount(payment.amount, i18n.language)}{' '}
+                            {detail.data?.data.currency}
                           </TableCell>
                           <TableCell>{payment.reference ?? '—'}</TableCell>
                         </TableRow>
@@ -526,6 +724,75 @@ export default function ReceivablesPage() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className='sm:max-w-md'>
+          <DialogHeader>
+            <DialogTitle>
+              {detail.data?.data.priced
+                ? t(ui('receivables.editDueDateTitle'))
+                : t(ui('receivables.editAmountTitle'))}
+            </DialogTitle>
+            <DialogDescription>
+              {detail.data?.data.priced
+                ? t(ui('receivables.editDueDateDescription'))
+                : t(ui('receivables.editAmountDescription'))}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='flex flex-col gap-4'>
+            {!detail.data?.data.priced ? (
+              <div className='flex flex-col gap-2'>
+                <Label htmlFor='receivable-edit-amount'>
+                  {t(ui('receivables.amount'))} ({detail.data?.data.currency ?? 'CNY'})
+                </Label>
+                <Input
+                  id='receivable-edit-amount'
+                  inputMode='decimal'
+                  value={editAmount}
+                  onChange={(event) => setEditAmount(event.target.value)}
+                  placeholder={t(ui('receivables.amountPlaceholder'))}
+                />
+              </div>
+            ) : null}
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='receivable-edit-due'>
+                {t(ui('receivables.dueDate'))}
+              </Label>
+              <DatePicker
+                id='receivable-edit-due'
+                label={t(ui('receivables.dueDate'))}
+                value={editDueDate}
+                onChange={setEditDueDate}
+              />
+            </div>
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='receivable-edit-note'>
+                {t(ui('receivables.note'))}
+              </Label>
+              <Textarea
+                id='receivable-edit-note'
+                rows={2}
+                maxLength={500}
+                value={editNote}
+                onChange={(event) => setEditNote(event.target.value)}
+              />
+            </div>
+            {formError ? <ErrorNotice error={formError} /> : null}
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setEditOpen(false)}>
+              {t(ui('cancel'))}
+            </Button>
+            <Button
+              disabled={
+                pending || (!detail.data?.data.priced && !editAmount.trim() && !editDueDate.trim())
+              }
+              onClick={() => void submitEdit()}
+            >
+              {t(ui('save'))}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
@@ -548,9 +815,12 @@ export default function ReceivablesPage() {
                 onChange={(event) => setAmount(event.target.value)}
               />
               {detail.data?.data.outstanding ? (
-                <p className='text-xs text-muted-foreground'>
+                <p className='text-xs text-muted-foreground tabular-nums'>
                   {t(ui('receivables.outstandingHint'), {
-                    amount: detail.data.data.outstanding,
+                    amount: formatAmount(
+                      detail.data.data.outstanding,
+                      i18n.language,
+                    ),
                     currency: detail.data.data.currency,
                   })}
                 </p>
@@ -560,11 +830,11 @@ export default function ReceivablesPage() {
               <Label htmlFor='payment-date'>
                 {t(ui('receivables.paidAt'))}
               </Label>
-              <Input
+              <DatePicker
                 id='payment-date'
-                type='date'
+                label={t(ui('receivables.paidAt'))}
                 value={paidAt}
-                onChange={(event) => setPaidAt(event.target.value)}
+                onChange={setPaidAt}
               />
             </div>
             <div className='flex flex-col gap-2'>
@@ -603,7 +873,7 @@ export default function ReceivablesPage() {
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
-            {formError ? <ErrorNotice error={formError} committed /> : null}
+            {formError ? <ErrorNotice error={formError} /> : null}
           </div>
           <DialogFooter>
             <Button variant='outline' onClick={() => setPaymentOpen(false)}>

@@ -90,6 +90,12 @@ const displayRate = (
   return `${displayNumber(value, language)}%`;
 };
 
+const shiftDate = (base: string, days: number): string => {
+  const value = new Date(`${base}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
+
 /**
  * Keeps the current company in the URL when jumping to another module, so the
  * destination page's CompanyGate does not silently switch context.
@@ -437,8 +443,8 @@ function UnitOutputCard({
         {units.length ? (
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead scope='col' className='sticky left-0 z-10 bg-muted'>
+              <TableRow className='bg-muted/50 hover:bg-muted/50'>
+                <TableHead scope='col' className='min-w-40'>
                   {t('operations.unit')}
                 </TableHead>
                 {showField('processed') ? (
@@ -471,7 +477,7 @@ function UnitOutputCard({
                     : 0;
                 return (
                   <TableRow key={unit.unitId}>
-                    <TableCell className='sticky left-0 z-10 max-w-56 truncate bg-card font-medium'>
+                    <TableCell className='max-w-56 truncate font-medium'>
                       {unit.unitName}
                     </TableCell>
                     {showField('processed') ? (
@@ -894,15 +900,12 @@ function CompanyComparison({
     partial((item) => item.people === null);
   const head = (
     <TableHeader>
-      <TableRow>
+      <TableRow className='bg-muted/50 hover:bg-muted/50'>
         {columns.map((column, index) => (
           <TableHead
             key={column.field}
             scope='col'
-            className={cn(
-              index === 0 && 'sticky left-0 z-10 bg-muted',
-              index > 0 && 'text-right',
-            )}
+            className={cn(index === 0 ? 'min-w-44' : 'text-right')}
           >
             {column.label}
           </TableHead>
@@ -925,13 +928,8 @@ function CompanyComparison({
             <TableBody>
               {['one', 'two', 'three', 'four', 'five'].map((row) => (
                 <TableRow key={row}>
-                  {columns.map((column, index) => (
-                    <TableCell
-                      key={column.field}
-                      className={cn(
-                        index === 0 && 'sticky left-0 z-10 bg-card',
-                      )}
-                    >
+                  {columns.map((column) => (
+                    <TableCell key={column.field}>
                       <Skeleton className='h-4 w-full max-w-24' />
                     </TableCell>
                   ))}
@@ -948,7 +946,7 @@ function CompanyComparison({
                   key={item.subjectId ?? item.subjectName ?? item.date}
                   className='group/row'
                 >
-                  <TableCell className='sticky left-0 z-10 bg-card group-hover/row:bg-muted/50'>
+                  <TableCell>
                     <button
                       type='button'
                       onClick={() => onSelect(item.subjectId ?? '')}
@@ -1022,9 +1020,7 @@ function CompanyComparison({
               ))}
               {data.items.length > 1 ? (
                 <TableRow className='border-t-2 font-medium'>
-                  <TableCell className='sticky left-0 z-10 bg-card'>
-                    {t('operations.companiesTotal')}
-                  </TableCell>
+                  <TableCell>{t('operations.companiesTotal')}</TableCell>
                   {showField('processed') ? (
                     <TableCell className='text-right tabular-nums'>
                       {data.items.every((item) => item.production === null)
@@ -1203,7 +1199,9 @@ export default function OperationsOverviewPage() {
   const [params, setParams] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
   const [view, setView] = useState<'summary' | 'companies'>('summary');
-  const [date, setDate] = useState(() => businessDate());
+  const todayStr = businessDate();
+  const yesterdayStr = shiftDate(todayStr, -1);
+  const [date, setDate] = useState(() => todayStr);
   const overview = useQuery({
     retry: false,
     placeholderData: keepPreviousData,
@@ -1281,7 +1279,7 @@ export default function OperationsOverviewPage() {
         }
       >
         <div className='flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'>
-          <div className='grid gap-2 sm:flex sm:flex-wrap sm:items-center'>
+          <div className='flex flex-wrap items-center gap-2'>
             <div className='w-full sm:w-40'>
               <DatePicker
                 value={date}
@@ -1290,6 +1288,24 @@ export default function OperationsOverviewPage() {
                   if (next) setDate(next);
                 }}
               />
+            </div>
+            <div className='inline-flex items-center gap-1'>
+              <Button
+                type='button'
+                size='sm'
+                variant={date === yesterdayStr ? 'secondary' : 'outline'}
+                onClick={() => setDate(yesterdayStr)}
+              >
+                {t('operations.yesterday')}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                variant={date === todayStr ? 'secondary' : 'outline'}
+                onClick={() => setDate(todayStr)}
+              >
+                {t('operations.today')}
+              </Button>
             </div>
           </div>
           <TabsList

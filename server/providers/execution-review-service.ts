@@ -384,6 +384,7 @@ export class ExecutionReviewService {
       values: saved.values,
       schemaVersion: 1,
       readMode: 'snapshot',
+      fields: reviewRuleFields(this.runtime, kind, executionRuleGroup.key),
     };
   }
 }

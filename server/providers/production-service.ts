@@ -1002,28 +1002,49 @@ export class ProductionService {
         ]),
     });
     const report = row ? await this.shiftReportDetail(row) : null;
-    const [attendance, downtime, overtime, equipment] = await Promise.all([
-      this.roster(
-        principal,
-        {
-          unitId: query.unitId,
-          workDate: query.reportDate,
-          shift: query.shift,
-        },
-        scope,
+    const [attendance, downtime, overtime, equipment, weighbillRows] =
+      await Promise.all([
+        this.roster(
+          principal,
+          {
+            unitId: query.unitId,
+            workDate: query.reportDate,
+            shift: query.shift,
+          },
+          scope,
+        ),
+        this.listDowntimeEvents(
+          principal,
+          { unitId: query.unitId, date: query.reportDate, shift: query.shift },
+          scope,
+        ),
+        this.listOvertime(
+          principal,
+          { unitId: query.unitId, businessDate: query.reportDate },
+          scope,
+        ),
+        this.listEquipment(principal, { unitId: query.unitId }, scope),
+        this.database
+          .repository('prdSlagWeighbills')
+          .findMany({
+            filter: { subjectId, businessDate: query.reportDate },
+            limit: 5000,
+          })
+          .catch(() => [] as Row[]),
+      ]);
+    const activeWeighbills = weighbillRows.filter(
+      (wb) => text(wb.status) !== 'void',
+    );
+    const roundTons = (value: number) => Math.round(value * 1000) / 1000;
+    const weighbillSummary = {
+      trips: activeWeighbills.length,
+      netTons: roundTons(
+        activeWeighbills.reduce((sum, wb) => sum + number(wb.netTons), 0),
       ),
-      this.listDowntimeEvents(
-        principal,
-        { unitId: query.unitId, date: query.reportDate },
-        scope,
+      dryTons: roundTons(
+        activeWeighbills.reduce((sum, wb) => sum + number(wb.dryTons), 0),
       ),
-      this.listOvertime(
-        principal,
-        { unitId: query.unitId, businessDate: query.reportDate },
-        scope,
-      ),
-      this.listEquipment(principal, { unitId: query.unitId }, scope),
-    ]);
+    };
     return {
       unit: {
         id: text(unit.id),
@@ -1050,6 +1071,7 @@ export class ProductionService {
       attendance,
       downtime,
       overtime,
+      weighbillSummary,
     };
   }
 
@@ -1733,6 +1755,23 @@ export class ProductionService {
     return { id, status: 'published' };
   }
 
+  private async validateEquipmentAsset(
+    subjectId: string,
+    assetId: string | null | undefined,
+  ): Promise<Row | null> {
+    if (!assetId) return null;
+    const asset = await this.database
+      .repository('assets')
+      .findOne({ filter: { id: assetId } });
+    if (!asset)
+      throw new ProductionError('PRODUCTION_INVALID', 'ASSET_NOT_FOUND');
+    if (text(asset.subjectId) !== subjectId)
+      throw new ProductionError('PRODUCTION_FORBIDDEN', 'ASSET_SUBJECT_MISMATCH');
+    if (text(asset.status) === 'scrapped')
+      throw new ProductionError('PRODUCTION_INVALID', 'ASSET_SCRAPPED');
+    return asset;
+  }
+
   async listEquipment(
     principal: ProductionPrincipal,
     query: { unitId?: string },
@@ -1755,7 +1794,24 @@ export class ProductionService {
       limit: 5000,
       sort: (sort) => [sort.field('code').asc()],
     });
-    return { equipment: rows.map((row) => this.equipmentView(row)) };
+    const assetIds = [
+      ...new Set(rows.map((row) => text(row.assetId)).filter(Boolean)),
+    ];
+    const assets = assetIds.length
+      ? await this.database.repository('assets').findMany({
+          filter: (f) =>
+            f.or(assetIds.map((assetId) => f.string('id').eq(assetId))),
+          limit: 5000,
+        })
+      : [];
+    const assetsById = new Map(
+      assets.map((asset) => [text(asset.id), asset] as const),
+    );
+    return {
+      equipment: rows.map((row) =>
+        this.equipmentView(row, assetsById.get(text(row.assetId)) ?? null),
+      ),
+    };
   }
 
   async createEquipment(
@@ -1768,6 +1824,7 @@ export class ProductionService {
     const unit = await this.findUnit(input.unitId);
     const subjectId = text(unit.subjectId);
     await this.resolveSubject(principal, subjectId, scope, true);
+    const asset = await this.validateEquipmentAsset(subjectId, input.assetId);
     const duplicate = await this.database.repository('prdEquipment').exists({
       filter: { subjectId, code: input.code },
     });
@@ -1800,6 +1857,7 @@ export class ProductionService {
       (await this.database
         .repository('prdEquipment')
         .findOne({ filter: { id } }))!,
+      asset,
     );
   }
 
@@ -1819,6 +1877,8 @@ export class ProductionService {
     await this.resolveSubject(principal, text(row.subjectId), scope, true);
     if (number(row.version) !== input.version)
       throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+    if (input.assetId !== undefined)
+      await this.validateEquipmentAsset(text(row.subjectId), input.assetId);
     const equipmentUpdated = await this.database
       .repository('prdEquipment')
       .updateMany({
@@ -1830,6 +1890,7 @@ export class ProductionService {
             ? { criticality: input.criticality }
             : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.assetId !== undefined ? { assetId: input.assetId } : {}),
           ...(input.location !== undefined ? { location: input.location } : {}),
           ...(input.commissionedOn !== undefined
             ? { commissionedOn: input.commissionedOn }
@@ -1842,11 +1903,15 @@ export class ProductionService {
       });
     if (equipmentUpdated.updatedCount === 0)
       throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
-    return this.equipmentView(
-      (await this.database
-        .repository('prdEquipment')
-        .findOne({ filter: { id } }))!,
-    );
+    const updatedRow = (await this.database
+      .repository('prdEquipment')
+      .findOne({ filter: { id } }))!;
+    const linkedAsset = text(updatedRow.assetId)
+      ? await this.database
+          .repository('assets')
+          .findOne({ filter: { id: text(updatedRow.assetId) } })
+      : null;
+    return this.equipmentView(updatedRow, linkedAsset);
   }
 
   async listMaintenancePlans(
@@ -2277,16 +2342,100 @@ export class ProductionService {
           updatedAt: now,
         } as never,
       });
-      if (next === 'in_progress')
-        await c.repository('prdEquipment').updateMany({
-          filter: { id: text(row.equipmentId) },
-          values: { status: 'maintenance', updatedAt: now } as never,
-        });
-      if (next === 'completed' || next === 'cancelled')
-        await c.repository('prdEquipment').updateMany({
-          filter: { id: text(row.equipmentId) },
-          values: { status: 'active', updatedAt: now } as never,
-        });
+      const equipmentId = text(row.equipmentId);
+      const eqRow = await c
+        .repository('prdEquipment')
+        .findOne({ filter: { id: equipmentId } });
+      const linkedAssetId = eqRow ? text(eqRow.assetId) : '';
+      if (next === 'in_progress') {
+        if (eqRow && text(eqRow.status) !== 'retired')
+          await c.repository('prdEquipment').updateMany({
+            filter: { id: equipmentId },
+            values: { status: 'maintenance', updatedAt: now } as never,
+          });
+        if (linkedAssetId) {
+          const asset = await c
+            .repository('assets')
+            .findOne({ filter: { id: linkedAssetId } });
+          if (
+            asset &&
+            text(asset.status) !== 'scrapped' &&
+            text(asset.status) !== 'maintenance'
+          ) {
+            const fromStatus = text(asset.status);
+            await c.repository('assets').updateMany({
+              filter: { id: linkedAssetId },
+              values: {
+                status: 'maintenance',
+                version: number(asset.version) + 1,
+                updatedBy: principal.id,
+                updatedAt: new Date(),
+              } as never,
+            });
+            await c.repository('assetEvents').createOne({
+              values: {
+                id: randomUUID(),
+                assetId: linkedAssetId,
+                subjectId: text(asset.subjectId),
+                action: 'maintenance_start',
+                fromStatus,
+                toStatus: 'maintenance',
+                actorId: principal.id,
+                note: `维保工单 ${text(row.orderNo)} 开始维修`,
+                createdAt: new Date(),
+              } as never,
+            });
+          }
+        }
+      }
+      if (next === 'completed' || next === 'cancelled') {
+        const otherOpen = await c
+          .repository('prdMaintenanceOrders')
+          .findMany({
+            filter: { equipmentId, status: 'in_progress' },
+            limit: 10,
+          });
+        const stillInProgress = otherOpen.some((o) => text(o.id) !== id);
+        if (!stillInProgress) {
+          if (eqRow && text(eqRow.status) === 'maintenance')
+            await c.repository('prdEquipment').updateMany({
+              filter: { id: equipmentId },
+              values: { status: 'active', updatedAt: now } as never,
+            });
+          if (linkedAssetId) {
+            const asset = await c
+              .repository('assets')
+              .findOne({ filter: { id: linkedAssetId } });
+            if (asset && text(asset.status) === 'maintenance') {
+              const restoredStatus = text(asset.custodianEmployeeId)
+                ? 'assigned'
+                : 'in_stock';
+              await c.repository('assets').updateMany({
+                filter: { id: linkedAssetId },
+                values: {
+                  status: restoredStatus,
+                  version: number(asset.version) + 1,
+                  updatedBy: principal.id,
+                  updatedAt: new Date(),
+                } as never,
+              });
+              await c.repository('assetEvents').createOne({
+                values: {
+                  id: randomUUID(),
+                  assetId: linkedAssetId,
+                  subjectId: text(asset.subjectId),
+                  action: 'maintenance_end',
+                  fromStatus: 'maintenance',
+                  toStatus: restoredStatus,
+                  actorId: principal.id,
+                  note: `维保工单 ${text(row.orderNo)} ${next === 'completed' ? '完工' : '取消'}`,
+                  createdAt: new Date(),
+                } as never,
+              });
+            }
+          }
+        }
+      }
       if (next === 'completed' && plan) {
         const completedOn = businessDate(this.timeZone);
         await c.repository('prdMaintenancePlans').updateMany({
@@ -2350,7 +2499,7 @@ export class ProductionService {
     };
   }
 
-  private equipmentView(row: Row) {
+  private equipmentView(row: Row, asset: Row | null = null) {
     return {
       id: text(row.id),
       subjectId: text(row.subjectId),
@@ -2362,6 +2511,9 @@ export class ProductionService {
       status: text(row.status),
       location: text(row.location) || null,
       commissionedOn: text(row.commissionedOn) || null,
+      assetId: text(row.assetId) || null,
+      assetCode: asset ? text(asset.code) || null : null,
+      assetName: asset ? text(asset.name) || null : null,
       notes: text(row.notes) || null,
       version: number(row.version),
       updatedAt: text(row.updatedAt),
@@ -3200,10 +3352,9 @@ export class ProductionService {
     // 自报自批校验：班报录入人与确认人不能是同一用户（参照资产报废审批）。
     if (text(row.enteredBy) === principal.id)
       throw new ProductionError('PRODUCTION_INVALID', 'SELF_APPROVAL');
-    // 停机分钟双口径校验：班报手填停机分钟必须与停机事件表该单元该日
-    // ΣdurationMinutes 一致（方案 2.10 停机分钟系统算不手填）。
-    // 已取消事件作废，分钟数不再计入（与文案「取消后分钟数不再计入」对齐）。
-    // 旧班报可能只有手填分钟、没有对应的停机事件记录，此时无从比对，跳过。
+    // 停机分钟双口径校验：班报手填停机分钟必须与停机事件表该单元**本班次**
+    // ΣdurationMinutes 一致，按 businessShiftContext 归属到对应白/夜班，避免
+    // 同日白班与夜班停机互相叠加误报。已取消事件作废不计入；无事件时跳过兼容旧班报。
     const downtimeEvents = await this.database
       .repository('prdDowntimeEvents')
       .findMany({
@@ -3211,14 +3362,20 @@ export class ProductionService {
         sort: (sort) => [sort.field('startedAt').desc()],
         limit: 5000,
       });
-    const dayDowntimeEvents = downtimeEvents.filter(
-      (event) => this.localDate(text(event.startedAt)) === text(row.reportDate),
-    );
-    const computedDowntime = dayDowntimeEvents
+    const shiftDowntimeEvents = downtimeEvents.filter((event) => {
+      const started = new Date(text(event.startedAt));
+      if (Number.isNaN(started.getTime())) return false;
+      const ctx = businessShiftContext(this.timeZone, started);
+      return (
+        ctx.reportDate === text(row.reportDate) &&
+        ctx.shift === text(row.shift)
+      );
+    });
+    const computedDowntime = shiftDowntimeEvents
       .filter((event) => text(event.status) !== 'cancelled')
       .reduce((total, event) => total + number(event.durationMinutes), 0);
     if (
-      dayDowntimeEvents.length > 0 &&
+      shiftDowntimeEvents.length > 0 &&
       computedDowntime !== number(row.downtimeMinutes)
     )
       throw new ProductionError(
@@ -3404,6 +3561,80 @@ export class ProductionService {
     return this.shiftReportDetail(confirmed);
   }
 
+  async prepareShiftReportVoid(
+    principal: ProductionPrincipal,
+    id: string,
+    input: ShiftReportVoid,
+    scope: ProductionScope,
+  ) {
+    if (!scope.approve)
+      throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
+    const row = await this.database
+      .repository('prdShiftReports')
+      .findOne({ filter: { id } });
+    if (!row) throw new ProductionError('PRODUCTION_NOT_FOUND');
+    await this.resolveSubject(principal, text(row.subjectId), scope);
+    if (text(row.status) !== 'confirmed')
+      throw new ProductionError('PRODUCTION_INVALID', 'REPORT_NOT_CONFIRMED');
+    if (number(row.version) !== input.version)
+      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+    const outputs = await this.database
+      .repository('prdShiftReportOutputs')
+      .findMany({ filter: { reportId: id }, limit: 20 });
+    const materialRows = await this.database
+      .repository('prdShiftReportMaterials')
+      .findMany({ filter: { reportId: id }, limit: 200 });
+    const documentIds = [
+      ...new Set(
+        [
+          ...outputs.map((output) => text(output.stockDocumentId)),
+          ...materialRows.map((m) => text(m.stockDocumentId)),
+        ].filter(Boolean),
+      ),
+    ];
+    const documents = documentIds.length
+      ? await this.database.repository('stockDocuments').findMany({
+          filter: (f) =>
+            f.or(
+              documentIds.map((documentId) => f.string('id').eq(documentId)),
+            ),
+          limit: 50,
+        })
+      : [];
+    const byId = new Map(
+      documents.map((document) => [text(document.id), document]),
+    );
+    const cancellableDocuments: {
+      id: string;
+      kind: 'productionReceipt' | 'productionIssue';
+      revision: number;
+      lifecycleVersion: number;
+    }[] = [];
+    for (const documentId of documentIds) {
+      const document = byId.get(documentId);
+      if (!document)
+        throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_ACTIVE');
+      const status = text(document.status);
+      if (status === 'cancelled') continue;
+      if (status === 'posted')
+        throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_ACTIVE');
+      const kind = text(document.kind);
+      if (kind !== 'productionReceipt' && kind !== 'productionIssue')
+        throw new ProductionError('PRODUCTION_CONFLICT', 'INBOUND_ACTIVE');
+      cancellableDocuments.push({
+        id: documentId,
+        kind,
+        revision: number(document.revision),
+        lifecycleVersion: number(document.lifecycleVersion),
+      });
+    }
+    return {
+      subjectId: text(row.subjectId),
+      reportDate: text(row.reportDate),
+      cancellableDocuments,
+    };
+  }
+
   async voidShiftReport(
     principal: ProductionPrincipal,
     id: string,
@@ -3568,7 +3799,7 @@ export class ProductionService {
     id: string,
     scope: ProductionScope,
   ) {
-    if (!scope.manage)
+    if (!scope.manage && !scope.approve)
       throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
     const report = await this.getShiftReport(principal, id, scope);
     if (report.status !== 'confirmed')
@@ -3679,7 +3910,7 @@ export class ProductionService {
     warehouseId?: string,
     skuIds?: readonly string[],
   ) {
-    if (!scope.manage)
+    if (!scope.manage && !scope.approve)
       throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
     const preflight = await this.database
       .repository('prdShiftReports')
@@ -3777,7 +4008,12 @@ export class ProductionService {
 
   async listDowntimeEvents(
     principal: ProductionPrincipal,
-    query: { unitId?: string; date?: string; status?: string },
+    query: {
+      unitId?: string;
+      date?: string;
+      shift?: ProductionShift;
+      status?: string;
+    },
     scope: ProductionScope,
   ) {
     const company = await this.resolveSubject(principal, undefined, scope);
@@ -3826,11 +4062,17 @@ export class ProductionService {
     const equipmentNames = new Map(
       equipmentRows.map((row) => [text(row.id), text(row.name)] as const),
     );
-    const events = rows.filter(
-      (row) =>
-        (!query.date || this.localDate(row.startedAt) === query.date) &&
-        (!query.status || text(row.status) === query.status),
-    );
+    const events = rows.filter((row) => {
+      if (query.status && text(row.status) !== query.status) return false;
+      if (!query.date) return true;
+      if (query.shift) {
+        const started = new Date(text(row.startedAt));
+        if (Number.isNaN(started.getTime())) return false;
+        const ctx = businessShiftContext(this.timeZone, started);
+        return ctx.reportDate === query.date && ctx.shift === query.shift;
+      }
+      return this.localDate(row.startedAt) === query.date;
+    });
     return {
       events: events.map((row) =>
         this.downtimeView(
@@ -3874,6 +4116,86 @@ export class ProductionService {
     return this.downtimeView(row, text(unit.name), '');
   }
 
+  private async syncDraftShiftDowntime(
+    c: WriteConnection,
+    principal: ProductionPrincipal,
+    unitId: string,
+    startedAt: string,
+    previousComputedDowntime: number,
+    now: string,
+  ) {
+    const started = new Date(startedAt);
+    if (Number.isNaN(started.getTime())) return;
+    const shiftCtx = businessShiftContext(this.timeZone, started);
+    const draft = await c.repository('prdShiftReports').findOne({
+      filter: (f) =>
+        f.and([
+          f.string('unitId').eq(unitId),
+          f.date('reportDate').on(shiftCtx.reportDate),
+          f.string('shift').eq(shiftCtx.shift),
+          f.string('status').eq('draft'),
+        ]),
+    });
+    if (!draft) return;
+    // Only auto-sync when the draft's downtimeMinutes was aligned with the
+    // pre-change event total; preserve manual discrepancies so confirm-time
+    // DOWNTIME_MINUTES_MISMATCH checks remain enforceable.
+    if (number(draft.downtimeMinutes) !== previousComputedDowntime) return;
+    const shiftEvents = await c.repository('prdDowntimeEvents').findMany({
+      filter: { unitId },
+      limit: 5000,
+    });
+    const newComputedDowntime = Math.min(
+      1440,
+      shiftEvents
+        .filter((event) => {
+          if (text(event.status) === 'cancelled') return false;
+          const eventStart = new Date(text(event.startedAt));
+          if (Number.isNaN(eventStart.getTime())) return false;
+          const ctx = businessShiftContext(this.timeZone, eventStart);
+          return (
+            ctx.reportDate === shiftCtx.reportDate &&
+            ctx.shift === shiftCtx.shift
+          );
+        })
+        .reduce((total, event) => total + number(event.durationMinutes), 0),
+    );
+    if (newComputedDowntime === number(draft.downtimeMinutes)) return;
+    await c.repository('prdShiftReports').updateOne({
+      filter: { id: text(draft.id), status: 'draft' },
+      values: {
+        downtimeMinutes: newComputedDowntime,
+        updatedBy: principal.id,
+        updatedAt: now,
+      } as never,
+    });
+  }
+
+  private async shiftDowntimeTotal(
+    c: WriteConnection,
+    unitId: string,
+    startedAt: string,
+  ) {
+    const started = new Date(startedAt);
+    if (Number.isNaN(started.getTime())) return 0;
+    const shiftCtx = businessShiftContext(this.timeZone, started);
+    const events = await c.repository('prdDowntimeEvents').findMany({
+      filter: { unitId },
+      limit: 5000,
+    });
+    return events
+      .filter((event) => {
+        if (text(event.status) === 'cancelled') return false;
+        const eventStart = new Date(text(event.startedAt));
+        if (Number.isNaN(eventStart.getTime())) return false;
+        const ctx = businessShiftContext(this.timeZone, eventStart);
+        return (
+          ctx.reportDate === shiftCtx.reportDate && ctx.shift === shiftCtx.shift
+        );
+      })
+      .reduce((total, event) => total + number(event.durationMinutes), 0);
+  }
+
   async closeDowntimeEvent(
     principal: ProductionPrincipal,
     id: string,
@@ -3904,22 +4226,39 @@ export class ProductionService {
       ),
     );
     const now = new Date().toISOString();
-    await this.database.repository('prdDowntimeEvents').updateMany({
-      filter: { id },
-      values: {
-        status: 'closed',
-        endedAt,
-        durationMinutes,
-        resolution: input.resolution,
-        closedBy: principal.id,
-        version: input.version + 1,
-        updatedBy: principal.id,
-        updatedAt: now,
-      } as never,
+    const updated = await this.database.transaction(async (c) => {
+      const previousTotal = await this.shiftDowntimeTotal(
+        c,
+        text(row.unitId),
+        text(row.startedAt),
+      );
+      const result = await c.repository('prdDowntimeEvents').updateMany({
+        filter: { id, version: input.version, status: 'open' },
+        values: {
+          status: 'closed',
+          endedAt,
+          durationMinutes,
+          resolution: input.resolution,
+          closedBy: principal.id,
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: now,
+        } as never,
+      });
+      if (result.updatedCount === 0)
+        throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+      await this.syncDraftShiftDowntime(
+        c,
+        principal,
+        text(row.unitId),
+        text(row.startedAt),
+        previousTotal,
+        now,
+      );
+      return (await c
+        .repository('prdDowntimeEvents')
+        .findOne({ filter: { id } }))!;
     });
-    const updated = (await this.database
-      .repository('prdDowntimeEvents')
-      .findOne({ filter: { id } }))!;
     return this.downtimeView(updated, '', '');
   }
 
@@ -3942,24 +4281,39 @@ export class ProductionService {
     if (number(row.version) !== input.version)
       throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
     const now = new Date().toISOString();
-    const cancelledDowntime = await this.database
-      .repository('prdDowntimeEvents')
-      .updateMany({
-        filter: { id, version: input.version, status: 'open' },
-        values: {
-          status: 'cancelled',
-          resolution: input.reason,
-          closedBy: principal.id,
-          version: input.version + 1,
-          updatedBy: principal.id,
-          updatedAt: now,
-        } as never,
-      });
-    if (cancelledDowntime.updatedCount === 0)
-      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
-    const updated = (await this.database
-      .repository('prdDowntimeEvents')
-      .findOne({ filter: { id } }))!;
+    const updated = await this.database.transaction(async (c) => {
+      const previousTotal = await this.shiftDowntimeTotal(
+        c,
+        text(row.unitId),
+        text(row.startedAt),
+      );
+      const cancelledDowntime = await c
+        .repository('prdDowntimeEvents')
+        .updateMany({
+          filter: { id, version: input.version, status: 'open' },
+          values: {
+            status: 'cancelled',
+            resolution: input.reason,
+            closedBy: principal.id,
+            version: input.version + 1,
+            updatedBy: principal.id,
+            updatedAt: now,
+          } as never,
+        });
+      if (cancelledDowntime.updatedCount === 0)
+        throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+      await this.syncDraftShiftDowntime(
+        c,
+        principal,
+        text(row.unitId),
+        text(row.startedAt),
+        previousTotal,
+        now,
+      );
+      return (await c
+        .repository('prdDowntimeEvents')
+        .findOne({ filter: { id } }))!;
+    });
     return this.downtimeView(updated, '', '');
   }
 
@@ -4142,6 +4496,131 @@ export class ProductionService {
       });
     const names = await this.overtimeNames();
     return { records: rows.map((row) => this.overtimeView(row, names)) };
+  }
+
+  async attendanceSummary(
+    principal: ProductionPrincipal,
+    query: { unitId?: string; month: string },
+    scope: ProductionScope,
+  ) {
+    const company = await this.resolveSubject(principal, undefined, scope);
+    let unit: Row | null = null;
+    if (query.unitId) {
+      unit = await this.findUnit(query.unitId);
+      if (company && text(unit.subjectId) !== company)
+        throw new ProductionError('PRODUCTION_FORBIDDEN');
+    }
+    const subjectId = unit ? text(unit.subjectId) : (company ?? undefined);
+    const scopeFilter = {
+      ...(subjectId ? { subjectId } : {}),
+      ...(unit ? { unitId: text(unit.id) } : {}),
+    };
+    const filterArg =
+      Object.keys(scopeFilter).length > 0 ? scopeFilter : undefined;
+    const [attendanceRows, overtimeRows, names] = await Promise.all([
+      this.database.repository('prdAttendanceRecords').findMany({
+        ...(filterArg ? { filter: filterArg } : {}),
+        limit: 10000,
+      }),
+      this.database.repository('prdOvertimeRequests').findMany({
+        ...(filterArg ? { filter: filterArg } : {}),
+        limit: 10000,
+      }),
+      this.overtimeNames(),
+    ]);
+    const monthPrefix = `${query.month}-`;
+    type SummaryEntry = {
+      personId: string;
+      personName: string;
+      positionName: string;
+      unitId: string;
+      unitName: string;
+      presentShifts: number;
+      absentShifts: number;
+      leaveShifts: number;
+      restShifts: number;
+      approvedOvertimeHours: number;
+      pendingOvertimeHours: number;
+    };
+    const byPerson = new Map<string, SummaryEntry>();
+    const ensure = (personId: string, positionId: string, unitId: string) => {
+      const key = `${unitId}:${personId}`;
+      let entry = byPerson.get(key);
+      if (!entry) {
+        entry = {
+          personId,
+          personName: names.people.get(personId) ?? personId,
+          positionName: names.positions.get(positionId) ?? '',
+          unitId,
+          unitName: names.units.get(unitId) ?? '',
+          presentShifts: 0,
+          absentShifts: 0,
+          leaveShifts: 0,
+          restShifts: 0,
+          approvedOvertimeHours: 0,
+          pendingOvertimeHours: 0,
+        };
+        byPerson.set(key, entry);
+      }
+      return entry;
+    };
+    for (const row of attendanceRows) {
+      const dateStr = text(row.workDate).slice(0, 10);
+      if (!dateStr.startsWith(monthPrefix)) continue;
+      const entry = ensure(
+        text(row.personId),
+        text(row.positionId),
+        text(row.unitId),
+      );
+      const status = text(row.status);
+      if (status === 'present') entry.presentShifts += 1;
+      else if (status === 'absent') entry.absentShifts += 1;
+      else if (status === 'leave') entry.leaveShifts += 1;
+      else if (status === 'rest') entry.restShifts += 1;
+    }
+    for (const row of overtimeRows) {
+      const dateStr = text(row.businessDate).slice(0, 10);
+      if (!dateStr.startsWith(monthPrefix)) continue;
+      const status = text(row.status);
+      if (status !== 'approved' && status !== 'submitted') continue;
+      const entry = ensure(
+        text(row.personId),
+        text(row.positionId),
+        text(row.unitId),
+      );
+      const hrs = number(row.hours);
+      if (status === 'approved') {
+        entry.approvedOvertimeHours =
+          Math.round((entry.approvedOvertimeHours + hrs) * 100) / 100;
+      } else {
+        entry.pendingOvertimeHours =
+          Math.round((entry.pendingOvertimeHours + hrs) * 100) / 100;
+      }
+    }
+    const rows = [...byPerson.values()].sort((a, b) =>
+      a.personName.localeCompare(b.personName, 'zh-CN'),
+    );
+    const totals = rows.reduce(
+      (acc, r) => ({
+        people: acc.people + 1,
+        presentShifts: acc.presentShifts + r.presentShifts,
+        absentShifts: acc.absentShifts + r.absentShifts,
+        leaveShifts: acc.leaveShifts + r.leaveShifts,
+        restShifts: acc.restShifts + r.restShifts,
+        approvedOvertimeHours:
+          Math.round((acc.approvedOvertimeHours + r.approvedOvertimeHours) * 100) /
+          100,
+      }),
+      {
+        people: 0,
+        presentShifts: 0,
+        absentShifts: 0,
+        leaveShifts: 0,
+        restShifts: 0,
+        approvedOvertimeHours: 0,
+      },
+    );
+    return { month: query.month, rows, totals };
   }
 
   async createOvertime(

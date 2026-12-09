@@ -697,32 +697,46 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   expect(confirmed.status).toBe('confirmed');
   expect(confirmed.outputs).toHaveLength(2);
 
+  // Confirming a shift report automatically generates and links both
+  // productionReceipt (outputs) and productionIssue (feedstock/auxiliary)
+  // warehouse documents ready for direct warehouse posting.
+  const documentId = confirmed.outputs?.[0]?.stockDocumentId as
+    | string
+    | undefined;
+  expect(documentId).toBeTruthy();
+  expect(
+    confirmed.outputs.every(
+      (output: { stockDocumentId?: string }) =>
+        output.stockDocumentId === documentId,
+    ),
+  ).toBe(true);
+  const feedstockMaterial = (
+    confirmed.materials as {
+      role: string;
+      skuId: string;
+      stockDocumentId?: string | null;
+    }[]
+  ).find((m) => m.role === 'feedstock' && m.skuId === oreSku.id);
+  const consumeDocumentId = feedstockMaterial?.stockDocumentId ?? undefined;
+  expect(consumeDocumentId).toBeTruthy();
+
+  // Calling the fallback /inbound or /consume-outbound endpoints afterwards
+  // must stay idempotent and return the exact same auto-generated documents.
   const inbound = await call(
     `/production/shift-reports/${draft.id}/inbound`,
     {},
   );
-  const documentId = inbound.outputs?.[0]?.stockDocumentId as
-    string | undefined;
-  expect(documentId).toBeTruthy();
   expect(
     inbound.outputs.every(
       (output: { stockDocumentId?: string }) =>
         output.stockDocumentId === documentId,
     ),
   ).toBe(true);
-
-  // A retried request must return the same receipt instead of creating a
-  // second draft for the same report revision.
-  const retriedInbound = await call(
-    `/production/shift-reports/${draft.id}/inbound`,
+  const retriedConsume = await call(
+    `/slag/shift-reports/${draft.id}/consume-outbound`,
     {},
   );
-  expect(
-    retriedInbound.outputs.every(
-      (output: { stockDocumentId?: string }) =>
-        output.stockDocumentId === documentId,
-    ),
-  ).toBe(true);
+  expect(retriedConsume.documentIds).toEqual([consumeDocumentId]);
 
   const document = await call(
     `/warehouse/documents/${documentId}`,
@@ -733,33 +747,99 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
     kind: 'productionReceipt',
     status: 'draft',
   });
-  await call(`/warehouse/documents/${documentId}/submit`, mutation(document));
-  const submitted = await call(
-    `/warehouse/documents/${documentId}`,
+  // Shift-report-backed receipts skip secondary warehouse approval:
+  // capabilities enable direct posting and disallow redundant submit.
+  const receiptCaps = await call(
+    `/warehouse/documents/${documentId}/capabilities`,
     undefined,
     'GET',
   );
-  expect(submitted).toMatchObject({ status: 'pending' });
-  await call(
-    `/warehouse/documents/${documentId}/approve`,
-    mutation(submitted),
-    'POST',
-    f.reviewer.session,
+  expect(receiptCaps.actions.post?.enabled).toBe(true);
+  expect(receiptCaps.actions.submit?.enabled).toBe(false);
+  const redundantSubmit = await send(
+    f.admin,
+    `/warehouse/documents/${documentId}/submit`,
+    mutation(document),
   );
-  const approved = await call(
-    `/warehouse/documents/${documentId}`,
-    undefined,
-    'GET',
+  expect(redundantSubmit.status).toBe(400);
+  expect((await redundantSubmit.json()).error.reason).toBe(
+    'STOCK_REVIEW_NOT_REQUIRED',
   );
-  expect(approved).toMatchObject({ status: 'approved' });
   const posted = await call(
     `/warehouse/documents/${documentId}/post`,
-    mutation(approved),
+    mutation(document),
   );
   expect(posted).toMatchObject({ status: 'posted' });
 
-  // Correction path: a confirmed report can be voided before any active
-  // receipt exists, reopened, corrected and confirmed again.
+  // Auto-generated feedstock consumption outbound also skips secondary
+  // warehouse review and is immediately ready for warehouse posting.
+  const consumeDoc = await call(
+    `/warehouse/documents/${consumeDocumentId}`,
+    undefined,
+    'GET',
+  );
+  expect(consumeDoc).toMatchObject({
+    kind: 'productionIssue',
+    status: 'draft',
+  });
+  const consumeCaps = await call(
+    `/warehouse/documents/${consumeDocumentId}/capabilities`,
+    undefined,
+    'GET',
+  );
+  expect(consumeCaps.actions.post?.enabled).toBe(true);
+  expect(consumeCaps.actions.submit?.enabled).toBe(false);
+
+  // Security guard: manually created productionReceipt without a confirmed
+  // shift-report link must still require warehouse review before posting.
+  const manualReceipt = await call('/warehouse/documents', {
+    requestKey: randomUUID(),
+    content: {
+      kind: 'productionReceipt',
+      subjectId: f.a.id,
+      warehouseId: f.warehouse.id,
+      occurredOn: workDate,
+      reason: 'manual ad-hoc receipt',
+      notes: '',
+      productionEvidence: {
+        reference: 'MANUAL-001',
+        title: 'Ad-hoc production receipt',
+        description: 'Not backed by a confirmed shift report',
+        occurredOn: workDate,
+      },
+      lines: [
+        {
+          id: randomUUID(),
+          selection: {
+            kind: 'known',
+            subjectId: f.a.id,
+            skuId: f.m.sku.id,
+            quantity: '1',
+            unitId: String(ton!.id),
+          },
+          quality: 'qualified',
+          notes: '',
+        },
+      ],
+    },
+  });
+  const manualEarlyPost = await send(
+    f.admin,
+    `/warehouse/documents/${manualReceipt.id}/post`,
+    mutation(manualReceipt),
+  );
+  expect(manualEarlyPost.status).toBe(400);
+  expect((await manualEarlyPost.json()).error.reason).toBe(
+    'STOCK_NOT_APPROVED',
+  );
+  await call(`/warehouse/documents/${manualReceipt.id}/cancel`, {
+    ...mutation(manualReceipt),
+    reason: 'cleanup manual guard test doc',
+  });
+
+  // Correction path: confirming auto-creates an unposted receipt, and voiding
+  // the shift report cascades cancellation to all unposted linked documents so
+  // it can be reopened, corrected, and confirmed again with a fresh receipt.
   const nightEventId = randomUUID();
   const correctionDraftResponse = await call(
     '/production/report',
@@ -803,6 +883,9 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
     f.reviewer.session,
   );
   expect(correctionConfirmed.status).toBe('confirmed');
+  const correctionAutoDocId = correctionConfirmed.outputs?.[0]
+    ?.stockDocumentId as string | undefined;
+  expect(correctionAutoDocId).toBeTruthy();
   const voided = await call(
     `/production/shift-reports/${correctionDraft.id}/void`,
     {
@@ -813,6 +896,13 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   expect(voided.status).toBe('void');
   expect(voided.outputs).toHaveLength(0);
   expect(voided.correctionHistory).toHaveLength(1);
+  // Voiding must cascade-cancel the auto-generated unposted warehouse doc.
+  const cancelledAutoDoc = await call(
+    `/warehouse/documents/${correctionAutoDocId}`,
+    undefined,
+    'GET',
+  );
+  expect(cancelledAutoDoc.status).toBe('cancelled');
   const reopened = await call(
     `/production/shift-reports/${correctionDraft.id}/reopen`,
     { version: voided.version },
@@ -858,6 +948,11 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   expect(reconfirmed.outputs).toContainEqual(
     expect.objectContaining({ outputType: 'metal', quantity: '2.1' }),
   );
+  const reconfirmedDocId = reconfirmed.outputs?.[0]?.stockDocumentId as
+    | string
+    | undefined;
+  expect(reconfirmedDocId).toBeTruthy();
+  expect(reconfirmedDocId).not.toBe(correctionAutoDocId);
 
   const blockedVoid = await send(
     f.admin,
@@ -1213,4 +1308,228 @@ test('allows two product SKUs with explicit output types (metal + sand) and keep
   const rowValues = (reportRow?.data ?? {}) as Record<string, unknown>;
   expect(rowValues.metalQuantity ?? reportRow?.metalQuantity).toBe('2');
   expect(rowValues.sandQuantity ?? reportRow?.sandQuantity).toBe('50');
+});
+
+test('isolates day/night shift downtime validation, aggregates monthly attendance+overtime, and streamlines weighbill inbound/void', async ({
+  testApp,
+}) => {
+  const db = testApp.application.container.resolve(databaseManagerToken);
+  const f = await executionFixture(testApp, db);
+  await grantProductionApprover(f);
+  const call = async (
+    path: string,
+    body: unknown,
+    method = 'POST',
+    session = f.admin,
+  ) => {
+    const response = await send(session, path, body, method);
+    const payload = await response.json();
+    if (response.status >= 400)
+      throw new Error(
+        JSON.stringify({ path, status: response.status, error: payload.error }),
+      );
+    return payload.data;
+  };
+
+  // Assign applicant to a production position in f.unit so attendance & overtime work.
+  const position = await f.create('/organization/positions', {
+    code: `PRD-S-${randomUUID().slice(0, 6)}`,
+    name: 'Shift closure operator',
+    unitId: f.unit.id,
+    productionRole: 'production',
+  });
+  const assignments = await db.repository('personnelAssignments').findMany({
+    filter: { personId: f.applicant.employee.id },
+  });
+  const primary = assignments.find(
+    (row) => (row.data as { type?: string })?.type === 'primary',
+  );
+  await db.repository('personnelAssignments').updateOne({
+    filter: { id: String(primary!.id) },
+    values: { positionId: position.id },
+  });
+
+  await call(
+    `/production/setup/${f.unit.id}`,
+    {
+      lineCode: 'L3',
+      processType: 'slag-sorting',
+      designCapacityTpd: 100,
+      commissionDate: '2020-01-01',
+      region: 'test',
+      status: 'active',
+      materials: [
+        {
+          role: 'product',
+          skuId: f.m.sku.id,
+          outputType: 'metal',
+          defaultWarehouseId: f.warehouse.id,
+          notes: 'metal',
+        },
+      ],
+    },
+    'PUT',
+  );
+
+  // 1. Same-day day shift (30 min downtime) AND night shift (60 min downtime)
+  // must validate independently without cross-shift interference.
+  const sameDate = '2026-10-18';
+  const dayDtId = randomUUID();
+  const nightDtId = randomUUID();
+  const otId = randomUUID();
+  const dayResp = await call(
+    '/production/report',
+    {
+      unitId: f.unit.id,
+      reportDate: sameDate,
+      shift: 'day',
+      report: {
+        runtimeMinutes: 690,
+        downtimeMinutes: 30,
+        notes: 'day shift',
+        materials: [{ skuId: f.m.sku.id, role: 'product', quantity: '3' }],
+      },
+      attendance: [
+        {
+          personId: f.applicant.employee.id,
+          positionId: position.id,
+          status: 'present',
+          absenceReason: null,
+          overtimeMinutes: 0,
+          overtimeContent: null,
+        },
+      ],
+      downtime: [
+        {
+          id: dayDtId,
+          startedAt: `${sameDate}T10:00:00+08:00`,
+          endedAt: `${sameDate}T10:30:00+08:00`,
+          category: 'equipment',
+          impact: 'stop',
+          description: 'day belt stop',
+          resolution: 'restarted',
+        },
+      ],
+      overtime: [
+        {
+          id: otId,
+          personId: f.applicant.employee.id,
+          hours: 2,
+          type: 'temporary',
+          reason: 'day shift cleanup',
+          compensation: 'pay',
+        },
+      ],
+    },
+    'PUT',
+  );
+  const nightResp = await call(
+    '/production/report',
+    {
+      unitId: f.unit.id,
+      reportDate: sameDate,
+      shift: 'night',
+      report: {
+        runtimeMinutes: 660,
+        downtimeMinutes: 60,
+        notes: 'night shift',
+        materials: [{ skuId: f.m.sku.id, role: 'product', quantity: '4' }],
+      },
+      attendance: [
+        {
+          personId: f.applicant.employee.id,
+          positionId: position.id,
+          status: 'leave',
+          absenceReason: 'personal',
+          overtimeMinutes: 0,
+          overtimeContent: null,
+        },
+      ],
+      downtime: [
+        {
+          id: nightDtId,
+          startedAt: `${sameDate}T22:00:00+08:00`,
+          endedAt: `${sameDate}T23:00:00+08:00`,
+          category: 'utility',
+          impact: 'stop',
+          description: 'night power dip',
+          resolution: 'restored',
+        },
+      ],
+      overtime: [],
+    },
+    'PUT',
+  );
+  const dayConfirmed = await call(
+    `/production/shift-reports/${dayResp.report.id}/confirm`,
+    { version: dayResp.report.version },
+    'POST',
+    f.reviewer.session,
+  );
+  const nightConfirmed = await call(
+    `/production/shift-reports/${nightResp.report.id}/confirm`,
+    { version: nightResp.report.version },
+    'POST',
+    f.reviewer.session,
+  );
+  expect(dayConfirmed.status).toBe('confirmed');
+  expect(nightConfirmed.status).toBe('confirmed');
+
+  // 2. Approve overtime and verify monthly attendance + overtime summary.
+  await call(
+    `/production/overtime/${otId}/decision`,
+    { decision: 'approve', version: 1 },
+    'POST',
+    f.reviewer.session,
+  );
+  const summary = await call(
+    `/production/attendance-summary?unitId=${f.unit.id}&month=2026-10`,
+    undefined,
+    'GET',
+  );
+  expect(summary.rows).toContainEqual(
+    expect.objectContaining({
+      personId: f.applicant.employee.id,
+      presentShifts: 1,
+      leaveShifts: 1,
+      approvedOvertimeHours: 2,
+    }),
+  );
+
+  // 3. Weighbill creation auto-generates raw slag inbound receipt that skips
+  // secondary warehouse approval, and voiding cascade-cancels unposted receipt.
+  const weighbill = await call('/slag/weighbills', {
+    subjectId: f.a.id,
+    unitId: f.unit.id,
+    businessDate: sameDate,
+    plateNo: '沪A-88888',
+    sourceName: '测试垃圾电厂',
+    skuId: f.m.sku.id,
+    warehouseId: f.warehouse.id,
+    grossTons: 50,
+    tareTons: 15,
+    moisturePct: 10,
+    settlementMode: 'disposal_fee',
+    unitPrice: 30,
+    autoSettlement: true,
+  });
+  expect(weighbill.stockDocumentId).toBeTruthy();
+  const wbDocId = String(weighbill.stockDocumentId);
+  const wbCaps = await call(
+    `/warehouse/documents/${wbDocId}/capabilities`,
+    undefined,
+    'GET',
+  );
+  expect(wbCaps.actions.post?.enabled).toBe(true);
+  expect(wbCaps.actions.submit?.enabled).toBe(false);
+
+  await call(`/slag/weighbills/${weighbill.id}/void`, {
+    reason: 'scale recalibration',
+  });
+  const cancelledWbDoc = await call(
+    `/warehouse/documents/${wbDocId}`,
+    undefined,
+    'GET',
+  );
+  expect(cancelledWbDoc.status).toBe('cancelled');
 });

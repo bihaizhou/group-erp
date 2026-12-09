@@ -424,9 +424,52 @@ function TimelineBody({
     career.employments.truncated ||
     career.assignments.truncated ||
     Boolean(career.audits?.truncated);
+  const attendance = career.attendanceSummary;
+  const certs = career.hseCertificates ?? [];
   return (
     <div className='flex flex-col gap-6'>
       <CareerSummary career={career} options={options} />
+      {attendance || certs.length > 0 ? (
+        <div className='grid gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2'>
+          <div className='space-y-1 text-sm'>
+            <p className='font-medium'>近 {attendance?.days ?? 30} 天考勤与加班</p>
+            {attendance && attendance.total > 0 ? (
+              <p className='text-xs text-muted-foreground tabular-nums'>
+                出勤 {attendance.present} 次 · 缺勤 {attendance.absent} · 请假{' '}
+                {attendance.leave} · 轮休 {attendance.rest} · 加班{' '}
+                {(attendance.overtimeMinutes / 60).toFixed(1)} 小时
+              </p>
+            ) : (
+              <p className='text-xs text-muted-foreground'>暂无近 30 天考勤记录</p>
+            )}
+          </div>
+          <div className='space-y-1 text-sm'>
+            <p className='font-medium'>安全与特种作业持证</p>
+            {certs.length > 0 ? (
+              <div className='flex flex-wrap gap-1.5'>
+                {certs.map((cert) => (
+                  <Badge
+                    key={cert.id}
+                    variant={
+                      cert.status === 'expired' || cert.status === 'revoked'
+                        ? 'destructive'
+                        : cert.status === 'expiring'
+                          ? 'outline'
+                          : 'secondary'
+                    }
+                    className='text-xs'
+                  >
+                    {cert.certNo || cert.certType}
+                    {cert.expiresAt ? ` (${cert.expiresAt})` : ''}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className='text-xs text-muted-foreground'>暂无个人安全持证记录</p>
+            )}
+          </div>
+        </div>
+      ) : null}
       {!events.length ? (
         <div className='flex flex-col items-center gap-1 rounded-lg border border-dashed p-6 text-center'>
           <p className='text-sm font-medium'>{t('people.career.empty')}</p>

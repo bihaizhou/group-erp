@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Handshake, Truck, Users } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -36,13 +36,17 @@ export default function SalesOverviewPage() {
     resource: { type: 'composite', id: 'sales.orders' },
     action: 'read',
   });
+  const ordersCreate = useCan({
+    resource: { type: 'composite', id: 'sales.orders' },
+    action: 'create',
+  });
   const customers = useCan({
     resource: { type: 'composite', id: 'sales.customers' },
     action: 'read',
   });
-  const documents = useCan({
+  const documentsCreate = useCan({
     resource: { type: 'composite', id: 'warehouse.documents' },
-    action: 'read',
+    action: 'create',
   });
   const enabled = Boolean(subjectId);
 
@@ -152,7 +156,14 @@ export default function SalesOverviewPage() {
         >
           {recentOrders.data?.map((row) => (
             <TableRow key={row.id}>
-              <TableCell className='font-medium'>{row.code}</TableCell>
+              <TableCell className='font-medium'>
+                <Link
+                  to={withCompany(`/functions/sales/orders/${row.id}`)}
+                  className='text-primary underline-offset-4 hover:underline'
+                >
+                  {row.code}
+                </Link>
+              </TableCell>
               <TableCell>{row.display?.partner?.name ?? '—'}</TableCell>
               <TableCell>
                 <DashboardStatus status={row.status} />
@@ -171,10 +182,19 @@ export default function SalesOverviewPage() {
           ...(orders.can
             ? [
                 {
+                  label: t('dashboard.sales.metrics.pendingOrders'),
+                  to: withCompany('/functions/sales/orders?status=pending'),
+                  icon: Handshake,
+                  count: pendingOrders.data,
+                },
+              ]
+            : []),
+          ...(ordersCreate.can
+            ? [
+                {
                   label: t('dashboard.sales.todo.order'),
                   to: withCompany('/functions/sales/orders/new'),
                   icon: Handshake,
-                  count: pendingOrders.data,
                 },
               ]
             : []),
@@ -188,11 +208,13 @@ export default function SalesOverviewPage() {
                 },
               ]
             : []),
-          ...(documents.can
+          ...(documentsCreate.can
             ? [
                 {
                   label: t('dashboard.sales.todo.shipments'),
-                  to: withCompany('/functions/warehouse/outbounds/new'),
+                  to: withCompany(
+                    '/functions/warehouse/outbounds/new?kind=salesShipment',
+                  ),
                   icon: Truck,
                 },
               ]

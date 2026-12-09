@@ -211,38 +211,9 @@ function RecordForm({
     api = useApiClient(),
     toaster = useToaster(),
     refresh = usePeopleRefresh(),
+    location = useLocation(),
     navigate = useNavigate(),
     errorText = usePeopleError();
-  const [values, setValues] = useState<Data>(() => {
-    const initial: Data = {
-      code: record?.code ?? '',
-      name: record?.name ?? '',
-      subjectId: record?.subjectId ?? null,
-      personId: record?.personId ?? null,
-      positionId: record?.positionId ?? null,
-      ...(record?.data ?? emptyData(kind)),
-    };
-    // The code stays empty for new changes: the server assigns it with its
-    // own collision-retried scheme (CHG-YYYYMMDD-XXXX), so the client never
-    // guesses an identifier that could collide.
-    for (const key of Object.keys(repeats[kind] ?? {}))
-      initial[key] = ((initial[key] as Data[] | undefined) ?? []).map(
-        (row) => ({
-          ...row,
-          _key: crypto.getRandomValues(new Uint32Array(2)).join('-'),
-        }),
-      );
-    return initial;
-  });
-  const [reason, setReason] = useState(''),
-    [errors, setErrors] = useState<Record<string, string>>({}),
-    [error, setError] = useState<unknown>(),
-    [pending, setPending] = useState(false),
-    [uploadBusy, setUploadBusy] = useState(false),
-    busyRef = useRef(false),
-    submitAfterSaveRef = useRef(false),
-    // The generated name follows the person and type until the user edits it.
-    [nameTouched, setNameTouched] = useState(Boolean(record));
   // Person's live employment and primary assignment drive the defaults and
   // the read-only summary shown for exit, regularize and endPartTime.
   const onDate = businessDate;
@@ -273,6 +244,74 @@ function RecordForm({
     types.push('exit');
     return types;
   };
+  const [values, setValues] = useState<Data>(() => {
+    const searchParams = new URLSearchParams(location.search);
+    const activeSubjects = (options.orgSubjects?.rows ?? []).filter(
+      (r) => r.status === 'active',
+    );
+    const urlSubjectId = searchParams.get('subjectId') ?? '';
+    const defaultSubjectId =
+      (urlSubjectId && activeSubjects.some((r) => r.id === urlSubjectId)
+        ? urlSubjectId
+        : null) ??
+      (activeSubjects.length === 1 ? activeSubjects[0].id : null);
+    const hasSubjectField = fields[kind].some((f) => f.key === 'subjectId');
+    const initial: Data = {
+      code: record?.code ?? '',
+      name: record?.name ?? '',
+      subjectId:
+        record?.subjectId ?? (hasSubjectField ? defaultSubjectId : null),
+      personId: record?.personId ?? null,
+      positionId: record?.positionId ?? null,
+      ...(record?.data ?? emptyData(kind)),
+    };
+    if (!record && kind === 'changes') {
+      const prefillPersonId = searchParams.get('personId') ?? '';
+      const prefillPerson = prefillPersonId
+        ? (options.employees?.rows ?? []).find((r) => r.id === prefillPersonId)
+        : undefined;
+      if (prefillPerson) {
+        initial.personId = prefillPerson.id;
+        const allowed = allowedChangeTypes(prefillPerson.id);
+        const type = allowed[0] ?? '';
+        initial.type = type || null;
+        initial.name = type
+          ? `${prefillPerson.name} · ${t(`people.values.${type}`)}`
+          : '';
+        if (['entry', 'transfer', 'partTime'].includes(type)) {
+          initial.targetSubjectId =
+            currentEmploymentOf(prefillPerson.id)?.subjectId ??
+            prefillPerson.subjectId ??
+            defaultSubjectId ??
+            null;
+          if (type === 'transfer') {
+            initial.targetPositionId =
+              currentPrimaryOf(prefillPerson.id)?.positionId ?? null;
+          }
+        }
+      }
+    }
+    // The code stays empty for new changes: the server assigns it with its
+    // own collision-retried scheme (CHG-YYYYMMDD-XXXX), so the client never
+    // guesses an identifier that could collide.
+    for (const key of Object.keys(repeats[kind] ?? {}))
+      initial[key] = ((initial[key] as Data[] | undefined) ?? []).map(
+        (row) => ({
+          ...row,
+          _key: crypto.getRandomValues(new Uint32Array(2)).join('-'),
+        }),
+      );
+    return initial;
+  });
+  const [reason, setReason] = useState(''),
+    [errors, setErrors] = useState<Record<string, string>>({}),
+    [error, setError] = useState<unknown>(),
+    [pending, setPending] = useState(false),
+    [uploadBusy, setUploadBusy] = useState(false),
+    busyRef = useRef(false),
+    submitAfterSaveRef = useRef(false),
+    // The generated name follows the person and type until the user edits it.
+    [nameTouched, setNameTouched] = useState(Boolean(record));
   const change = (key: string, value: Value) => {
     onDirty(true);
     if (key === 'name') setNameTouched(true);
@@ -301,10 +340,15 @@ function RecordForm({
               ? `${person.name} · ${t(`people.values.${type}`)}`
               : '';
         }
-        if (personId && ['transfer', 'partTime'].includes(type)) {
+        if (personId && ['entry', 'transfer', 'partTime'].includes(type)) {
+          const person = (options.employees?.rows ?? []).find(
+            (r) => r.id === personId,
+          );
           if (key === 'personId' || !next.targetSubjectId)
             next.targetSubjectId =
-              currentEmploymentOf(personId)?.subjectId ?? null;
+              currentEmploymentOf(personId)?.subjectId ??
+              person?.subjectId ??
+              null;
           if (
             type === 'transfer' &&
             (key === 'personId' || !next.targetPositionId)
@@ -396,7 +440,20 @@ function RecordForm({
               r.id === value ||
               (f.source === 'workforcePlans' && r.status === 'approved'),
           )
-          .map((r) => ({ value: r.id, label: `${r.name} · ${r.code}` })),
+          .map((r) => {
+            if (f.source === 'orgPositions') {
+              const unitName = options.orgUnits?.rows.find(
+                (u) => u.id === textValue((r as unknown as Data).unitId),
+              )?.name;
+              return {
+                value: r.id,
+                label: unitName
+                  ? `${r.name} · ${unitName} · ${r.code}`
+                  : `${r.name} · ${r.code}`,
+              };
+            }
+            return { value: r.id, label: `${r.name} · ${r.code}` };
+          }),
       ];
     }
     if (f.type === 'boolean')

@@ -173,6 +173,31 @@ function RecordForm({
         ),
       ]),
     );
+    if (!record) {
+      const searchParams = new URLSearchParams(location.search);
+      if (kind === 'units') {
+        const urlSubjectId = searchParams.get('subjectId') ?? '';
+        if (
+          urlSubjectId &&
+          (options.subjects?.rows ?? []).some(
+            (row) => row.id === urlSubjectId && row.status === 'active',
+          )
+        ) {
+          initial.subjectId = urlSubjectId;
+        }
+      }
+      if (kind === 'positions') {
+        const urlUnitId = searchParams.get('unitId') ?? '';
+        if (
+          urlUnitId &&
+          (options.units?.rows ?? []).some(
+            (row) => row.id === urlUnitId && row.status === 'active',
+          )
+        ) {
+          initial.unitId = urlUnitId;
+        }
+      }
+    }
     return record
       ? initial
       : { ...initial, code: initialCode(kind, initial, options) };

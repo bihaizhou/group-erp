@@ -54,6 +54,7 @@ export const people = {
   allStatuses: '全部状态',
   viewTalentCard: '人才卡',
   viewPersonnelRecord: '人事档案',
+  initiateChange: '发起人事变动',
   allCompanies: '全部公司',
   clearFilters: '清除筛选',
   total: '共 {{count}} 条',

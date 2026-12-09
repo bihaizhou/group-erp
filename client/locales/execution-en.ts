@@ -174,6 +174,30 @@ export const execution = {
   failed: 'The request could not be completed. Your input is retained.',
   committedReadFailed:
     'The action succeeded. The latest view could not be loaded. Read it again to continue.',
+  priceListOverlap:
+    'An active price already exists for this customer and material in an overlapping date range. Disable or adjust the dates first.',
+  paymentExceeds:
+    'Payment amount exceeds the outstanding receivable balance.',
+  receivableVoid:
+    'This receivable is void and cannot be edited or collected.',
+  periodClosed:
+    'The accounting period for this date is closed. Contact finance before continuing.',
+  formErrorsCount:
+    'Please complete or fix {{count}} field(s) before continuing.',
+  saveAndSubmit: 'Save & submit',
+  saveAndPost: 'Save & post',
+  createAndStartCount: 'Create & start count',
+  savedAndActionSucceeded: 'Saved and {{action}} completed',
+  savedTransitionFailed:
+    'Draft saved, but automatic {{action}} could not complete. Continue from the detail page.',
+  advancedExternalInfo: 'Advanced / external document info',
+  fillBlankWithBaseline: 'Fill blank with book qty',
+  matchBaseline: 'Match book',
+  differenceReason: 'Variance reason',
+  orderTotal: 'Order total',
+  availableStock: 'Available stock in warehouse',
+  noPriceListHint:
+    'No active customer price list entry found for this material. Enter the unit price manually.',
   conflict:
     'Someone changed this record. Read the latest version and review your changes before saving.',
   frozen: 'This warehouse is being counted. Continue after the count finishes.',
@@ -464,6 +488,8 @@ export const execution = {
     saved: 'The price was saved.',
     required: 'Customer, material, unit price and effective date are required.',
     invalidRange: 'The effective end date cannot precede the start date.',
+    searchLabel: 'Search customer or material',
+    searchPlaceholder: 'Enter customer or material code or name',
   },
   priceListStatus: {
     active: 'Active',
@@ -508,6 +534,21 @@ export const execution = {
     signFinance: 'Finance audit:',
     signCustomer: 'Customer stamp:',
     signDate: 'Date:',
+    material: 'Material',
+    emptyTitle: 'No sales receivables yet',
+    emptyHint:
+      'Receivables are generated automatically when a sales shipment is posted.',
+    editDueDate: 'Edit due date',
+    editAmountAndDueDate: 'Set amount / due date',
+    editDueDateTitle: 'Edit due date',
+    editAmountTitle: 'Set receivable amount & due date',
+    editDueDateDescription:
+      'Update the agreed due date and notes for this receivable.',
+    editAmountDescription:
+      'The order was unpriced at shipment (0.00). Enter the confirmed amount and due date before recording collections.',
+    amountPlaceholder: 'e.g. 12500.00',
+    overdue: 'Overdue',
+    updatedToast: 'Receivable updated.',
     outstandingHint: 'Outstanding balance: {{amount}} {{currency}}',
     methods: {
       bank_transfer: 'Bank transfer',

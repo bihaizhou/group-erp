@@ -45,8 +45,10 @@ import {
   priceListCreate,
   priceListDisable,
   priceListQuery,
+  priceListResolveQuery,
   priceListUpdate,
   receivableQuery,
+  receivableUpdate,
 } from '../providers/sales-ledger-service.js';
 
 type Env = AuthEnv &
@@ -106,20 +108,24 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         }),
       allowedReceivable = (action: 'read' | 'update') =>
         createMiddleware<Env>(async (c, next) => {
-          const salesDecision = await c.get('authz').authorize({
-            resource: {
-              type: 'composite',
-              id: executionResourceIds.salesOrders,
-            },
-            action,
-          });
-          if (
-            salesDecision.effect !== 'deny' &&
-            salesDecision.conditions?.database
-          ) {
-            c.set('executionPolicies', salesDecision.conditions.database);
-            await next();
-            return;
+          // Segregation of duties: sales roles may view receivables they generated,
+          // while recording payments or adjusting due dates requires Finance management permission.
+          if (action === 'read') {
+            const salesDecision = await c.get('authz').authorize({
+              resource: {
+                type: 'composite',
+                id: executionResourceIds.salesOrders,
+              },
+              action: 'read',
+            });
+            if (
+              salesDecision.effect !== 'deny' &&
+              salesDecision.conditions?.database
+            ) {
+              c.set('executionPolicies', salesDecision.conditions.database);
+              await next();
+              return;
+            }
           }
           const finAction = action === 'read' ? 'read' : 'manage';
           const finDecision = await c.get('authz').authorize({
@@ -192,6 +198,23 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       router.use(`${base}/*`, auth.required(), authz.middleware());
     }
 
+    router.get(
+      '/sales/price-lists/resolve',
+      allowed('read'),
+      describe(
+        'salesPriceListResolve',
+        'Resolve the currently active unit price for a customer and SKU',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', priceListResolveQuery),
+      async (c) =>
+        c.json({
+          data: await service.resolveActivePrice(
+            c.req.valid('query'),
+            policies(c),
+          ),
+        }),
+    );
     router.get(
       '/sales/price-lists',
       allowed('read'),
@@ -409,6 +432,27 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       async (c) =>
         c.json({
           data: await service.receivable(c.req.valid('param').id, policies(c)),
+        }),
+    );
+    router.patch(
+      '/sales/receivables/:id',
+      allowedReceivable('update'),
+      limit,
+      describe(
+        'salesReceivableUpdate',
+        'Update deferred pricing, due date, or note on a receivable',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('param', executionParams),
+      apiValidator('json', receivableUpdate),
+      async (c) =>
+        c.json({
+          data: await service.updateReceivable(
+            c.req.valid('param').id,
+            c.req.valid('json'),
+            policies(c),
+            actor(c),
+          ),
         }),
     );
     router.post(

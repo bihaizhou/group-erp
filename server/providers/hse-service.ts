@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseManager, RepositoryRecord } from '@nocobase/db';
 import { createServiceToken } from '@nocobase/service-provider';
+import { activeEmployeeForPrincipal } from './active-employee.js';
 import { currentCompanyForUser } from './company-identity.js';
 import { businessDate } from './business-date.js';
 import { isSuperAdmin } from './super-admin.js';
@@ -139,7 +140,8 @@ export class HseService {
             throw new HseError('HSE_FORBIDDEN');
           return company;
         }
-        if (!scope.manage) throw new HseError('HSE_FORBIDDEN');
+        if (!scope.manage && !scope.approve)
+          throw new HseError('HSE_FORBIDDEN');
       }
       if (requested) {
         if (write) {
@@ -208,19 +210,77 @@ export class HseService {
   ) {
     const names = new Map<string, string>();
     const uniqueIds = [...new Set(ids.filter(Boolean))];
-    if (!uniqueIds.length || !subjectId) return names;
+    if (!uniqueIds.length) return names;
     const rows = await this.database.repository('personnelEmployees').findMany({
-      filter: (f) =>
-        f.and([
-          f.string('subjectId').eq(subjectId),
-          f.or(uniqueIds.map((id) => f.string('id').eq(id))),
-        ]),
+      filter: (f) => {
+        const idMatch = f.or(uniqueIds.map((id) => f.string('id').eq(id)));
+        return subjectId
+          ? f.and([f.string('subjectId').eq(subjectId), idMatch])
+          : idMatch;
+      },
       limit: uniqueIds.length,
     });
     for (const row of rows) {
       names.set(text(row.id), text(row.name));
     }
     return names;
+  }
+
+  private async accountNames(accountIds: string[]) {
+    const names = new Map<string, string>();
+    const uniqueIds = [...new Set(accountIds.filter(Boolean))];
+    if (!uniqueIds.length) return names;
+    const employees = await this.database
+      .repository('personnelEmployees')
+      .findMany({
+        filter: (f) =>
+          f.or(uniqueIds.map((id) => f.string('accountId').eq(id))),
+        limit: uniqueIds.length * 2,
+      });
+    for (const row of employees) {
+      const aid = text(row.accountId);
+      if (aid && !names.has(aid)) names.set(aid, text(row.name));
+    }
+    const missing = uniqueIds.filter((id) => !names.has(id));
+    if (missing.length) {
+      try {
+        const users = await this.database.repository('users').findMany({
+          filter: (f) => f.or(missing.map((id) => f.string('id').eq(id))),
+          limit: missing.length,
+        });
+        for (const row of users) {
+          const uid = text(row.id);
+          const display = text(row.name) || text(row.username);
+          if (uid && display) names.set(uid, display);
+        }
+      } catch {
+        // Fallback silently if users repository is unavailable in a mock DB.
+      }
+    }
+    return names;
+  }
+
+  private async assertActionSource(
+    subjectId: string,
+    sourceType: string,
+    sourceId: string,
+  ) {
+    if (sourceType === 'other') return;
+    if (!/^[\da-f-]{36}$/i.test(sourceId)) return;
+    const tableByType: Record<string, string> = {
+      incident: 'hseIncidents',
+      hazard: 'hseHazards',
+      inspection: 'hseInspections',
+      permit: 'hseWorkPermits',
+      training: 'hseTrainingRecords',
+    };
+    const table = tableByType[sourceType];
+    if (!table) return;
+    const row = await this.database
+      .repository(table)
+      .findOne({ filter: { id: sourceId } });
+    if (row && text(row.subjectId) !== subjectId)
+      throw new HseError('HSE_FORBIDDEN', 'SOURCE_NOT_IN_COMPANY');
   }
 
   private async assertOwner(
@@ -299,17 +359,51 @@ export class HseService {
       limit: 5000,
       sort: (sort) => [sort.field('sortOrder').asc(), sort.field('name').asc()],
     });
-    const employees = await this.database
-      .repository('personnelEmployees')
-      .findMany({
-        filter: {
-          status: 'active',
-          ...(company ? { subjectId: company } : {}),
-        },
-        limit: 5000,
-        sort: (sort) => [sort.field('code').asc(), sort.field('name').asc()],
-      });
+    const [employees, assignments, positions, currentEmployee] =
+      await Promise.all([
+        this.database.repository('personnelEmployees').findMany({
+          filter: {
+            status: 'active',
+            ...(company ? { subjectId: company } : {}),
+          },
+          limit: 5000,
+          sort: (sort) => [sort.field('code').asc(), sort.field('name').asc()],
+        }),
+        this.database.repository('personnelAssignments').findMany({
+          filter: {
+            status: 'active',
+            ...(company ? { subjectId: company } : {}),
+          },
+          limit: 10000,
+        }),
+        this.database.repository('orgPositions').findMany({
+          filter: { status: 'active' },
+          limit: 10000,
+        }),
+        activeEmployeeForPrincipal(this.database, principal),
+      ]);
+    const positionUnit = new Map<string, string>();
+    for (const pos of positions) {
+      const pid = text(pos.id);
+      const uid = text(pos.unitId);
+      if (pid && uid) positionUnit.set(pid, uid);
+    }
+    const employeeUnit = new Map<string, string>();
+    for (const row of assignments) {
+      const personId = text(row.personId);
+      const unitId = positionUnit.get(text(row.positionId));
+      if (!personId || !unitId) continue;
+      const isPrimary =
+        text((row.data as { type?: unknown } | null)?.type) === 'primary';
+      if (isPrimary || !employeeUnit.has(personId)) {
+        employeeUnit.set(personId, unitId);
+      }
+    }
+    const currentEmployeeId = currentEmployee
+      ? text(currentEmployee.id) || null
+      : null;
     return {
+      currentEmployeeId,
       subjects: subjects.map((row) => ({
         id: text(row.id),
         code: text(row.code),
@@ -326,6 +420,7 @@ export class HseService {
         code: text(row.code),
         name: text(row.name),
         subjectId: text(row.subjectId),
+        unitId: employeeUnit.get(text(row.id)) ?? null,
       })),
       permissions: {
         manage: scope.manage,
@@ -369,11 +464,22 @@ export class HseService {
       'status',
       'expiresAt',
     ]);
+    const actTbl = resolveSqlTable(conn, 'hseActions', [
+      'subjectId',
+      'status',
+      'dueAt',
+    ]);
+    const permitTbl = resolveSqlTable(conn, 'hseWorkPermits', [
+      'subjectId',
+      'status',
+    ]);
     const scopeWhere = (col: string) =>
       company ? { sql: `WHERE ${col} = ?`, bindings: [company] } : { sql: '', bindings: [] };
     const incW = scopeWhere(incTbl.cols.subjectId);
     const hazW = scopeWhere(hazTbl.cols.subjectId);
     const certW = scopeWhere(certTbl.cols.subjectId);
+    const actW = scopeWhere(actTbl.cols.subjectId);
+    const permitW = scopeWhere(permitTbl.cols.subjectId);
 
     const incCountSql = `
       SELECT
@@ -389,14 +495,27 @@ export class HseService {
     `;
     const certCountSql = `
       SELECT
-        COALESCE(SUM(CASE WHEN ${certTbl.cols.status} = 'active' AND ${certTbl.cols.expiresAt} IS NOT NULL AND CAST(${certTbl.cols.expiresAt} AS TEXT) >= ? AND CAST(${certTbl.cols.expiresAt} AS TEXT) <= ? THEN 1 ELSE 0 END), 0) AS exp_cnt
+        COALESCE(SUM(CASE WHEN ${certTbl.cols.status} = 'active' AND ${certTbl.cols.expiresAt} IS NOT NULL AND CAST(${certTbl.cols.expiresAt} AS TEXT) <= ? THEN 1 ELSE 0 END), 0) AS exp_cnt
       FROM ${certTbl.tableSql} ${certW.sql}
+    `;
+    const actCountSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN ${actTbl.cols.status} IN ('open','completed') THEN 1 ELSE 0 END), 0) AS open_cnt,
+        COALESCE(SUM(CASE WHEN ${actTbl.cols.status} = 'open' AND ${actTbl.cols.dueAt} IS NOT NULL AND CAST(${actTbl.cols.dueAt} AS TEXT) < ? THEN 1 ELSE 0 END), 0) AS overdue_cnt
+      FROM ${actTbl.tableSql} ${actW.sql}
+    `;
+    const permitCountSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN ${permitTbl.cols.status} = 'approved' THEN 1 ELSE 0 END), 0) AS active_cnt
+      FROM ${permitTbl.tableSql} ${permitW.sql}
     `;
 
     const [
       incCountRes,
       hazCountRes,
       certCountRes,
+      actCountRes,
+      permitCountRes,
       recentIncidents,
       recentHazards,
       expiringCertificates,
@@ -404,7 +523,9 @@ export class HseService {
     ] = await Promise.all([
       client.raw(incCountSql, incW.bindings),
       client.raw(hazCountSql, [today, ...hazW.bindings]),
-      client.raw(certCountSql, [today, horizonDate, ...certW.bindings]),
+      client.raw(certCountSql, [horizonDate, ...certW.bindings]),
+      client.raw(actCountSql, [today, ...actW.bindings]),
+      client.raw(permitCountSql, permitW.bindings),
       this.database.repository('hseIncidents').findMany({
         filter: (f) => {
           const st = f.or(
@@ -441,10 +562,9 @@ export class HseService {
           f.and([
             ...(company ? [f.string('subjectId').eq(company)] : []),
             f.string('status').eq('active'),
-            f.date('expiresAt').notBefore(today),
             f.date('expiresAt').notAfter(horizonDate),
           ]),
-        sort: (sort) => [sort.field('expiresAt').desc(), sort.field('id').asc()],
+        sort: (sort) => [sort.field('expiresAt').asc(), sort.field('id').asc()],
         limit: 5,
       }),
       this.subjectNames(company),
@@ -453,6 +573,8 @@ export class HseService {
     const incRow = extractSqlRows(incCountRes)[0] ?? {};
     const hazRow = extractSqlRows(hazCountRes)[0] ?? {};
     const certRow = extractSqlRows(certCountRes)[0] ?? {};
+    const actRow = extractSqlRows(actCountRes)[0] ?? {};
+    const permitRow = extractSqlRows(permitCountRes)[0] ?? {};
     const withSubject = (row: Row) => ({
       ...row,
       subjectName: names.get(text(row.subjectId)) ?? '',
@@ -467,6 +589,9 @@ export class HseService {
         hazardsOpen: Number(hazRow.open_cnt ?? 0),
         hazardsOverdue: Number(hazRow.overdue_cnt ?? 0),
         certificatesExpiring90: Number(certRow.exp_cnt ?? 0),
+        actionsOpen: Number(actRow.open_cnt ?? 0),
+        actionsOverdue: Number(actRow.overdue_cnt ?? 0),
+        workPermitsActive: Number(permitRow.active_cnt ?? 0),
       },
       recentIncidents: recentIncidents.map(withSubject),
       recentHazards: recentHazards.map(withSubject),
@@ -616,6 +741,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -692,6 +818,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -912,6 +1039,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -974,6 +1102,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -997,9 +1126,11 @@ export class HseService {
       if (!dueAt) throw new HseError('HSE_INVALID', 'DUE_REQUIRED');
       if (!subjectId) throw new HseError('HSE_FORBIDDEN');
       await this.assertOwner(subjectId, ownerId);
+      const ownerMap = await this.employeeNames(subjectId, [ownerId]);
       to = 'rectifying';
       values.status = to;
       values.ownerId = ownerId;
+      if (ownerMap.get(ownerId)) values.ownerName = ownerMap.get(ownerId);
       values.dueAt = dueAt;
     } else if (input.action === 'submitVerification') {
       if (!scope.manage) throw new HseError('HSE_FORBIDDEN');
@@ -1113,16 +1244,22 @@ export class HseService {
       if (!holderId) throw new HseError('HSE_INVALID', 'HOLDER_REQUIRED');
       await this.assertHolder(subjectId, holderId);
     }
-    const duplicate = await this.database
+    const today = businessDate(this.timeZone);
+    const activeDuplicates = await this.database
       .repository('hseCertificates')
-      .findOne({
+      .findMany({
         filter: {
           certType: input.certType,
           holderId:
             input.holderId ?? (input.holderType === 'company' ? subjectId : ''),
           status: 'active',
         },
+        limit: 50,
       });
+    const duplicate = activeDuplicates.find((row) => {
+      const exp = text(row.expiresAt);
+      return !exp || exp >= today;
+    });
     if (duplicate) throw new HseError('HSE_CONFLICT', 'CERTIFICATE_DUPLICATE');
     const now = new Date().toISOString();
     const record = await this.database.repository('hseCertificates').createOne({
@@ -1171,6 +1308,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1240,6 +1378,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1281,6 +1420,22 @@ export class HseService {
       if (!scope.approve) throw new HseError('HSE_FORBIDDEN');
       if (stored !== 'revoked')
         throw new HseError('HSE_INVALID', 'CERTIFICATE_STATE');
+      const activeOthers = await this.database
+        .repository('hseCertificates')
+        .findMany({
+          filter: {
+            certType: text(existing.certType),
+            holderId: text(existing.holderId),
+            status: 'active',
+          },
+          limit: 50,
+        });
+      const dup = activeOthers.find((row) => {
+        if (text(row.id) === id) return false;
+        const exp = text(row.expiresAt);
+        return !exp || exp >= today;
+      });
+      if (dup) throw new HseError('HSE_CONFLICT', 'CERTIFICATE_DUPLICATE');
       to = 'active';
       values.status = to;
       values.revokedBy = null;
@@ -1440,6 +1595,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1487,6 +1643,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1551,11 +1708,16 @@ export class HseService {
     let rows = await this.scopedRows('hseWorkPermits', company, 'validTo');
     if (query.status) rows = rows.filter((row) => row.status === query.status);
     if (query.type) rows = rows.filter((row) => row.type === query.type);
+    const userNames = await this.accountNames(
+      rows.flatMap((row) => [text(row.approverId), text(row.applicantId)]),
+    );
     return {
       rows: rows.map((row) => ({
         ...row,
         riskMeasures: this.jsonList(row.riskMeasures),
         subjectName: names.get(text(row.subjectId)) ?? '',
+        approverName: userNames.get(text(row.approverId)) ?? null,
+        applicantName: userNames.get(text(row.applicantId)) ?? null,
       })),
     };
   }
@@ -1582,7 +1744,10 @@ export class HseService {
     );
     if (!subjectId) throw new HseError('HSE_INVALID', 'SUBJECT_REQUIRED');
     await this.assertUnit(subjectId, input.unitId);
-    await this.assertPermitNoFree(subjectId, input.permitNo);
+    const permitNo =
+      input.permitNo.trim() ||
+      `WP-${businessDate(this.timeZone).replace(/-/g, '')}-${randomUUID().slice(0, 4).toUpperCase()}`;
+    await this.assertPermitNoFree(subjectId, permitNo);
     const period = this.assertPermitPeriod(input.validFrom, input.validTo);
     const now = new Date().toISOString();
     let record;
@@ -1592,7 +1757,7 @@ export class HseService {
           id: randomUUID(),
           subjectId,
           unitId: input.unitId ?? null,
-          permitNo: input.permitNo,
+          permitNo,
           type: input.type,
           workDescription: input.workDescription,
           location: input.location,
@@ -1643,12 +1808,13 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
     if (number(existing.version) !== input.version)
       throw new HseError('HSE_CONFLICT');
-    if (text(existing.status) !== 'draft')
+    if (!['draft', 'rejected'].includes(text(existing.status)))
       throw new HseError('HSE_INVALID', 'PERMIT_STATE');
     if (input.unitId !== undefined)
       await this.assertUnit(text(existing.subjectId), input.unitId);
@@ -1703,6 +1869,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1858,6 +2025,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -1902,10 +2070,14 @@ export class HseService {
     if (query.status) rows = rows.filter((row) => row.status === query.status);
     if (query.sourceType)
       rows = rows.filter((row) => row.sourceType === query.sourceType);
+    const verifierNames = await this.accountNames(
+      rows.map((row) => text(row.verifiedBy)),
+    );
     return {
       rows: rows.map((row) => ({
         ...row,
         subjectName: names.get(text(row.subjectId)) ?? '',
+        verifiedByName: verifierNames.get(text(row.verifiedBy)) ?? null,
       })),
     };
   }
@@ -1933,6 +2105,7 @@ export class HseService {
     if (!subjectId) throw new HseError('HSE_INVALID', 'SUBJECT_REQUIRED');
     await this.assertUnit(subjectId, input.unitId);
     await this.assertOwner(subjectId, input.ownerId);
+    await this.assertActionSource(subjectId, input.sourceType, input.sourceId);
     const now = new Date().toISOString();
     const record = await this.database.repository('hseActions').createOne({
       values: {
@@ -1973,6 +2146,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -2020,6 +2194,7 @@ export class HseService {
       principal,
       text(existing.subjectId),
       scope,
+      true,
     );
     if (subjectId && subjectId !== text(existing.subjectId))
       throw new HseError('HSE_FORBIDDEN');
@@ -2037,6 +2212,14 @@ export class HseService {
       if (from !== 'open') throw new HseError('HSE_INVALID', 'ACTION_STATE');
       values.status = 'completed';
       values.completedAt = now;
+    } else if (input.action === 'return') {
+      if (!scope.approve) throw new HseError('HSE_FORBIDDEN');
+      if (from !== 'completed')
+        throw new HseError('HSE_INVALID', 'ACTION_STATE');
+      if (!input.note?.trim())
+        throw new HseError('HSE_INVALID', 'RETURN_NOTE_REQUIRED');
+      values.status = 'open';
+      values.completedAt = null;
     } else {
       if (!scope.approve) throw new HseError('HSE_FORBIDDEN');
       if (from !== 'completed')

@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock, RefreshCw } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import {
   Card,
@@ -14,6 +15,14 @@ import {
   CardHeader,
   CardTitle,
 } from '#components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 import { nativeSelectClass } from '#components/native-controls';
@@ -37,10 +46,13 @@ type DowntimeResult = { data: ProductionDowntimePage };
 
 const today = () => businessDate();
 const nowInput = () => businessDateTimeInput();
+const downtimeStatusTone = (status: DowntimeStatus) =>
+  status === 'closed' ? 'success' : status === 'open' ? 'warning' : 'neutral';
 
 export default function ProductionDowntimePage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
   const access = useProductionAccess();
   const pageFields = usePageFieldVisibility('production-downtime');
@@ -58,9 +70,10 @@ export default function ProductionDowntimePage() {
   const [unitId, setUnitId] = useState('');
   const [date, setDate] = useState(() => today());
   const [status, setStatus] = useState<DowntimeStatus | ''>('');
-  const [notice, setNotice] = useState('');
-  const [closingId, setClosingId] = useState('');
-  const [cancellingId, setCancellingId] = useState('');
+  const [closingRow, setClosingRow] = useState<ProductionDowntime | null>(null);
+  const [cancellingRow, setCancellingRow] = useState<ProductionDowntime | null>(
+    null,
+  );
   const [endedAt, setEndedAt] = useState(() => nowInput());
   const [resolution, setResolution] = useState('');
   const [cancelReason, setCancelReason] = useState('');
@@ -100,6 +113,9 @@ export default function ProductionDowntimePage() {
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['production-downtime'] });
+    void queryClient.invalidateQueries({
+      queryKey: ['production-shift-reports'],
+    });
     void queryClient.invalidateQueries({ queryKey: ['operations-overview'] });
   };
 
@@ -116,13 +132,21 @@ export default function ProductionDowntimePage() {
         },
       }),
     onSuccess: () => {
-      setClosingId('');
+      setClosingRow(null);
       setResolution('');
       setEndedAt(nowInput());
-      setNotice(t('production.downtimeClosedMessage'));
+      toaster.show({
+        type: 'success',
+        title: t('production.downtimeClosedMessage'),
+      });
       refresh();
     },
-    onError: (error) => setNotice(error.message),
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.actionFailed'),
+      }),
   });
 
   const cancel = useMutation({
@@ -137,12 +161,20 @@ export default function ProductionDowntimePage() {
         },
       }),
     onSuccess: () => {
-      setCancellingId('');
+      setCancellingRow(null);
       setCancelReason('');
-      setNotice(t('production.downtimeCancelledMessage'));
+      toaster.show({
+        type: 'success',
+        title: t('production.downtimeCancelledMessage'),
+      });
       refresh();
     },
-    onError: (error) => setNotice(error.message),
+    onError: (error) =>
+      toaster.show({
+        type: 'error',
+        title:
+          error instanceof Error ? error.message : t('production.actionFailed'),
+      }),
   });
 
   return (
@@ -151,66 +183,13 @@ export default function ProductionDowntimePage() {
         title={t('production.downtimeTitle')}
         description={t('production.downtimePageDescription')}
         actions={
-          <div className='flex flex-wrap items-end gap-2'>
-            <label className='grid w-full gap-1 text-sm sm:w-44'>
-              <span className='text-muted-foreground'>
-                {t('production.unit')}
-              </span>
-              <select
-                className={nativeSelectClass}
-                value={selectedUnit}
-                onChange={(event) => setUnitId(event.target.value)}
-              >
-                {units.map((unit) => (
-                  <option key={unit.id} value={unit.id}>
-                    {unit.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className='grid w-full gap-1 text-sm sm:w-40'>
-              <span className='text-muted-foreground'>
-                {t('production.businessDate')}
-              </span>
-              <Input
-                type='date'
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-            </label>
-            <label className='grid w-full gap-1 text-sm sm:w-36'>
-              <span className='text-muted-foreground'>
-                {t('production.downtimeStatus')}
-              </span>
-              <select
-                className={nativeSelectClass}
-                value={status}
-                onChange={(event) =>
-                  setStatus(event.target.value as DowntimeStatus | '')
-                }
-              >
-                <option value=''>{t('production.allStatuses')}</option>
-                <option value='open'>
-                  {t('production.downtimeStatus_open')}
-                </option>
-                <option value='closed'>
-                  {t('production.downtimeStatus_closed')}
-                </option>
-                <option value='cancelled'>
-                  {t('production.downtimeStatus_cancelled')}
-                </option>
-              </select>
-            </label>
-            <Button
-              variant='outline'
-              size='icon'
-              aria-label={t('production.refresh')}
-              title={t('production.refresh')}
-              onClick={() => void events.refetch()}
-            >
-              <RefreshCw className='size-4' />
-            </Button>
-          </div>
+          <Button
+            variant='outline'
+            onClick={() => void events.refetch()}
+          >
+            <RefreshCw className='mr-1 size-4' />
+            {t('production.refresh')}
+          </Button>
         }
       />
 
@@ -219,19 +198,68 @@ export default function ProductionDowntimePage() {
         canApprove={access.canApprove}
       />
 
+      <div className='flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3'>
+        <label className='grid gap-1 text-xs'>
+          <span className='text-muted-foreground'>{t('production.unit')}</span>
+          <select
+            className={`${nativeSelectClass} w-44`}
+            value={selectedUnit}
+            onChange={(event) => setUnitId(event.target.value)}
+          >
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className='grid gap-1 text-xs'>
+          <span className='text-muted-foreground'>
+            {t('production.businessDate')}
+          </span>
+          <Input
+            type='date'
+            className='w-40'
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </label>
+        <label className='grid gap-1 text-xs'>
+          <span className='text-muted-foreground'>
+            {t('production.downtimeStatus')}
+          </span>
+          <select
+            className={`${nativeSelectClass} w-36`}
+            value={status}
+            onChange={(event) =>
+              setStatus(event.target.value as DowntimeStatus | '')
+            }
+          >
+            <option value=''>{t('production.allStatuses')}</option>
+            <option value='open'>{t('production.downtimeStatus_open')}</option>
+            <option value='closed'>
+              {t('production.downtimeStatus_closed')}
+            </option>
+            <option value='cancelled'>
+              {t('production.downtimeStatus_cancelled')}
+            </option>
+          </select>
+        </label>
+      </div>
+
       {units.length === 0 ? (
-        <p className='mb-4 rounded-md border p-3 text-sm text-muted-foreground'>
+        <p className='rounded-md border p-3 text-sm text-muted-foreground'>
           {t('production.downtimeNoUnits')}{' '}
-          <a
+          <Link
             className='underline underline-offset-4'
-            href='/functions/production/setup'
+            to='/functions/production/setup'
           >
             {t('production.goProductionSetup')}
-          </a>
+          </Link>
         </p>
       ) : null}
 
-      <div className='mb-4 grid gap-3 sm:grid-cols-3'>
+      <div className='grid gap-3 sm:grid-cols-3'>
         <Card>
           <CardHeader>
             <CardDescription>{t('production.downtimeOpen')}</CardDescription>
@@ -255,8 +283,6 @@ export default function ProductionDowntimePage() {
           </CardHeader>
         </Card>
       </div>
-
-      {notice ? <p className='mb-4 text-sm'>{notice}</p> : null}
 
       <Card>
         <CardHeader>
@@ -313,26 +339,40 @@ export default function ProductionDowntimePage() {
                 rows.map((row) => (
                   <tr key={row.id} className='border-b align-top'>
                     {showField('startedAt') ? (
-                      <td className='py-2 pr-3'>
+                      <td className='whitespace-nowrap py-2 pr-3'>
                         {businessDateTime(row.startedAt)}
                       </td>
                     ) : null}
                     <td className='py-2 pr-3'>{row.equipmentName || '—'}</td>
                     {showField('category') ? (
-                      <td className='py-2 pr-3'>
+                      <td className='whitespace-nowrap py-2 pr-3'>
                         {t(`production.downtimeCategory_${row.category}`)}
                       </td>
                     ) : null}
                     {showField('description') ? (
-                      <td className='max-w-72 py-2 pr-3'>{row.description}</td>
+                      <td className='max-w-72 py-2 pr-3'>
+                        <div>{row.description}</div>
+                        {row.resolution ? (
+                          <div className='mt-0.5 text-xs text-muted-foreground'>
+                            {row.resolution}
+                          </div>
+                        ) : null}
+                      </td>
                     ) : null}
                     {showField('status') ? (
-                      <td className='py-2 pr-3'>
-                        {t(`production.downtimeStatus_${row.status}`)}
+                      <td className='whitespace-nowrap py-2 pr-3'>
+                        <StatusBadge
+                          tone={downtimeStatusTone(row.status)}
+                          size='sm'
+                        >
+                          {t(`production.downtimeStatus_${row.status}`)}
+                        </StatusBadge>
                       </td>
                     ) : null}
                     {showField('durationMinutes') ? (
-                      <td className='py-2 pr-3'>{row.durationMinutes}</td>
+                      <td className='whitespace-nowrap py-2 pr-3 tabular-nums'>
+                        {row.durationMinutes}
+                      </td>
                     ) : null}
                     <td className='py-2'>
                       {row.status === 'open' ? (
@@ -342,7 +382,7 @@ export default function ProductionDowntimePage() {
                             size='sm'
                             disabled={!access.canManage}
                             onClick={() => {
-                              setClosingId(row.id);
+                              setClosingRow(row);
                               setEndedAt(nowInput());
                               setResolution('');
                             }}
@@ -354,7 +394,7 @@ export default function ProductionDowntimePage() {
                             size='sm'
                             disabled={!access.canManage}
                             onClick={() => {
-                              setCancellingId(row.id);
+                              setCancellingRow(row);
                               setCancelReason('');
                             }}
                           >
@@ -371,17 +411,20 @@ export default function ProductionDowntimePage() {
         </div>
       </Card>
 
-      {closingId ? (
-        <Card className='mt-4'>
-          <CardHeader>
-            <CardTitle className='text-base'>
-              {t('production.downtimeCloseTitle')}
-            </CardTitle>
-            <CardDescription>
-              {t('production.downtimeCloseHint')}
-            </CardDescription>
-          </CardHeader>
-          <div className='grid gap-3 px-6 pb-6 sm:grid-cols-2'>
+      <Dialog
+        open={Boolean(closingRow)}
+        onOpenChange={(open) => !open && setClosingRow(null)}
+      >
+        <DialogContent className='sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>{t('production.downtimeCloseTitle')}</DialogTitle>
+            <DialogDescription>
+              {closingRow
+                ? `${closingRow.eventNo} · ${closingRow.description}`
+                : t('production.downtimeCloseHint')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='grid gap-3'>
             <label className='grid gap-1 text-sm'>
               <span>{t('production.downtimeEndedAt')}</span>
               <Input
@@ -390,70 +433,83 @@ export default function ProductionDowntimePage() {
                 onChange={(event) => setEndedAt(event.target.value)}
               />
             </label>
-            <label className='grid gap-1 text-sm sm:col-span-2'>
-              <span>{t('production.downtimeResolution')}</span>
+            <label className='grid gap-1 text-sm'>
+              <span>{t('production.downtimeResolution')} *</span>
               <Textarea
+                rows={3}
                 value={resolution}
                 onChange={(event) => setResolution(event.target.value)}
               />
             </label>
-            <div className='flex gap-2 sm:col-span-2'>
-              <Button
-                disabled={
-                  !resolution.trim() || close.isPending || !access.canManage
-                }
-                onClick={() => {
-                  const row = rows.find((item) => item.id === closingId);
-                  if (row) close.mutate(row);
-                }}
-              >
-                {t('production.downtimeCloseConfirm')}
-              </Button>
-              <Button variant='outline' onClick={() => setClosingId('')}>
-                {t('production.cancel')}
-              </Button>
-            </div>
           </div>
-        </Card>
-      ) : null}
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setClosingRow(null)}>
+              {t('production.cancel')}
+            </Button>
+            <Button
+              disabled={
+                !closingRow ||
+                !resolution.trim() ||
+                close.isPending ||
+                !access.canManage
+              }
+              onClick={() => {
+                if (closingRow) close.mutate(closingRow);
+              }}
+            >
+              {t('production.downtimeCloseConfirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {cancellingId ? (
-        <Card className='mt-4'>
-          <CardHeader>
-            <CardTitle className='text-base'>
-              {t('production.downtimeCancelTitle')}
-            </CardTitle>
-            <CardDescription>
+      <Dialog
+        open={Boolean(cancellingRow)}
+        onOpenChange={(open) => !open && setCancellingRow(null)}
+      >
+        <DialogContent className='sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>{t('production.downtimeCancelTitle')}</DialogTitle>
+            <DialogDescription>
+              {cancellingRow
+                ? `${cancellingRow.eventNo} · ${cancellingRow.description}`
+                : t('production.downtimeCancelHint')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='grid gap-3'>
+            <p className='text-xs text-muted-foreground'>
               {t('production.downtimeCancelHint')}
-            </CardDescription>
-          </CardHeader>
-          <div className='grid gap-3 px-6 pb-6 sm:grid-cols-2'>
-            <label className='grid gap-1 text-sm sm:col-span-2'>
-              <span>{t('production.downtimeCancelReason')}</span>
+            </p>
+            <label className='grid gap-1 text-sm'>
+              <span>{t('production.downtimeCancelReason')} *</span>
               <Textarea
+                rows={3}
                 value={cancelReason}
                 onChange={(event) => setCancelReason(event.target.value)}
               />
             </label>
-            <div className='flex gap-2 sm:col-span-2'>
-              <Button
-                disabled={
-                  !cancelReason.trim() || cancel.isPending || !access.canManage
-                }
-                onClick={() => {
-                  const row = rows.find((item) => item.id === cancellingId);
-                  if (row) cancel.mutate(row);
-                }}
-              >
-                {t('production.downtimeCancelConfirm')}
-              </Button>
-              <Button variant='outline' onClick={() => setCancellingId('')}>
-                {t('production.cancel')}
-              </Button>
-            </div>
           </div>
-        </Card>
-      ) : null}
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setCancellingRow(null)}>
+              {t('production.cancel')}
+            </Button>
+            <Button
+              variant='destructive'
+              disabled={
+                !cancellingRow ||
+                !cancelReason.trim() ||
+                cancel.isPending ||
+                !access.canManage
+              }
+              onClick={() => {
+                if (cancellingRow) cancel.mutate(cancellingRow);
+              }}
+            >
+              {t('production.downtimeCancelConfirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

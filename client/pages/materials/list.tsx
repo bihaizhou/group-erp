@@ -165,6 +165,15 @@ export default function MaterialList() {
     searchRef.current?.focus();
   };
   const link = (path: string) => ({ pathname: path, search: location.search });
+  const newRequestLink = () => {
+    const next = new URLSearchParams(location.search);
+    if (search.search.trim()) next.set('q', search.search.trim());
+    const serialized = next.toString();
+    return {
+      pathname: 'newRequest',
+      search: serialized ? `?${serialized}` : '',
+    };
+  };
   const add = (
     <Button nativeButton={false} render={<Link to={link('new')} />}>
       <Plus />
@@ -202,6 +211,16 @@ export default function MaterialList() {
         )}
         actions={
           <>
+            {kind === 'skus' && !retiredFilter && requestMaterial.can ? (
+              <Button
+                variant={write.can ? 'outline' : 'default'}
+                nativeButton={false}
+                render={<Link to={newRequestLink()} />}
+              >
+                <Plus />
+                {t('materials.requestNew')}
+              </Button>
+            ) : null}
             {!retiredFilter &&
             data.data &&
             (rows.length > 0 || filtered) &&
@@ -338,7 +357,7 @@ export default function MaterialList() {
                 <Button
                   nativeButton={false}
                   variant={write.can ? 'outline' : 'default'}
-                  render={<Link to={link('newRequest')} />}
+                  render={<Link to={newRequestLink()} />}
                 >
                   {t('materials.requestMissing')}
                 </Button>
@@ -366,6 +385,12 @@ export default function MaterialList() {
                       : 'materials.related',
                   )}
                 </TableHead>
+                {kind === 'skus' && show('baseUnitId') ? (
+                  <TableHead>{t('materials.fields.baseUnitId')}</TableHead>
+                ) : null}
+                {kind === 'requests' && show('proposedUnit') ? (
+                  <TableHead>{t('materials.fields.proposedUnit')}</TableHead>
+                ) : null}
                 {show('status') ? (
                   <TableHead>{t('materials.fields.status')}</TableHead>
                 ) : null}
@@ -431,6 +456,20 @@ export default function MaterialList() {
                       />
                     )}
                   </TableCell>
+                  {kind === 'skus' && show('baseUnitId') ? (
+                    <TableCell className='whitespace-nowrap'>
+                      {text(row.baseUnitName) ||
+                        options.data?.data.units?.rows.find(
+                          (v) => v.id === row.baseUnitId,
+                        )?.name ||
+                        '—'}
+                    </TableCell>
+                  ) : null}
+                  {kind === 'requests' && show('proposedUnit') ? (
+                    <TableCell className='whitespace-nowrap'>
+                      {text(row.proposedUnit) || '—'}
+                    </TableCell>
+                  ) : null}
                   {show('status') ? (
                     <TableCell>
                       <StatusBadge

@@ -42,7 +42,10 @@ export function OrganizationPendingChanges({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const rows = (pending.data?.rows ?? []).filter(
-    (row) => row.status === 'pending' || row.status === 'awaiting_approval',
+    (row) =>
+      row.status === 'pending' ||
+      row.status === 'awaiting_approval' ||
+      row.status === 'failed',
   );
   const approve = async (id: string) => {
     if (busy) return;

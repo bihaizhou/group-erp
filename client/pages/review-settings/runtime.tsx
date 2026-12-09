@@ -441,7 +441,10 @@ function SettingsForm({
         method: 'PUT',
         json: { ...body, requestKey: request.for(body) },
       });
-      setBaseline(response.data);
+      setBaseline((prev) => ({
+        ...response.data,
+        fields: response.data.fields ?? prev.fields,
+      }));
       setValues(response.data.values);
       setInvalid(false);
       if (domain.invalidationKey)

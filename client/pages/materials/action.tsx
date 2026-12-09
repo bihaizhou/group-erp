@@ -79,8 +79,17 @@ function Action({
     refresh = useMaterialRefresh(),
     location = useLocation(),
     navigate = useNavigate();
+  const linkedSkus = Array.isArray(row?.linkedSkus)
+    ? (row.linkedSkus as Row[])
+    : [];
+  const defaultLinkedSkuId =
+    transition === 'resolve'
+      ? ((
+          linkedSkus.find((item) => item.status === 'active') ?? linkedSkus[0]
+        )?.id ?? '')
+      : '';
   const [reason, setReason] = useState(''),
-    [sku, setSku] = useState(''),
+    [selectedSku, setSelectedSku] = useState<string | null>(null),
     [unitRule, setUnitRule] = useState('base'),
     [addAlias, setAddAlias] = useState(false),
     [q, setQ] = useState(''),
@@ -89,6 +98,7 @@ function Action({
     [error, setError] = useState<unknown>(),
     [key] = useState(randomId),
     [conflict, setConflict] = useState(false);
+  const sku = selectedSku ?? defaultLinkedSkuId;
   const completedRef = useRef(false);
   useNavigationGuard(() => completedRef.current || !busy);
   const options = useMaterialOptions(
@@ -266,7 +276,7 @@ function Action({
               label={t('materials.fields.resolvedSkuId')}
               value={sku}
               onChange={(value) => {
-                setSku(value);
+                setSelectedSku(value);
                 setUnitRule('base');
               }}
               disabled={busy}

@@ -34,6 +34,7 @@ export interface MovingAverageSkuCost {
   skuId: string;
   skuCode: string;
   skuName: string;
+  unitName: string;
   inboundQty: number;
   inboundCost: number;
   outboundQty: number;
@@ -51,6 +52,7 @@ export interface MovingAverageCostReport {
     inboundCost: number;
     wipTransferCost?: number;
     outboundCost: number;
+    periodOutboundCost?: number;
     endingValue: number;
   };
 }
@@ -191,33 +193,47 @@ export async function computeMovingWeightedCostReport(
   subjectId: string,
   period?: string | null,
 ): Promise<MovingAverageCostReport> {
+  const startDate = period ? `${period}-01` : null;
   const endDate = period ? `${period}-31` : null;
 
-  const [docs, docLines, poLines, soLines, priceLists, weighbills, skus] =
-    await Promise.all([
-      findAllChunked(
-        database,
-        'stockDocuments',
-        { subjectId, status: 'posted' },
-        500,
-      ),
-      findAllChunked(database, 'stockDocumentLines', undefined, 500),
-      findAllChunked(database, 'purchaseOrderLines', undefined, 500),
-      findAllChunked(database, 'salesOrderLines', undefined, 500),
-      findAllChunked(
-        database,
-        'salesCustomerPriceLists',
-        { subjectId },
-        500,
-      ).catch(() => [] as Row[]),
-      findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
-      findAllChunked(database, 'materialSkus', undefined, 500),
-    ]);
+  const [
+    docs,
+    docLines,
+    movements,
+    poLines,
+    soLines,
+    priceLists,
+    weighbills,
+    skus,
+    measureUnits,
+  ] = await Promise.all([
+    findAllChunked(
+      database,
+      'stockDocuments',
+      { subjectId, status: 'posted' },
+      500,
+    ),
+    findAllChunked(database, 'stockDocumentLines', undefined, 500),
+    findAllChunked(database, 'stockMovements', { subjectId }, 500),
+    findAllChunked(database, 'purchaseOrderLines', undefined, 500),
+    findAllChunked(database, 'salesOrderLines', undefined, 500),
+    findAllChunked(database, 'salesPriceLists', { subjectId }, 500),
+    findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
+    findAllChunked(database, 'materialSkus', undefined, 500),
+    findAllChunked(database, 'measureUnits', undefined, 500),
+  ]);
 
+  const unitMap = new Map(
+    measureUnits.map((u) => [text(u.id), text(u.name) || text(u.code)]),
+  );
   const skuMap = new Map(
     skus.map((s) => [
       text(s.id),
-      { code: text(s.code), name: text(s.name) },
+      {
+        code: text(s.code),
+        name: text(s.name),
+        unitName: unitMap.get(text(s.baseUnitId)) || '吨',
+      },
     ]),
   );
 
@@ -267,6 +283,19 @@ export async function computeMovingWeightedCostReport(
     docById.set(text(d.id), d);
   }
 
+  // Index signed stockMovements by documentLineId so reversals, countAdjustments,
+  // and transferDiscrepancies derive true physical stock delta instead of doc.direction.
+  const netDeltaByLineId = new Map<string, bigint>();
+  const docsWithMovements = new Set<string>();
+  for (const m of movements) {
+    const docId = text(m.documentId);
+    const lineId = text(m.documentLineId);
+    if (!docId || !lineId || !docById.has(docId)) continue;
+    docsWithMovements.add(docId);
+    const prev = netDeltaByLineId.get(lineId) ?? 0n;
+    netDeltaByLineId.set(lineId, prev + toMilliTons(m.deltaQuantity));
+  }
+
   type StagedLine = {
     skuId: string;
     occurredOn: string;
@@ -277,7 +306,9 @@ export async function computeMovingWeightedCostReport(
 
   const byDate = new Map<string, StagedLine[]>();
   for (const line of docLines) {
-    const doc = docById.get(text(line.documentId));
+    if (text(line.status) === 'cancelled') continue;
+    const docId = text(line.documentId);
+    const doc = docById.get(docId);
     if (!doc) continue;
     const kind = text(doc.kind);
     // Internal company transfers move stock between two warehouses without changing company cost
@@ -289,7 +320,7 @@ export async function computeMovingWeightedCostReport(
       continue;
     }
     const skuId = text(line.skuId);
-    const qtyMilli = toMilliTons(line.quantity);
+    let qtyMilli = toMilliTons(line.baseQuantity ?? line.quantity);
     if (!skuId || qtyMilli <= 0n) continue;
     const occurredOn = text(doc.occurredOn);
     const dir = text(doc.direction);
@@ -300,7 +331,7 @@ export async function computeMovingWeightedCostReport(
     if (kind === 'productionIssue') {
       stage = 'prod_out';
     } else if (kind === 'productionReceipt') {
-      const wb = wbByDocId.get(text(doc.id));
+      const wb = wbByDocId.get(docId);
       if (wb) {
         // Weighbill raw-slag receipt is external raw-material intake, not workshop output
         stage = 'ext_in';
@@ -317,9 +348,47 @@ export async function computeMovingWeightedCostReport(
         }
       }
     } else if (
-      EXTERNAL_INBOUND_KINDS.has(kind) ||
-      ((kind === 'countAdjustment' || kind === 'reversal') && dir === 'inbound')
+      kind === 'countAdjustment' ||
+      kind === 'reversal' ||
+      kind === 'transferDiscrepancy'
     ) {
+      const lineId = text(line.id);
+      if (docsWithMovements.has(docId) && lineId) {
+        const netDelta = netDeltaByLineId.get(lineId) ?? 0n;
+        if (netDelta === 0n) continue;
+        qtyMilli = netDelta > 0n ? netDelta : -netDelta;
+        if (netDelta > 0n) {
+          stage = 'ext_in';
+          const unitPrice =
+            text(line.unitPrice) ||
+            poLinePrice.get(text(line.purchaseOrderLineId)) ||
+            skuLatestCostPrice.get(skuId) ||
+            '0';
+          explicitCostCents = multiplyQtyPriceToCents(
+            formatTons(qtyMilli),
+            unitPrice,
+          );
+        } else {
+          stage = 'ext_out';
+        }
+      } else if (
+        (kind === 'countAdjustment' || kind === 'reversal') &&
+        dir === 'inbound'
+      ) {
+        stage = 'ext_in';
+        const unitPrice =
+          text(line.unitPrice) ||
+          poLinePrice.get(text(line.purchaseOrderLineId)) ||
+          skuLatestCostPrice.get(skuId) ||
+          '0';
+        explicitCostCents = multiplyQtyPriceToCents(
+          formatTons(qtyMilli),
+          unitPrice,
+        );
+      } else if (dir === 'outbound') {
+        stage = 'ext_out';
+      }
+    } else if (EXTERNAL_INBOUND_KINDS.has(kind)) {
       stage = 'ext_in';
       const unitPrice =
         text(line.unitPrice) ||
@@ -330,13 +399,7 @@ export async function computeMovingWeightedCostReport(
         formatTons(qtyMilli),
         unitPrice,
       );
-    } else if (
-      EXTERNAL_OUTBOUND_KINDS.has(kind) ||
-      ((kind === 'countAdjustment' ||
-        kind === 'reversal' ||
-        kind === 'transferDiscrepancy') &&
-        dir === 'outbound')
-    ) {
+    } else if (EXTERNAL_OUTBOUND_KINDS.has(kind)) {
       stage = 'ext_out';
     }
 
@@ -422,6 +485,7 @@ export async function computeMovingWeightedCostReport(
   let externalInboundTotal = 0n;
   let wipTransferTotal = 0n;
   let externalOutboundTotal = 0n;
+  let periodOutboundTotal = 0n;
   let unabsorbedWipPoolCents = 0n;
 
   const sortedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
@@ -491,11 +555,16 @@ export async function computeMovingWeightedCostReport(
     // 4. External outbounds (`salesShipment`, `issue`, `loss`, `purchaseReturn`) -> COGS
     for (const e of entries) {
       if (e.stage !== 'ext_out') continue;
-      externalOutboundTotal += applyOut(e.skuId, e.quantityMilli);
+      const outCost = applyOut(e.skuId, e.quantityMilli);
+      externalOutboundTotal += outCost;
+      if (!startDate || date >= startDate) {
+        periodOutboundTotal += outCost;
+      }
     }
   }
 
-  // Any remaining unabsorbed WIP consumption without finished-goods receipt is expensed in period COGS
+  // Any remaining unabsorbed WIP consumption without finished-goods receipt is expensed in cumulative COGS
+  // (periodOutboundTotal tracks strictly this accounting period's outbound COGS for GL carryover)
   externalOutboundTotal += unabsorbedWipPoolCents;
 
   const items: MovingAverageSkuCost[] = [];
@@ -508,6 +577,7 @@ export async function computeMovingWeightedCostReport(
       skuId,
       skuCode: meta?.code || skuId.slice(0, 8),
       skuName: meta?.name || '未知物料',
+      unitName: meta?.unitName || '吨',
       inboundQty: tonsNumber(s.inboundQtyMilli),
       inboundCost: moneyNumber(s.inboundCostCents),
       outboundQty: tonsNumber(s.outboundQtyMilli),
@@ -528,6 +598,7 @@ export async function computeMovingWeightedCostReport(
       inboundCost: moneyNumber(externalInboundTotal),
       wipTransferCost: moneyNumber(wipTransferTotal),
       outboundCost: moneyNumber(externalOutboundTotal),
+      periodOutboundCost: moneyNumber(periodOutboundTotal),
       endingValue: moneyNumber(totalEnding),
     },
   };
@@ -614,8 +685,10 @@ export async function generatePeriodVouchers(
   ]);
   const taxRes = await client.raw(
     `SELECT
-       COALESCE(SUM(${numericCastExpr(conn.dialect, fp.cols.amount)}), 0) AS pay_total,
-       COALESCE(SUM(${numericCastExpr(conn.dialect, fp.cols.taxAmount)}), 0) AS tax_total
+       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_total,
+       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS po_tax,
+       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_total,
+       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS manual_tax
      FROM ${fp.tableSql}
      WHERE ${fp.cols.subjectId} = ?
        AND ${fp.cols.businessDate} >= ?
@@ -626,8 +699,10 @@ export async function generatePeriodVouchers(
     [subjectId, dateFrom, dateTo],
   );
   const nonSlagRow = extractSqlRows(taxRes)[0] ?? {};
-  const nonSlagPayableCents = toCents(nonSlagRow.pay_total);
-  const inputVatCents = toCents(nonSlagRow.tax_total);
+  const poPayableCents = toCents(nonSlagRow.po_total);
+  const poInputVatCents = toCents(nonSlagRow.po_tax);
+  const manualPayableCents = toCents(nonSlagRow.manual_total);
+  const manualInputVatCents = toCents(nonSlagRow.manual_tax);
 
   const drafts: VoucherDraft[] = [];
 
@@ -681,41 +756,78 @@ export async function generatePeriodVouchers(
     });
   }
 
-  // 3. Procurement & expense payables (with VAT split, strictly isolated from raw-slag weighbills)
-  const payableCents = nonSlagPayableCents;
-  if (payableCents > 0n) {
+  // 3a. Procurement payables (inventory raw materials / spares + input VAT)
+  if (poPayableCents > 0n) {
     const netCostCents =
-      inputVatCents > 0n && inputVatCents < payableCents
-        ? payableCents - inputVatCents
-        : payableCents;
+      poInputVatCents > 0n && poInputVatCents < poPayableCents
+        ? poPayableCents - poInputVatCents
+        : poPayableCents;
     const lines: DoubleEntryLineDraft[] = [
       {
         accountCode: '1403.02',
         accountName: '原材料-备件及生产辅料',
-        summary: `${period} 采购及外协费用入账`,
+        summary: `${period} 采购订单入库应付入账`,
         debitCents: netCostCents,
         creditCents: 0n,
       },
     ];
-    if (inputVatCents > 0n && inputVatCents < payableCents) {
+    if (poInputVatCents > 0n && poInputVatCents < poPayableCents) {
       lines.push({
         accountCode: '2221.01.01',
         accountName: '应交税费-应交增值税(进项税额)',
         summary: `${period} 采购进项税额`,
-        debitCents: inputVatCents,
+        debitCents: poInputVatCents,
         creditCents: 0n,
       });
     }
     lines.push({
       accountCode: '2202.02',
       accountName: '应付账款-供应商及费用',
-      summary: `${period} 确认供应商应付账款`,
+      summary: `${period} 确认供应商采购应付账款`,
       debitCents: 0n,
-      creditCents: payableCents,
+      creditCents: poPayableCents,
     });
     drafts.push({
       sourceType: 'purchase_payable',
-      summary: `${period} 采购与费用应付入账`,
+      summary: `${period} 采购应付入账`,
+      lines,
+    });
+  }
+
+  // 3b. Manual operating / outsourcing expense payables (isolated from inventory 1403)
+  if (manualPayableCents > 0n) {
+    const netExpenseCents =
+      manualInputVatCents > 0n && manualInputVatCents < manualPayableCents
+        ? manualPayableCents - manualInputVatCents
+        : manualPayableCents;
+    const lines: DoubleEntryLineDraft[] = [
+      {
+        accountCode: '6602',
+        accountName: '管理费用-日常及外协费用',
+        summary: `${period} 费用及外协服务应付入账`,
+        debitCents: netExpenseCents,
+        creditCents: 0n,
+      },
+    ];
+    if (manualInputVatCents > 0n && manualInputVatCents < manualPayableCents) {
+      lines.push({
+        accountCode: '2221.01.01',
+        accountName: '应交税费-应交增值税(进项税额)',
+        summary: `${period} 费用进项税额`,
+        debitCents: manualInputVatCents,
+        creditCents: 0n,
+      });
+    }
+    lines.push({
+      accountCode: '2202.02',
+      accountName: '应付账款-供应商及费用',
+      summary: `${period} 确认费用应付账款`,
+      debitCents: 0n,
+      creditCents: manualPayableCents,
+    });
+    drafts.push({
+      sourceType: 'manual_expense_payable',
+      summary: `${period} 日常及外协费用应付入账`,
       lines,
     });
   }
@@ -770,8 +882,10 @@ export async function generatePeriodVouchers(
     });
   }
 
-  // 6. Monthly inventory cost carryover (from Moving Weighted Average Cost)
-  const carryoverCents = toCents(costReport.totals.outboundCost);
+  // 6. Monthly inventory cost carryover (strictly current-period Moving Weighted Average COGS)
+  const carryoverCents = toCents(
+    costReport.totals.periodOutboundCost ?? costReport.totals.outboundCost,
+  );
   if (carryoverCents > 0n) {
     drafts.push({
       sourceType: 'cost_carryover',
@@ -795,84 +909,117 @@ export async function generatePeriodVouchers(
     });
   }
 
+  // Validate all drafts before opening transaction
+  const validatedDrafts = drafts.map((draft) => ({
+    draft,
+    totals: assertVoucherBalanced(draft),
+  }));
+
   const now = new Date().toISOString();
   const voucherDate = `${period}-28`;
-  const existingVouchers = await findAllChunked(
-    database,
-    'finVouchers',
-    { subjectId, period },
-    200,
-  );
-  const existingBySource = new Map(
-    existingVouchers.map((v) => [text(v.sourceType), v]),
-  );
+  const voucherPrefix = `PZ-${period.replace('-', '')}-`;
 
-  const createdVouchers: Row[] = [];
-  let seq = existingVouchers.length + 1;
+  const createdVouchers = await database.transaction(async (tx) => {
+    const existingVouchers = (await tx.repository('finVouchers').findMany({
+      filter: { subjectId, period },
+      limit: 500,
+    })) as unknown as Row[];
+    const existingBySource = new Map(
+      existingVouchers.map((v) => [text(v.sourceType), v]),
+    );
 
-  for (const draft of drafts) {
-    const { totalDebitCents, totalCreditCents } = assertVoucherBalanced(draft);
-    const existing = existingBySource.get(draft.sourceType);
-    if (existing && text(existing.status) !== 'draft') {
-      // Never overwrite posted or exported vouchers
-      continue;
+    const regeneratingSources = new Set(
+      validatedDrafts.map(({ draft }) => draft.sourceType),
+    );
+    // Delete all regeneratable draft vouchers first so voucher numbers never collide
+    const survivingVouchers: Row[] = [];
+    for (const v of existingVouchers) {
+      if (
+        text(v.status) === 'draft' &&
+        regeneratingSources.has(text(v.sourceType))
+      ) {
+        const oldId = text(v.id);
+        await tx
+          .repository('finVoucherLines')
+          .deleteMany({ filter: { voucherId: oldId } });
+        await tx
+          .repository('finVouchers')
+          .deleteMany({ filter: { id: oldId } });
+      } else {
+        survivingVouchers.push(v);
+      }
     }
-    if (existing && text(existing.status) === 'draft') {
-      const oldId = text(existing.id);
-      await database
-        .repository('finVoucherLines')
-        .deleteMany({ filter: { voucherId: oldId } });
-      await database
-        .repository('finVouchers')
-        .deleteMany({ filter: { id: oldId } });
+
+    let maxSeq = 0;
+    for (const v of survivingVouchers) {
+      const no = text(v.voucherNo);
+      if (no.startsWith(voucherPrefix)) {
+        const parsed = Number.parseInt(no.slice(voucherPrefix.length), 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+      }
     }
+    let seq = maxSeq + 1;
 
-    const voucherId = randomUUID();
-    const voucherNo = `PZ-${period.replace('-', '')}-${String(seq++).padStart(4, '0')}`;
-    await database.repository('finVouchers').createOne({
-      values: {
-        id: voucherId,
-        subjectId,
-        period,
-        voucherNo,
-        voucherDate,
-        voucherWord: '记',
-        sourceType: draft.sourceType,
-        summary: draft.summary,
-        totalDebit: formatMoney(totalDebitCents),
-        totalCredit: formatMoney(totalCreditCents),
-        status: 'draft',
-        exportedFormat: null,
-        exportedAt: null,
-        createdBy: actorId,
-        createdAt: now,
-        updatedAt: now,
-      } as never,
-    });
+    const created: Row[] = [];
+    for (const {
+      draft,
+      totals: { totalDebitCents, totalCreditCents },
+    } of validatedDrafts) {
+      const existing = existingBySource.get(draft.sourceType);
+      if (existing && text(existing.status) !== 'draft') {
+        // Never overwrite posted or exported vouchers
+        continue;
+      }
 
-    for (let i = 0; i < draft.lines.length; i++) {
-      const line = draft.lines[i];
-      await database.repository('finVoucherLines').createOne({
+      const voucherId = randomUUID();
+      const voucherNo = `${voucherPrefix}${String(seq++).padStart(4, '0')}`;
+      await tx.repository('finVouchers').createOne({
         values: {
-          id: randomUUID(),
-          voucherId,
-          lineNo: i + 1,
-          accountCode: line.accountCode,
-          accountName: line.accountName,
-          auxCounterparty: line.auxCounterparty ?? null,
-          summary: line.summary,
-          debitAmount: formatMoney(line.debitCents),
-          creditAmount: formatMoney(line.creditCents),
+          id: voucherId,
+          subjectId,
+          period,
+          voucherNo,
+          voucherDate,
+          voucherWord: '记',
+          sourceType: draft.sourceType,
+          summary: draft.summary,
+          totalDebit: formatMoney(totalDebitCents),
+          totalCredit: formatMoney(totalCreditCents),
+          status: 'draft',
+          exportedFormat: null,
+          exportedAt: null,
+          createdBy: actorId,
           createdAt: now,
+          updatedAt: now,
         } as never,
       });
+
+      for (let i = 0; i < draft.lines.length; i++) {
+        const line = draft.lines[i];
+        await tx.repository('finVoucherLines').createOne({
+          values: {
+            id: randomUUID(),
+            voucherId,
+            lineNo: i + 1,
+            accountCode: line.accountCode,
+            accountName: line.accountName,
+            auxCounterparty: line.auxCounterparty ?? null,
+            summary: line.summary,
+            debitAmount: formatMoney(line.debitCents),
+            creditAmount: formatMoney(line.creditCents),
+            createdAt: now,
+          } as never,
+        });
+      }
+
+      const saved = (await tx
+        .repository('finVouchers')
+        .findOne({ filter: { id: voucherId } })) as Row;
+      created.push(saved);
     }
 
-    const saved = (await database
-      .repository('finVouchers')
-      .findOne({ filter: { id: voucherId } })) as Row;
-    createdVouchers.push(saved);
-  }
+    return created;
+  });
 
   if (createdVouchers.length > 0) {
     await recordFinanceAudit(database, {

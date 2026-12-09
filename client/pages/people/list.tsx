@@ -281,7 +281,7 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                       </Button>
                     </TableHead>
                   ) : null
-                ) : showColumn('personId') ? (
+                ) : kind !== 'employees' && showColumn('personId') ? (
                   <TableHead>{t('people.fields.personId')}</TableHead>
                 ) : null}
                 {showColumn('status') ? (
@@ -346,7 +346,7 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                           : t('people.gradeValue', { grade: row.grade })}
                       </TableCell>
                     ) : null
-                  ) : showColumn('personId') ? (
+                  ) : kind !== 'employees' && showColumn('personId') ? (
                     <TableCell>
                       {optionName('employees', row.personId)}
                     </TableCell>

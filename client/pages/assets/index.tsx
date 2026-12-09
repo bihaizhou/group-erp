@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,7 +8,10 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
+import { StatusBadge } from '#components/status-badge';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
+import { businessDate } from '#lib/business-date';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -99,10 +102,24 @@ const emptyForm = (subjectId = ''): Form => ({
   category: '',
   custodianEmployeeId: '',
   location: '',
-  acquiredOn: '',
+  acquiredOn: businessDate(),
   originalCost: '',
   notes: '',
 });
+
+const statusTone = (
+  status: Asset['status'],
+): 'info' | 'success' | 'warning' | 'neutral' =>
+  status === 'assigned'
+    ? 'success'
+    : status === 'in_stock'
+      ? 'info'
+      : status === 'maintenance'
+        ? 'warning'
+        : 'neutral';
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 export default function AssetsPage() {
   const { t } = useTranslation();
@@ -121,6 +138,7 @@ export default function AssetsPage() {
   const [q, setQ] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [formError, setFormError] = useState('');
   const [action, setAction] = useState<{
     row: Asset;
     kind: 'assign' | 'return' | 'scrap' | 'approve' | 'reject';
@@ -169,7 +187,14 @@ export default function AssetsPage() {
         signal,
       }),
   });
+  const subjects = options.data?.data.subjects ?? [];
+  const activeCompany = subjects.find(
+    (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
+  );
   const employees = options.data?.data.employees ?? [];
+  const scopedEmployees = subjectId
+    ? employees.filter((e) => !e.subjectId || e.subjectId === subjectId)
+    : employees;
   const categories = options.data?.data.categories ?? [];
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
@@ -177,12 +202,16 @@ export default function AssetsPage() {
   const meta = list.data?.meta;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['assets'] });
   const openCreate = () => {
+    save.reset();
     setEditing(null);
+    setFormError('');
     setForm(emptyForm(subjectId));
     setOpen(true);
   };
   const openEdit = (row: Asset) => {
+    save.reset();
     setEditing(row);
+    setFormError('');
     setForm({
       subjectId: row.subjectId,
       code: row.code,
@@ -328,6 +357,7 @@ export default function AssetsPage() {
     row: Asset,
     kind: 'assign' | 'return' | 'scrap' | 'approve' | 'reject',
   ) => {
+    act.reset();
     setAction({ row, kind });
     setEmployeeQuery('');
     setEmployeeId(row.custodianEmployeeId ?? '');
@@ -342,8 +372,7 @@ export default function AssetsPage() {
     setBulkMessage('');
   }, [subjectId, page, status, custodian, q]);
   /* eslint-enable react-hooks/set-state-in-effect, @eslint-react/set-state-in-effect */
-  const error =
-    list.error ?? options.error ?? save.error ?? act.error ?? bulkAct.error;
+  const error = list.error ?? options.error;
   return (
     <PageContainer>
       <PageHeader
@@ -418,7 +447,7 @@ export default function AssetsPage() {
             }}
           >
             <option value=''>{t('assets.allCustodians')}</option>
-            {employees.map((employee) => (
+            {scopedEmployees.map((employee) => (
               <option key={employee.id} value={employee.id}>
                 {employee.name}
               </option>
@@ -435,6 +464,7 @@ export default function AssetsPage() {
             size='sm'
             variant='outline'
             onClick={() => {
+              bulkAct.reset();
               setBulk('assign');
               setBulkLocation('');
               setBulkNote('');
@@ -446,6 +476,7 @@ export default function AssetsPage() {
             size='sm'
             variant='outline'
             onClick={() => {
+              bulkAct.reset();
               setBulk('return');
               setBulkLocation('');
               setBulkNote('');
@@ -540,12 +571,16 @@ export default function AssetsPage() {
                   ) : null}
                   {showField('status') ? (
                     <TableCell>
-                      {t(`assets.status.${row.status}`)}
-                      {row.scrapPending ? (
-                        <span className='ml-2 text-xs text-muted-foreground'>
-                          {t('assets.pendingScrap')}
-                        </span>
-                      ) : null}
+                      <div className='inline-flex flex-wrap items-center gap-1.5'>
+                        <StatusBadge tone={statusTone(row.status)}>
+                          {t(`assets.status.${row.status}`)}
+                        </StatusBadge>
+                        {row.scrapPending ? (
+                          <StatusBadge tone='warning' size='sm'>
+                            {t('assets.pendingScrap')}
+                          </StatusBadge>
+                        ) : null}
+                      </div>
                     </TableCell>
                   ) : null}
                   {showField('custodianEmployeeId') ? (
@@ -663,7 +698,9 @@ export default function AssetsPage() {
           </div>
         </>
       ) : (
-        <p className='text-sm text-muted-foreground'>{t('assets.empty')}</p>
+        <p className='text-sm text-muted-foreground'>
+          {canManage ? t('assets.empty') : t('assets.emptyReadOnly')}
+        </p>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -671,8 +708,15 @@ export default function AssetsPage() {
             <DialogTitle>
               {editing ? t('assets.edit') : t('assets.create')}
             </DialogTitle>
-            <DialogDescription>
-              {editing ? t('assets.editHint') : t('assets.createHint')}
+            <DialogDescription className='space-y-1.5'>
+              <span className='block'>
+                {editing ? t('assets.editHint') : t('assets.createHint')}
+              </span>
+              {!editing && activeCompany ? (
+                <StatusBadge tone='info' size='sm'>
+                  {activeCompany.name}
+                </StatusBadge>
+              ) : null}
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3 sm:grid-cols-2'>
@@ -681,18 +725,20 @@ export default function AssetsPage() {
               <Input
                 value={form.code}
                 disabled={!!editing}
+                placeholder={editing ? undefined : t('assets.codePlaceholder')}
                 onChange={(event) =>
                   setForm({ ...form, code: event.target.value })
                 }
               />
             </label>
             <label className='grid gap-1 text-sm'>
-              <span>{t('assets.fields.name')}</span>
+              <span>{t('assets.fields.name')} *</span>
               <Input
                 value={form.name}
-                onChange={(event) =>
-                  setForm({ ...form, name: event.target.value })
-                }
+                onChange={(event) => {
+                  setFormError('');
+                  setForm({ ...form, name: event.target.value });
+                }}
               />
             </label>
             {showField('category') ? (
@@ -705,7 +751,7 @@ export default function AssetsPage() {
                     setForm({ ...form, category: event.target.value })
                   }
                 >
-                  <option value=''>{t('assets.fields.category')}</option>
+                  <option value=''>{t('assets.chooseCategory')}</option>
                   {legacyCategory ? (
                     <option value={legacyCategory}>{legacyCategory}</option>
                   ) : null}
@@ -733,7 +779,7 @@ export default function AssetsPage() {
                   <option value=''>{t('assets.noCustodian')}</option>
                   {formEmployees.map((employee) => (
                     <option key={employee.id} value={employee.id}>
-                      {employee.name}
+                      {employee.name} · {employee.code}
                     </option>
                   ))}
                 </select>
@@ -766,6 +812,9 @@ export default function AssetsPage() {
               <label className='grid gap-1 text-sm'>
                 <span>{t('assets.fields.originalCost')}</span>
                 <Input
+                  type='number'
+                  step='0.01'
+                  min='0'
                   value={form.originalCost}
                   onChange={(event) =>
                     setForm({ ...form, originalCost: event.target.value })
@@ -785,13 +834,27 @@ export default function AssetsPage() {
               </label>
             ) : null}
           </div>
+          {formError || save.error ? (
+            <Alert variant='destructive'>
+              <AlertDescription>
+                {formError || errorText(save.error)}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button variant='outline' onClick={() => setOpen(false)}>
               {t('assets.cancel')}
             </Button>
             <Button
-              disabled={!form.name.trim() || save.isPending}
-              onClick={() => save.mutate()}
+              disabled={save.isPending}
+              onClick={() => {
+                if (!form.name.trim()) {
+                  setFormError(t('assets.nameRequired'));
+                  return;
+                }
+                setFormError('');
+                save.mutate();
+              }}
             >
               {t('assets.save')}
             </Button>
@@ -864,6 +927,11 @@ export default function AssetsPage() {
               onChange={(event) => setNote(event.target.value)}
             />
           </div>
+          {act.error ? (
+            <Alert variant='destructive'>
+              <AlertDescription>{errorText(act.error)}</AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button variant='outline' onClick={() => setAction(null)}>
               {t('assets.cancel')}
@@ -916,16 +984,29 @@ export default function AssetsPage() {
                 >
                   <option value=''>{t('assets.chooseEmployee')}</option>
                   {employees
-                    .filter(
-                      (employee) =>
+                    .filter((employee) => {
+                      const selectedCompanies = new Set(
+                        rows
+                          .filter((r) => selected.includes(r.id))
+                          .map((r) => r.subjectId),
+                      );
+                      const scopedCompany =
+                        subjectId ||
+                        (selectedCompanies.size === 1
+                          ? [...selectedCompanies][0]
+                          : '');
+                      if (scopedCompany && employee.subjectId !== scopedCompany)
+                        return false;
+                      return (
                         !bulkEmployeeQuery.trim() ||
                         employee.name
                           .toLowerCase()
                           .includes(bulkEmployeeQuery.trim().toLowerCase()) ||
                         employee.code
                           .toLowerCase()
-                          .includes(bulkEmployeeQuery.trim().toLowerCase()),
-                    )
+                          .includes(bulkEmployeeQuery.trim().toLowerCase())
+                      );
+                    })
                     .map((employee) => (
                       <option key={employee.id} value={employee.id}>
                         {employee.name} · {employee.code}
@@ -946,6 +1027,11 @@ export default function AssetsPage() {
               onChange={(event) => setBulkNote(event.target.value)}
             />
           </div>
+          {bulkAct.error ? (
+            <Alert variant='destructive'>
+              <AlertDescription>{errorText(bulkAct.error)}</AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button variant='outline' onClick={() => setBulk(null)}>
               {t('assets.cancel')}
@@ -967,7 +1053,7 @@ export default function AssetsPage() {
           if (!value) setDetailId(null);
         }}
       >
-        <DialogContent>
+        <DialogContent className='max-h-[85vh] overflow-y-auto'>
           <DialogHeader>
             <DialogTitle>{t('assets.detailTitle')}</DialogTitle>
             <DialogDescription>
@@ -997,7 +1083,16 @@ export default function AssetsPage() {
                   <span className='text-muted-foreground'>
                     {t('assets.fields.status')}
                   </span>
-                  <p>{t(`assets.status.${detail.data.data.status}`)}</p>
+                  <div className='mt-0.5 flex flex-wrap items-center gap-1.5'>
+                    <StatusBadge tone={statusTone(detail.data.data.status)}>
+                      {t(`assets.status.${detail.data.data.status}`)}
+                    </StatusBadge>
+                    {detail.data.data.scrapPending ? (
+                      <StatusBadge tone='warning' size='sm'>
+                        {t('assets.pendingScrap')}
+                      </StatusBadge>
+                    ) : null}
+                  </div>
                 </div>
                 <div>
                   <span className='text-muted-foreground'>
@@ -1013,6 +1108,12 @@ export default function AssetsPage() {
                 </div>
                 <div>
                   <span className='text-muted-foreground'>
+                    {t('assets.fields.acquiredOn')}
+                  </span>
+                  <p>{detail.data.data.acquiredOn ?? '—'}</p>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>
                     {t('assets.fields.originalCost')}
                   </span>
                   <p>
@@ -1021,6 +1122,25 @@ export default function AssetsPage() {
                       : '—'}
                   </p>
                 </div>
+                {detail.data.data.sourceDocumentId ? (
+                  <div>
+                    <span className='text-muted-foreground'>
+                      {t('assets.fields.sourceDocument')}
+                    </span>
+                    <p>
+                      <Link
+                        className='font-mono text-xs text-primary underline-offset-4 hover:underline'
+                        to={`/functions/warehouse/inbounds/${detail.data.data.sourceDocumentId}${
+                          detail.data.data.subjectId
+                            ? `?subjectId=${encodeURIComponent(detail.data.data.subjectId)}`
+                            : ''
+                        }`}
+                      >
+                        {t('assets.viewSourceDocument')}
+                      </Link>
+                    </p>
+                  </div>
+                ) : null}
                 <div className='sm:col-span-2'>
                   <span className='text-muted-foreground'>
                     {t('assets.fields.notes')}
@@ -1040,7 +1160,9 @@ export default function AssetsPage() {
                         className='rounded-md border p-2 text-xs'
                       >
                         <span className='font-medium'>
-                          {t(`assets.event.${event.action}`)}
+                          {t(`assets.event.${event.action}`, {
+                            defaultValue: event.action,
+                          })}
                         </span>
                         {event.fromStatus || event.toStatus ? (
                           <span className='ml-2 text-muted-foreground'>

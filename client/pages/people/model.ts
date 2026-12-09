@@ -113,6 +113,22 @@ export type Career = {
   assignments: Section;
   changes: Section;
   audits: Section<AuditRow> | null;
+  attendanceSummary?: {
+    days: number;
+    total: number;
+    present: number;
+    absent: number;
+    leave: number;
+    rest: number;
+    overtimeMinutes: number;
+  };
+  hseCertificates?: {
+    id: string;
+    certType: string;
+    certNo: string;
+    expiresAt: string;
+    status: string;
+  }[];
 };
 export type FieldSpec = {
   key: string;

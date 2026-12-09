@@ -40,8 +40,8 @@ it('groups existing permission pages without changing their URLs or authorizatio
       'settingsIdentityPreview',
       '/settings/identity-preview',
       {
-        resource: { type: 'settings', id: 'authorization.permission-sets' },
-        action: 'read',
+        resource: { type: 'settings', id: 'identity-preview' },
+        action: 'manage',
       },
     ],
   ]);

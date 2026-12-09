@@ -622,11 +622,28 @@ export class PeopleApproval {
   ): Promise<ApprovalTask | null> {
     const next = await this.next(c, task);
     if (!next) return null;
+    // Prune candidates who were disabled/departed after submission so an 'all'
+    // stage never deadlocks permanently; if none remain, empty candidates fall
+    // back to any authorized reviewer (matching `begin()` and `todo()`).
+    const activeCandidates: ApprovalCandidate[] = [];
+    for (const candidate of next.candidates) {
+      const user = await this.account(c, candidate.id);
+      if (user) activeCandidates.push({ id: user.id, name: user.name });
+    }
+    const candidatesChanged =
+      activeCandidates.length !== next.candidates.length;
     await this.repository(c).updateOne({
       filter: { id: next.id },
-      values: { status: 'pending' },
+      values: {
+        status: 'pending',
+        ...(candidatesChanged ? { candidates: activeCandidates } : {}),
+      },
     });
-    return { ...next, status: 'pending' };
+    return {
+      ...next,
+      status: 'pending',
+      candidates: candidatesChanged ? activeCandidates : next.candidates,
+    };
   }
   /** Completes the last stage from inside the lifecycle approval transition. */
   async completeCurrent(
@@ -736,6 +753,11 @@ export class PeopleApproval {
         continue;
       const change = await repo.findOne({ filter: { id: task.changeId } });
       if (!change) continue;
+      if (
+        text(change.createdBy) === actor.id &&
+        !(await isSuperAdmin(c, { type: 'user', id: actor.id }))
+      )
+        continue;
       items.push({
         ...peopleView(change),
         approval: {
@@ -815,15 +837,19 @@ export class PeopleApproval {
           key: set.key,
           title: roleTitle(set.title) || set.key,
         })),
-        accounts: accounts.items.map((user) => ({
-          id: user.id,
-          name: user.name,
-          code: user.username ?? '',
-        })),
-        companies: subjects.map((row) => ({
-          id: text(row.id),
-          name: text(row.name),
-        })),
+        accounts: accounts.items
+          .filter((user) => user.kind === 'person' && !user.disabledAt)
+          .map((user) => ({
+            id: user.id,
+            name: user.name,
+            code: user.username ?? '',
+          })),
+        companies: subjects
+          .filter((row) => row.status === 'active')
+          .map((row) => ({
+            id: text(row.id),
+            name: text(row.name),
+          })),
         positions: positions
           .filter((row) => row.status === 'active')
           .map((row) => {

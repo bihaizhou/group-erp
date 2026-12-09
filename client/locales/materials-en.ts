@@ -341,6 +341,8 @@ export const materials = {
   oldest: 'Oldest first',
   recordFilter: 'Filtered to one record',
   requestMissing: 'Request missing material',
+  requestNew: 'Request new material',
+  filterOptions: 'Filter {{label}}…',
   contactMaintainer:
     'If you cannot find the material, contact a material maintainer.',
   nameCandidates:

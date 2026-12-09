@@ -41,6 +41,9 @@ export default function HseOverviewPage() {
   const api = useApiClient();
   const [params, setParams] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
+  const companyQuery = subjectId
+    ? `?subjectId=${encodeURIComponent(subjectId)}`
+    : '';
   const horizonDays = Number(params.get('horizonDays') ?? 90);
   const pageFields = usePageFieldVisibility('hse-overview');
   const showField = (field: string) =>
@@ -175,7 +178,7 @@ export default function HseOverviewPage() {
                 )}
                 <Link
                   className='mt-3 inline-block text-sm text-primary hover:underline'
-                  to='/functions/hse/incidents'
+                  to={`/functions/hse/incidents${companyQuery}`}
                 >
                   {t('hse.viewAll')}
                 </Link>
@@ -219,7 +222,7 @@ export default function HseOverviewPage() {
                 )}
                 <Link
                   className='mt-3 inline-block text-sm text-primary hover:underline'
-                  to='/functions/hse/hazards'
+                  to={`/functions/hse/hazards${companyQuery}`}
                 >
                   {t('hse.viewAll')}
                 </Link>

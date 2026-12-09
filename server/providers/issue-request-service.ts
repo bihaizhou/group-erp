@@ -2550,6 +2550,12 @@ export class IssueRequestService {
         ),
         schemaVersion: 1 as const,
         readMode: 'snapshot' as const,
+        fields: reviewRuleFields(
+          this.runtime,
+          'materialIssueRequests',
+          issueRuleGroup.key,
+          ['requireProject'],
+        ),
       };
     });
   }

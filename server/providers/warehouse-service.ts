@@ -17,6 +17,7 @@ import type { IssueRequestService } from './issue-request-service.js';
 import type { SupplierService } from './supplier-service.js';
 import { warehouseSourceLines } from './warehouse-source-lines.js';
 import { warehousePosting } from './warehouse-posting.js';
+import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
 import {
   warehouseCreate,
   warehouseUpdate,
@@ -38,12 +39,6 @@ export interface WarehouseAccess {
   policies: MaterialPolicies;
   types: Record<string, MaterialPolicies | null>;
 }
-const controlled = new Set([
-  'productionReceipt',
-  'productionIssue',
-  'loss',
-  'transferDiscrepancy',
-]);
 const typeAction: Record<string, string> = {
   initial: 'initial',
   loss: 'loss',
@@ -511,7 +506,8 @@ export class WarehouseService {
         approvedAt: null,
       };
     if (['submit', 'approve'].includes(operation)) {
-      if (!controlled.has(text(head.kind)))
+      const needsReview = await stockDocumentRequiresReview(c, head);
+      if (!needsReview && !(operation === 'approve' && head.status === 'pending'))
         return fail('STOCK_REVIEW_NOT_REQUIRED');
       await this.validate(c, head, lines, access.policies);
     }
@@ -637,10 +633,11 @@ export class WarehouseService {
             if (!replay) {
               await executionCompany(tx, text(head.subjectId), p);
               await this.records.wholeLines(tx, 'stockDocuments', head, p);
+              const needsReview = await stockDocumentRequiresReview(tx, head);
               if (
-                controlled.has(text(head.kind))
+                needsReview
                   ? head.status !== 'approved' || !head.approvedVersionId
-                  : head.status !== 'draft'
+                  : head.status !== 'draft' && head.status !== 'approved'
               )
                 return fail('STOCK_NOT_APPROVED');
               if (lines.some((line) => line.subjectId !== head.subjectId))

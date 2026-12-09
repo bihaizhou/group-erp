@@ -1,5 +1,6 @@
 import { textValue } from './model.js';
 import { useTranslation } from '@nocobase/i18n/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router';
@@ -65,6 +66,15 @@ export default function PeopleDetailPage({
   const record = usePeopleRecord(kind, id),
     options = usePeopleOptions(kind),
     canWrite = usePeopleCan(kind),
+    canCreateChange = usePeopleCan('changes'),
+    canViewTalentCard = useCan({
+      resource: { type: 'page', id: 'people-profiles' },
+      action: 'access',
+    }).can,
+    canViewPersonnelRecord = useCan({
+      resource: { type: 'page', id: 'people-employees' },
+      action: 'access',
+    }).can,
     pageFields = usePageFieldVisibility(
       relatedParent(location.pathname) === 'profiles'
         ? `people-profiles-${kind === 'evaluations' ? 'evaluation' : 'development'}`
@@ -104,7 +114,20 @@ export default function PeopleDetailPage({
           {t('people.edit')}
         </Button>
       ) : null}
-      {kind === 'employees' && row?.profileId ? (
+      {kind === 'employees' && row && canCreateChange ? (
+        <Button
+          variant='outline'
+          nativeButton={false}
+          render={
+            <Link
+              to={`/functions/personnel/changes/new?personId=${encodeURIComponent(row.id)}${row.subjectId ? `&subjectId=${encodeURIComponent(row.subjectId)}` : ''}`}
+            />
+          }
+        >
+          {t('people.initiateChange')}
+        </Button>
+      ) : null}
+      {kind === 'employees' && row?.profileId && canViewTalentCard ? (
         <Button
           variant='outline'
           nativeButton={false}
@@ -113,7 +136,7 @@ export default function PeopleDetailPage({
           {t('people.viewTalentCard')}
         </Button>
       ) : null}
-      {kind === 'profiles' && row?.personId ? (
+      {kind === 'profiles' && row?.personId && canViewPersonnelRecord ? (
         <Button
           variant='outline'
           nativeButton={false}

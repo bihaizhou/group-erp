@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -41,6 +41,10 @@ export default function WarehouseOverviewPage() {
     resource: { type: 'composite', id: 'warehouse.documents' },
     action: 'read',
   });
+  const documentsCreate = useCan({
+    resource: { type: 'composite', id: 'warehouse.documents' },
+    action: 'create',
+  });
   const inventory = useCan({
     resource: { type: 'composite', id: 'warehouse.inventory' },
     action: 'read',
@@ -78,6 +82,20 @@ export default function WarehouseOverviewPage() {
     'warehouse/transfers',
     { subjectId, status: 'pending' },
     enabled && transfers.can,
+  );
+  const draftInbounds = useDashboardCount(
+    'warehouse',
+    'draftInbounds',
+    'warehouse/documents',
+    { subjectId, direction: 'inbound', status: 'draft' },
+    enabled && documents.can,
+  );
+  const draftOutbounds = useDashboardCount(
+    'warehouse',
+    'draftOutbounds',
+    'warehouse/documents',
+    { subjectId, direction: 'outbound', status: 'draft' },
+    enabled && documents.can,
   );
   const recentInbounds = useDashboardList<DocumentRow>(
     'warehouse',
@@ -167,7 +185,14 @@ export default function WarehouseOverviewPage() {
           >
             {recentInbounds.data?.map((row) => (
               <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
+                <TableCell className='font-medium'>
+                  <Link
+                    to={withCompany(`/functions/warehouse/inbounds/${row.id}`)}
+                    className='text-primary underline-offset-4 hover:underline'
+                  >
+                    {row.code}
+                  </Link>
+                </TableCell>
                 <TableCell>{t(`execution.kinds.${row.kind}`)}</TableCell>
                 <TableCell>
                   <DashboardStatus status={row.status} />
@@ -203,7 +228,14 @@ export default function WarehouseOverviewPage() {
           >
             {recentOutbounds.data?.map((row) => (
               <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
+                <TableCell className='font-medium'>
+                  <Link
+                    to={withCompany(`/functions/warehouse/outbounds/${row.id}`)}
+                    className='text-primary underline-offset-4 hover:underline'
+                  >
+                    {row.code}
+                  </Link>
+                </TableCell>
                 <TableCell>{t(`execution.kinds.${row.kind}`)}</TableCell>
                 <TableCell>
                   <DashboardStatus status={row.status} />
@@ -220,8 +252,22 @@ export default function WarehouseOverviewPage() {
         title={t('dashboard.warehouse.todos')}
         description={t('dashboard.warehouse.todosDescription')}
         items={[
-          ...(documents.can
+          ...(documentsCreate.can
             ? [
+                {
+                  label: t('dashboard.warehouse.todo.draftInbounds'),
+                  to: withCompany('/functions/warehouse/inbounds?status=draft'),
+                  icon: ArrowDownToLine,
+                  count: draftInbounds.data,
+                },
+                {
+                  label: t('dashboard.warehouse.todo.draftOutbounds'),
+                  to: withCompany(
+                    '/functions/warehouse/outbounds?status=draft',
+                  ),
+                  icon: ArrowUpFromLine,
+                  count: draftOutbounds.data,
+                },
                 {
                   label: t('dashboard.warehouse.todo.inbound'),
                   to: withCompany('/functions/warehouse/inbounds/new'),
@@ -248,7 +294,7 @@ export default function WarehouseOverviewPage() {
             ? [
                 {
                   label: t('dashboard.warehouse.todo.transfers'),
-                  to: withCompany('/functions/warehouse/transfers'),
+                  to: withCompany('/functions/warehouse/transfers?status=pending'),
                   icon: ArrowLeftRight,
                   count: pendingTransfers.data,
                 },

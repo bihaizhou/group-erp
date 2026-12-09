@@ -371,51 +371,24 @@ export class PurchaseRequestService {
             limit: 10001,
           })
         : [],
-      lineBase = new Map(
-        orderLines.map((line) => [
-          text(line.id),
-          stockMicros(text(line.baseQuantity)),
-        ]),
-      ),
-      orderIds = [...new Set(allocations.map((row) => text(row.orderId)))],
-      posted = orderIds.length
-        ? (
-            await c.repository('stockDocuments').findMany({
-              filter: (f) =>
-                f.and([
-                  materialIdFilter(f, 'purchaseOrderId', orderIds),
-                  f.string('status').eq('posted'),
-                ]),
-              limit: 10001,
-            })
-          ).filter((row) => text(row.kind) === 'purchaseReceipt')
-        : [],
-      receipts = posted.length
-        ? await c.repository('stockDocumentLines').findMany({
-            filter: (f) =>
-              materialIdFilter(
-                f,
-                'documentId',
-                posted.map((row) => text(row.id)),
-              ),
-            limit: 10001,
-          })
-        : [],
       byOrderLine = new Map<string, typeof allocations>();
     for (const allocation of allocations) {
       const key = text(allocation.orderLineId);
       byOrderLine.set(key, [...(byOrderLine.get(key) ?? []), allocation]);
     }
+    // Derive net received from purchaseOrderLines (fulfilledQuantity - returnedQuantity),
+    // which atomically excludes reversed receipts and deducts purchase returns.
     const received = new Map<string, bigint>();
-    for (const line of receipts) {
-      const orderLineId = text(line.purchaseOrderLineId),
-        quantity = stockMicros(text(line.baseQuantity)),
-        base = lineBase.get(orderLineId) ?? 0n;
-      if (!base || !quantity) continue;
+    for (const orderLine of orderLines) {
+      const orderLineId = text(orderLine.id),
+        base = stockMicros(text(orderLine.baseQuantity)),
+        fulfilled = stockMicros(text(orderLine.fulfilledQuantity)),
+        returned = stockMicros(text(orderLine.returnedQuantity)),
+        net = fulfilled > returned ? fulfilled - returned : 0n;
+      if (!base || net <= 0n) continue;
       for (const allocation of byOrderLine.get(orderLineId) ?? []) {
         const lineId = text(allocation.requestLineId),
-          share =
-            (quantity * stockMicros(text(allocation.baseQuantity))) / base;
+          share = (net * stockMicros(text(allocation.baseQuantity))) / base;
         received.set(lineId, (received.get(lineId) ?? 0n) + share);
       }
     }
@@ -2668,6 +2641,12 @@ export class PurchaseRequestService {
         ),
         schemaVersion: 1 as const,
         readMode: 'snapshot' as const,
+        fields: reviewRuleFields(
+          this.runtime,
+          'purchaseRequests',
+          purchaseRuleGroup.key,
+          ['requireProject'],
+        ),
       };
     });
   }

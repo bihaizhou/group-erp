@@ -1499,9 +1499,15 @@ export class MaterialService {
       const source = await this.db
         .repository('materialRequestSources')
         .findOne({ filter: { requestId, status: 'pending' } });
-      if (!source || scalar(source.sourceKind) !== 'purchaseRequestLine')
+      const sourceKind = scalar(source?.sourceKind);
+      if (
+        !source ||
+        (sourceKind !== 'purchaseRequestLine' &&
+          sourceKind !== 'materialIssueRequestLine')
+      )
         continue;
-      if (!scalar(source.sourceHandlerId)) continue;
+      const previousHandlerId = scalar(source.sourceHandlerId);
+      if (!previousHandlerId) continue;
       // Approving a SKU is the material center taking over the unmatched item,
       // so the approver becomes the handler before the automatic resolution.
       await this.db.repository('materialRequestSources').updateOne({
@@ -1526,8 +1532,17 @@ export class MaterialService {
           });
         });
       } catch {
-        // The material is already approved; leave the governed task for the
-        // handler so a permission or validation problem cannot block approval.
+        // Restore the original handler so a failed auto-resolution never strands the task.
+        await this.db
+          .repository('materialRequestSources')
+          .updateOne({
+            filter: { id: scalar(source.id), status: 'pending' },
+            values: {
+              sourceHandlerId: previousHandlerId,
+              updatedAt: new Date(),
+            },
+          })
+          .catch(() => undefined);
       }
     }
   }

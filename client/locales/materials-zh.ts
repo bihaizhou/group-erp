@@ -307,6 +307,8 @@ export const materials = {
   oldest: '最早记录在前',
   recordFilter: '正在查看指定资料的记录',
   requestMissing: '提报缺失物料',
+  requestNew: '申请新增物料',
+  filterOptions: '搜索{{label}}…',
   contactMaintainer: '找不到所需物料时，请联系物料维护人员。',
   nameCandidates: '匹配标准名称：{{names}}。请继续选择具体规格的 SKU。',
   initialCreation: '首次建立资料',
