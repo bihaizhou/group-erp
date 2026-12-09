@@ -416,6 +416,7 @@ export type ProductionIdentityUnit = {
   primary: boolean;
   subjectId?: string;
   subjectName?: string;
+  hasMaterials?: boolean;
 };
 
 export type ProductionIdentityReason =

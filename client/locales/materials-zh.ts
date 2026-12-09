@@ -50,6 +50,8 @@ export const materials = {
   attributeCount: '{{count}} 项属性',
   empty: '还没有资料',
   emptyDescription: '新建第一条资料，开始维护统一物料档案。',
+  requestsEmptyDescription:
+    '采购申请或领用申请提交无法匹配的物料后，会自动流转到此页面办理。',
   readOnlyEmpty: '当前没有可查看的物料，请联系维护人员。',
   noResults: '没有匹配结果',
   noResultsDescription: '尝试其他名称或编码，也可以清除筛选。',

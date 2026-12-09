@@ -174,6 +174,7 @@ export default function MaterialList() {
       search: serialized ? `?${serialized}` : '',
     };
   };
+  const canCreate = write.can && kind !== 'requests';
   const add = (
     <Button nativeButton={false} render={<Link to={link('new')} />}>
       <Plus />
@@ -224,7 +225,7 @@ export default function MaterialList() {
             {!retiredFilter &&
             data.data &&
             (rows.length > 0 || filtered) &&
-            write.can
+            canCreate
               ? add
               : null}
             {!retiredFilter ? (
@@ -338,9 +339,11 @@ export default function MaterialList() {
               {t(
                 filtered
                   ? 'materials.noResultsDescription'
-                  : write.can
-                    ? 'materials.emptyDescription'
-                    : 'materials.readOnlyEmpty',
+                  : kind === 'requests'
+                    ? 'materials.requestsEmptyDescription'
+                    : write.can
+                      ? 'materials.emptyDescription'
+                      : 'materials.readOnlyEmpty',
               )}
             </EmptyDescription>
           </EmptyHeader>
@@ -349,7 +352,7 @@ export default function MaterialList() {
               <Button variant='outline' onClick={clear}>
                 {t('materials.clear')}
               </Button>
-            ) : write.can ? (
+            ) : canCreate ? (
               add
             ) : null}
             {kind === 'skus' && filtered ? (

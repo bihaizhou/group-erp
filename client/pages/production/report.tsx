@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
@@ -201,8 +201,14 @@ const fromRoster = (roster: AttendanceRoster): AttendanceDraft[] =>
 export default function ProductionReportPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const [params] = useSearchParams();
+  const urlSubjectId = params.get('subjectId') ?? '';
   const { can: canViewEquipment } = useCan({
     resource: { type: 'page', id: 'production-equipment' },
+    action: 'access',
+  });
+  const { can: canViewSetup } = useCan({
+    resource: { type: 'page', id: 'production-setup' },
     action: 'access',
   });
   const queryClient = useQueryClient();
@@ -216,7 +222,15 @@ export default function ProductionReportPage() {
       }),
   });
   const identity = context.data?.data.identity ?? null;
-  const units = identity?.units ?? [];
+  const allUnits = identity?.units ?? [];
+  const scopedUnits = urlSubjectId
+    ? allUnits.filter(
+        (unit) => !unit.subjectId || unit.subjectId === urlSubjectId,
+      )
+    : allUnits;
+  const units = scopedUnits.length ? scopedUnits : allUnits;
+  const multiCompanyUnits =
+    new Set(units.map((unit) => unit.subjectId).filter(Boolean)).size > 1;
   const [unitId, setUnitId] = useState('');
   const [backfill, setBackfill] = useState(false);
   const [customDate, setCustomDate] = useState('');
@@ -224,11 +238,15 @@ export default function ProductionReportPage() {
   const currentDate =
     context.data?.data.reportDate ?? context.data?.data.businessDate ?? '';
   const currentShift = context.data?.data.shift ?? 'day';
+  const preferredUnit =
+    units.find(
+      (unit) => unit.id === identity?.defaultUnitId && unit.hasMaterials,
+    ) ??
+    units.find((unit) => unit.hasMaterials) ??
+    units.find((unit) => unit.id === identity?.defaultUnitId) ??
+    units[0];
   const activeUnitId =
-    units.find((unit) => unit.id === unitId)?.id ??
-    identity?.defaultUnitId ??
-    units[0]?.id ??
-    '';
+    units.find((unit) => unit.id === unitId)?.id ?? preferredUnit?.id ?? '';
   const activeDate = (backfill && customDate) || currentDate;
   const activeShift = backfill ? customShift : currentShift;
   const toggleBackfill = () => {
@@ -596,7 +614,9 @@ export default function ProductionReportPage() {
                 <span className='font-medium'>
                   {[identity.company?.code, identity.company?.name]
                     .filter(Boolean)
-                    .join(' · ') || '—'}
+                    .join(' · ') ||
+                    activeUnit?.subjectName ||
+                    '—'}
                 </span>
               </span>
               <span>
@@ -641,7 +661,9 @@ export default function ProductionReportPage() {
                 >
                   {units.map((unit) => (
                     <option key={unit.id} value={unit.id}>
-                      {unit.name}
+                      {multiCompanyUnits && unit.subjectName
+                        ? `${unit.subjectName} · ${unit.name}`
+                        : unit.name}
                     </option>
                   ))}
                 </select>
@@ -773,9 +795,23 @@ export default function ProductionReportPage() {
                 </div>
               ) : null}
               {!data.materials.length ? (
-                <p className='text-sm text-muted-foreground'>
-                  {t('production.reportNoMaterials')}
-                </p>
+                <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
+                  <span>{t('production.reportNoMaterials')}</span>
+                  {canViewSetup ? (
+                    <Link
+                      className='text-primary underline underline-offset-4'
+                      to={
+                        urlSubjectId || activeUnit?.subjectId
+                          ? `/functions/production/setup?subjectId=${encodeURIComponent(
+                              urlSubjectId || activeUnit?.subjectId || '',
+                            )}`
+                          : '/functions/production/setup'
+                      }
+                    >
+                      {t('production.goProductionSetup')}
+                    </Link>
+                  ) : null}
+                </div>
               ) : null}
               {materialGroups.map((group) => (
                 <div key={group.role} className='space-y-2'>

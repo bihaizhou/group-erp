@@ -55,6 +55,8 @@ export const materials = {
   empty: 'No records yet',
   emptyDescription:
     'Create the first record to begin maintaining shared material data.',
+  requestsEmptyDescription:
+    'Unmatched materials submitted from purchase or requisition requests appear here automatically for governance.',
   readOnlyEmpty: 'No materials are available. Contact the material maintainer.',
   noResults: 'No matching records',
   noResultsDescription: 'Try another name or code, or clear the filters.',

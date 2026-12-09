@@ -11,7 +11,7 @@ import {
   useNavigationGuard,
 } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { Plus, Trash2 } from 'lucide-react';
 import { RouteDialog } from '#components/route-dialog';
 import { RouteChildPage } from '#components/route-child-page';
@@ -79,6 +79,10 @@ export default function MaterialFormPage({
     navigate = useNavigate(),
     { t } = useTranslation();
   const fromRequest = location.pathname.endsWith('/newSku');
+  const directNewGovernanceRequest =
+    !fixedKind &&
+    kindFromPath(location.pathname) === 'requests' &&
+    location.pathname.endsWith('/new');
   const kind =
       fixedKind ??
       (fromRequest || params.linkedSkuId
@@ -131,6 +135,15 @@ export default function MaterialFormPage({
       );
     }
   };
+  if (directNewGovernanceRequest) {
+    return (
+      <Navigate
+        to={{ pathname: '..', search: location.search }}
+        relative='route'
+        replace
+      />
+    );
+  }
   const title =
     !id && kind === 'skus'
       ? t('materials.createSku')

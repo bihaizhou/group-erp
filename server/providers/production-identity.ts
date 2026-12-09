@@ -19,6 +19,7 @@ export interface ProductionIdentityUnit {
   primary: boolean;
   subjectId?: string;
   subjectName?: string;
+  hasMaterials?: boolean;
 }
 
 export type ProductionIdentityReason =
@@ -177,18 +178,27 @@ export async function resolveProductionIdentity(
   const unitIds = [
     ...new Set(productionPositions.map((row) => text(row.unitId))),
   ].filter(Boolean);
-  const unitRows = unitIds.length
-    ? await database.repository('orgUnits').findMany({
-        filter: (f) =>
-          f.and([
-            f.string('status').eq('active'),
-            f.string('subjectId').eq(companyId),
-            idFilter(f, unitIds),
-          ]),
-        limit: 1001,
-      })
-    : [];
+  const [unitRows, unitMaterialRows] = unitIds.length
+    ? await Promise.all([
+        database.repository('orgUnits').findMany({
+          filter: (f) =>
+            f.and([
+              f.string('status').eq('active'),
+              f.string('subjectId').eq(companyId),
+              idFilter(f, unitIds),
+            ]),
+          limit: 1001,
+        }),
+        database.repository('prdUnitMaterials').findMany({
+          filter: { subjectId: companyId, status: 'active' },
+          limit: 10001,
+        }),
+      ])
+    : [[], []];
   const unitMap = new Map(unitRows.map((row) => [text(row.id), row]));
+  const configuredUnits = new Set(
+    unitMaterialRows.map((row) => text(row.unitId)).filter(Boolean),
+  );
 
   const units: ProductionIdentityUnit[] = [];
   const seen = new Set<string>();
@@ -209,11 +219,15 @@ export async function resolveProductionIdentity(
       positionName: text(position.name),
       primary:
         text((assignment?.data as { type?: unknown })?.type) === 'primary',
+      subjectId: companyId,
+      subjectName: text(company.name),
+      hasMaterials: configuredUnits.has(unitId),
     });
   }
   units.sort(
     (a, b) =>
       Number(b.primary) - Number(a.primary) ||
+      Number(Boolean(b.hasMaterials)) - Number(Boolean(a.hasMaterials)) ||
       a.code.localeCompare(b.code) ||
       a.id.localeCompare(b.id),
   );
@@ -257,11 +271,20 @@ async function superAdminIdentity(
   );
   if (!unitIds.length)
     return { ...empty(today, 'NO_PRODUCTION_POSITION'), superAdmin: true };
-  const units = await database.repository('orgUnits').findMany({
-    filter: (f) =>
-      f.and([f.string('status').eq('active'), idFilter(f, unitIds)]),
-    limit: 10001,
-  });
+  const [units, unitMaterialRows] = await Promise.all([
+    database.repository('orgUnits').findMany({
+      filter: (f) =>
+        f.and([f.string('status').eq('active'), idFilter(f, unitIds)]),
+      limit: 10001,
+    }),
+    database.repository('prdUnitMaterials').findMany({
+      filter: { status: 'active' },
+      limit: 10001,
+    }),
+  ]);
+  const configuredUnits = new Set(
+    unitMaterialRows.map((row) => text(row.unitId)).filter(Boolean),
+  );
   const companyIds = [...new Set(units.map((row) => text(row.subjectId)))];
   const companies = companyIds.length
     ? await database.repository('orgSubjects').findMany({
@@ -291,10 +314,12 @@ async function superAdminIdentity(
       primary: false,
       subjectId: text(unit.subjectId),
       subjectName: text(company?.name),
+      hasMaterials: configuredUnits.has(unitId),
     });
   }
   result.sort(
     (a, b) =>
+      Number(Boolean(b.hasMaterials)) - Number(Boolean(a.hasMaterials)) ||
       (a.subjectName ?? '').localeCompare(b.subjectName ?? '') ||
       a.code.localeCompare(b.code),
   );
