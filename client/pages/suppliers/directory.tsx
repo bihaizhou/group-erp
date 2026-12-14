@@ -1,4 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router';
+import { useTranslation as useBaseTranslation } from '@nocobase/i18n/client';
 import { usePartnerTranslation as useTranslation } from './partner-domain.js';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { Truck } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   CardDescription,
   CardContent,
 } from '#components/ui/card';
+import { StatusBadge } from '#components/status-badge';
 import { useSupplierCan, useSupplierQuery, useCapabilities } from './hooks.js';
 import { SupplierError, SupplierLoading, Pagination } from './controls.js';
 import { pageNumber, type Identity, type Page } from './model.js';
@@ -148,6 +150,7 @@ function DirectoryCard({
   sales: boolean;
 }) {
   const { t } = useTranslation(),
+    { t: tBase } = useBaseTranslation(),
     location = useLocation(),
     resource = sales ? 'sales.customer' : 'procurement.supplier.identity',
     capabilities = useCapabilities(row.id),
@@ -159,7 +162,23 @@ function DirectoryCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className='break-words'>{row.name}</CardTitle>
+        <div className='flex flex-wrap items-start justify-between gap-2'>
+          <CardTitle className='break-words'>{row.name}</CardTitle>
+          {row.roles?.length ? (
+            <div className='flex shrink-0 flex-wrap gap-1'>
+              {row.roles.includes('supplier') ? (
+                <StatusBadge tone='info' size='sm'>
+                  {tBase('enterprise.print.supplier')}
+                </StatusBadge>
+              ) : null}
+              {row.roles.includes('customer') ? (
+                <StatusBadge tone='success' size='sm'>
+                  {tBase('enterprise.print.customer')}
+                </StatusBadge>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <CardDescription className='break-all'>
           {row.code}
           {pageFields.visible(resource, 'registrationCode')

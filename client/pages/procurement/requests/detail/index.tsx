@@ -9,15 +9,21 @@ import {
   Link,
   Outlet,
   useLocation,
+  useNavigate,
   useParams,
   useResolvedPath,
 } from 'react-router';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
+import {
+  ApprovalTimeline,
+  MobileApprovalBar,
+} from '#components/approval-timeline';
 import { PageContainer } from '#components/page-container';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { PageHeader } from '#components/page-header';
 import { BackButton } from '#components/back-button';
+import { DocumentComments } from '#components/document-comments';
 import { RouteChildPage } from '#components/route-child-page';
 import { Button } from '#components/ui/button';
 import {
@@ -74,6 +80,7 @@ export default function RequestDetail() {
     ownPath = useResolvedPath('.').pathname,
     related = ownPath.includes('/related/'),
     location = useLocation(),
+    navigate = useNavigate(),
     message = usePurchaseError(),
     refresh = usePurchaseRefresh(),
     pageFields = usePageFieldVisibility(
@@ -360,6 +367,37 @@ export default function RequestDetail() {
               }}
             />
             <History requestId={row.id} recent={row.recentHistory} />
+            <ApprovalTimeline domain='pr' entityId={row.id} />
+            <DocumentComments
+              entityType='purchaseRequest'
+              entityId={row.id}
+              subjectId={row.subjectId}
+            />
+            <MobileApprovalBar
+              visible={
+                !related &&
+                row.status === 'pending' &&
+                (capsFor('approve').enabled || capsFor('return').enabled)
+              }
+              onApprove={
+                capsFor('approve').enabled
+                  ? () =>
+                      void navigate({
+                        pathname: 'actions/approve',
+                        search: location.search,
+                      })
+                  : undefined
+              }
+              onReject={
+                capsFor('return').enabled
+                  ? () =>
+                      void navigate({
+                        pathname: 'actions/return',
+                        search: location.search,
+                      })
+                  : undefined
+              }
+            />
           </div>
         ) : null}
       </PageContainer>
@@ -643,18 +681,54 @@ function RequestProgress({ row }: { row: PurchaseRequest }) {
           </TableBody>
         </Table>
       </div>
-      <p className='text-sm text-muted-foreground'>
-        {t(ui('progressTotals'), {
-          ordered: formatStockQuantity(
-            data.totals.orderedBaseQuantity,
-            i18n.language,
-          ),
-          received: formatStockQuantity(
-            data.totals.receivedBaseQuantity,
-            i18n.language,
-          ),
-        })}
-      </p>
+      {(() => {
+        const byUnit = new Map<string, { ordered: number; received: number }>();
+        for (const line of row.lines) {
+          const item = byLine.get(line.id);
+          const unit = line.materialSnapshot?.baseUnitName ?? '';
+          const entry = byUnit.get(unit) ?? { ordered: 0, received: 0 };
+          entry.ordered += Number(item?.orderedBaseQuantity ?? 0) || 0;
+          entry.received += Number(item?.receivedBaseQuantity ?? 0) || 0;
+          byUnit.set(unit, entry);
+        }
+        if (byUnit.size <= 1) {
+          const singleUnit = [...byUnit.keys()][0] ?? '';
+          return (
+            <p className='text-sm text-muted-foreground tabular-nums'>
+              {t(ui('progressTotals'), {
+                ordered: `${formatStockQuantity(
+                  data.totals.orderedBaseQuantity,
+                  i18n.language,
+                )}${singleUnit ? ` ${singleUnit}` : ''}`,
+                received: `${formatStockQuantity(
+                  data.totals.receivedBaseQuantity,
+                  i18n.language,
+                )}${singleUnit ? ` ${singleUnit}` : ''}`,
+              })}
+            </p>
+          );
+        }
+        const orderedSummary = [...byUnit.entries()]
+          .map(
+            ([unit, v]) =>
+              `${formatStockQuantity(String(Math.round(v.ordered * 1e6) / 1e6), i18n.language)}${unit ? ` ${unit}` : ''}`,
+          )
+          .join('、');
+        const receivedSummary = [...byUnit.entries()]
+          .map(
+            ([unit, v]) =>
+              `${formatStockQuantity(String(Math.round(v.received * 1e6) / 1e6), i18n.language)}${unit ? ` ${unit}` : ''}`,
+          )
+          .join('、');
+        return (
+          <p className='text-sm text-muted-foreground tabular-nums'>
+            {t(ui('progressTotals'), {
+              ordered: orderedSummary,
+              received: receivedSummary,
+            })}
+          </p>
+        );
+      })()}
     </section>
   );
 }

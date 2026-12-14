@@ -2,11 +2,21 @@ import { useListData } from '#hooks/use-list-data';
 import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, useState, type ReactElement } from 'react';
+import { Link } from 'react-router';
+import { Eye, ShieldCheck } from 'lucide-react';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
-import { Card, CardContent } from '#components/ui/card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '#components/ui/card';
 import { Input } from '#components/ui/input';
+import { nativeSelectClass } from '#components/native-controls';
 import { Spinner } from '#components/ui/spinner';
+import { StatusBadge } from '#components/status-badge';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { SettingsError } from './shared.js';
@@ -24,6 +34,15 @@ interface PreviewEmployee {
   name: string;
   positions: string[];
   units: string[];
+  permissionSets?: string[];
+}
+
+interface RoleDiagnostic {
+  key: string;
+  title: string;
+  denyByDefault: boolean;
+  pageIds: string[];
+  hiddenFields: { resource: string; field: string; access: string }[];
 }
 
 const idempotencyKey = (): string => `${Date.now()}.${createUuid()}`;
@@ -42,9 +61,24 @@ export default function IdentityPreviewPage(): ReactElement {
     'identity-preview/employees',
     true,
   );
+  const roleDiag = useListData<{ data: { roles: RoleDiagnostic[] } }>(
+    'identity-preview/role-diagnostics',
+    true,
+  );
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [query, setQuery] = useState('');
+  const [selectedRoleKey, setSelectedRoleKey] = useState('');
+
+  const rolesList = useMemo(
+    () => roleDiag.data?.data.roles ?? [],
+    [roleDiag.data],
+  );
+  const activeRole = useMemo(
+    () =>
+      rolesList.find((r) => r.key === selectedRoleKey) ?? rolesList[0] ?? null,
+    [rolesList, selectedRoleKey],
+  );
 
   const active = current.data?.data;
   const rows = useMemo(() => {
@@ -128,14 +162,23 @@ export default function IdentityPreviewPage(): ReactElement {
             <p className='text-sm text-muted-foreground'>
               {t('identityPreview.currentHint')}
             </p>
-            <Button
-              variant='destructive'
-              disabled={busy === 'stop'}
-              onClick={() => void stop()}
-            >
-              {busy === 'stop' ? <Spinner /> : null}
-              {t('identityPreview.stop')}
-            </Button>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button
+                variant='outline'
+                nativeButton={false}
+                render={<Link to='/' />}
+              >
+                {t('enterprise.mobileNav.home')}
+              </Button>
+              <Button
+                variant='destructive'
+                disabled={busy === 'stop'}
+                onClick={() => void stop()}
+              >
+                {busy === 'stop' ? <Spinner /> : null}
+                {t('identityPreview.stop')}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : (
@@ -176,6 +219,19 @@ export default function IdentityPreviewPage(): ReactElement {
                         .filter(Boolean)
                         .join(' · ') || t('identityPreview.noPosition')}
                     </p>
+                    <div className='mt-1 flex flex-wrap gap-1'>
+                      {(employee.permissionSets ?? []).length > 0 ? (
+                        (employee.permissionSets ?? []).map((ps) => (
+                          <StatusBadge key={ps} tone='neutral' size='sm'>
+                            {ps}
+                          </StatusBadge>
+                        ))
+                      ) : (
+                        <span className='text-[11px] text-muted-foreground'>
+                          {t('enterprise.rolePreview.noPermissionSets')}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <Button
                     variant='outline'
@@ -191,6 +247,93 @@ export default function IdentityPreviewPage(): ReactElement {
           )}
         </div>
       )}
+
+      {/* Read-Only Role Permission Perspective Diagnostic */}
+      {rolesList.length > 0 ? (
+        <Card className='mt-6'>
+          <CardHeader>
+            <CardTitle className='flex items-center gap-2 text-base'>
+              <ShieldCheck className='size-4 text-primary' />
+              {t('enterprise.rolePreview.title')}
+            </CardTitle>
+            <CardDescription>
+              {t('enterprise.rolePreview.description')}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className='space-y-4'>
+            <label className='grid gap-1 text-sm sm:max-w-md'>
+              <span className='text-muted-foreground'>
+                {t('enterprise.rolePreview.selectRole')}
+              </span>
+              <select
+                value={activeRole?.key ?? ''}
+                onChange={(e) => setSelectedRoleKey(e.target.value)}
+                className={nativeSelectClass}
+              >
+                {rolesList.map((role) => (
+                  <option key={role.key} value={role.key}>
+                    {role.title} ({role.key})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {activeRole ? (
+              <div className='grid gap-4 md:grid-cols-2'>
+                <div className='space-y-2 rounded-lg border p-3.5'>
+                  <div className='flex items-center gap-1.5 text-sm font-medium'>
+                    <Eye className='size-4 text-primary' />
+                    {t('enterprise.rolePreview.allPages', {
+                      count: activeRole.pageIds.length,
+                    })}
+                  </div>
+                  <div className='flex max-h-56 flex-wrap gap-1.5 overflow-y-auto'>
+                    {activeRole.pageIds.map((pid) => (
+                      <StatusBadge key={pid} tone='info' size='sm'>
+                        {pid}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                </div>
+
+                <div className='space-y-2 rounded-lg border p-3.5'>
+                  <div className='text-sm font-medium'>
+                    {t('enterprise.rolePreview.hiddenFields', {
+                      count: activeRole.hiddenFields.length,
+                    })}
+                  </div>
+                  {activeRole.hiddenFields.length === 0 ? (
+                    <p className='text-xs text-muted-foreground'>
+                      {t('enterprise.rolePreview.noHiddenFields')}
+                    </p>
+                  ) : (
+                    <ul className='max-h-56 space-y-1.5 overflow-y-auto text-xs'>
+                      {activeRole.hiddenFields.map((hf) => (
+                        <li
+                          key={`${hf.resource}.${hf.field}`}
+                          className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2.5 py-1.5'
+                        >
+                          <span className='font-mono'>
+                            {hf.resource}.{hf.field}
+                          </span>
+                          <StatusBadge
+                            tone={hf.access === 'hidden' ? 'warning' : 'neutral'}
+                            size='sm'
+                          >
+                            {hf.access === 'hidden'
+                              ? t('enterprise.rolePreview.fieldAccessHidden')
+                              : t('enterprise.rolePreview.fieldAccessReadonly')}
+                          </StatusBadge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
     </PageContainer>
   );
 }

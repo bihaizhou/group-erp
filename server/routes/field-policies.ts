@@ -21,6 +21,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { fieldPoliciesFor } from '../providers/field-access.js';
 import { fieldCatalog } from '../providers/field-catalog.js';
+import { recordSystemAudit } from '../providers/finance-governance.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 
@@ -335,6 +336,16 @@ export const fieldPolicyRoutes: AppApiRouteContribution<Application> =
             }
           }
           return items.filter((item) => item.resource !== '$default');
+        });
+        const actor = c.get('auth')!.user;
+        await recordSystemAudit(db, {
+          module: 'permissions',
+          entityType: 'fieldPolicy',
+          entityId: permissionSetKey,
+          action: 'update',
+          actorId: String(actor.id),
+          actorName: asText(actor.name) || asText(actor.email),
+          summary: `更新权限集 ${permissionSetKey} 的字段级权限策略（共 ${saved.length} 条）`,
         });
         return c.json({
           data: {

@@ -1406,8 +1406,6 @@ export class IssueRequestService {
       async (c) => {
         const source = await this.head(c, id, access.policies);
         this.expect(source, input);
-        if (source.status !== 'cancelled')
-          return issueError('ISSUE_COPY_REQUIRES_CANCELLED');
         await this.applicant(c, source, actor, access);
         const content = {
           ...input.content,
@@ -1421,7 +1419,7 @@ export class IssueRequestService {
           content,
           actor,
           access,
-          id,
+          source.status === 'cancelled' ? id : null,
           input.reason,
         );
       },
@@ -1769,7 +1767,7 @@ export class IssueRequestService {
       revise: ['approved'],
       cancel: ['draft', 'pending', 'approved'],
       reassign: ['pending'],
-      copy: ['cancelled'],
+      copy: ['draft', 'pending', 'approved', 'cancelled'],
       requestGovernance: ['draft', 'pending', 'approved'],
       confirmMaterial: ['draft', 'pending', 'approved'],
       rejectMaterial: ['draft', 'pending', 'approved'],

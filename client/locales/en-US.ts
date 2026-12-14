@@ -17,6 +17,7 @@ import { reviewAudit } from './review-audit-en.js';
 import { reviewRules } from './review-rules-en.js';
 import { operations } from './operations-en.js';
 import { dashboard } from './dashboard-en.js';
+import { enterprise } from './enterprise-en.js';
 import fileUi from '../extensions/nocobase-file-component-ui/locales/en-US.js';
 import agentChat from '../extensions/nocobase-agent-chat/locales/en-US.js';
 import { pageTitles } from './page-titles-en.js';
@@ -37,11 +38,36 @@ const enUS = {
   'status.deniedCompany':
     'Your account does not have permission to access this company module. Contact an administrator to configure position permissions.',
   'status.thisPage': 'this page',
+  'auth.platform': 'Qinwang Group · Enterprise Resource Planning',
+  'auth.marketingTitleFirst': 'Integrated Operations',
+  'auth.marketingTitleSecond': 'Multi-Plant Governance',
+  'auth.marketingTitleThird': 'Audit-Ready Finance.',
+  'auth.marketingDescription':
+    'End-to-end slag processing ERP covering weighbridge intake, multi-metal shift production, warehouse ledger, procurement & sales, and moving-average costing.',
+  'auth.frontend': 'End-to-End Operations',
+  'auth.frontendDescription':
+    'Automated handoffs, validation guardrails, and live inventory synchronization.',
+  'auth.foundation': 'Enterprise Access & Controls',
+  'auth.foundationDescription':
+    'Position-driven RBAC, subsidiary isolation, and immutable audit trails.',
+  'auth.marketingFooter': 'Qinwang Tech Group · Digital Operations Platform',
+  shell: {
+    buildFreely: 'Integrated Operations & Finance',
+    reliability: 'Qinwang Tech Group ERP',
+  },
   common: {
     readOnlyView:
       'Read-only: you can view this page but cannot add or change anything.',
     readOnlyFill:
       'Read-only: confirming, approving and publishing are reserved for managers.',
+    readOnlyApprove:
+      'Approver view: you can approve records on this page, but cannot create or edit entries.',
+    accessDeniedHint:
+      'Your current position does not grant access to this feature. Contact HR to verify your assignment or ask a system administrator to update position permissions.',
+    prevPage: 'Previous',
+    nextPage: 'Next',
+    pageSummary: 'Page {{page}} of {{pages}} ({{total}} total)',
+    exporting: 'Exporting full dataset…',
     collapse: 'Collapse',
   },
   actions: { ...systemEnUS.actions, signInAgain: 'Sign in again' },
@@ -87,6 +113,10 @@ const enUS = {
       'View business pages as an active employee without creating an employee card.',
     positionPermissionsHint:
       'Match positions to role permission sets and sync them to active account holders.',
+    dingtalk: 'DingTalk & IM Integration',
+    dingtalkHint: 'Configure DingTalk SSO, work notices, alert bots, and user bindings.',
+    auditCenter: 'Global Audit Logs',
+    auditCenterHint: 'Search IAM, finance, sales pricing, and organization audit trails.',
   },
   identityPreview: {
     title: 'Staff identity preview',
@@ -256,6 +286,7 @@ const enUS = {
   pageTitles,
   fieldLabel,
   supplyChain,
+  enterprise,
   // The application's copy goes here, one group per feature. A shared group such as `navigation` is extended by
   // spreading the system one first, `navigation: { ...systemEnUS.navigation, orders: 'Orders' }`, since a group
   // written here replaces the system group of the same name rather than merging with it.

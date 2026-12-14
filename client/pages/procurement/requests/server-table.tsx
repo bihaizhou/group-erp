@@ -77,7 +77,7 @@ export function ServerTable({
                   key={head.id}
                   className={
                     head.column.id === 'actions'
-                      ? 'w-12 text-right'
+                      ? 'sticky right-0 z-10 w-12 bg-hover text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'
                       : 'whitespace-nowrap'
                   }
                 >
@@ -112,7 +112,7 @@ export function ServerTable({
                     key={cell.id}
                     className={
                       cell.column.id === 'actions'
-                        ? 'w-12 text-right'
+                        ? 'sticky right-0 z-10 w-12 bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'
                         : undefined
                     }
                   >

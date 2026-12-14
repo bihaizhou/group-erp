@@ -37,7 +37,7 @@ export function AuthSplitLayout({
     <div
       className={cn(
         'grid min-h-svh bg-background text-foreground',
-        aside ? 'xl:grid-cols-2' : null,
+        aside ? 'md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-2' : null,
         className,
       )}
     >
@@ -71,7 +71,7 @@ export function AuthSplitLayout({
       {aside ? (
         <aside
           aria-label={asideLabel}
-          className='relative isolate hidden overflow-hidden border-l bg-muted xl:block'
+          className='relative isolate hidden overflow-hidden border-l bg-muted md:block lg:block xl:block'
         >
           <DotPattern className='-z-10 [mask-image:linear-gradient(to_bottom,black,transparent)]' />
           {aside}

@@ -18,6 +18,12 @@ import {
   describeRoute,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import { databaseManagerToken } from '@nocobase/db';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -119,6 +125,9 @@ export const productionRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
     const service = app.container.resolve(productionServiceToken);
     const database = app.container.resolve(databaseManagerToken);
+    const inAppStore = app.container.has(inAppNotificationStoreToken)
+      ? app.container.resolve(inAppNotificationStoreToken)
+      : undefined;
     const warehouse = app.container.resolve(warehouseServiceToken);
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
@@ -719,7 +728,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       apiValidator('json', shiftReportMutation),
-      async (c) => {
+      async (c): Promise<Response> => {
         const { id } = c.req.valid('param');
         const reportRow = (await database
           .repository('prdShiftReports')
@@ -737,6 +746,35 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         }
         const user = actor(c);
         const scope = await scoped(c);
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        const gate = await enforceDirectApproveStageGate(database, {
+          domain: 'shift_report',
+          entityId: id,
+          actorUserId: String(authUser.id),
+          actorName,
+          inAppStore,
+        });
+        if (gate.intercepted) {
+          if (gate.denied) {
+            throw new ApiError({
+              status: 'FAILED_PRECONDITION',
+              domain: 'approvals',
+              reason: 'STAGE_NOT_ASSIGNED',
+              message: gate.message,
+            });
+          }
+          return c.json({
+            data: {
+              id,
+              status: 'submitted',
+              stageAdvanced: gate.stageAdvanced,
+              nextStageName: gate.nextStageName,
+            },
+          });
+        }
         await service.confirmShiftReport(
           user,
           id,
@@ -777,6 +815,35 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             },
           });
         }
+        const reportSid =
+          reportRow && typeof reportRow.subjectId === 'string'
+            ? reportRow.subjectId
+            : null;
+        await onApprovalDecided(database, {
+          domain: 'shift_report',
+          entityId: id,
+          subjectId: reportSid,
+          code:
+            reportRow && typeof reportRow.reportDate === 'string'
+              ? `${reportRow.reportDate}-${typeof reportRow.shift === 'string' ? reportRow.shift : ''}`
+              : id.slice(0, 8),
+          title:
+            (reportRow &&
+              typeof reportRow.notes === 'string' &&
+              reportRow.notes) ||
+            '生产班报确认',
+          action: 'approve',
+          actorUserId: String(authUser.id),
+          actorName,
+          onBehalfOfUserId: gate.onBehalfOfUserId,
+          onBehalfOfName: gate.onBehalfOfName,
+          detailUrl: `/functions/production/shift-reports${reportSid ? `?subjectId=${encodeURIComponent(reportSid)}` : ''}`,
+          initiatorUserId:
+            reportRow && typeof reportRow.enteredBy === 'string'
+              ? reportRow.enteredBy
+              : null,
+          inAppStore,
+        });
         return c.json({ data });
       },
     );
@@ -847,6 +914,39 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             },
           });
         }
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        const reportSid =
+          reportRow && typeof reportRow.subjectId === 'string'
+            ? reportRow.subjectId
+            : null;
+        await onApprovalDecided(database, {
+          domain: 'shift_report',
+          entityId: id,
+          subjectId: reportSid,
+          code:
+            reportRow && typeof reportRow.reportDate === 'string'
+              ? `${reportRow.reportDate}-${typeof reportRow.shift === 'string' ? reportRow.shift : ''}`
+              : id.slice(0, 8),
+          title:
+            (reportRow &&
+              typeof reportRow.notes === 'string' &&
+              reportRow.notes) ||
+            '生产班报作废',
+          action: 'cancel',
+          actorUserId: String(authUser.id),
+          actorName,
+          comment:
+            typeof payload.reason === 'string' ? payload.reason : null,
+          detailUrl: `/functions/production/shift-reports${reportSid ? `?subjectId=${encodeURIComponent(reportSid)}` : ''}`,
+          initiatorUserId:
+            reportRow && typeof reportRow.enteredBy === 'string'
+              ? reportRow.enteredBy
+              : null,
+          inAppStore,
+        });
         return c.json({ data });
       },
     );
@@ -861,7 +961,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', shiftReportParams),
       apiValidator('json', shiftReportMutation),
-      async (c) => {
+      async (c): Promise<Response> => {
         const { id } = c.req.valid('param');
         const reportRow = (await database
           .repository('prdShiftReports')
@@ -1212,14 +1312,38 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         dataResponse(object),
       ),
       apiValidator('json', overtimeInput),
-      async (c) =>
-        c.json({
-          data: await service.createOvertime(
-            actor(c),
-            c.req.valid('json'),
-            await scoped(c),
-          ),
-        }),
+      async (c) => {
+        const created = await service.createOvertime(
+          actor(c),
+          c.req.valid('json'),
+          await scoped(c),
+        );
+        const rec = created as unknown as Record<string, unknown>;
+        const id = typeof rec.id === 'string' ? rec.id : '';
+        const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        if (id) {
+          await onApprovalSubmitted(database, {
+            domain: 'overtime',
+            entityId: id,
+            subjectId: sid,
+            code:
+              typeof rec.requestNo === 'string' && rec.requestNo
+                ? rec.requestNo
+                : id.slice(0, 8),
+            title:
+              (typeof rec.reason === 'string' && rec.reason) || '生产加班申请',
+            initiatorUserId: String(authUser.id),
+            initiatorName: actorName,
+            detailUrl: `/functions/production/overtime${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`,
+            inAppStore,
+          });
+        }
+        return c.json({ data: created });
+      },
     );
 
     router.post(
@@ -1232,15 +1356,80 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', overtimeParams),
       apiValidator('json', overtimeDecision),
-      async (c) =>
-        c.json({
-          data: await service.decideOvertime(
-            actor(c),
-            c.req.valid('param').id,
-            c.req.valid('json'),
-            await scoped(c),
-          ),
-        }),
+      async (c): Promise<Response> => {
+        const id = c.req.valid('param').id;
+        const body = c.req.valid('json');
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        let delegatedFrom: { id: string | null; name: string | null } = {
+          id: null,
+          name: null,
+        };
+        if (body.decision === 'approve') {
+          const gate = await enforceDirectApproveStageGate(database, {
+            domain: 'overtime',
+            entityId: id,
+            actorUserId: String(authUser.id),
+            actorName,
+            comment: body.reason ?? null,
+            inAppStore,
+          });
+          if (gate.intercepted) {
+            if (gate.denied) {
+              throw new ApiError({
+                status: 'FAILED_PRECONDITION',
+                domain: 'approvals',
+                reason: 'STAGE_NOT_ASSIGNED',
+                message: gate.message,
+              });
+            }
+            return c.json({
+              data: {
+                id,
+                status: 'pending',
+                stageAdvanced: gate.stageAdvanced,
+                nextStageName: gate.nextStageName,
+              },
+            });
+          }
+          delegatedFrom = {
+            id: gate.onBehalfOfUserId,
+            name: gate.onBehalfOfName,
+          };
+        }
+        const decided = await service.decideOvertime(
+          actor(c),
+          id,
+          body,
+          await scoped(c),
+        );
+        const rec = decided as unknown as Record<string, unknown>;
+        const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+        await onApprovalDecided(database, {
+          domain: 'overtime',
+          entityId: id,
+          subjectId: sid,
+          code:
+            typeof rec.requestNo === 'string' && rec.requestNo
+              ? rec.requestNo
+              : id.slice(0, 8),
+          title:
+            (typeof rec.reason === 'string' && rec.reason) || '生产加班申请',
+          action: body.decision === 'approve' ? 'approve' : 'reject',
+          actorUserId: String(authUser.id),
+          actorName,
+          onBehalfOfUserId: delegatedFrom.id,
+          onBehalfOfName: delegatedFrom.name,
+          comment: body.reason ?? null,
+          detailUrl: `/functions/production/overtime${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`,
+          initiatorUserId:
+            typeof rec.createdBy === 'string' ? rec.createdBy : null,
+          inAppStore,
+        });
+        return c.json({ data: decided });
+      },
     );
 
     const root = new Hono();

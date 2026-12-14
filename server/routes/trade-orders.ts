@@ -71,6 +71,12 @@ import {
   type FieldPolicyView,
 } from '../providers/field-access.js';
 import { resourceFieldNames } from '../providers/field-catalog.js';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import {
   pageFieldPoliciesFor,
   pageKeyForRequest,
@@ -92,6 +98,9 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
       records = app.container.resolve(executionRecordsToken),
       materials = app.container.resolve(supplyChainMaterialServiceToken),
       db = app.container.resolve(databaseManagerToken),
+      inAppStore = app.container.has(inAppNotificationStoreToken)
+        ? app.container.resolve(inAppNotificationStoreToken)
+        : undefined,
       actor = (c: Context<Env>) => ({ id: c.get('auth')!.user.id }),
       principal = (c: Context<Env>) => ({
         type: 'user' as const,
@@ -527,6 +536,7 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               skuId: z.string().uuid().optional(),
               excludeOrderId: z.string().uuid().optional(),
               requestId: z.string().uuid().optional(),
+              requestIds: z.string().max(4000).optional(),
               requestLineId: z.string().uuid().optional(),
             }),
           ),
@@ -537,12 +547,32 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
             await executionCompany(conn, q.subjectId, p);
             if (q.excludeOrderId)
               await records.head(conn, kind, q.excludeOrderId, p);
+            const requestIdList = q.requestIds
+              ? [
+                  ...new Set(
+                    q.requestIds
+                      .split(',')
+                      .map((v) => v.trim())
+                      .filter((v) =>
+                        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
+                          v,
+                        ),
+                      ),
+                  ),
+                ]
+              : q.requestId
+                ? [q.requestId]
+                : [];
             const parents = await repo(conn, 'purchaseRequests', p).findMany({
               filter: (f) =>
                 f.and([
                   f.string('subjectId').eq(q.subjectId),
                   f.string('status').eq('approved'),
-                  ...(q.requestId ? [f.string('id').eq(q.requestId)] : []),
+                  ...(requestIdList.length === 1
+                    ? [f.string('id').eq(requestIdList[0])]
+                    : requestIdList.length > 1
+                      ? [materialIdFilter(f, 'id', requestIdList)]
+                      : []),
                   ...(q.q
                     ? [f.string('code').includes(q.q, { mode: 'insensitive' })]
                     : []),
@@ -609,6 +639,8 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 requestId: row.requestId,
                 requestVersionId: parent.approvedVersionId,
                 code: parent.code,
+                neededOn: parent.neededOn ?? null,
+                suggestedSupplierId: parent.suggestedSupplierId ?? null,
                 skuId: row.skuId,
                 baseUnitId: row.baseUnitId,
                 unitId: row.unitId,
@@ -631,6 +663,109 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 pageSize: q.pageSize,
                 total: await scoped.count({ filter }),
               },
+            });
+          },
+        );
+      if (kind === 'purchaseOrders')
+        router.get(
+          `${base}/last-price`,
+          allowed(kind, 'read'),
+          describe(
+            kind,
+            'LastPrice',
+            'Resolve latest historical purchase unit price for a company SKU (preferring matching supplier)',
+            dataResponse(executionProjection),
+          ),
+          apiValidator(
+            'query',
+            z.strictObject({
+              subjectId: z.string().uuid(),
+              skuId: z.string().uuid(),
+              partnerId: z.string().uuid().optional(),
+            }),
+          ),
+          async (c): Promise<Response> => {
+            const q = c.req.valid('query');
+            const conn = records.db.connection();
+            const p = policies(c);
+            await executionCompany(conn, q.subjectId, p);
+            const orders = await repo(conn, 'purchaseOrders', p).findMany({
+              filter: (f) =>
+                f.and([
+                  f.string('subjectId').eq(q.subjectId),
+                  f.string('status').ne('cancelled'),
+                ]),
+              sort: (s) => [s.field('occurredOn').desc(), s.field('updatedAt').desc()],
+              limit: 300,
+            });
+            if (!orders.length) {
+              return c.json({ data: null });
+            }
+            const orderMeta = new Map<
+              string,
+              { partnerId: string; occurredOn: string; rank: number }
+            >();
+            orders.forEach((o, idx) => {
+              orderMeta.set(text(o.id), {
+                partnerId: text(o.partnerId),
+                occurredOn: text(o.occurredOn),
+                rank: idx,
+              });
+            });
+            const lines = await conn
+              .repository('purchaseOrderLines')
+              .findMany({
+                filter: (f) =>
+                  f.and([
+                    f.string('skuId').eq(q.skuId),
+                    materialIdFilter(f, 'orderId', [...orderMeta.keys()]),
+                  ]),
+                limit: 300,
+              });
+            let bestPartner: {
+              unitPrice: string;
+              partnerId: string;
+              occurredOn: string;
+              rank: number;
+            } | null = null;
+            let bestAny: {
+              unitPrice: string;
+              partnerId: string;
+              occurredOn: string;
+              rank: number;
+            } | null = null;
+            for (const line of lines) {
+              const price = text(line.unitPrice).trim();
+              if (!price || Number(price) <= 0) continue;
+              const meta = orderMeta.get(text(line.orderId));
+              if (!meta) continue;
+              const candidate = {
+                unitPrice: price,
+                partnerId: meta.partnerId,
+                occurredOn: meta.occurredOn,
+                rank: meta.rank,
+              };
+              if (!bestAny || candidate.rank < bestAny.rank) {
+                bestAny = candidate;
+              }
+              if (
+                q.partnerId &&
+                meta.partnerId === q.partnerId &&
+                (!bestPartner || candidate.rank < bestPartner.rank)
+              ) {
+                bestPartner = candidate;
+              }
+            }
+            const picked = bestPartner ?? bestAny;
+            return c.json({
+              data: picked
+                ? {
+                    unitPrice: picked.unitPrice,
+                    partnerId: picked.partnerId || null,
+                    occurredOn: picked.occurredOn || null,
+                    matchedPartner: Boolean(bestPartner),
+                  }
+                : null,
             });
           },
         );
@@ -905,20 +1040,104 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
           ),
           apiValidator('param', executionParams),
           apiValidator('json', executionMutation),
-          async (c) =>
-            c.json({
-              data: redactOrder(
-                await fieldRules(c),
-                await service.fire(
-                  kind,
-                  c.req.valid('param').id,
-                  action,
-                  c.req.valid('json'),
-                  actor(c),
-                  policies(c),
-                ),
-              ),
-            }),
+          async (c): Promise<Response> => {
+            const input = c.req.valid('json');
+            const id = c.req.valid('param').id;
+            const domain = kind === 'purchaseOrders' ? 'po' : 'so';
+            const authUser = c.get('auth')!.user;
+            const actorName = text(authUser.name) || text(authUser.email);
+            let delegatedFrom: { id: string | null; name: string | null } = {
+              id: null,
+              name: null,
+            };
+            if (action === 'approve') {
+              const gate = await enforceDirectApproveStageGate(db, {
+                domain,
+                entityId: id,
+                actorUserId: String(authUser.id),
+                actorName,
+                comment: input.reason ?? null,
+                inAppStore,
+              });
+              if (gate.intercepted) {
+                if (gate.denied) {
+                  throw new ApiError({
+                    status: 'FAILED_PRECONDITION',
+                    domain: 'approvals',
+                    reason: 'STAGE_NOT_ASSIGNED',
+                    message: gate.message,
+                  });
+                }
+                return c.json({
+                  data: {
+                    id,
+                    status: 'pending',
+                    stageAdvanced: gate.stageAdvanced,
+                    nextStageName: gate.nextStageName,
+                  },
+                });
+              }
+              delegatedFrom = {
+                id: gate.onBehalfOfUserId,
+                name: gate.onBehalfOfName,
+              };
+            }
+            const res = await service.fire(
+              kind,
+              id,
+              action,
+              input,
+              actor(c),
+              policies(c),
+            );
+            const rec = res as unknown as Record<string, unknown>;
+            const sid = text(rec.subjectId) || null;
+            const code = text(rec.code) || id.slice(0, 8);
+            const title = text(rec.notes) || text(rec.reason) || code;
+            const detailUrl =
+              kind === 'purchaseOrders'
+                ? `/functions/procurement/orders/${id}${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`
+                : `/functions/sales/orders/${id}${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`;
+            if (action === 'submit') {
+              await onApprovalSubmitted(db, {
+                domain,
+                entityId: id,
+                subjectId: sid,
+                code,
+                title,
+                amount: text(rec.totalAmount) || null,
+                initiatorUserId: String(authUser.id),
+                initiatorName: actorName,
+                detailUrl,
+                inAppStore,
+              });
+            } else if (
+              action === 'approve' ||
+              action === 'return' ||
+              action === 'withdraw' ||
+              action === 'cancel'
+            ) {
+              await onApprovalDecided(db, {
+                domain,
+                entityId: id,
+                subjectId: sid,
+                code,
+                title,
+                action,
+                actorUserId: String(authUser.id),
+                actorName,
+                onBehalfOfUserId: delegatedFrom.id,
+                onBehalfOfName: delegatedFrom.name,
+                comment: input.reason ?? null,
+                detailUrl,
+                initiatorUserId: text(rec.createdBy) || null,
+                inAppStore,
+              });
+            }
+            return c.json({
+              data: redactOrder(await fieldRules(c), res),
+            });
+          },
         );
       router.post(
         `${base}/:id/closeRemainder`,

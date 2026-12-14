@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { ExternalLink, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -202,11 +202,35 @@ function UnitEditor({
   })();
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className='text-base'>
-          {t('production.unitProfile')}
-        </CardTitle>
-        <CardDescription>{t('production.setupPolicy')}</CardDescription>
+      <CardHeader className='flex flex-row flex-wrap items-start justify-between gap-2'>
+        <div>
+          <CardTitle className='text-base'>
+            {t('production.unitProfile')}
+          </CardTitle>
+          <CardDescription>{t('production.setupPolicy')}</CardDescription>
+        </div>
+        {fuxaPageKey.trim() ? (
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            nativeButton={false}
+            render={
+              <a
+                href={
+                  /^(https?:\/\/|\/)/iu.test(fuxaPageKey.trim())
+                    ? fuxaPageKey.trim()
+                    : `/fuxa/view/${encodeURIComponent(fuxaPageKey.trim())}`
+                }
+                target='_blank'
+                rel='noreferrer'
+              />
+            }
+          >
+            <ExternalLink className='size-3.5' />
+            {t('enterprise.frontline.scadaMonitor')}
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent className='flex flex-col gap-4'>
         <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>

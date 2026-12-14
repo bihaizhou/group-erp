@@ -1,6 +1,8 @@
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
+import { Checkbox } from '#components/ui/checkbox';
 import { Button } from '#components/ui/button';
 import {
   Table,
@@ -62,7 +64,48 @@ export function MergePanel({
     },
     result = usePurchaseQuery<Page<MergeGroup>>('merge', query);
   const total = result.data?.meta.total ?? 0,
-    rows = result.data?.data ?? [];
+    rows = useMemo(() => result.data?.data ?? [], [result.data?.data]);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const validSelected = useMemo(() => {
+    const present = new Set(rows.map((r) => r.key));
+    return selectedKeys.filter((k) => present.has(k));
+  }, [rows, selectedKeys]);
+  const selectedSources = useMemo(
+    () =>
+      rows
+        .filter((g) => validSelected.includes(g.key))
+        .flatMap((g) => g.sources),
+    [rows, validSelected],
+  );
+  const selectedRequestIds = useMemo(
+    () => [...new Set(selectedSources.map((s) => s.requestId).filter(Boolean))],
+    [selectedSources],
+  );
+  const selectedCompanyIds = useMemo(
+    () => [...new Set(selectedSources.map((s) => s.subjectId).filter(Boolean))],
+    [selectedSources],
+  );
+  const multiCompanyConflict = selectedCompanyIds.length > 1;
+  const targetSubjectId = company || selectedCompanyIds[0] || '';
+  const allOnPageSelected =
+    rows.length > 0 && validSelected.length === rows.length;
+  const toggleGroup = (key: string, checked: boolean) => {
+    setSelectedKeys((cur) =>
+      checked ? [...new Set([...cur, key])] : cur.filter((k) => k !== key),
+    );
+  };
+  const toggleAll = (checked: boolean) => {
+    setSelectedKeys(checked ? rows.map((r) => r.key) : []);
+  };
+  const createPoUrl = (() => {
+    const sp = new URLSearchParams();
+    if (targetSubjectId) sp.set('subjectId', targetSubjectId);
+    if (selectedRequestIds.length > 0 && !multiCompanyConflict) {
+      sp.set('requestIds', selectedRequestIds.join(','));
+    }
+    const qs = sp.toString();
+    return `/functions/procurement/orders/new${qs ? `?${qs}` : ''}`;
+  })();
   const update = (name: string, value: string) =>
     updateParams((next) => {
       if (value) next.set(name, value);
@@ -110,16 +153,24 @@ export function MergePanel({
           onClick={() => void result.refetch()}
         />
         {canCreateOrder ? (
-          <Button
-            nativeButton={false}
-            render={
-              <Link
-                to={`/functions/procurement/orders/new${company ? `?subjectId=${encodeURIComponent(company)}` : ''}`}
-              />
-            }
-          >
-            去新建采购单
-          </Button>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              disabled={multiCompanyConflict}
+              nativeButton={false}
+              render={<Link to={createPoUrl} />}
+            >
+              {selectedRequestIds.length > 0 && !multiCompanyConflict
+                ? t(ui('mergeCreatePoSelected'), {
+                    count: selectedRequestIds.length,
+                  })
+                : t(ui('mergeCreatePo'))}
+            </Button>
+            {multiCompanyConflict ? (
+              <span className='text-xs text-destructive'>
+                {t(ui('mergeSelectSingleCompany'))}
+              </span>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {result.error ? (
@@ -132,6 +183,15 @@ export function MergePanel({
           <Table>
             <TableHeader>
               <TableRow>
+                {canCreateOrder ? (
+                  <TableHead className='w-10'>
+                    <Checkbox
+                      checked={allOnPageSelected}
+                      aria-label={t(ui('mergeSelectAll'))}
+                      onCheckedChange={(checked) => toggleAll(Boolean(checked))}
+                    />
+                  </TableHead>
+                ) : null}
                 <TableHead>{t(ui('mergeMaterial'))}</TableHead>
                 <TableHead className='w-20'>{t(ui('mergeUnit'))}</TableHead>
                 <TableHead className='w-32 text-right'>
@@ -144,6 +204,17 @@ export function MergePanel({
               {rows.length ? (
                 rows.map((group) => (
                   <TableRow key={group.key}>
+                    {canCreateOrder ? (
+                      <TableCell>
+                        <Checkbox
+                          checked={validSelected.includes(group.key)}
+                          aria-label={group.material.name}
+                          onCheckedChange={(checked) =>
+                            toggleGroup(group.key, Boolean(checked))
+                          }
+                        />
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <div className='font-medium'>{group.material.name}</div>
                       <div className='text-xs text-muted-foreground'>
@@ -199,7 +270,7 @@ export function MergePanel({
               ) : (
                 <TableRow>
                   <TableCell
-                    colSpan={4}
+                    colSpan={canCreateOrder ? 5 : 4}
                     className='h-24 text-center text-muted-foreground'
                   >
                     {t(ui('mergeEmpty'))}

@@ -77,6 +77,12 @@ import {
   type FieldPolicyView,
 } from '../providers/field-access.js';
 import { resourceFieldNames } from '../providers/field-catalog.js';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import {
   pageFieldPoliciesFor,
   pageKeyForRequest,
@@ -96,7 +102,10 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
     const service = app.container.resolve(purchaseRequestServiceToken),
       auth = app.container.resolve(authenticationToken),
       authz = app.container.resolve(authorizationToken),
-      db = app.container.resolve(databaseManagerToken);
+      db = app.container.resolve(databaseManagerToken),
+      inAppStore = app.container.has(inAppNotificationStoreToken)
+        ? app.container.resolve(inAppNotificationStoreToken)
+        : undefined;
     const router = new Hono<Env>();
     for (const path of [
       '/requests',
@@ -701,15 +710,106 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
         ),
         apiValidator('param', purchaseParams),
         apiValidator('json', purchaseAction.omit({ transition: true })),
-        async (c) =>
-          c.json({
-            data: await service.fire(
-              c.req.valid('param').id,
-              { ...c.req.valid('json'), transition },
-              actor(c),
-              access(c),
-            ),
-          }),
+        async (c): Promise<Response> => {
+          const id = c.req.valid('param').id;
+          const body = c.req.valid('json');
+          const authUser = c.get('auth')!.user;
+          const actorName =
+            (typeof authUser.name === 'string' && authUser.name) ||
+            (typeof authUser.email === 'string' ? authUser.email : '');
+          let delegatedFrom: { id: string | null; name: string | null } = {
+            id: null,
+            name: null,
+          };
+          if (transition === 'approve') {
+            const gate = await enforceDirectApproveStageGate(db, {
+              domain: 'pr',
+              entityId: id,
+              actorUserId: String(authUser.id),
+              actorName,
+              comment: typeof body.reason === 'string' ? body.reason : null,
+              inAppStore,
+            });
+            if (gate.intercepted) {
+              if (gate.denied) {
+                throw new ApiError({
+                  status: 'FAILED_PRECONDITION',
+                  domain: 'approvals',
+                  reason: 'STAGE_NOT_ASSIGNED',
+                  message: gate.message,
+                });
+              }
+              return c.json({
+                data: {
+                  id,
+                  status: 'pending',
+                  stageAdvanced: gate.stageAdvanced,
+                  nextStageName: gate.nextStageName,
+                },
+              });
+            }
+            delegatedFrom = {
+              id: gate.onBehalfOfUserId,
+              name: gate.onBehalfOfName,
+            };
+          }
+          const data = await service.fire(
+            id,
+            { ...body, transition },
+            actor(c),
+            access(c),
+          );
+          const rec = data as unknown as Record<string, unknown>;
+          const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+          const code =
+            typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
+          const title =
+            (typeof rec.usage === 'string' && rec.usage) ||
+            (typeof rec.notes === 'string' && rec.notes) ||
+            code;
+          const detailUrl = `/functions/procurement/requests/${id}${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`;
+          if (transition === 'submit') {
+            await onApprovalSubmitted(db, {
+              domain: 'pr',
+              entityId: id,
+              subjectId: sid,
+              code,
+              title,
+              initiatorUserId: String(authUser.id),
+              initiatorName: actorName,
+              detailUrl,
+              inAppStore,
+            });
+          } else if (
+            transition === 'approve' ||
+            transition === 'return' ||
+            transition === 'withdraw' ||
+            transition === 'cancel'
+          ) {
+            await onApprovalDecided(db, {
+              domain: 'pr',
+              entityId: id,
+              subjectId: sid,
+              code,
+              title,
+              action: transition,
+              actorUserId: String(authUser.id),
+              actorName,
+              onBehalfOfUserId: delegatedFrom.id,
+              onBehalfOfName: delegatedFrom.name,
+              comment: typeof body.reason === 'string' ? body.reason : null,
+              detailUrl,
+              initiatorUserId:
+                typeof rec.requesterAccountId === 'string'
+                  ? rec.requesterAccountId
+                  : typeof rec.createdBy === 'string'
+                    ? rec.createdBy
+                    : null,
+              inAppStore,
+            });
+          }
+          return c.json({ data });
+        },
       );
     for (const [path, settings] of [
       ['/requestCompanies', false],

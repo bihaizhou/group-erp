@@ -230,11 +230,10 @@ export const blankContent = (subjectId = ''): Content => ({
 export const newLine = (subjectId: string): DemandLine => ({
   id: randomUuid(),
   selection: {
-    kind: 'unknown',
+    kind: 'known',
     subjectId,
-    originalName: '',
-    originalSpecification: '',
-    requestedUnitText: '',
+    skuId: '',
+    unitId: '',
     quantity: '',
   },
   originalName: '',

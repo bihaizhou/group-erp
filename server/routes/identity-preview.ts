@@ -49,9 +49,28 @@ const employeeSchema = z.object({
   name: z.string(),
   positions: z.array(z.string()),
   units: z.array(z.string()),
+  permissionSets: z.array(z.string()).optional(),
 });
 
 const employeesResponse = z.object({ employees: z.array(employeeSchema) });
+
+const roleDiagnosticSchema = z.object({
+  roles: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      denyByDefault: z.boolean(),
+      pageIds: z.array(z.string()),
+      hiddenFields: z.array(
+        z.object({
+          resource: z.string(),
+          field: z.string(),
+          access: z.string(),
+        }),
+      ),
+    }),
+  ),
+});
 
 /** Root-only: borrowing another account's business identity is a debug tool,
  * never a permission shortcut. Every route below refuses non-root accounts. */
@@ -157,18 +176,32 @@ export const identityPreviewRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const user = c.get('auth')!.user;
         await requireRoot(db, user);
-        const [employees, assignments, positions, units] = await Promise.all([
-          db.repository('personnelEmployees').findMany({
-            filter: { status: 'active' },
-            limit: 500,
-            sort: (sort) => sort.field('name').asc(),
-          }),
-          db
-            .repository('personnelAssignments')
-            .findMany({ filter: { status: 'active' }, limit: 5000 }),
-          db.repository('orgPositions').findMany({ limit: 2000 }),
-          db.repository('orgUnits').findMany({ limit: 2000 }),
-        ]);
+        const [employees, assignments, positions, units, permAssignments] =
+          await Promise.all([
+            db.repository('personnelEmployees').findMany({
+              filter: { status: 'active' },
+              limit: 500,
+              sort: (sort) => sort.field('name').asc(),
+            }),
+            db
+              .repository('personnelAssignments')
+              .findMany({ filter: { status: 'active' }, limit: 5000 }),
+            db.repository('orgPositions').findMany({ limit: 2000 }),
+            db.repository('orgUnits').findMany({ limit: 2000 }),
+            db
+              .repository('authorizationPermissionSetAssignments')
+              .findMany({ filter: { subjectType: 'user' }, limit: 5000 })
+              .catch(() => []),
+          ]);
+        const permKeysByAccount = new Map<string, string[]>();
+        for (const row of permAssignments) {
+          const aid = text(row.subjectId);
+          const key = text(row.permissionSetKey);
+          if (!aid || !key) continue;
+          const list = permKeysByAccount.get(aid) ?? [];
+          if (!list.includes(key)) list.push(key);
+          permKeysByAccount.set(aid, list);
+        }
         const today = businessDate(timeZone);
         const positionById = new Map(
           positions.map((row) => [text(row.id), row]),
@@ -210,10 +243,142 @@ export const identityPreviewRoutes: AppApiRouteContribution<Application> =
                 name: text(employee.name),
                 positions: [...new Set(positionsByPerson.get(id) ?? [])],
                 units: [...new Set(unitsByPerson.get(id) ?? [])],
+                permissionSets:
+                  permKeysByAccount.get(text(employee.accountId)) ?? [],
               };
             }),
           },
         });
+      },
+    );
+
+    router.get(
+      '/role-diagnostics',
+      describeRoute({
+        tags: ['Identity'],
+        summary:
+          'Inspect accessible pages and field masking rules for every permission set (read-only simulation)',
+        operationId: 'getRolePermissionDiagnostics',
+        responses: {
+          '200': dataResponse(roleDiagnosticSchema),
+          ...apiErrorResponses,
+        },
+      }),
+      async (c) => {
+        const user = c.get('auth')!.user;
+        const rootAllowed = await isSuperAdmin(db, user);
+        if (!rootAllowed) {
+          const decision = await c.get('authz').authorize({
+            resource: { type: 'settings', id: 'authorization.permission-sets' },
+            action: 'read',
+          });
+          if (decision.effect !== 'permit') {
+            throw new ApiError({
+              status: 'PERMISSION_DENIED',
+              reason: 'PERMISSION_DENIED',
+              domain: 'identity',
+              message: '缺少角色权限诊断查看权限。',
+            });
+          }
+        }
+        const [sets, policies] = await Promise.all([
+          db
+            .repository('authorizationPermissionSets')
+            .findMany({ limit: 300 })
+            .catch(() => []),
+          db
+            .repository('appFieldPolicies')
+            .findMany({ limit: 5000 })
+            .catch(() => []),
+        ]);
+
+        const policiesBySet = new Map<
+          string,
+          { resource: string; field: string; access: string }[]
+        >();
+        const denyByDefaultSet = new Set<string>();
+        for (const p of policies) {
+          const key = text(p.permissionSetKey);
+          const resource = text(p.resource);
+          const field = text(p.field);
+          const access = text(p.access);
+          if (!key || !resource || !field) continue;
+          if (resource === '$default' && field === 'model') {
+            denyByDefaultSet.add(key);
+            continue;
+          }
+          if (resource.startsWith('$')) continue;
+          if (access === 'hidden' || access === 'visible') {
+            const arr = policiesBySet.get(key) ?? [];
+            arr.push({ resource, field, access });
+            policiesBySet.set(key, arr);
+          }
+        }
+
+        const decodeTitle = (raw: unknown, fallback: string): string => {
+          if (typeof raw === 'string') {
+            try {
+              const parsed: unknown = JSON.parse(raw);
+              if (typeof parsed === 'string') return parsed || fallback;
+              if (parsed && typeof parsed === 'object') {
+                const obj = parsed as Record<string, unknown>;
+                return text(obj['zh-CN']) || text(obj['en-US']) || fallback;
+              }
+            } catch {
+              return raw || fallback;
+            }
+          } else if (raw && typeof raw === 'object') {
+            const obj = raw as Record<string, unknown>;
+            return text(obj['zh-CN']) || text(obj['en-US']) || fallback;
+          }
+          return fallback;
+        };
+
+        const extractPageIds = (rawGrants: unknown): string[] => {
+          let cur: unknown = rawGrants;
+          for (let i = 0; i < 3; i += 1) {
+            if (typeof cur === 'string') {
+              try {
+                cur = JSON.parse(cur);
+              } catch {
+                return [];
+              }
+            } else {
+              break;
+            }
+          }
+          if (!Array.isArray(cur)) return [];
+          const ids = new Set<string>();
+          for (const g of cur) {
+            if (!g || typeof g !== 'object') continue;
+            const res = (g as { resource?: { type?: unknown; id?: unknown } })
+              .resource;
+            if (res?.type === 'page' && typeof res.id === 'string' && res.id) {
+              ids.add(res.id);
+            }
+          }
+          return [...ids].sort();
+        };
+
+        const roles = sets
+          .map((s) => {
+            const key = text(s.key);
+            return {
+              key,
+              title: decodeTitle(s.title, key),
+              denyByDefault: denyByDefaultSet.has(key),
+              pageIds: extractPageIds(s.grants),
+              hiddenFields: (policiesBySet.get(key) ?? []).sort((a, b) =>
+                `${a.resource}.${a.field}`.localeCompare(
+                  `${b.resource}.${b.field}`,
+                ),
+              ),
+            };
+          })
+          .filter((r) => Boolean(r.key))
+          .sort((a, b) => a.title.localeCompare(b.title));
+
+        return c.json({ data: { roles } });
       },
     );
 

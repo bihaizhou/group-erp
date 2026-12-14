@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -50,6 +50,23 @@ import {
   type HseWorkPermit,
 } from './model.js';
 
+function addDaysYmd(ymd: string, days: number): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return date.toISOString().slice(0, 10);
+}
+
+type SourcePickerOption = {
+  id: string;
+  label: string;
+  unitId?: string | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  dueAt?: string | null;
+  description?: string | null;
+};
+
 const emptyForm = () => ({
   subjectId: '',
   unitId: '',
@@ -58,7 +75,7 @@ const emptyForm = () => ({
   description: '',
   ownerId: '',
   ownerName: '',
-  dueAt: '',
+  dueAt: addDaysYmd(businessDate(), 7),
 });
 
 export default function HseActionsPage() {
@@ -147,8 +164,8 @@ export default function HseActionsPage() {
       form.sourceType,
       form.subjectId || subjectId,
     ],
-    queryFn: async ({ signal }) => {
-      if (!sourceEndpoint) return [] as { id: string; label: string }[];
+    queryFn: async ({ signal }): Promise<SourcePickerOption[]> => {
+      if (!sourceEndpoint) return [];
       const query = {
         ...(form.subjectId || subjectId
           ? { subjectId: form.subjectId || subjectId }
@@ -165,6 +182,11 @@ export default function HseActionsPage() {
         return (res.data ?? []).map((row) => ({
           id: row.id,
           label: `${row.location || t('hse.actionSource.hazard')} · ${row.description.slice(0, 40)}`,
+          unitId: row.unitId,
+          ownerId: row.ownerId,
+          ownerName: row.ownerName,
+          dueAt: row.dueAt,
+          description: row.description,
         }));
       }
       if (form.sourceType === 'incident') {
@@ -176,6 +198,11 @@ export default function HseActionsPage() {
         return (res.data ?? []).map((row) => ({
           id: row.id,
           label: `${row.incidentNo} · ${row.description.slice(0, 40)}`,
+          unitId: row.unitId,
+          ownerId: row.ownerId,
+          ownerName: row.ownerName,
+          dueAt: row.dueAt,
+          description: row.description,
         }));
       }
       if (form.sourceType === 'inspection') {
@@ -187,6 +214,9 @@ export default function HseActionsPage() {
         return (res.data ?? []).map((row) => ({
           id: row.id,
           label: `${t(`hse.inspectionType.${row.type}`)} · ${row.plannedAt} · ${row.inspectorName || row.id.slice(0, 8)}`,
+          unitId: row.unitId,
+          ownerId: row.inspectorId,
+          ownerName: row.inspectorName,
         }));
       }
       if (form.sourceType === 'permit') {
@@ -198,6 +228,8 @@ export default function HseActionsPage() {
         return (res.data ?? []).map((row) => ({
           id: row.id,
           label: `${row.permitNo} · ${row.location}`,
+          unitId: row.unitId,
+          description: row.workDescription,
         }));
       }
       const res = await api.request<HsePage<HseTrainingRecord>>({
@@ -208,6 +240,8 @@ export default function HseActionsPage() {
       return (res.data ?? []).map((row) => ({
         id: row.id,
         label: `${row.personName} · ${row.courseName}`,
+        ownerId: row.personId,
+        ownerName: row.personName,
       }));
     },
   });
@@ -302,7 +336,16 @@ export default function HseActionsPage() {
   });
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...emptyForm(), subjectId });
+    const curEmpId = options.data?.data.currentEmployeeId ?? '';
+    const curEmp = (options.data?.data.employees ?? []).find(
+      (emp) =>
+        emp.id === curEmpId && (!subjectId || emp.subjectId === subjectId),
+    );
+    setForm({
+      ...emptyForm(),
+      subjectId,
+      unitId: curEmp?.unitId ?? '',
+    });
     setOpen(true);
   };
   const openEdit = (row: HseAction) => {
@@ -464,7 +507,32 @@ export default function HseActionsPage() {
                 <TableRow key={row.id}>
                   {showField('sourceType') ? (
                     <TableCell>
-                      {t(`hse.actionSource.${row.sourceType}`)}
+                      {(() => {
+                        const routeMap: Record<string, string> = {
+                          hazard: '/functions/hse/hazards',
+                          incident: '/functions/hse/incidents',
+                          inspection: '/functions/hse/inspections',
+                          permit: '/functions/hse/work-permits',
+                          training: '/functions/hse/training-records',
+                        };
+                        const baseRoute = routeMap[row.sourceType];
+                        const qs = new URLSearchParams();
+                        if (row.subjectId) qs.set('subjectId', row.subjectId);
+                        if (row.sourceType === 'permit' && row.sourceId) {
+                          qs.set('id', row.sourceId);
+                        }
+                        const label = t(`hse.actionSource.${row.sourceType}`);
+                        return baseRoute ? (
+                          <Link
+                            className='font-medium text-primary underline-offset-4 hover:underline'
+                            to={`${baseRoute}${qs.toString() ? `?${qs.toString()}` : ''}`}
+                          >
+                            {label}
+                          </Link>
+                        ) : (
+                          label
+                        );
+                      })()}
                     </TableCell>
                   ) : null}
                   {showField('description') ? (
@@ -636,7 +704,29 @@ export default function HseActionsPage() {
                   <select
                     className={nativeSelectClass}
                     value={form.sourceId}
-                    onChange={(event) => set('sourceId', event.target.value)}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      const picked = sourceRecordOptions.find(
+                        (item) => item.id === nextId,
+                      );
+                      setForm((current) => ({
+                        ...current,
+                        sourceId: nextId,
+                        ...(picked?.unitId && !current.unitId
+                          ? { unitId: picked.unitId }
+                          : {}),
+                        ...(picked?.ownerId && !current.ownerId
+                          ? {
+                              ownerId: picked.ownerId,
+                              ownerName: picked.ownerName ?? current.ownerName,
+                            }
+                          : {}),
+                        ...(picked?.dueAt ? { dueAt: picked.dueAt } : {}),
+                        ...(picked?.description && !current.description.trim()
+                          ? { description: picked.description }
+                          : {}),
+                      }));
+                    }}
                   >
                     <option value=''>{t('hse.selectSourceRecord')}</option>
                     {form.sourceId &&

@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Link } from 'react-router';
+import { ShieldAlert } from 'lucide-react';
+import { useTranslation } from '@nocobase/i18n/client';
+import { Button } from '#components/ui/button';
 import {
   Empty,
   EmptyContent,
@@ -9,7 +12,7 @@ import {
   EmptyTitle,
 } from '#components/ui/empty';
 
-/** One permission-denied surface for every page. */
+/** One permission-denied surface for every page — never leaves the user in a dead end. */
 export function AccessDenied({
   title,
   description,
@@ -19,16 +22,29 @@ export function AccessDenied({
   description?: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const effectiveDescription = description ?? t('common.accessDeniedHint');
   return (
     <Empty className='min-h-48 border'>
       <EmptyHeader>
         <EmptyMedia variant='icon'>
-          <ShieldCheck />
+          <ShieldAlert className='text-destructive' />
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
-        {description && <EmptyDescription>{description}</EmptyDescription>}
+        <EmptyDescription>{effectiveDescription}</EmptyDescription>
       </EmptyHeader>
-      {children && <EmptyContent>{children}</EmptyContent>}
+      <EmptyContent>
+        {children ?? (
+          <Button
+            variant='outline'
+            size='sm'
+            nativeButton={false}
+            render={<Link to='/' />}
+          >
+            {t('navigation.backHome')}
+          </Button>
+        )}
+      </EmptyContent>
     </Empty>
   );
 }

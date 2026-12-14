@@ -5,6 +5,7 @@ import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Pencil, Plus, RefreshCw, Wrench } from 'lucide-react';
+import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -80,6 +81,12 @@ const orderStatusTone = (status: MaintenanceStatus) =>
         ? 'warning'
         : 'neutral';
 
+const suggestEquipmentCode = () =>
+  `EQ-${businessDate().replace(/-/g, '')}-${Math.floor(Math.random() * 0xfff)
+    .toString(16)
+    .toUpperCase()
+    .padStart(3, '0')}`;
+
 export default function ProductionEquipmentPage() {
   const { t } = useTranslation();
   const api = useApiClient();
@@ -101,23 +108,27 @@ export default function ProductionEquipmentPage() {
   const [params] = useSearchParams();
   const urlSubjectId = params.get('subjectId') ?? '';
   const urlUnitId = params.get('unitId') ?? '';
-  const [activeTab, setActiveTab] = useState<'equipment' | 'orders'>(
-    'equipment',
+  const urlTab = params.get('tab');
+  const urlEquipmentId = params.get('equipmentId') ?? '';
+  const urlDescription = params.get('description') ?? '';
+  const [activeTab, setActiveTab] = useState<'equipment' | 'orders'>(() =>
+    urlTab === 'orders' ? 'orders' : 'equipment',
   );
   const [unitId, setUnitId] = useState(() => urlUnitId);
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(suggestEquipmentCode);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
   const [criticality, setCriticality] =
     useState<EquipmentCriticality>('normal');
   const [assetId, setAssetId] = useState('');
-  const [equipmentId, setEquipmentId] = useState('');
+  const [equipmentId, setEquipmentId] = useState(() => urlEquipmentId);
   const [orderType, setOrderType] = useState<
     'repair' | 'preventive' | 'inspection'
   >('repair');
   const [priority, setPriority] = useState<'high' | 'normal' | 'low'>('normal');
-  const [description, setDescription] = useState('');
+  const [description, setDescription] = useState(() => urlDescription);
   const [assigneeName, setAssigneeName] = useState('');
+  const [assigneeTouched, setAssigneeTouched] = useState(false);
   const [editingEquipment, setEditingEquipment] =
     useState<ProductionEquipment | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -143,6 +154,25 @@ export default function ProductionEquipmentPage() {
   const [completeSolution, setCompleteSolution] = useState('');
   const [completeDowntimeMinutes, setCompleteDowntimeMinutes] = useState('0');
 
+  const accountContext = useQuery({
+    retry: false,
+    staleTime: 300_000,
+    queryKey: ['account-context-self'],
+    queryFn: ({ signal }) =>
+      api.request<{
+        data?: {
+          employee?: { name?: string | null } | null;
+          user?: { name?: string | null } | null;
+        };
+      }>({ path: 'account/context', signal }),
+  });
+  const defaultAssigneeName =
+    accountContext.data?.data?.employee?.name ||
+    accountContext.data?.data?.user?.name ||
+    '';
+  const effectiveAssigneeName = assigneeTouched
+    ? assigneeName
+    : assigneeName || defaultAssigneeName;
   const options = useQuery({
     retry: false,
     queryKey: ['production-options'],
@@ -235,7 +265,7 @@ export default function ProductionEquipmentPage() {
         },
       }),
     onSuccess: () => {
-      setCode('');
+      setCode(suggestEquipmentCode());
       setName('');
       setCategory('');
       setAssetId('');
@@ -290,12 +320,13 @@ export default function ProductionEquipmentPage() {
           type: orderType,
           priority,
           description: description.trim(),
-          assigneeName: assigneeName.trim() || null,
+          assigneeName: effectiveAssigneeName.trim() || null,
         },
       }),
     onSuccess: () => {
       setDescription('');
       setAssigneeName('');
+      setAssigneeTouched(false);
       toaster.show({ type: 'success', title: t('production.orderCreated') });
       refresh();
     },
@@ -613,14 +644,28 @@ export default function ProductionEquipmentPage() {
                         ) : null}
                         {access.canManage ? (
                           <TableCell className='text-right'>
-                            <Button
-                              size='sm'
-                              variant='ghost'
-                              onClick={() => openEditEquipment(row)}
-                            >
-                              <Pencil className='mr-1 size-3.5' />
-                              {t('production.editEquipment')}
-                            </Button>
+                            <div className='inline-flex items-center gap-1'>
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                onClick={() => {
+                                  setEquipmentId(row.id);
+                                  setOrderType('repair');
+                                  setActiveTab('orders');
+                                }}
+                              >
+                                <Wrench className='mr-1 size-3.5' />
+                                {t('production.reportOrder')}
+                              </Button>
+                              <Button
+                                size='sm'
+                                variant='ghost'
+                                onClick={() => openEditEquipment(row)}
+                              >
+                                <Pencil className='mr-1 size-3.5' />
+                                {t('production.editEquipment')}
+                              </Button>
+                            </div>
                           </TableCell>
                         ) : null}
                       </TableRow>
@@ -708,8 +753,11 @@ export default function ProductionEquipmentPage() {
                 <label className='space-y-1 text-sm'>
                   <span>{t('production.assignee')}</span>
                   <Input
-                    value={assigneeName}
-                    onChange={(event) => setAssigneeName(event.target.value)}
+                    value={effectiveAssigneeName}
+                    onChange={(event) => {
+                      setAssigneeTouched(true);
+                      setAssigneeName(event.target.value);
+                    }}
                   />
                 </label>
                 <label className='space-y-1 text-sm sm:col-span-2 lg:col-span-4'>

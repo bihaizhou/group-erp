@@ -19,6 +19,13 @@ import {
   describeRoute,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  deliverInAppSafe,
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import { databaseManagerToken } from '@nocobase/db';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -146,6 +153,9 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const service = app.container.resolve(hseServiceToken);
     const db = app.container.resolve(databaseManagerToken);
+    const inAppStore = app.container.has(inAppNotificationStoreToken)
+      ? app.container.resolve(inAppNotificationStoreToken)
+      : undefined;
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
     const router = new Hono<Env>();
@@ -551,7 +561,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         201,
       ),
       apiValidator('json', hseHazardCreate),
-      async (c) => {
+      async (c): Promise<Response> => {
         const principal = actor(c);
         const input = c.req.valid('json');
         const policies = await pageFieldPoliciesFor(db, principal, 'hse-hazards');
@@ -561,6 +571,36 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           input,
           await scoped(c),
         );
+        const ownerIdStr =
+          typeof created.ownerId === 'string' ? created.ownerId : '';
+        if (inAppStore && ownerIdStr) {
+          const ownerEmp = (await db
+            .repository('personnelEmployees')
+            .findOne({ filter: { id: ownerIdStr } })
+            .catch(() => null)) as Record<string, unknown> | null;
+          const ownerUid =
+            typeof ownerEmp?.accountId === 'string' ? ownerEmp.accountId : '';
+          if (ownerUid && ownerUid !== principal.id) {
+            const locStr =
+              typeof created.location === 'string' ? created.location : '';
+            const lvlStr =
+              typeof created.level === 'string' ? created.level : '';
+            const descStr =
+              typeof created.description === 'string'
+                ? created.description
+                : '';
+            const dueStr =
+              typeof created.dueAt === 'string' ? created.dueAt : '';
+            const idStr = typeof created.id === 'string' ? created.id : '';
+            await deliverInAppSafe(
+              inAppStore,
+              [ownerUid],
+              `指派隐患整改：${locStr || lvlStr}`,
+              `${descStr.slice(0, 120)}${dueStr ? ` · 限期 ${dueStr}` : ''}`,
+              `hse-hazard-assign:${idStr}`,
+            );
+          }
+        }
         return c.json(
           { data: redactRecord(created, policies, HAZARD_RESOURCE) },
           201,
@@ -927,17 +967,100 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       ),
       apiValidator('param', hseIdParams),
       apiValidator('json', hseWorkPermitTransition),
-      async (c) => {
+      async (c): Promise<Response> => {
         const principal = actor(c);
         const input = c.req.valid('json');
         const policies = await pageFieldPoliciesFor(db, principal, 'hse-work-permits');
         await rejectHiddenWrites(policies, WORK_PERMIT_RESOURCE, input);
+        const id = c.req.valid('param').id;
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        let delegatedFrom: { id: string | null; name: string | null } = {
+          id: null,
+          name: null,
+        };
+        if (input.action === 'approve') {
+          const gate = await enforceDirectApproveStageGate(db, {
+            domain: 'hse_permit',
+            entityId: id,
+            actorUserId: String(authUser.id),
+            actorName,
+            comment: input.note ?? null,
+            inAppStore,
+          });
+          if (gate.intercepted) {
+            if (gate.denied) {
+              throw new ApiError({
+                status: 'FAILED_PRECONDITION',
+                domain: 'approvals',
+                reason: 'STAGE_NOT_ASSIGNED',
+                message: gate.message,
+              });
+            }
+            return c.json({
+              data: {
+                id,
+                status: 'submitted',
+                stageAdvanced: gate.stageAdvanced,
+                nextStageName: gate.nextStageName,
+              },
+            });
+          }
+          delegatedFrom = {
+            id: gate.onBehalfOfUserId,
+            name: gate.onBehalfOfName,
+          };
+        }
         const record = await service.transitionWorkPermit(
           principal,
-          c.req.valid('param').id,
+          id,
           input,
           await scoped(c),
         );
+        const rec = record as Record<string, unknown>;
+        const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+        const code =
+          typeof rec.permitNo === 'string' && rec.permitNo
+            ? rec.permitNo
+            : id.slice(0, 8);
+        const title =
+          (typeof rec.workDescription === 'string' && rec.workDescription) ||
+          (typeof rec.location === 'string' && rec.location) ||
+          code;
+        const detailUrl = `/functions/hse/work-permits${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`;
+        if (input.action === 'submit') {
+          await onApprovalSubmitted(db, {
+            domain: 'hse_permit',
+            entityId: id,
+            subjectId: sid,
+            code,
+            title,
+            initiatorUserId: String(authUser.id),
+            initiatorName: actorName,
+            detailUrl,
+            inAppStore,
+          });
+        } else if (input.action === 'approve' || input.action === 'reject') {
+          await onApprovalDecided(db, {
+            domain: 'hse_permit',
+            entityId: id,
+            subjectId: sid,
+            code,
+            title,
+            action: input.action,
+            actorUserId: String(authUser.id),
+            actorName,
+            onBehalfOfUserId: delegatedFrom.id,
+            onBehalfOfName: delegatedFrom.name,
+            comment: input.note ?? null,
+            detailUrl,
+            initiatorUserId:
+              typeof rec.createdBy === 'string' ? rec.createdBy : null,
+            inAppStore,
+          });
+        }
         return c.json({
           data: redactRecord(record, policies, WORK_PERMIT_RESOURCE),
         });
@@ -1099,7 +1222,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         201,
       ),
       apiValidator('json', hseActionCreate),
-      async (c) => {
+      async (c): Promise<Response> => {
         const principal = actor(c);
         const input = c.req.valid('json');
         const policies = await pageFieldPoliciesFor(db, principal, 'hse-actions');
@@ -1109,6 +1232,32 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           input,
           await scoped(c),
         );
+        const ownerIdStr =
+          typeof created.ownerId === 'string' ? created.ownerId : '';
+        if (inAppStore && ownerIdStr) {
+          const ownerEmp = (await db
+            .repository('personnelEmployees')
+            .findOne({ filter: { id: ownerIdStr } })
+            .catch(() => null)) as Record<string, unknown> | null;
+          const ownerUid =
+            typeof ownerEmp?.accountId === 'string' ? ownerEmp.accountId : '';
+          if (ownerUid && ownerUid !== principal.id) {
+            const descStr =
+              typeof created.description === 'string'
+                ? created.description
+                : '';
+            const dueStr =
+              typeof created.dueAt === 'string' ? created.dueAt : '';
+            const idStr = typeof created.id === 'string' ? created.id : '';
+            await deliverInAppSafe(
+              inAppStore,
+              [ownerUid],
+              `新整改行动指派`,
+              `${descStr.slice(0, 120)}${dueStr ? ` · 限期 ${dueStr}` : ''}`,
+              `hse-action-assign:${idStr}`,
+            );
+          }
+        }
         return c.json(
           { data: redactRecord(created, policies, ACTION_RESOURCE) },
           201,

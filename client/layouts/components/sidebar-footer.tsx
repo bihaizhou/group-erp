@@ -1,4 +1,3 @@
-import { Trans } from 'react-i18next';
 import { useClientApplication } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { ShieldCheck } from 'lucide-react';
@@ -12,8 +11,8 @@ import {
 } from '#components/ui/tooltip';
 
 /**
- * The application's sidebar footer: the NocoBase slogan's two lines, then the template's name and its version, each
- * on its own line. In icon mode only the shield remains, and a tooltip carries the same text.
+ * The application's sidebar footer: enterprise ERP title, version, and
+ * corporate operations slogan. In icon mode only the shield remains with tooltip.
  */
 export function AppSidebarFooter(): ReactElement {
   const { t } = useTranslation();
@@ -27,26 +26,14 @@ export function AppSidebarFooter(): ReactElement {
   const templateVersion = publicConfig.get('app.version', '0.0.0');
   const versionLabel = `v${templateVersion}`;
   const buildFreely = t('shell.buildFreely', {
-    defaultValue: 'AI builds freely.',
+    defaultValue: 'Integrated Operations & Finance',
   });
-  // The tooltip and the icon's accessible name have no link, so the brand's markup is dropped there.
   const reliability = t('shell.reliability', {
-    defaultValue: '<brand>NocoBase</brand> keeps it reliable.',
+    defaultValue: 'Qinwang Tech Group ERP',
   }).replace(/<\/?brand>/g, '');
 
-  const brandLink = (
-    <a
-      className='rounded-sm text-sidebar-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sidebar-ring'
-      href='https://www.nocobase.com'
-      rel='noopener noreferrer'
-      target='_blank'
-    >
-      NocoBase
-    </a>
-  );
-
   return (
-    <SidebarFooter className='shrink-0 border-t border-sidebar-border bg-sidebar py-1.5'>
+    <SidebarFooter className='relative z-10 shrink-0 border-t border-sidebar-border bg-sidebar py-1.5 shadow-[0_-8px_16px_-10px_rgba(0,0,0,0.12)]'>
       {/* Compact single-block footer so expanded navigation keeps maximum viewport height at 1280×800. */}
       <div className='flex min-w-0 items-center gap-2 px-2 py-1 text-xs leading-4'>
         <Tooltip>
@@ -94,14 +81,7 @@ export function AppSidebarFooter(): ReactElement {
             {buildFreely}
           </p>
           <p className='truncate text-[11px] leading-tight text-muted-foreground'>
-            <Trans
-              t={t}
-              i18nKey='shell.reliability'
-              defaults='<brand>NocoBase</brand> keeps it reliable.'
-              components={{ brand: brandLink }}
-            >
-              {brandLink} keeps it reliable.
-            </Trans>
+            {reliability}
           </p>
         </div>
       </div>

@@ -13,6 +13,7 @@ import {
   CardContent,
 } from '#components/ui/card';
 import { PeopleLoading, PeopleErrorNotice, PeopleRefresh } from './controls.js';
+import { PeopleCompanyHeadcountChart } from '#components/module-charts';
 import { usePeopleOptions } from './hooks.js';
 
 export default function PeopleOverviewPage() {
@@ -91,6 +92,16 @@ export default function PeopleOverviewPage() {
             <CardContent className='flex flex-col gap-4'>
               {result.companies.length ? (
                 <>
+                  <PeopleCompanyHeadcountChart
+                    companies={result.companies.map((c) => ({
+                      name:
+                        options.data?.data.orgSubjects?.rows.find(
+                          (r) => r.id === c.subjectId,
+                        )?.name ?? c.subjectId,
+                      primary: c.primary,
+                      partTime: c.partTime,
+                    }))}
+                  />
                   <div className='flex items-center justify-between gap-3 border-b pb-2 text-xs text-muted-foreground'>
                     <span>{t('people.companyColumn')}</span>
                     <div className='flex gap-x-6 pr-1'>

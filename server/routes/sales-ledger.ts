@@ -32,7 +32,18 @@ import { companyScopedExecutionPolicies } from '../providers/company-scoped-poli
 import {
   assertPeriodOpen,
   recordFinanceAudit,
+  recordSystemAudit,
 } from '../providers/finance-governance.js';
+import {
+  accessFor,
+  assertFieldsWritable,
+  redactRecord,
+  redactRows,
+} from '../providers/field-access.js';
+import { businessDate } from '../providers/business-date.js';
+import { executionRepo } from '../providers/execution-access.js';
+import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
+import { resourceFieldNames } from '../providers/field-catalog.js';
 import {
   executionMeta,
   executionParams,
@@ -72,6 +83,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       authz = app.container.resolve(authorizationToken),
       service = app.container.resolve(salesLedgerServiceToken),
       actor = (c: Context<Env>) => ({ id: c.get('auth')!.user.id }),
+      principal = (c: Context<Env>) => ({ type: 'user', id: c.get('auth')!.user.id }),
       policies = (c: Context<Env>) => c.get('executionPolicies'),
       errors = {
         ...apiErrorResponses,
@@ -193,10 +205,769 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       });
 
     router.onError((error, c) => apiErrorHandler(error, c));
-    for (const base of ['/sales/price-lists', '/sales/receivables']) {
+    for (const base of [
+      '/sales/price-lists',
+      '/sales/receivables',
+      '/sales/analytics',
+    ]) {
       router.use(base, auth.required(), authz.middleware());
       router.use(`${base}/*`, auth.required(), authz.middleware());
     }
+
+    router.get(
+      '/sales/analytics',
+      allowedReceivable('read'),
+      describe(
+        'salesPriceQuantityAnalytics',
+        'Longitudinal historical sales price/quantity trend and cross-company horizontal benchmark',
+        dataResponse(executionProjection),
+      ),
+      apiValidator(
+        'query',
+        z.object({
+          subjectId: z.string().uuid().optional(),
+          scope: z.enum(['company', 'group']).optional(),
+          months: z.coerce.number().int().min(3).max(24).default(6),
+          skuId: z.string().uuid().optional(),
+          customerId: z.string().uuid().optional(),
+          metricMode: z.enum(['ordered', 'shipped']).default('ordered'),
+        }),
+      ),
+      async (c): Promise<Response> => {
+        const query = c.req.valid('query');
+        const userPrincipal = principal(c);
+        const fp = await pageFieldPoliciesFor(
+          database,
+          userPrincipal,
+          'sales-orders',
+        );
+        const priceMasked =
+          accessFor(fp, 'execution.document.line', 'unitPrice') === 'hidden' ||
+          accessFor(fp, 'execution.document', 'totalAmount') === 'hidden';
+
+        const [superAdmin, opsReadAll, finReadAll] = await Promise.all([
+          isSuperAdmin(database, userPrincipal),
+          c
+            .get('authz')
+            .can({ resource: { type: 'settings', id: 'operations' }, action: 'readAll' }),
+          c
+            .get('authz')
+            .can({ resource: { type: 'settings', id: 'finance' }, action: 'readAll' }),
+        ]);
+
+        const conn = database.connection();
+        const [allActiveCompanies, scopedCompanies] = await Promise.all([
+          database
+            .repository('orgSubjects')
+            .findMany({
+              filter: { type: 'company', status: 'active' },
+              limit: 500,
+            })
+            .catch(() => [] as Record<string, unknown>[]),
+          executionRepo(conn, 'orgSubjects', policies(c))
+            .findMany({
+              filter: { type: 'company', status: 'active' },
+              limit: 500,
+            })
+            .catch(() => [] as Record<string, unknown>[]),
+        ]);
+
+        const textOf = (v: unknown) => (typeof v === 'string' ? v : '');
+        const companyNameById = new Map<string, string>();
+        for (const co of allActiveCompanies) {
+          const cid = textOf(co.id);
+          if (cid) companyNameById.set(cid, textOf(co.name) || textOf(co.code) || cid.slice(0, 8));
+        }
+
+        const accessibleCompanyIds = new Set<string>(
+          (superAdmin || opsReadAll || finReadAll
+            ? allActiveCompanies
+            : scopedCompanies
+          )
+            .map((co) => textOf(co.id))
+            .filter(Boolean),
+        );
+        const ownCompany = await currentCompanyForUser(
+          database,
+          timeZone,
+          userPrincipal,
+        );
+        if (ownCompany) accessibleCompanyIds.add(ownCompany);
+
+        const canCompareAllCompanies =
+          superAdmin || opsReadAll || finReadAll || accessibleCompanyIds.size > 1;
+        const requestedSubjectId = query.subjectId ?? ownCompany ?? null;
+        if (
+          requestedSubjectId &&
+          !canCompareAllCompanies &&
+          !accessibleCompanyIds.has(requestedSubjectId)
+        ) {
+          return fail('STOCK_FORBIDDEN');
+        }
+        const effectiveScope: 'company' | 'group' =
+          query.scope === 'group' && canCompareAllCompanies
+            ? 'group'
+            : requestedSubjectId
+              ? 'company'
+              : canCompareAllCompanies
+                ? 'group'
+                : 'company';
+        const effectiveSubjectId =
+          effectiveScope === 'company' ? requestedSubjectId : null;
+
+        // Build current & previous month buckets in business timezone (Asia/Shanghai)
+        const todayBiz = businessDate(timeZone);
+        const [todayYear, todayMonth] = todayBiz.split('-').map(Number);
+        const buildMonths = (endOffsetBack: number, count: number): string[] => {
+          const out: string[] = [];
+          for (let i = count - 1; i >= 0; i--) {
+            const d = new Date(
+              Date.UTC(todayYear, todayMonth - 1 - endOffsetBack - i, 1),
+            );
+            out.push(
+              `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`,
+            );
+          }
+          return out;
+        };
+        const monthKeys = buildMonths(0, query.months);
+        const prevMonthKeys = buildMonths(query.months, query.months);
+        const currentMonthSet = new Set(monthKeys);
+        const prevMonthSet = new Set(prevMonthKeys);
+        const earliestMonth = prevMonthKeys[0] ?? monthKeys[0] ?? '2026-01';
+        const midpointMonth =
+          monthKeys[Math.floor(monthKeys.length / 2)] ?? monthKeys[0] ?? '';
+
+        const findAll = async (
+          collection: string,
+          filter?: Record<string, unknown>,
+        ): Promise<Record<string, unknown>[]> => {
+          const rows: Record<string, unknown>[] = [];
+          const chunk = 500;
+          for (let offset = 0; offset < 20_000; offset += chunk) {
+            const batch = (await database.repository(collection).findMany({
+              ...(filter ? { filter: filter as never } : {}),
+              limit: chunk,
+              offset,
+            })) as Record<string, unknown>[];
+            rows.push(...batch);
+            if (batch.length < chunk) break;
+          }
+          return rows;
+        };
+
+        const [allOrders, allLines, allPartners] = await Promise.all([
+          findAll('salesOrders'),
+          findAll('salesOrderLines'),
+          findAll('businessPartners'),
+        ]);
+
+        const partnerNameById = new Map<string, string>();
+        for (const p of allPartners) {
+          const pid = textOf(p.id);
+          if (pid) partnerNameById.set(pid, textOf(p.name) || textOf(p.code));
+        }
+
+        type OrderInfo = {
+          id: string;
+          subjectId: string;
+          partnerId: string;
+          partnerName: string;
+          occurredOn: string;
+          month: string;
+        };
+        const orderById = new Map<string, OrderInfo>();
+        for (const o of allOrders) {
+          const status = textOf(o.status);
+          if (status === 'cancelled' || status === 'draft') continue;
+          const occurredOn = textOf(o.occurredOn).slice(0, 10);
+          const month = occurredOn.slice(0, 7);
+          if (!month || month < earliestMonth) continue;
+          const oid = textOf(o.id);
+          const sid = textOf(o.subjectId);
+          const pid = textOf(o.partnerId);
+          let snapName = '';
+          if (o.partnerSnapshot && typeof o.partnerSnapshot === 'object') {
+            snapName = textOf((o.partnerSnapshot as Record<string, unknown>).name);
+          }
+          orderById.set(oid, {
+            id: oid,
+            subjectId: sid,
+            partnerId: pid,
+            partnerName: partnerNameById.get(pid) || snapName || pid.slice(0, 8),
+            occurredOn,
+            month,
+          });
+        }
+
+        const parseSnapshot = (raw: unknown): Record<string, unknown> => {
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            return raw as Record<string, unknown>;
+          }
+          if (typeof raw === 'string') {
+            try {
+              const parsed: unknown = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                return parsed as Record<string, unknown>;
+              }
+            } catch {
+              return {};
+            }
+          }
+          return {};
+        };
+
+        type NormLine = {
+          orderId: string;
+          subjectId: string;
+          partnerId: string;
+          partnerName: string;
+          occurredOn: string;
+          month: string;
+          skuId: string;
+          skuCode: string;
+          skuName: string;
+          specification: string;
+          unitName: string;
+          qty: number;
+          unitPrice: number | null; // normalized per base unit
+          amount: number | null;
+        };
+
+        const normLines: NormLine[] = [];
+        for (const l of allLines) {
+          if (textOf(l.status) === 'cancelled') continue;
+          const order = orderById.get(textOf(l.orderId));
+          if (!order) continue;
+          const rawQty = Number(l.quantity) || 0;
+          const baseQty = Number(l.baseQuantity) || rawQty;
+          const shippedBase = Math.max(
+            0,
+            (Number(l.fulfilledQuantity) || 0) - (Number(l.returnedQuantity) || 0),
+          );
+          const qty = query.metricMode === 'shipped' ? shippedBase : baseQty;
+          if (qty <= 0) continue;
+
+          const rawUnitPrice =
+            (typeof l.unitPrice === 'string' && l.unitPrice.trim() !== '') ||
+            typeof l.unitPrice === 'number'
+              ? Number(l.unitPrice)
+              : null;
+          const validRawPrice =
+            rawUnitPrice !== null && Number.isFinite(rawUnitPrice) && rawUnitPrice >= 0
+              ? rawUnitPrice
+              : null;
+          const lineOrderedAmount =
+            validRawPrice !== null && rawQty > 0 ? rawQty * validRawPrice : null;
+          const normUnitPrice =
+            lineOrderedAmount !== null && baseQty > 0
+              ? lineOrderedAmount / baseQty
+              : validRawPrice;
+          const amount = normUnitPrice !== null ? qty * normUnitPrice : null;
+
+          const snap = parseSnapshot(l.materialSnapshot);
+          const skuId = textOf(l.skuId);
+          const skuCode = textOf(snap.code);
+          const skuName = textOf(snap.name) || textOf(snap.standardName) || skuCode || skuId.slice(0, 8);
+          const specification = textOf(snap.specification);
+          const unitName = textOf(snap.baseUnitName) || textOf(snap.unitName) || '';
+
+          normLines.push({
+            orderId: order.id,
+            subjectId: order.subjectId,
+            partnerId: order.partnerId,
+            partnerName: order.partnerName,
+            occurredOn: order.occurredOn,
+            month: order.month,
+            skuId,
+            skuCode,
+            skuName,
+            specification,
+            unitName,
+            qty,
+            unitPrice: normUnitPrice,
+            amount,
+          });
+        }
+
+        const inScope = (line: NormLine) =>
+          effectiveScope === 'group'
+            ? accessibleCompanyIds.has(line.subjectId)
+            : line.subjectId === effectiveSubjectId;
+
+        // Collect SKU & Customer filter options from current window
+        const skuOptMap = new Map<
+          string,
+          {
+            id: string;
+            code: string;
+            name: string;
+            specification: string;
+            unitName: string;
+            totalQty: number;
+            orderIds: Set<string>;
+          }
+        >();
+        const customerOptMap = new Map<
+          string,
+          { id: string; name: string; orderIds: Set<string> }
+        >();
+
+        for (const line of normLines) {
+          if (!currentMonthSet.has(line.month)) continue;
+          if (line.skuId) {
+            const cur = skuOptMap.get(line.skuId) ?? {
+              id: line.skuId,
+              code: line.skuCode,
+              name: line.skuName,
+              specification: line.specification,
+              unitName: line.unitName,
+              totalQty: 0,
+              orderIds: new Set<string>(),
+            };
+            cur.totalQty += line.qty;
+            cur.orderIds.add(line.orderId);
+            skuOptMap.set(line.skuId, cur);
+          }
+          if (inScope(line) && line.partnerId) {
+            const cur = customerOptMap.get(line.partnerId) ?? {
+              id: line.partnerId,
+              name: line.partnerName,
+              orderIds: new Set<string>(),
+            };
+            cur.orderIds.add(line.orderId);
+            customerOptMap.set(line.partnerId, cur);
+          }
+        }
+
+        const skuOptions = [...skuOptMap.values()]
+          .sort((a, b) => b.totalQty - a.totalQty)
+          .map((s) => ({
+            id: s.id,
+            code: s.code,
+            name: s.name,
+            specification: s.specification,
+            unitName: s.unitName,
+            totalQty: Number(s.totalQty.toFixed(2)),
+            orderCount: s.orderIds.size,
+          }));
+
+        const customerOptions = [...customerOptMap.values()]
+          .sort((a, b) => b.orderIds.size - a.orderIds.size)
+          .map((cu) => ({
+            id: cu.id,
+            name: cu.name,
+            orderCount: cu.orderIds.size,
+          }));
+
+        const selectedSkuOpt = query.skuId
+          ? (skuOptions.find((s) => s.id === query.skuId) ?? null)
+          : null;
+
+        // 1. Group-wide monthly benchmark & current-window company comparison (filtered by skuId only)
+        const groupMonthAgg = new Map<string, { pricedQty: number; amount: number }>();
+        for (const mk of monthKeys) {
+          groupMonthAgg.set(mk, { pricedQty: 0, amount: 0 });
+        }
+
+        type CompBucket = {
+          subjectId: string;
+          companyName: string;
+          orderIds: Set<string>;
+          qty: number;
+          pricedQty: number;
+          amount: number;
+          minPrice: number | null;
+          maxPrice: number | null;
+        };
+        const compMap = new Map<string, CompBucket>();
+        let groupTotalQty = 0;
+        let groupPricedQty = 0;
+        let groupTotalAmount = 0;
+
+        // Group SKU average price map (for SKU breakdown comparison)
+        const groupSkuPriceMap = new Map<string, { pricedQty: number; amount: number }>();
+
+        for (const line of normLines) {
+          if (!currentMonthSet.has(line.month)) continue;
+          if (line.skuId && line.amount !== null) {
+            const gs = groupSkuPriceMap.get(line.skuId) ?? { pricedQty: 0, amount: 0 };
+            gs.pricedQty += line.qty;
+            gs.amount += line.amount;
+            groupSkuPriceMap.set(line.skuId, gs);
+          }
+          if (query.skuId && line.skuId !== query.skuId) continue;
+
+          groupTotalQty += line.qty;
+          if (line.amount !== null && line.unitPrice !== null) {
+            groupPricedQty += line.qty;
+            groupTotalAmount += line.amount;
+            const gm = groupMonthAgg.get(line.month);
+            if (gm) {
+              gm.pricedQty += line.qty;
+              gm.amount += line.amount;
+            }
+          }
+
+          const cb = compMap.get(line.subjectId) ?? {
+            subjectId: line.subjectId,
+            companyName:
+              companyNameById.get(line.subjectId) || line.subjectId.slice(0, 8),
+            orderIds: new Set<string>(),
+            qty: 0,
+            pricedQty: 0,
+            amount: 0,
+            minPrice: null,
+            maxPrice: null,
+          };
+          cb.orderIds.add(line.orderId);
+          cb.qty += line.qty;
+          if (line.amount !== null && line.unitPrice !== null) {
+            cb.pricedQty += line.qty;
+            cb.amount += line.amount;
+            cb.minPrice =
+              cb.minPrice === null
+                ? line.unitPrice
+                : Math.min(cb.minPrice, line.unitPrice);
+            cb.maxPrice =
+              cb.maxPrice === null
+                ? line.unitPrice
+                : Math.max(cb.maxPrice, line.unitPrice);
+          }
+          compMap.set(line.subjectId, cb);
+        }
+
+        const groupAvgPrice =
+          groupPricedQty > 0 ? groupTotalAmount / groupPricedQty : null;
+
+        const round2 = (n: number) => Number(n.toFixed(2));
+        const round1 = (n: number) => Number(n.toFixed(1));
+
+        const companyComparison = [...compMap.values()]
+          .sort((a, b) => b.qty - a.qty)
+          .map((cb) => {
+            const avg = cb.pricedQty > 0 ? cb.amount / cb.pricedQty : null;
+            const diff =
+              avg !== null && groupAvgPrice !== null ? avg - groupAvgPrice : null;
+            const pct =
+              diff !== null && groupAvgPrice !== null && groupAvgPrice > 0
+                ? (diff / groupAvgPrice) * 100
+                : null;
+            return {
+              subjectId: cb.subjectId,
+              companyName: cb.companyName,
+              isCurrentCompany:
+                Boolean(effectiveSubjectId) && cb.subjectId === effectiveSubjectId,
+              canDrillDown:
+                canCompareAllCompanies || accessibleCompanyIds.has(cb.subjectId),
+              orderCount: cb.orderIds.size,
+              quantity: round2(cb.qty),
+              amount: priceMasked ? null : round2(cb.amount),
+              avgUnitPrice:
+                priceMasked || avg === null ? null : round2(avg),
+              minUnitPrice:
+                priceMasked || cb.minPrice === null ? null : round2(cb.minPrice),
+              maxUnitPrice:
+                priceMasked || cb.maxPrice === null ? null : round2(cb.maxPrice),
+              vsGroupPriceDiff:
+                priceMasked || diff === null ? null : round2(diff),
+              vsGroupPricePct:
+                priceMasked || pct === null ? null : round1(pct),
+              shareOfGroupQtyPct:
+                groupTotalQty > 0 ? round1((cb.qty / groupTotalQty) * 100) : 0,
+            };
+          });
+
+        // 2. Scoped longitudinal trend (current + previous period for PoP delta)
+        type MonthBucket = {
+          month: string;
+          qty: number;
+          pricedQty: number;
+          amount: number;
+          minPrice: number | null;
+          maxPrice: number | null;
+          orderIds: Set<string>;
+        };
+        const monthBuckets = new Map<string, MonthBucket>();
+        for (const mk of monthKeys) {
+          monthBuckets.set(mk, {
+            month: mk,
+            qty: 0,
+            pricedQty: 0,
+            amount: 0,
+            minPrice: null,
+            maxPrice: null,
+            orderIds: new Set<string>(),
+          });
+        }
+
+        let currQty = 0;
+        let currPricedQty = 0;
+        let currAmount = 0;
+        let currMinPrice: number | null = null;
+        let currMaxPrice: number | null = null;
+        const currOrderIds = new Set<string>();
+
+        let prevQty = 0;
+        let prevPricedQty = 0;
+        let prevAmount = 0;
+
+        // SKU breakdown within selected scope (ignoring query.skuId so user can switch SKUs from the table)
+        type SkuRollup = {
+          skuId: string;
+          skuCode: string;
+          skuName: string;
+          unitName: string;
+          qty: number;
+          pricedQty: number;
+          amount: number;
+          orderIds: Set<string>;
+          latestDate: string;
+          latestPrice: number | null;
+          earlyPricedQty: number;
+          earlyAmount: number;
+          latePricedQty: number;
+          lateAmount: number;
+        };
+        const skuRollupMap = new Map<string, SkuRollup>();
+        const unitCountMap = new Map<string, number>();
+
+        for (const line of normLines) {
+          if (!inScope(line)) continue;
+          if (query.customerId && line.partnerId !== query.customerId) continue;
+
+          if (currentMonthSet.has(line.month) && line.skuId) {
+            const sr = skuRollupMap.get(line.skuId) ?? {
+              skuId: line.skuId,
+              skuCode: line.skuCode,
+              skuName: line.skuName,
+              unitName: line.unitName,
+              qty: 0,
+              pricedQty: 0,
+              amount: 0,
+              orderIds: new Set<string>(),
+              latestDate: '',
+              latestPrice: null,
+              earlyPricedQty: 0,
+              earlyAmount: 0,
+              latePricedQty: 0,
+              lateAmount: 0,
+            };
+            sr.qty += line.qty;
+            sr.orderIds.add(line.orderId);
+            if (line.amount !== null && line.unitPrice !== null) {
+              sr.pricedQty += line.qty;
+              sr.amount += line.amount;
+              if (line.occurredOn >= sr.latestDate) {
+                sr.latestDate = line.occurredOn;
+                sr.latestPrice = line.unitPrice;
+              }
+              if (line.month < midpointMonth) {
+                sr.earlyPricedQty += line.qty;
+                sr.earlyAmount += line.amount;
+              } else {
+                sr.latePricedQty += line.qty;
+                sr.lateAmount += line.amount;
+              }
+            }
+            skuRollupMap.set(line.skuId, sr);
+          }
+
+          if (query.skuId && line.skuId !== query.skuId) continue;
+
+          if (currentMonthSet.has(line.month)) {
+            currQty += line.qty;
+            currOrderIds.add(line.orderId);
+            if (line.unitName) {
+              unitCountMap.set(
+                line.unitName,
+                (unitCountMap.get(line.unitName) ?? 0) + 1,
+              );
+            }
+            const mb = monthBuckets.get(line.month);
+            if (mb) {
+              mb.qty += line.qty;
+              mb.orderIds.add(line.orderId);
+            }
+            if (line.amount !== null && line.unitPrice !== null) {
+              currPricedQty += line.qty;
+              currAmount += line.amount;
+              currMinPrice =
+                currMinPrice === null
+                  ? line.unitPrice
+                  : Math.min(currMinPrice, line.unitPrice);
+              currMaxPrice =
+                currMaxPrice === null
+                  ? line.unitPrice
+                  : Math.max(currMaxPrice, line.unitPrice);
+              if (mb) {
+                mb.pricedQty += line.qty;
+                mb.amount += line.amount;
+                mb.minPrice =
+                  mb.minPrice === null
+                    ? line.unitPrice
+                    : Math.min(mb.minPrice, line.unitPrice);
+                mb.maxPrice =
+                  mb.maxPrice === null
+                    ? line.unitPrice
+                    : Math.max(mb.maxPrice, line.unitPrice);
+              }
+            }
+          } else if (prevMonthSet.has(line.month)) {
+            prevQty += line.qty;
+            if (line.amount !== null) {
+              prevPricedQty += line.qty;
+              prevAmount += line.amount;
+            }
+          }
+        }
+
+        const pctDelta = (curr: number, prev: number): number | null => {
+          if (prev <= 0) return null;
+          return round1(((curr - prev) / prev) * 100);
+        };
+
+        const currAvgPrice =
+          currPricedQty > 0 ? currAmount / currPricedQty : null;
+        const prevAvgPrice =
+          prevPricedQty > 0 ? prevAmount / prevPricedQty : null;
+
+        const dominantUnit =
+          selectedSkuOpt?.unitName ||
+          [...unitCountMap.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ||
+          '';
+
+        const monthlyTrend = monthKeys.map((mk) => {
+          const mb = monthBuckets.get(mk)!;
+          const gm = groupMonthAgg.get(mk);
+          const avg = mb.pricedQty > 0 ? mb.amount / mb.pricedQty : null;
+          const gAvg =
+            gm && gm.pricedQty > 0 ? gm.amount / gm.pricedQty : null;
+          return {
+            month: mk,
+            quantity: round2(mb.qty),
+            amount: priceMasked ? null : round2(mb.amount),
+            avgUnitPrice: priceMasked || avg === null ? null : round2(avg),
+            minUnitPrice:
+              priceMasked || mb.minPrice === null ? null : round2(mb.minPrice),
+            maxUnitPrice:
+              priceMasked || mb.maxPrice === null ? null : round2(mb.maxPrice),
+            orderCount: mb.orderIds.size,
+            groupAvgUnitPrice:
+              priceMasked || gAvg === null ? null : round2(gAvg),
+          };
+        });
+
+        const skuBreakdown = [...skuRollupMap.values()]
+          .sort((a, b) => b.qty - a.qty)
+          .slice(0, 30)
+          .map((sr) => {
+            const avg = sr.pricedQty > 0 ? sr.amount / sr.pricedQty : null;
+            const gs = groupSkuPriceMap.get(sr.skuId);
+            const gAvg =
+              gs && gs.pricedQty > 0 ? gs.amount / gs.pricedQty : null;
+            const vsGrp =
+              avg !== null && gAvg !== null && gAvg > 0
+                ? round1(((avg - gAvg) / gAvg) * 100)
+                : null;
+            const earlyAvg =
+              sr.earlyPricedQty > 0 ? sr.earlyAmount / sr.earlyPricedQty : null;
+            const lateAvg =
+              sr.latePricedQty > 0 ? sr.lateAmount / sr.latePricedQty : null;
+            const priceTrendPct =
+              earlyAvg !== null && lateAvg !== null && earlyAvg > 0
+                ? round1(((lateAvg - earlyAvg) / earlyAvg) * 100)
+                : null;
+            return {
+              skuId: sr.skuId,
+              skuCode: sr.skuCode,
+              skuName: sr.skuName,
+              unitName: sr.unitName,
+              quantity: round2(sr.qty),
+              amount: priceMasked ? null : round2(sr.amount),
+              avgUnitPrice: priceMasked || avg === null ? null : round2(avg),
+              groupAvgUnitPrice:
+                priceMasked || gAvg === null ? null : round2(gAvg),
+              vsGroupPricePct: priceMasked ? null : vsGrp,
+              orderCount: sr.orderIds.size,
+              latestUnitPrice:
+                priceMasked || sr.latestPrice === null
+                  ? null
+                  : round2(sr.latestPrice),
+              priceTrendPct: priceMasked ? null : priceTrendPct,
+            };
+          });
+
+        return c.json({
+          data: {
+            months: query.months,
+            scope: effectiveScope,
+            subjectId: effectiveSubjectId,
+            metricMode: query.metricMode,
+            priceMasked,
+            canCompareAllCompanies,
+            selectedSku: selectedSkuOpt
+              ? {
+                  id: selectedSkuOpt.id,
+                  code: selectedSkuOpt.code,
+                  name: selectedSkuOpt.name,
+                  unitName: selectedSkuOpt.unitName,
+                }
+              : null,
+            skuOptions,
+            customerOptions,
+            summary: {
+              totalQty: round2(currQty),
+              prevPeriodQty: round2(prevQty),
+              qtyChangePct: pctDelta(currQty, prevQty),
+              totalAmount: priceMasked ? null : round2(currAmount),
+              prevPeriodAmount: priceMasked ? null : round2(prevAmount),
+              amountChangePct: priceMasked
+                ? null
+                : pctDelta(currAmount, prevAmount),
+              avgUnitPrice:
+                priceMasked || currAvgPrice === null
+                  ? null
+                  : round2(currAvgPrice),
+              prevAvgUnitPrice:
+                priceMasked || prevAvgPrice === null
+                  ? null
+                  : round2(prevAvgPrice),
+              priceChangePct:
+                priceMasked ||
+                currAvgPrice === null ||
+                prevAvgPrice === null
+                  ? null
+                  : pctDelta(currAvgPrice, prevAvgPrice),
+              minUnitPrice:
+                priceMasked || currMinPrice === null
+                  ? null
+                  : round2(currMinPrice),
+              maxUnitPrice:
+                priceMasked || currMaxPrice === null
+                  ? null
+                  : round2(currMaxPrice),
+              orderCount: currOrderIds.size,
+              groupAvgUnitPrice:
+                priceMasked || groupAvgPrice === null
+                  ? null
+                  : round2(groupAvgPrice),
+              vsGroupPricePct:
+                priceMasked ||
+                currAvgPrice === null ||
+                groupAvgPrice === null ||
+                groupAvgPrice <= 0
+                  ? null
+                  : round1(((currAvgPrice - groupAvgPrice) / groupAvgPrice) * 100),
+              unitName: dominantUnit,
+            },
+            monthlyTrend,
+            companyComparison,
+            skuBreakdown,
+          },
+        });
+      },
+    );
 
     router.get(
       '/sales/price-lists/resolve',
@@ -227,8 +998,13 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const query = c.req.valid('query'),
           [data, total] = await service.priceLists(query, policies(c));
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-price-lists',
+        );
         return c.json({
-          data,
+          data: redactRows(data, fp, 'sales.priceList'),
           meta: meta(query.page, query.pageSize, total),
         });
       },
@@ -244,17 +1020,40 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         true,
       ),
       apiValidator('json', priceListCreate),
-      async (c) =>
-        c.json(
+      async (c) => {
+        const payload = c.req.valid('json');
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-price-lists',
+        );
+        const catalogFields = await resourceFieldNames(database, 'sales.priceList');
+        assertFieldsWritable(
+          fp,
+          'sales.priceList',
+          catalogFields.filter(
+            (f) => (payload as Record<string, unknown>)[f] !== undefined,
+          ),
+        );
+        const user = actor(c);
+        const created = await service.createPriceList(payload, policies(c), user);
+        await recordSystemAudit(database, {
+          subjectId: payload.subjectId,
+          module: 'sales',
+          entityType: 'salesPriceList',
+          entityId: typeof created.id === 'string' ? created.id : null,
+          action: 'create',
+          actorId: user.id,
+          summary: `新增客户价格表（单价 ${payload.unitPrice}）`,
+          after: created,
+        });
+        return c.json(
           {
-            data: await service.createPriceList(
-              c.req.valid('json'),
-              policies(c),
-              actor(c),
-            ),
+            data: redactRecord(created, fp, 'sales.priceList'),
           },
           201,
-        ),
+        );
+      },
     );
     router.patch(
       '/sales/price-lists/:id',
@@ -267,15 +1066,38 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', executionParams),
       apiValidator('json', priceListUpdate),
-      async (c) =>
-        c.json({
-          data: await service.updatePriceList(
-            c.req.valid('param').id,
-            c.req.valid('json'),
-            policies(c),
-            actor(c),
+      async (c) => {
+        const id = c.req.valid('param').id;
+        const payload = c.req.valid('json');
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-price-lists',
+        );
+        const catalogFields = await resourceFieldNames(database, 'sales.priceList');
+        assertFieldsWritable(
+          fp,
+          'sales.priceList',
+          catalogFields.filter(
+            (f) => (payload as Record<string, unknown>)[f] !== undefined,
           ),
-        }),
+        );
+        const user = actor(c);
+        const updated = await service.updatePriceList(id, payload, policies(c), user);
+        await recordSystemAudit(database, {
+          subjectId: typeof updated.subjectId === 'string' ? updated.subjectId : null,
+          module: 'sales',
+          entityType: 'salesPriceList',
+          entityId: id,
+          action: 'update',
+          actorId: user.id,
+          summary: `调整客户价格表 ${id}`,
+          after: updated,
+        });
+        return c.json({
+          data: redactRecord(updated, fp, 'sales.priceList'),
+        });
+      },
     );
     router.post(
       '/sales/price-lists/:id/disable',
@@ -288,15 +1110,28 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', executionParams),
       apiValidator('json', priceListDisable),
-      async (c) =>
-        c.json({
-          data: await service.disablePriceList(
-            c.req.valid('param').id,
-            c.req.valid('json'),
-            policies(c),
-            actor(c),
-          ),
-        }),
+      async (c) => {
+        const id = c.req.valid('param').id;
+        const user = actor(c);
+        const disabled = await service.disablePriceList(
+          id,
+          c.req.valid('json'),
+          policies(c),
+          user,
+        );
+        await recordSystemAudit(database, {
+          subjectId:
+            typeof disabled.subjectId === 'string' ? disabled.subjectId : null,
+          module: 'sales',
+          entityType: 'salesPriceList',
+          entityId: id,
+          action: 'disable',
+          actorId: user.id,
+          summary: `停用客户价格表 ${id}`,
+          after: disabled,
+        });
+        return c.json({ data: disabled });
+      },
     );
 
     router.get(
@@ -414,8 +1249,13 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const query = c.req.valid('query'),
           [data, total] = await service.receivables(query, policies(c));
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-receivables',
+        );
         return c.json({
-          data,
+          data: redactRows(data, fp, 'sales.receivable'),
           meta: meta(query.page, query.pageSize, total),
         });
       },
@@ -429,10 +1269,20 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         dataResponse(executionProjection),
       ),
       apiValidator('param', executionParams),
-      async (c) =>
-        c.json({
-          data: await service.receivable(c.req.valid('param').id, policies(c)),
-        }),
+      async (c) => {
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-receivables',
+        );
+        return c.json({
+          data: redactRecord(
+            await service.receivable(c.req.valid('param').id, policies(c)),
+            fp,
+            'sales.receivable',
+          ),
+        });
+      },
     );
     router.patch(
       '/sales/receivables/:id',
@@ -445,15 +1295,47 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', executionParams),
       apiValidator('json', receivableUpdate),
-      async (c) =>
-        c.json({
-          data: await service.updateReceivable(
-            c.req.valid('param').id,
-            c.req.valid('json'),
-            policies(c),
-            actor(c),
+      async (c) => {
+        const id = c.req.valid('param').id;
+        const payload = c.req.valid('json');
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-receivables',
+        );
+        const catalogFields = await resourceFieldNames(
+          database,
+          'sales.receivable',
+        );
+        assertFieldsWritable(
+          fp,
+          'sales.receivable',
+          catalogFields.filter(
+            (f) => (payload as Record<string, unknown>)[f] !== undefined,
           ),
-        }),
+        );
+        const user = actor(c);
+        const updated = await service.updateReceivable(
+          id,
+          payload,
+          policies(c),
+          user,
+        );
+        await recordSystemAudit(database, {
+          subjectId:
+            typeof updated.subjectId === 'string' ? updated.subjectId : null,
+          module: 'sales',
+          entityType: 'salesReceivable',
+          entityId: id,
+          action: 'update',
+          actorId: user.id,
+          summary: `更新销售应收账款 ${id}`,
+          after: updated,
+        });
+        return c.json({
+          data: redactRecord(updated, fp, 'sales.receivable'),
+        });
+      },
     );
     router.post(
       '/sales/receivables/:id/payments',

@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, ShieldAlert } from 'lucide-react';
+import { Camera, Download, Plus, ShieldAlert, X } from 'lucide-react';
+import { playErrorFeedback, playSuccessFeedback } from '#lib/field-feedback';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -63,7 +64,7 @@ const suggestedDueAt = (level: string, baseDate = businessDate()) =>
 const emptyForm = () => ({
   subjectId: '',
   unitId: '',
-  source: 'inspection',
+  source: 'employee_report',
   level: 'general',
   description: '',
   location: '',
@@ -78,7 +79,10 @@ const emptyForm = () => ({
 export default function HseHazardsPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const queryClient = useQueryClient();
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
   const pageFields = usePageFieldVisibility('hse-hazards');
   const showField = (field: string) => pageFields.visible('hse.hazard', field);
   const [params, setParams] = useSearchParams();
@@ -95,6 +99,9 @@ export default function HseHazardsPage() {
     const prefillSource = params.get('source');
     const prefillSourceRef = params.get('sourceRef');
     const prefillUnitId = params.get('unitId');
+    const prefillDescription = params.get('description');
+    const prefillInspectorId = params.get('inspectorId');
+    const prefillLocation = params.get('location');
     return {
       ...base,
       subjectId,
@@ -104,6 +111,9 @@ export default function HseHazardsPage() {
         : {}),
       ...(prefillSourceRef ? { sourceRef: prefillSourceRef } : {}),
       ...(prefillUnitId ? { unitId: prefillUnitId } : {}),
+      ...(prefillDescription ? { description: prefillDescription } : {}),
+      ...(prefillInspectorId ? { inspectorId: prefillInspectorId } : {}),
+      ...(prefillLocation ? { location: prefillLocation } : {}),
     };
   });
   const [validationError, setValidationError] = useState('');
@@ -243,8 +253,8 @@ export default function HseHazardsPage() {
   };
   const create = useMutation({
     retry: false,
-    mutationFn: () =>
-      api.request({
+    mutationFn: async () => {
+      const created = await api.request<{ data?: { id?: string } }>({
         path: 'hse/hazards',
         method: 'POST',
         json: {
@@ -264,12 +274,38 @@ export default function HseHazardsPage() {
           sourceRef: form.sourceRef.trim() || null,
           inspectorId: form.inspectorId || null,
         },
-      }),
+      });
+      const hazardId = created?.data?.id;
+      if (hazardId && pendingPhotos.length > 0) {
+        try {
+          const body = new FormData();
+          for (const file of pendingPhotos) body.append('file', file);
+          await api.request({
+            path: 'hseFiles/uploadOne',
+            method: 'POST',
+            query: { scope: 'hazard', scopeId: hazardId },
+            body,
+          });
+        } catch {
+          toaster.show({
+            type: 'warning',
+            title: t('hse.attachments.failed'),
+          });
+        }
+      }
+      return created;
+    },
     onSuccess: () => {
+      playSuccessFeedback();
       setOpen(false);
       setForm(emptyForm());
+      setPendingPhotos([]);
       clearPrefillParams();
       invalidate();
+      toaster.show({ type: 'success', title: t('hse.createHazard') });
+    },
+    onError: () => {
+      playErrorFeedback();
     },
   });
   const advance = useMutation({
@@ -290,8 +326,13 @@ export default function HseHazardsPage() {
       });
     },
     onSuccess: () => {
+      playSuccessFeedback();
       setTransition(null);
       invalidate();
+      toaster.show({ type: 'success', title: t('hse.save') });
+    },
+    onError: () => {
+      playErrorFeedback();
     },
   });
   const openTransition = (
@@ -375,6 +416,7 @@ export default function HseHazardsPage() {
                   setForm({
                     ...emptyForm(),
                     subjectId,
+                    unitId: defaultInspector?.unitId ?? '',
                     inspectorId: defaultInspector?.id ?? '',
                   });
                   setOpen(true);
@@ -629,7 +671,7 @@ export default function HseHazardsPage() {
           if (!nextOpen) clearPrefillParams();
         }}
       >
-        <DialogContent className='sm:max-w-2xl'>
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>{t('hse.createHazard')}</DialogTitle>
             <DialogDescription className='space-y-1.5'>
@@ -788,6 +830,60 @@ export default function HseHazardsPage() {
                 />
               </label>
             )}
+            <div className='grid gap-2 text-sm'>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='min-h-10 sm:min-h-8'
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera className='size-4' />
+                  {t('enterprise.frontline.cameraPhoto')}
+                </Button>
+                <input
+                  ref={cameraInputRef}
+                  type='file'
+                  multiple
+                  accept='image/*'
+                  capture='environment'
+                  className='hidden'
+                  onChange={(event) => {
+                    const picked = [...(event.target.files ?? [])];
+                    if (picked.length) {
+                      setPendingPhotos((prev) => [...prev, ...picked].slice(0, 6));
+                    }
+                    event.target.value = '';
+                  }}
+                />
+                <span className='text-xs text-muted-foreground'>
+                  {t('hse.attachments.hint')}
+                </span>
+              </div>
+              {pendingPhotos.length > 0 ? (
+                <div className='flex flex-wrap gap-1.5'>
+                  {pendingPhotos.map((file, idx) => (
+                    <span
+                      key={`${file.name}-${file.size}-${file.lastModified}`}
+                      className='inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs'
+                    >
+                      <span className='max-w-44 truncate'>{file.name}</span>
+                      <button
+                        type='button'
+                        className='text-muted-foreground hover:text-destructive'
+                        onClick={() =>
+                          setPendingPhotos((prev) =>
+                            prev.filter((_, i) => i !== idx),
+                          )
+                        }
+                      >
+                        <X className='size-3.5' />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             {validationError ? (
               <p className='text-sm text-destructive'>{validationError}</p>
             ) : null}
@@ -806,6 +902,7 @@ export default function HseHazardsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
+              className='min-h-11 sm:min-h-8'
               onClick={() => {
                 if (
                   !form.subjectId ||
@@ -813,6 +910,7 @@ export default function HseHazardsPage() {
                   !form.description.trim() ||
                   !form.ownerId
                 ) {
+                  playErrorFeedback();
                   setValidationError(t('hse.requiredFieldsMissing'));
                   return;
                 }

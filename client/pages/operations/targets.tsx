@@ -13,6 +13,13 @@ import { useSettingsAccess } from '#hooks/use-settings-access';
 import { businessMonth } from '#hooks/business-date';
 import { operationsErrorKey } from './errors.js';
 import { Button } from '#components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '#components/ui/card';
 import { Input } from '#components/ui/input';
 import {
   Table,
@@ -245,6 +252,76 @@ export default function OperationsTargetsPage() {
           count: targets.data?.data.total ?? 0,
         })}
       </p>
+      {(targets.data?.data.items ?? []).length > 0 ? (
+        <div className='mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+          {(targets.data?.data.items ?? []).map((item) => {
+            const ach = Math.max(
+              0,
+              Math.min(100, Number(item.achievementPct ?? 0) || 0),
+            );
+            const pace = Math.max(
+              0,
+              Math.min(100, Number(item.progressPct ?? 0) || 0),
+            );
+            const barClass =
+              item.status === 'achieved'
+                ? 'bg-emerald-500'
+                : item.status === 'behind'
+                  ? 'bg-amber-500'
+                  : 'bg-primary';
+            return (
+              <Card key={`card-${item.id}`} className='gap-2 py-4'>
+                <CardHeader className='px-4 pb-1'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <CardDescription className='font-medium text-foreground'>
+                      {t(`operations.metric_${item.metric}`)}
+                    </CardDescription>
+                    <StatusBadge
+                      tone={targetStatusTone(item.status)}
+                      size='sm'
+                    >
+                      {t(`operations.targetStatus_${item.status}`)}
+                    </StatusBadge>
+                  </div>
+                  <CardTitle className='text-2xl tabular-nums'>
+                    {item.achievementPct === null
+                      ? '—'
+                      : `${item.achievementPct}%`}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className='space-y-2 px-4 pt-0'>
+                  <div className='relative h-2.5 w-full overflow-hidden rounded-full bg-muted'>
+                    <div
+                      className={`h-full rounded-full transition-all ${barClass}`}
+                      style={{ width: `${ach}%` }}
+                    />
+                    <div
+                      className='absolute top-0 bottom-0 w-0.5 bg-foreground/80'
+                      style={{ left: `${pace}%` }}
+                      title={t('enterprise.charts.targetPaceLabel', {
+                        pct: item.progressPct,
+                      })}
+                    />
+                  </div>
+                  <div className='flex items-center justify-between text-xs text-muted-foreground tabular-nums'>
+                    <span>
+                      {t('enterprise.charts.targetActualOf', {
+                        actual: item.actualValue ?? '—',
+                        target: item.targetValue,
+                      })}
+                    </span>
+                    <span>
+                      {t('enterprise.charts.targetPaceLabel', {
+                        pct: item.progressPct,
+                      })}
+                    </span>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      ) : null}
       <div className='overflow-hidden rounded-lg border bg-card'>
       <Table>
         <TableHeader>
@@ -281,9 +358,35 @@ export default function OperationsTargetsPage() {
               ) : null}
               {showField('achievementPct') ? (
                 <TableCell>
-                  {target.achievementPct === null
-                    ? '—'
-                    : `${target.achievementPct}%`}
+                  {target.achievementPct === null ? (
+                    '—'
+                  ) : (
+                    <div className='flex min-w-28 items-center gap-2'>
+                      <div className='relative h-2 flex-1 overflow-hidden rounded-full bg-muted'>
+                        <div
+                          className={`h-full rounded-full ${
+                            target.status === 'achieved'
+                              ? 'bg-emerald-500'
+                              : target.status === 'behind'
+                                ? 'bg-amber-500'
+                                : 'bg-primary'
+                          }`}
+                          style={{
+                            width: `${Math.max(0, Math.min(100, Number(target.achievementPct) || 0))}%`,
+                          }}
+                        />
+                        <div
+                          className='absolute top-0 bottom-0 w-0.5 bg-foreground/70'
+                          style={{
+                            left: `${Math.max(0, Math.min(100, Number(target.progressPct) || 0))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className='w-11 text-right text-xs tabular-nums'>
+                        {target.achievementPct}%
+                      </span>
+                    </div>
+                  )}
                 </TableCell>
               ) : null}
               {showField('progressPct') ? (

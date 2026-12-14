@@ -359,6 +359,7 @@ export class WarehouseService {
           await this.typed(c, head, actor, access);
         },
         async () => {
+          let copySupersedesId: string | null = null;
           if (copyFrom) {
             const source = await this.records.head(
               c,
@@ -370,8 +371,9 @@ export class WarehouseService {
               source,
               input as z.infer<typeof warehouseUpdate>,
             );
-            if (source.status !== 'cancelled' || source.kind !== content.kind)
+            if (source.kind !== content.kind)
               return fail('STOCK_COPY_NOT_CANCELLED');
+            copySupersedesId = source.status === 'cancelled' ? copyFrom : null;
           }
           let head = id
             ? await this.records.head(c, 'stockDocuments', id, p)
@@ -415,7 +417,9 @@ export class WarehouseService {
             values: RepositoryRecord = {
               ...body,
               ...resolved.derived,
-              supersedesId: copyFrom ?? head?.supersedesId ?? null,
+              supersedesId: copyFrom
+                ? copySupersedesId
+                : (head?.supersedesId ?? null),
             };
           if (!head)
             head = await this.records.create(

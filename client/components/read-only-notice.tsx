@@ -18,7 +18,8 @@ export function ReadOnlyNotice({
   const { t } = useTranslation();
   if (canManage) return null;
   const text =
-    hint ?? (canApprove ? t('common.readOnlyFill') : t('common.readOnlyView'));
+    hint ??
+    (canApprove ? t('common.readOnlyApprove') : t('common.readOnlyView'));
   return (
     <div className='flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground'>
       <Lock className='size-4 shrink-0' />

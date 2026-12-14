@@ -77,6 +77,10 @@ export const requestUi = {
   mergeSourceCount_one: '{{count}} source',
   mergeSourceCount_other: '{{count}} sources',
   mergeEmpty: 'No approved request lines match these filters.',
+  mergeCreatePo: 'New purchase order',
+  mergeCreatePoSelected: 'Merge into PO ({{count}} requests)',
+  mergeSelectSingleCompany: 'Select requests from a single company to merge into one PO.',
+  mergeSelectAll: 'Select all on page',
   noEmploymentHint:
     'This account has no active employment. Ask an administrator to maintain your employment and department before creating a purchase request.',
   noProcurementPositionHint:

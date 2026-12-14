@@ -9,6 +9,8 @@ export const execution = {
     addRole: 'Add customer role',
   },
   versionNumber: 'Approval version {{version}}',
+  registerFixedAsset: 'Register as fixed asset',
+  viewShiftReports: 'View shift reports',
   actionSucceeded: '{{action}} completed',
   sourceLines: '{{count}} material lines',
   chooseSourceLines: 'Choose lines for this execution',
@@ -140,7 +142,8 @@ export const execution = {
   noMatches: 'No matches',
   noMatchesHint: 'Adjust the search or clear the filters.',
   noLines: 'No lines yet',
-  noLinesHint: 'Choose an approved source or add a confirmed material.',
+  noLinesHint:
+    'Click "Add material" above, or import lines from an approved source document.',
   noCount: 'Counting has not started',
   noCountHint:
     'Starting freezes the whole warehouse and loads its book quantities so you can record actual counts.',
@@ -283,6 +286,13 @@ export const execution = {
   demandFromRequest: 'From purchase requests',
   demandFromRequestHint:
     '{{count}} request lines allocated; allocate at least one before submitting.',
+  prPoolTitle: 'Approved purchase request pool',
+  prPoolHint:
+    'Import unallocated approved request lines directly into this order with one click.',
+  prPoolImportAll: 'Import all ({{count}} lines)',
+  prPoolImportOne: 'Add to order',
+  prPoolEmpty: 'No unallocated approved purchase request lines available.',
+  prPoolNeededOn: 'Needed by',
   demandTemporary: 'Temporary purchase (no request)',
   demandTemporaryHint:
     'With a reason, the order can be submitted without a purchase request.',

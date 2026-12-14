@@ -32,19 +32,27 @@ export type Field = {
   relation?: OrgKind;
   choices?: string[];
 };
-const base: Field[] = [
-  { key: 'name', required: true },
-  { key: 'code', required: true },
-];
 const tail: Field[] = [
   { key: 'sortOrder', type: 'number' },
   { key: 'notes', type: 'textarea' },
 ];
 export const fields: Record<OrgKind, Field[]> = {
-  sectors: [...base, { key: 'parentId', relation: 'sectors' }, ...tail],
-  regions: [...base, { key: 'parentId', relation: 'regions' }, ...tail],
+  sectors: [
+    { key: 'parentId', relation: 'sectors' },
+    { key: 'name', required: true },
+    { key: 'code', required: true },
+    ...tail,
+  ],
+  regions: [
+    { key: 'parentId', relation: 'regions' },
+    { key: 'name', required: true },
+    { key: 'code', required: true },
+    ...tail,
+  ],
   subjects: [
-    ...base,
+    { key: 'parentId', relation: 'subjects' },
+    { key: 'name', required: true },
+    { key: 'code', required: true },
     { key: 'shortName' },
     {
       key: 'type',
@@ -53,13 +61,15 @@ export const fields: Record<OrgKind, Field[]> = {
     },
     { key: 'registrationCountry' },
     { key: 'registrationNumber' },
-    { key: 'parentId', relation: 'subjects' },
     { key: 'sectorId', relation: 'sectors' },
     { key: 'regionId', relation: 'regions' },
     ...tail,
   ],
   units: [
-    ...base,
+    { key: 'subjectId', required: true, relation: 'subjects' },
+    { key: 'parentId', relation: 'units' },
+    { key: 'name', required: true },
+    { key: 'code', required: true },
     {
       key: 'type',
       required: true,
@@ -71,26 +81,26 @@ export const fields: Record<OrgKind, Field[]> = {
         'other',
       ],
     },
-    { key: 'subjectId', required: true, relation: 'subjects' },
-    { key: 'parentId', relation: 'units' },
     { key: 'leaderPositionId', relation: 'positions' },
     { key: 'duties', type: 'textarea' },
     ...tail,
   ],
   positions: [
-    ...base,
+    { key: 'unitId', required: true, relation: 'units' },
+    { key: 'name', required: true },
+    { key: 'code', required: true },
     {
       key: 'productionRole',
       choices: ['support', 'production'],
     },
-    { key: 'unitId', required: true, relation: 'units' },
     { key: 'reportsToId', relation: 'positions' },
     { key: 'duties', type: 'textarea' },
     { key: 'requirements', type: 'textarea' },
     ...tail,
   ],
   relations: [
-    ...base,
+    { key: 'name', required: true },
+    { key: 'code', required: true },
     {
       key: 'type',
       required: true,
@@ -115,6 +125,7 @@ export function sectionForField(
 ): 'basic' | 'ownership' | 'responsibilities' {
   if (['duties', 'requirements', 'notes', 'sortOrder'].includes(field.key))
     return 'responsibilities';
+  if (['subjectId', 'parentId', 'unitId'].includes(field.key)) return 'basic';
   if (
     field.relation ||
     [

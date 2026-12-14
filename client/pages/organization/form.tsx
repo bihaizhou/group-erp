@@ -113,7 +113,10 @@ export default function OrganizationFormPage() {
         <div data-org-back inert={busy}>
           <BackButton />
         </div>
-        <PageHeader title={title} description={t('org.reasonHint')} />
+        <PageHeader
+          title={title}
+          description={t(recordId ? 'org.reasonHint' : 'org.createHint')}
+        />
         {content}
       </PageContainer>
     </RouteChildPage>
@@ -227,6 +230,29 @@ function RecordForm({
   const codeUsesPrefix =
     Boolean(prefix) &&
     values.code.trim().toUpperCase().startsWith(`${prefix}-`);
+  const lockedCodePrefix =
+    Boolean(prefix) && (!record || followsOriginal || codeUsesPrefix);
+  const codeSuffixValue = (() => {
+    if (!lockedCodePrefix) return values.code;
+    const raw = values.code;
+    const upper = raw.toUpperCase();
+    const marker = `${prefix}-`;
+    if (upper.startsWith(marker)) return raw.slice(marker.length);
+    if (upper.trim() === prefix) return '';
+    return raw;
+  })();
+  const handleCodeSuffixChange = (rawInput: string) => {
+    if (!lockedCodePrefix) {
+      change('code', rawInput);
+      return;
+    }
+    const marker = `${prefix}-`;
+    let suffix = rawInput;
+    if (suffix.trim().toUpperCase().startsWith(marker)) {
+      suffix = suffix.trim().slice(marker.length);
+    }
+    change('code', `${marker}${suffix}`);
+  };
   const exit = () => {
     if (!busyRef.current) {
       if (close) close();
@@ -544,6 +570,35 @@ function RecordForm({
                     disabled={pending}
                     onChange={(value) => change(field.key, value)}
                   />
+                ) : field.key === 'code' && lockedCodePrefix ? (
+                  <>
+                    <div
+                      className={`flex h-9 w-full items-center overflow-hidden rounded-md border bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/50 ${
+                        errors.code ? 'border-destructive' : 'border-input'
+                      }`}
+                    >
+                      <span
+                        className='flex h-full shrink-0 items-center border-r bg-muted px-2.5 font-mono text-xs font-medium text-muted-foreground select-none'
+                        title={t('org.codePrefixLockedHint', { prefix })}
+                      >
+                        {prefix}-
+                      </span>
+                      <input
+                        id={fieldId}
+                        type='text'
+                        value={codeSuffixValue}
+                        onChange={(e) => handleCodeSuffixChange(e.target.value)}
+                        disabled={pending}
+                        aria-invalid={Boolean(errors.code)}
+                        placeholder={t('org.codeSuffixPlaceholder')}
+                        maxLength={Math.max(1, 64 - prefix.length - 1)}
+                        className='h-full min-w-0 flex-1 bg-transparent px-2.5 font-mono text-sm uppercase outline-none placeholder:font-sans placeholder:normal-case placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50'
+                      />
+                    </div>
+                    <p className='text-xs text-muted-foreground'>
+                      {t('org.codePrefixLockedHint', { prefix })}
+                    </p>
+                  </>
                 ) : (
                   <>
                     <Input
@@ -638,7 +693,9 @@ function RecordForm({
       ) : (
         <div className='flex justify-end gap-2'>{actions}</div>
       )}
-      <p className='text-xs text-muted-foreground'>{t('erp.boundary')}</p>
+      {record ? (
+        <p className='text-xs text-muted-foreground'>{t('erp.boundary')}</p>
+      ) : null}
     </form>
   );
 }

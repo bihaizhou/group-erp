@@ -23,6 +23,13 @@ import {
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { databaseManagerToken } from '@nocobase/db';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import { organizationServiceToken } from '../providers/organization.js';
 import {
   kinds,
@@ -112,6 +119,10 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
     const service = app.container.resolve(organizationServiceToken);
+    const db = app.container.resolve(databaseManagerToken);
+    const inAppStore = app.container.has(inAppNotificationStoreToken)
+      ? app.container.resolve(inAppNotificationStoreToken)
+      : undefined;
     const router = new Hono<AuthEnv & AuthorizationEnv>();
     const access =
       (
@@ -248,13 +259,26 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', z.strictObject({ reason })),
       async (c) => {
         const { user } = c.get('auth')!;
-        return c.json({
-          data: await service.cancelPending(
-            c.req.valid('param').id,
-            { id: user.id, name: user.name || user.email },
-            c.req.valid('json'),
-          ),
+        const id = c.req.valid('param').id;
+        const body = c.req.valid('json');
+        const data = await service.cancelPending(
+          id,
+          { id: user.id, name: user.name || user.email },
+          body,
+        );
+        await onApprovalDecided(db, {
+          domain: 'org_change',
+          entityId: id,
+          code: id.slice(0, 8),
+          title: body.reason || '组织架构变更',
+          action: 'cancel',
+          actorUserId: String(user.id),
+          actorName: user.name || user.email,
+          comment: body.reason,
+          detailUrl: '/organization',
+          inAppStore,
         });
+        return c.json({ data });
       },
     );
     router.post(
@@ -276,15 +300,62 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
           })
           .optional(),
       ),
-      async (c) => {
+      async (c): Promise<Response> => {
         const { user } = c.get('auth')!;
-        return c.json({
-          data: await service.approvePending(
-            c.req.valid('param').id,
-            { id: user.id, name: user.name || user.email },
-            c.req.valid('json') ?? {},
-          ),
+        const id = c.req.valid('param').id;
+        const body = c.req.valid('json') ?? {};
+        const gate = await enforceDirectApproveStageGate(db, {
+          domain: 'org_change',
+          entityId: id,
+          actorUserId: String(user.id),
+          actorName: user.name || user.email,
+          comment: body.reason ?? null,
+          inAppStore,
         });
+        if (gate.intercepted) {
+          if (gate.denied) {
+            throw new ApiError({
+              status: 'FAILED_PRECONDITION',
+              domain: 'approvals',
+              reason: 'STAGE_NOT_ASSIGNED',
+              message: gate.message,
+            });
+          }
+          return c.json({
+            data: {
+              id,
+              status: 'pending',
+              stageAdvanced: gate.stageAdvanced,
+              nextStageName: gate.nextStageName,
+            },
+          });
+        }
+        const data = await service.approvePending(
+          id,
+          { id: user.id, name: user.name || user.email },
+          body,
+        );
+        await onApprovalDecided(db, {
+          domain: 'org_change',
+          entityId: id,
+          code: id.slice(0, 8),
+          title: body.reason || '组织架构变更审批',
+          action: 'approve',
+          actorUserId: String(user.id),
+          actorName: user.name || user.email,
+          onBehalfOfUserId: gate.onBehalfOfUserId,
+          onBehalfOfName: gate.onBehalfOfName,
+          comment: body.reason ?? null,
+          detailUrl:
+            data &&
+            typeof data === 'object' &&
+            'kind' in data &&
+            'recordId' in data
+              ? `/organization/${String((data as { kind: unknown }).kind)}/${String((data as { recordId: unknown }).recordId)}`
+              : '/organization',
+          inAppStore,
+        });
+        return c.json({ data });
       },
     );
     for (const kind of kinds) {
@@ -383,18 +454,29 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
             resource: orgResource,
             action: 'approve',
           });
-          return c.json(
-            {
-              data: await service.scheduleChange(
-                kind,
-                c.req.valid('param').id,
-                c.req.valid('json'),
-                { id: user.id, name: user.name || user.email },
-                { canApprove: decision.effect !== 'deny' },
-              ),
-            },
-            201,
+          const data = await service.scheduleChange(
+            kind,
+            c.req.valid('param').id,
+            c.req.valid('json'),
+            { id: user.id, name: user.name || user.email },
+            { canApprove: decision.effect !== 'deny' },
           );
+          const rec = data as unknown as Record<string, unknown>;
+          if (typeof rec.id === 'string' && rec.status === 'awaiting_approval') {
+            await onApprovalSubmitted(db, {
+              domain: 'org_change',
+              entityId: rec.id,
+              code: kind,
+              title:
+                (typeof rec.reason === 'string' && rec.reason) ||
+                `组织变更 (${kind})`,
+              initiatorUserId: String(user.id),
+              initiatorName: user.name || user.email,
+              detailUrl: `/organization/${kind}/${c.req.valid('param').id}`,
+              inAppStore,
+            });
+          }
+          return c.json({ data }, 201);
         },
       );
       router.post(

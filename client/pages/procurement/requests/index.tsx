@@ -295,7 +295,7 @@ export default function RequestsPage() {
           >
             <OverflowText
               text={row.original.code}
-              className='block max-w-[140px] truncate font-mono text-xs'
+              className='block max-w-[128px] truncate font-mono text-xs'
             />
           </Link>
         ),
@@ -338,7 +338,7 @@ export default function RequestsPage() {
       {
         id: 'usage',
         header: t(ui('usage')),
-        cell: ({ row }) => truncate(row.original.usage, 'max-w-[160px]'),
+        cell: ({ row }) => truncate(row.original.usage, 'max-w-[140px]'),
       },
       {
         id: 'neededOn',

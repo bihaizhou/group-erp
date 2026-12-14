@@ -15,9 +15,14 @@ export type FinanceAuditAction =
   | 'reverse'
   | 'void'
   | 'close_period'
+  | 'request_reopen'
   | 'reopen_period'
+  | 'reject_reopen'
   | 'import'
-  | 'sync_po';
+  | 'sync_po'
+  | 'create_price'
+  | 'update_price'
+  | 'deactivate_price';
 
 export function periodOfDate(isoDate: string): string {
   const trimmed = isoDate.trim();
@@ -55,12 +60,17 @@ export async function assertPeriodOpen(
   } catch {
     return;
   }
-  if (row && String(row.status) === 'closed') {
+  const periodStatus = row ? String(row.status) : '';
+  if (periodStatus === 'closed' || periodStatus === 'reopen_pending') {
+    const pendingHint =
+      periodStatus === 'reopen_pending'
+        ? `会计期间 ${period} 处于月结锁账（反结账审批中）状态，审批未终审通过前仍禁止新增、修改或核销该期间单据。`
+        : `会计期间 ${period} 已月结锁账，禁止新增、修改或核销该期间单据；如需调整请申请反结账或在当前开放期间做红冲调整。`;
     throw new ApiError({
       status: 'ABORTED',
       domain: 'finance',
       reason: 'PERIOD_CLOSED',
-      message: `会计期间 ${period} 已月结锁账，禁止新增、修改或核销该期间单据；如需调整请由财务执行反结账或在当前开放期间做红冲调整。`,
+      message: pendingHint,
     });
   }
 }
@@ -97,7 +107,80 @@ export async function recordFinanceAudit(
         createdAt: new Date().toISOString(),
       } as never,
     });
-  } catch {
-    // Do not break minimal legacy test harnesses lacking the audit collection.
+  } catch (err) {
+    // Do not break minimal legacy test harnesses lacking the audit collection,
+    // while keeping real database errors observable.
+    const message = err instanceof Error ? err.message : String(err);
+    if (!message.includes('finAuditLogs') && !message.includes('no such table')) {
+      console.warn('[finance-audit] failed to persist audit record:', message);
+    }
+  }
+}
+
+export async function recordSystemAudit(
+  database: DatabaseManager | DatabaseConnection,
+  entry: {
+    subjectId?: string | null;
+    module: string;
+    entityType: string;
+    entityId?: string | null;
+    action: string;
+    actorId: string;
+    actorName?: string | null;
+    summary?: string | null;
+    before?: unknown;
+    after?: unknown;
+  },
+): Promise<void> {
+  try {
+    await database.repository('erpSystemAuditLogs').createOne({
+      values: {
+        id: randomUUID(),
+        subjectId: entry.subjectId ?? null,
+        module: entry.module,
+        entityType: entry.entityType,
+        entityId: entry.entityId ?? null,
+        action: entry.action,
+        actorId: entry.actorId,
+        actorName: entry.actorName ?? null,
+        summary: entry.summary ?? null,
+        beforeSnapshot:
+          entry.before === undefined ? null : JSON.stringify(entry.before),
+        afterSnapshot:
+          entry.after === undefined ? null : JSON.stringify(entry.after),
+        createdAt: new Date().toISOString(),
+      } as never,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (
+      !message.includes('erpSystemAuditLogs') &&
+      !message.includes('no such table')
+    ) {
+      console.warn('[system-audit] failed to persist audit record:', message);
+    }
+  }
+}
+
+/**
+ * Enforces four-eyes Segregation of Duties on high-risk finance actions
+ * (reopening closed accounting periods, reversing settled payables).
+ */
+export function assertFinanceFourEyes(params: {
+  actorId: string;
+  originActorId?: string | null;
+  isSuperAdmin: boolean;
+  canApprove: boolean;
+  actionLabel: string;
+}): void {
+  if (params.isSuperAdmin || params.canApprove) return;
+  const origin = (params.originActorId ?? '').trim();
+  if (origin && origin === params.actorId) {
+    throw new ApiError({
+      status: 'PERMISSION_DENIED',
+      domain: 'finance',
+      reason: 'FINANCE_FOUR_EYES_REQUIRED',
+      message: `内控双人复核拦截：${params.actionLabel}不可由原经办人自审自办，请由其他财务复核人员或具备「财务审批」权限的负责人执行。`,
+    });
   }
 }

@@ -17,6 +17,7 @@ import { reviewAudit } from './review-audit-zh.js';
 import { reviewRules } from './review-rules-zh.js';
 import { operations } from './operations-zh.js';
 import { dashboard } from './dashboard-zh.js';
+import { enterprise } from './enterprise-zh.js';
 import type { AppResource } from './en-US.js';
 import fileUi from '../extensions/nocobase-file-component-ui/locales/zh-CN.js';
 import agentChat from '../extensions/nocobase-agent-chat/locales/zh-CN.js';
@@ -35,9 +36,31 @@ const zhCN: AppResource = {
   'status.deniedCompany':
     '当前账号没有访问此模块公司的权限，请联系管理员配置岗位权限。',
   'status.thisPage': '当前页面',
+  'auth.platform': '秦望集团 · 企业级资源计划平台',
+  'auth.marketingTitleFirst': '业财一体化协同',
+  'auth.marketingTitleSecond': '多厂区精细管控',
+  'auth.marketingTitleThird': '数据可信可审计',
+  'auth.marketingDescription':
+    '覆盖炉渣处置全工艺链路：从过磅进厂、多金属分选班报、多仓收发、采销对账到移动加权成本与总账凭证，赋能集团规模化高效运营。',
+  'auth.frontend': '产供销存全闭环',
+  'auth.frontendDescription': '单据流转自动化、防呆校验与实时库存联动',
+  'auth.foundation': '集团级权限与内控治理',
+  'auth.foundationDescription': '岗位自动授权、公司数据隔离与全链路审计留痕',
+  'auth.marketingFooter': '秦望科技集团 · 数字化运营底座',
+  shell: {
+    buildFreely: '业财一体 · 集团管控',
+    reliability: '秦望科技集团 ERP',
+  },
   common: {
     readOnlyView: '只读：你可以查看本页内容，不能新增或修改。',
     readOnlyFill: '只读：确认、审批与发布由负责人操作。',
+    readOnlyApprove: '审批视图：你可以审批本页单据，不能新增或修改基础数据。',
+    accessDeniedHint:
+      '你当前岗位缺少该功能的访问授权。如需开通，请联系本厂人事专员核对岗位任职，或联系系统管理员在岗位权限中配置。',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    pageSummary: '第 {{page}} / {{pages}} 页，共 {{total}} 条',
+    exporting: '正在导出全量数据…',
     collapse: '收起',
   },
   actions: { ...systemZhCN.actions, signInAgain: '重新登录' },
@@ -81,6 +104,10 @@ const zhCN: AppResource = {
     identityPreviewHint: '以某位在职员工的身份查看业务页面，无需新建员工档案。',
     positionPermissionsHint:
       '将岗位与角色权限集匹配，并自动同步到在岗账号。',
+    dingtalk: '钉钉与消息集成',
+    dingtalkHint: '配置钉钉免登、审批工作通知、告警机器人及员工绑定。',
+    auditCenter: '全局审计日志',
+    auditCenterHint: '统一检索权限变更、财务锁账红冲与组织审计记录。',
   },
   identityPreview: {
     title: '员工身份预览',
@@ -244,6 +271,7 @@ const zhCN: AppResource = {
   pageTitles,
   fieldLabel,
   supplyChain,
+  enterprise,
 };
 
 export default zhCN;

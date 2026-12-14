@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
@@ -61,6 +61,39 @@ const confirmErrorCodes = [
 ];
 type SetupResult = { data: ProductionSetup };
 type ListResult = { data: ShiftReportPage };
+const computeShiftYieldMetrics = (row: ShiftReport) => {
+  let feedstockTons = 0;
+  let metalTons = 0;
+  let sandTons = 0;
+  for (const m of row.materials ?? []) {
+    const qty = Number(m.quantity || 0);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const hay = `${m.skuCode ?? ''} ${m.skuName ?? ''}`.toUpperCase();
+    if (m.role === 'feedstock') {
+      feedstockTons += qty;
+    } else if (m.role === 'product' || m.role === 'byproduct') {
+      if (
+        hay.includes('SAND') ||
+        hay.includes('砂') ||
+        hay.includes('骨料') ||
+        hay.includes('砖') ||
+        m.role === 'byproduct'
+      ) {
+        sandTons += qty;
+      } else {
+        metalTons += qty;
+      }
+    }
+  }
+  return {
+    feedstockTons,
+    metalTons,
+    sandTons,
+    recoveryPct: feedstockTons > 0 ? (metalTons / feedstockTons) * 100 : null,
+    sandPct: feedstockTons > 0 ? (sandTons / feedstockTons) * 100 : null,
+  };
+};
+
 const materialSummary = (row: ShiftReport) => {
   const lines = (row.materials ?? [])
     .filter((material) => Number(material.quantity) > 0)
@@ -97,7 +130,10 @@ export default function ProductionShiftReportsPage() {
     2 + ['reportDate', 'shift', 'status'].filter(showField).length;
   const [unitId, setUnitId] = useState('');
   const [reportDate, setReportDate] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
   const [notice, setNotice] = useState('');
+  const toast = useToaster();
   const [voidingRow, setVoidingRow] = useState<ShiftReport | null>(null);
   const [detailRow, setDetailRow] = useState<ShiftReport | null>(null);
   const [inputsRow, setInputsRow] = useState<ShiftReport | null>(null);
@@ -120,20 +156,22 @@ export default function ProductionShiftReportsPage() {
   const list = useQuery({
     retry: false,
     enabled: Boolean(selectedUnit),
-    queryKey: ['production-shift-reports', selectedUnit, reportDate],
+    queryKey: ['production-shift-reports', selectedUnit, reportDate, page],
     queryFn: ({ signal }) =>
       api.request<ListResult>({
         path: 'production/shift-reports',
         query: {
           unitId: selectedUnit,
           ...(reportDate ? { reportDate } : {}),
-          page: 1,
-          pageSize: 50,
+          page,
+          pageSize,
         },
         signal,
       }),
   });
   const rows = list.data?.data.data ?? [];
+  const totalReports = list.data?.data.meta?.total ?? rows.length;
+  const totalReportPages = Math.max(1, Math.ceil(totalReports / pageSize));
   const confirm = useMutation({
     retry: false,
     mutationFn: (row: ShiftReport) =>
@@ -143,19 +181,23 @@ export default function ProductionShiftReportsPage() {
         json: { version: row.version },
       }),
     onSuccess: () => {
-      setNotice(t('production.shiftReportConfirmed'));
+      const msg = t('production.shiftReportConfirmed');
+      setNotice(msg);
+      toast.show({ type: 'success', title: msg });
       void queryClient.invalidateQueries({
         queryKey: ['production-shift-reports', selectedUnit],
       });
     },
-    onError: (error) =>
-      setNotice(
+    onError: (error) => {
+      const msg =
         error instanceof Error && confirmErrorCodes.includes(error.message)
           ? t(`production.error.${error.message}`)
           : error instanceof Error
             ? error.message
-            : t('production.shiftReportConfirmFailed'),
-      ),
+            : t('production.shiftReportConfirmFailed');
+      setNotice(msg);
+      toast.show({ type: 'error', title: msg });
+    },
   });
   const inbound = useMutation({
     retry: false,
@@ -165,19 +207,23 @@ export default function ProductionShiftReportsPage() {
         method: 'POST',
       }),
     onSuccess: () => {
-      setNotice(t('production.shiftReportInboundCreated'));
+      const msg = t('production.shiftReportInboundCreated');
+      setNotice(msg);
+      toast.show({ type: 'success', title: msg });
       void queryClient.invalidateQueries({
         queryKey: ['production-shift-reports', selectedUnit],
       });
     },
-    onError: (error) =>
-      setNotice(
+    onError: (error) => {
+      const msg =
         error instanceof Error
           ? t(`production.error.${error.message}`, {
               defaultValue: error.message,
             })
-          : t('production.shiftReportInboundFailed'),
-      ),
+          : t('production.shiftReportInboundFailed');
+      setNotice(msg);
+      toast.show({ type: 'error', title: msg });
+    },
   });
   const consumeOutbound = useMutation({
     retry: false,
@@ -188,21 +234,23 @@ export default function ProductionShiftReportsPage() {
         json: {},
       }),
     onSuccess: (res) => {
-      setNotice(
-        t('production.consumeOutboundCreated', {
-          count: res.data.documentIds.length,
-        }),
-      );
+      const msg = t('production.consumeOutboundCreated', {
+        count: res.data.documentIds.length,
+      });
+      setNotice(msg);
+      toast.show({ type: 'success', title: msg });
       void queryClient.invalidateQueries({
         queryKey: ['production-shift-reports', selectedUnit],
       });
     },
-    onError: (error) =>
-      setNotice(
+    onError: (error) => {
+      const msg =
         error instanceof Error
           ? error.message
-          : t('production.consumeOutboundFailed'),
-      ),
+          : t('production.consumeOutboundFailed');
+      setNotice(msg);
+      toast.show({ type: 'error', title: msg });
+    },
   });
   const voidReport = useMutation({
     retry: false,
@@ -213,19 +261,23 @@ export default function ProductionShiftReportsPage() {
         json: { version: input.row.version, reason: input.reason },
       }),
     onSuccess: () => {
-      setNotice(t('production.shiftReportVoided'));
+      const msg = t('production.shiftReportVoided');
+      setNotice(msg);
+      toast.show({ type: 'success', title: msg });
       setVoidingRow(null);
       setVoidReason('');
       void queryClient.invalidateQueries({
         queryKey: ['production-shift-reports', selectedUnit],
       });
     },
-    onError: (error) =>
-      setNotice(
+    onError: (error) => {
+      const msg =
         error instanceof Error
           ? error.message
-          : t('production.shiftReportVoidFailed'),
-      ),
+          : t('production.shiftReportVoidFailed');
+      setNotice(msg);
+      toast.show({ type: 'error', title: msg });
+    },
   });
   const reopen = useMutation({
     retry: false,
@@ -236,17 +288,21 @@ export default function ProductionShiftReportsPage() {
         json: { version: row.version },
       }),
     onSuccess: () => {
-      setNotice(t('production.shiftReportReopened'));
+      const msg = t('production.shiftReportReopened');
+      setNotice(msg);
+      toast.show({ type: 'success', title: msg });
       void queryClient.invalidateQueries({
         queryKey: ['production-shift-reports', selectedUnit],
       });
     },
-    onError: (error) =>
-      setNotice(
+    onError: (error) => {
+      const msg =
         error instanceof Error
           ? error.message
-          : t('production.shiftReportReopenFailed'),
-      ),
+          : t('production.shiftReportReopenFailed');
+      setNotice(msg);
+      toast.show({ type: 'error', title: msg });
+    },
   });
   return (
     <PageContainer>
@@ -439,6 +495,27 @@ export default function ProductionShiftReportsPage() {
                       >
                         {materialSummary(row)}
                       </span>
+                      {(() => {
+                        const y = computeShiftYieldMetrics(row);
+                        if (y.recoveryPct === null && y.sandPct === null)
+                          return null;
+                        return (
+                          <div className='mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground tabular-nums'>
+                            {y.recoveryPct !== null ? (
+                              <span className='rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary'>
+                                {t('production.yieldMetricRecovery')}{' '}
+                                {y.recoveryPct.toFixed(2)}%
+                              </span>
+                            ) : null}
+                            {y.sandPct !== null ? (
+                              <span className='rounded bg-muted px-1.5 py-0.5'>
+                                {t('production.yieldMetricSand')}{' '}
+                                {y.sandPct.toFixed(1)}%
+                              </span>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
                     </TableCell>
                     {showField('status') ? (
                       <TableCell className='whitespace-nowrap'>
@@ -648,6 +725,37 @@ export default function ProductionShiftReportsPage() {
               ) : null}
             </TableBody>
           </Table>
+          {totalReports > pageSize ? (
+            <div className='mt-3 flex items-center justify-between border-t pt-3 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('common.pageSummary', {
+                  page,
+                  pages: totalReportPages,
+                  total: totalReports,
+                })}
+              </span>
+              <div className='flex items-center gap-2'>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {t('common.prevPage')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={page >= totalReportPages}
+                  onClick={() =>
+                    setPage((p) => Math.min(totalReportPages, p + 1))
+                  }
+                >
+                  {t('common.nextPage')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
       {detailRow ? (
@@ -803,6 +911,53 @@ function ShiftReportDetailDialog({
           </DialogDescription>
         </DialogHeader>
         <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-sm'>
+          {(() => {
+            const y = computeShiftYieldMetrics(current);
+            if (y.feedstockTons <= 0 && y.metalTons <= 0 && y.sandTons <= 0)
+              return null;
+            return (
+              <div className='grid gap-3 rounded-md border bg-primary/5 p-3 sm:grid-cols-4'>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('production.yieldMetricFeedstock')}
+                  </div>
+                  <div className='font-semibold tabular-nums'>
+                    {y.feedstockTons.toFixed(2)}{' '}
+                    {t('production.weighbillUi.tonUnit')}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('production.yieldMetricMetal')}
+                  </div>
+                  <div className='font-semibold tabular-nums'>
+                    {y.metalTons.toFixed(3)}{' '}
+                    {t('production.weighbillUi.tonUnit')}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('production.yieldMetricRecovery')}
+                  </div>
+                  <div className='font-semibold text-primary tabular-nums'>
+                    {y.recoveryPct !== null
+                      ? `${y.recoveryPct.toFixed(2)}%`
+                      : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>
+                    {t('production.yieldMetricSand')}
+                  </div>
+                  <div className='font-semibold tabular-nums'>
+                    {y.sandTons.toFixed(2)}{' '}
+                    {t('production.weighbillUi.tonUnit')}
+                    {y.sandPct !== null ? ` (${y.sandPct.toFixed(1)}%)` : ''}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           <div className='grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-4'>
             <div>
               <div className='text-xs text-muted-foreground'>

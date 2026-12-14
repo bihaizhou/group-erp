@@ -310,7 +310,17 @@ export default function HseIncidentsPage() {
             {canManage || canReport ? (
               <Button
                 onClick={() => {
-                  setForm({ ...emptyForm(), subjectId });
+                  const curEmpId = options.data?.data.currentEmployeeId ?? '';
+                  const curEmp = (options.data?.data.employees ?? []).find(
+                    (emp) =>
+                      emp.id === curEmpId &&
+                      (!subjectId || emp.subjectId === subjectId),
+                  );
+                  setForm({
+                    ...emptyForm(),
+                    subjectId,
+                    unitId: curEmp?.unitId ?? '',
+                  });
                   setOpen(true);
                 }}
               >

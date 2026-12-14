@@ -813,6 +813,82 @@ export default function ProductionReportPage() {
                   ) : null}
                 </div>
               ) : null}
+              {(() => {
+                if (!data.materials.length) return null;
+                let feedstockTons = 0;
+                let metalTons = 0;
+                let sandTons = 0;
+                for (const m of data.materials) {
+                  const qty = Number(materialDrafts[m.skuId]?.quantity || 0);
+                  if (!Number.isFinite(qty) || qty <= 0) continue;
+                  const hay = `${m.skuCode ?? ''} ${m.skuName ?? ''}`.toUpperCase();
+                  if (m.role === 'feedstock') {
+                    feedstockTons += qty;
+                  } else if (m.role === 'product' || m.role === 'byproduct') {
+                    if (
+                      hay.includes('SAND') ||
+                      hay.includes('砂') ||
+                      hay.includes('骨料') ||
+                      hay.includes('砖') ||
+                      m.role === 'byproduct'
+                    ) {
+                      sandTons += qty;
+                    } else {
+                      metalTons += qty;
+                    }
+                  }
+                }
+                const recoveryPct =
+                  feedstockTons > 0 ? (metalTons / feedstockTons) * 100 : null;
+                const sandPct =
+                  feedstockTons > 0 ? (sandTons / feedstockTons) * 100 : null;
+                return (
+                  <div className='rounded-lg border bg-muted/25 p-3'>
+                    <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+                      <div>
+                        <div className='text-xs text-muted-foreground'>
+                          {t('production.yieldMetricFeedstock')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold tabular-nums'>
+                          {feedstockTons.toFixed(2)} {t('production.weighbillUi.tonUnit')}
+                        </div>
+                      </div>
+                      <div>
+                        <div className='text-xs text-muted-foreground'>
+                          {t('production.yieldMetricMetal')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold tabular-nums'>
+                          {metalTons.toFixed(3)} {t('production.weighbillUi.tonUnit')}
+                        </div>
+                      </div>
+                      <div>
+                        <div className='text-xs text-muted-foreground'>
+                          {t('production.yieldMetricRecovery')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold text-primary tabular-nums'>
+                          {recoveryPct !== null ? `${recoveryPct.toFixed(2)}%` : '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className='text-xs text-muted-foreground'>
+                          {t('production.yieldMetricSand')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold tabular-nums'>
+                          {sandTons.toFixed(2)} {t('production.weighbillUi.tonUnit')}
+                          {sandPct !== null ? (
+                            <span className='ml-1.5 text-xs font-normal text-muted-foreground'>
+                              ({sandPct.toFixed(1)}%)
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                    <p className='mt-1.5 text-xs text-muted-foreground'>
+                      {t('production.yieldMetricHint')}
+                    </p>
+                  </div>
+                );
+              })()}
               {materialGroups.map((group) => (
                 <div key={group.role} className='space-y-2'>
                   <p className='text-sm font-medium'>

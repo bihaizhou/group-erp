@@ -82,7 +82,7 @@ export const permissionWorkspaceSelection: PermissionWorkspaceSelection = {
     },
     {
       id: 'finance',
-      actions: ['read', 'manage', 'readAll'],
+      actions: ['read', 'manage', 'approve', 'readAll'],
       configurationPages: ['finance-overview'],
     },
   ],

@@ -44,6 +44,22 @@ it('groups existing permission pages without changing their URLs or authorizatio
         action: 'manage',
       },
     ],
+    [
+      'settingsDingtalk',
+      '/settings/dingtalk',
+      {
+        resource: { type: 'settings', id: 'authorization.permission-sets' },
+        action: 'read',
+      },
+    ],
+    [
+      'settingsAuditCenter',
+      '/settings/audit-logs',
+      {
+        resource: { type: 'settings', id: 'authorization.permission-sets' },
+        action: 'read',
+      },
+    ],
   ]);
   const shell = buildRouteNavigation(routes, new Set()).find(
     ({ route }) => route.name === 'settings',
@@ -60,6 +76,12 @@ it('groups existing permission pages without changing their URLs or authorizatio
   expect(selectedNavigationId(routes, '/settings/default-access')).toBe(
     routeKey(visible.route),
   );
+  expect(selectedNavigationId(routes, '/settings/dingtalk')).toBe(
+    routeKey(visible.route),
+  );
+  expect(selectedNavigationId(routes, '/settings/audit-logs')).toBe(
+    routeKey(visible.route),
+  );
   const denied = new Set([routeKey(group.children![0])]);
   const deniedShell = buildRouteNavigation(routes, denied).find(
     ({ route }) => route.name === 'settings',
@@ -73,13 +95,20 @@ it('groups existing permission pages without changing their URLs or authorizatio
     routeKey(onlyDefault.route),
   );
   denied.add(routeKey(group.children![1]));
-  // The identity preview stays readable for the permission-set reader.
+  // Remaining children keep permissionManagement visible until every child is denied.
   expect(
     buildRouteNavigation(routes, denied)
       .find(({ route }) => route.name === 'settings')!
       .children.map(({ route }) => route.name),
   ).toEqual(['settingsUsers', 'permissionManagement']);
   denied.add(routeKey(group.children![2]));
+  denied.add(routeKey(group.children![3]));
+  expect(
+    buildRouteNavigation(routes, denied)
+      .find(({ route }) => route.name === 'settings')!
+      .children.map(({ route }) => route.name),
+  ).toEqual(['settingsUsers', 'permissionManagement']);
+  denied.add(routeKey(group.children![4]));
   expect(
     buildRouteNavigation(routes, denied)
       .find(({ route }) => route.name === 'settings')!

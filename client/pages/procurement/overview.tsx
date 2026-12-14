@@ -18,6 +18,7 @@ import {
   useDashboardRefresh,
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
+import { ProcurementOverviewCharts } from '#components/module-charts';
 
 type OrderRow = {
   id: string;
@@ -145,6 +146,13 @@ export default function ProcurementOverviewPage() {
           />
         ) : null}
       </DashboardMetricGrid>
+      <ProcurementOverviewCharts
+        subjectId={subjectId}
+        canOrders={orders.can}
+        pendingPr={pendingRequests.data}
+        approvedPr={approvedRequests.data}
+        totalPo={orderCount.data}
+      />
       <div className='grid gap-4 2xl:grid-cols-2'>
         {orders.can ? (
           <DashboardTableCard

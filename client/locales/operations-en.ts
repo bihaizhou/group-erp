@@ -170,8 +170,8 @@ export const operations = {
   openProcurement: 'Procurement overview',
   openPeople: 'People overview',
   openEquipment: 'Equipment',
-  companiesTitle: 'Company comparison',
-  companiesTotal: 'Total',
+  companiesTitle: 'Company operations cards',
+  companiesTotal: 'Group total',
   companiesTotalPartial:
     'Some company data is not visible; totals do not represent the full group.',
   maskedTitle: 'No permission',
@@ -179,10 +179,17 @@ export const operations = {
     'Your role cannot view the corresponding module data; metrics are hidden.',
   maskedHint: 'No permission',
   companiesDescription:
-    'Compare production, stock and open items by company; select one for details.',
-  noCompaniesDescription:
-    'Companies appear here once they have operations data.',
-  companyDetail: 'View operations for {{name}}',
+    'Card view of production, stock and risks across companies; click any company card to open its full summary dashboard.',
+  noCompaniesDescription: 'Companies appear here once they have operations data.',
+  companyDetail: 'Open operations summary for {{name}}',
+  enterCompanySummary: 'View summary',
+  backToCompanies: 'Back to company cards',
+  viewingCompany: 'Viewing: {{name}}',
+  companyCardHealthy: 'Healthy',
+  companyCardAttention: '{{count}} open',
+  companyCardOverdue: '{{count}} overdue',
+  companyTypeGroup: 'Group HQ',
+  companyTypeCompany: 'Project company',
   notes:
     'Production reports, receipt drafts, product stock, sales, procurement, headcount, maintenance/downtime, issues and HSE are connected. Shipments/receipts count posted documents only; headcount is not attendance.',
   notesTruncated: 'Some data was truncated; totals may be incomplete.',

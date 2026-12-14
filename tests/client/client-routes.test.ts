@@ -241,6 +241,14 @@ describe('app client routes', () => {
         name: 'settingsIdentityPreview',
         authorizedAs: 'settings:identity-preview',
       },
+      {
+        name: 'settingsDingtalk',
+        authorizedAs: 'settings:authorization.permission-sets',
+      },
+      {
+        name: 'settingsAuditCenter',
+        authorizedAs: 'settings:authorization.permission-sets',
+      },
     ]);
     const materialRoutes = authorizations.filter((route) =>
       route.name.startsWith('warehouse-material'),

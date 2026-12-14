@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from '#components/ui/select';
 import { TableCell, TableRow } from '#components/ui/table';
+import { ProductionOverviewCharts } from '#components/module-charts';
 import { businessDate } from '#lib/business-date';
 
 type Unit = {
@@ -133,14 +134,26 @@ export default function ProductionOverviewPage() {
       : (units[0]?.id ?? '');
   const [today] = useState(() => businessDate());
 
-  const todayReports = useDashboardList<ShiftReport>(
-    'production',
-    `today-${unitId}`,
-    'production/shift-reports',
-    { unitId, reportDate: today },
-    Boolean(unitId),
-    'nested',
-  );
+  const todayReportsQuery = useQuery({
+    queryKey: ['moduleDashboard', 'production', `today-all-${unitId}`, today],
+    queryFn: ({ signal }) =>
+      api.request<{
+        data: { data?: ShiftReport[]; rows?: ShiftReport[] } | ShiftReport[];
+      }>({
+        path: 'production/shift-reports',
+        query: { unitId, reportDate: today, page: 1, pageSize: 100 },
+        signal,
+      }),
+    enabled: Boolean(unitId),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const todayReportRows: ShiftReport[] = useMemo(() => {
+    const raw = todayReportsQuery.data?.data;
+    if (Array.isArray(raw)) return raw;
+    return raw?.data ?? raw?.rows ?? [];
+  }, [todayReportsQuery.data]);
   const recentReports = useDashboardList<ShiftReport>(
     'production',
     `recent-${unitId}`,
@@ -153,18 +166,14 @@ export default function ProductionOverviewPage() {
   const totals = useMemo(
     () => ({
       processed: round(
-        (todayReports.data ?? []).reduce(
-          (total, row) => total + processed(row),
-          0,
-        ),
+        todayReportRows.reduce((total, row) => total + processed(row), 0),
       ),
-      reports: todayReports.data?.length ?? 0,
-      confirmed:
-        todayReports.data?.filter((row) => row.status === 'confirmed').length ??
-        0,
-      runtime: round(sum(todayReports.data, 'runtimeMinutes')),
+      reports: todayReportRows.length,
+      confirmed: todayReportRows.filter((row) => row.status === 'confirmed')
+        .length,
+      runtime: round(sum(todayReportRows, 'runtimeMinutes')),
     }),
-    [todayReports.data],
+    [todayReportRows],
   );
   const unitName = units.find((unit) => unit.id === unitId)?.name;
 
@@ -216,8 +225,8 @@ export default function ProductionOverviewPage() {
             {showField('processed') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.processed')}
-                value={totals.processed}
-                isLoading={todayReports.isPending}
+                value={`${totals.processed.toLocaleString(i18n.language)} ${t('operations.unitTon')}`}
+                isLoading={todayReportsQuery.isPending}
                 icon={ClipboardCheck}
               />
             ) : null}
@@ -225,7 +234,7 @@ export default function ProductionOverviewPage() {
               <DashboardMetric
                 label={t('dashboard.production.metrics.reports')}
                 value={totals.reports}
-                isLoading={todayReports.isPending}
+                isLoading={todayReportsQuery.isPending}
                 icon={FileText}
               />
             ) : null}
@@ -233,19 +242,20 @@ export default function ProductionOverviewPage() {
               <DashboardMetric
                 label={t('dashboard.production.metrics.confirmed')}
                 value={totals.confirmed}
-                isLoading={todayReports.isPending}
+                isLoading={todayReportsQuery.isPending}
                 icon={ClipboardCheck}
               />
             ) : null}
             {showField('runtime') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.runtime')}
-                value={totals.runtime}
-                isLoading={todayReports.isPending}
+                value={`${totals.runtime.toLocaleString(i18n.language)} ${t('production.minuteUnit')}`}
+                isLoading={todayReportsQuery.isPending}
                 icon={CalendarDays}
               />
             ) : null}
           </DashboardMetricGrid>
+          <ProductionOverviewCharts subjectId={subjectId} unitId={unitId} />
           <DashboardTableCard
             title={t('dashboard.production.recentReports')}
             description={

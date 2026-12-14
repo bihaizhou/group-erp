@@ -23,6 +23,7 @@ import {
   useDashboardRefresh,
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
+import { WarehouseOverviewCharts } from '#components/module-charts';
 
 type DocumentRow = {
   id: string;
@@ -127,7 +128,7 @@ export default function WarehouseOverviewPage() {
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.inboundDocuments')}
             value={inboundCount.data}
-            isLoading={inboundCount.isPending}
+            isLoading={inboundCount.isLoading}
             icon={ArrowDownToLine}
             to={withCompany('/functions/warehouse/inbounds')}
           />
@@ -136,7 +137,7 @@ export default function WarehouseOverviewPage() {
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.outboundDocuments')}
             value={outboundCount.data}
-            isLoading={outboundCount.isPending}
+            isLoading={outboundCount.isLoading}
             icon={ArrowUpFromLine}
             to={withCompany('/functions/warehouse/outbounds')}
           />
@@ -145,7 +146,7 @@ export default function WarehouseOverviewPage() {
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.inventoryItems')}
             value={inventoryCount.data}
-            isLoading={inventoryCount.isPending}
+            isLoading={inventoryCount.isLoading}
             icon={Boxes}
             to={withCompany('/functions/warehouse/inventory')}
           />
@@ -154,12 +155,17 @@ export default function WarehouseOverviewPage() {
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.pendingTransfers')}
             value={pendingTransfers.data}
-            isLoading={pendingTransfers.isPending}
+            isLoading={pendingTransfers.isLoading}
             icon={ArrowLeftRight}
             to={withCompany('/functions/warehouse/transfers?status=pending')}
           />
         ) : null}
       </DashboardMetricGrid>
+      <WarehouseOverviewCharts
+        subjectId={subjectId}
+        canDocuments={documents.can}
+        canInventory={inventory.can}
+      />
       <div className='grid gap-4 2xl:grid-cols-2'>
         {documents.can ? (
           <DashboardTableCard

@@ -61,6 +61,13 @@ type Draft = {
   code: string;
   name: string;
   registrationCode: string;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string;
+  taxNumber: string;
+  bankName: string;
+  bankAccount: string;
+  address: string;
   notes: string;
   reason: string;
   scopeMode: 'all' | 'selected';
@@ -76,6 +83,17 @@ function initial(
     name: row && 'name' in row ? row.name : '',
     registrationCode:
       row && 'registrationCode' in row ? (row.registrationCode ?? '') : '',
+    contactName:
+      row && 'contactName' in row ? (row.contactName ?? '') : '',
+    contactPhone:
+      row && 'contactPhone' in row ? (row.contactPhone ?? '') : '',
+    contactEmail:
+      row && 'contactEmail' in row ? (row.contactEmail ?? '') : '',
+    taxNumber: row && 'taxNumber' in row ? (row.taxNumber ?? '') : '',
+    bankName: row && 'bankName' in row ? (row.bankName ?? '') : '',
+    bankAccount:
+      row && 'bankAccount' in row ? (row.bankAccount ?? '') : '',
+    address: row && 'address' in row ? (row.address ?? '') : '',
     notes: row && 'notes' in row ? row.notes : '',
     reason: '',
     scopeMode: row && 'scopeMode' in row ? row.scopeMode : 'selected',
@@ -345,6 +363,13 @@ function SupplierFormBody({
           .normalize('NFKC')
           .toUpperCase()
           .replace(/\s+/gu, '') || null,
+      contactName: draft.contactName.trim() || null,
+      contactPhone: draft.contactPhone.trim() || null,
+      contactEmail: draft.contactEmail.trim() || null,
+      taxNumber: draft.taxNumber.trim() || null,
+      bankName: draft.bankName.trim() || null,
+      bankAccount: draft.bankAccount.trim() || null,
+      address: draft.address.trim() || null,
     };
     const values =
       mode === 'new'
@@ -527,6 +552,34 @@ function SupplierFormBody({
       </Field>
     );
   };
+  const profileField = (
+    key:
+      | 'contactName'
+      | 'contactPhone'
+      | 'contactEmail'
+      | 'taxNumber'
+      | 'bankName'
+      | 'bankAccount'
+      | 'address',
+    maxLength: number,
+  ) => {
+    if (!pageFields.visible(pageResource, key)) return null;
+    const locked = !pageFields.writable(pageResource, key);
+    return (
+      <Field key={key}>
+        <FieldLabel htmlFor={`supplier-${key}`}>
+          {t(`enterprise.partnerProfile.${key}`)}
+        </FieldLabel>
+        <Input
+          id={`supplier-${key}`}
+          value={draft[key]}
+          onChange={(e) => change(key, e.target.value)}
+          maxLength={maxLength}
+          disabled={busy || loadingLatest || locked}
+        />
+      </Field>
+    );
+  };
   const directory = location.pathname.includes('/directory/');
   return (
     <>
@@ -611,6 +664,20 @@ function SupplierFormBody({
               {field('code', true)}
               {field('name', true)}
               {field('registrationCode')}
+              <div className='border-t pt-4'>
+                <p className='mb-3 text-xs font-medium text-muted-foreground'>
+                  {t('enterprise.partnerProfile.contactSection')}
+                </p>
+                <div className='grid gap-3 sm:grid-cols-2'>
+                  {profileField('contactName', 120)}
+                  {profileField('contactPhone', 64)}
+                  {profileField('contactEmail', 200)}
+                  {profileField('taxNumber', 64)}
+                  {profileField('bankName', 200)}
+                  {profileField('bankAccount', 128)}
+                </div>
+                <div className='mt-3'>{profileField('address', 500)}</div>
+              </div>
             </>
           )}
           {(mode === 'new' || mode === 'edit') && field('notes')}

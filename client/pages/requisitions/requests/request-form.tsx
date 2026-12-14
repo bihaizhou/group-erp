@@ -230,6 +230,7 @@ function FormBody({
     [refs, setRefs] = useState<Record<string, Choice | undefined>>({}),
     [autoIdentityKey, setAutoIdentityKey] = useState(''),
     [autoUnitKey, setAutoUnitKey] = useState(''),
+    [autoPurposeKey, setAutoPurposeKey] = useState(''),
     [hints, setHints] = useState<Record<string, Preview>>(() =>
       Object.fromEntries(
         (initial?.lines ?? [])
@@ -291,6 +292,15 @@ function FormBody({
         Boolean(draft.subjectId) &&
         Boolean(draft.requesterEmployeeId) &&
         !draft.requestingUnitId,
+    ),
+    purposeOptions = useIssueQuery<Page<Choice>>(
+      'requestPurposeOptions',
+      {
+        subjectId: draft.subjectId,
+        page: 1,
+        pageSize: 20,
+      },
+      mode === 'new' && Boolean(draft.subjectId) && !draft.purposeId,
     );
   if (
     mode === 'new' &&
@@ -368,6 +378,26 @@ function FormBody({
       setDraft(applyUnit);
       setBaseline(applyUnit);
       setRefs((old) => ({ ...old, unit: old.unit ?? firstUnit }));
+    }
+  }
+  if (
+    mode === 'new' &&
+    draft.subjectId &&
+    !draft.purposeId &&
+    purposeOptions.data?.meta.total === 1 &&
+    purposeOptions.data.data[0]
+  ) {
+    const solePurpose = purposeOptions.data.data[0];
+    const nextPurposeKey = `${draft.subjectId}:${solePurpose.id}`;
+    if (autoPurposeKey !== nextPurposeKey) {
+      setAutoPurposeKey(nextPurposeKey);
+      const applyPurpose = (old: Content): Content => ({
+        ...old,
+        purposeId: old.purposeId ?? solePurpose.id,
+      });
+      setDraft(applyPurpose);
+      setBaseline(applyPurpose);
+      setRefs((old) => ({ ...old, purpose: old.purpose ?? solePurpose }));
     }
   }
   const dirty = !same(baseline, draft) || !!reason.trim(),

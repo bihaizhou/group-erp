@@ -177,11 +177,17 @@ export const org = {
     'This record will be unavailable for new business. History is retained. Resolve active references first.',
   enableConsequence:
     'This record will become available. Referenced organizations must be active.',
-  reasonHint: 'Describe why this organization record is changing.',
+  reasonHint:
+    'Describe why this organization record is changing; pick a future date below to schedule it.',
+  createHint:
+    'Select the parent organization first; the code prefix locks automatically so you only type the local suffix.',
   required: 'Please enter or select this field.',
   invalid: 'Check this field and try again.',
   codePrefixHint:
     'The prefix "{{prefix}}-" is filled in; enter the local code after it.',
+  codePrefixLockedHint:
+    'Prefix "{{prefix}}-" is locked from the parent organization; enter only the local suffix.',
+  codeSuffixPlaceholder: 'Enter local suffix, e.g. QA / PROD',
   codePrefixRequired: 'The code must start with "{{prefix}}-".',
   error: 'Could not load organization data. Please try again.',
   forbidden:

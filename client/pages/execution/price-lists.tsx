@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
-import { Plus } from 'lucide-react';
+import { ChartNoAxesCombined, Plus } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { DatePicker } from '#components/date-picker';
@@ -226,11 +226,25 @@ export default function PriceListsPage() {
         title={t(ui('priceLists.title'))}
         description={t(ui('priceLists.description'))}
         actions={
-          canWrite ? (
-            <Button onClick={startCreate}>
-              <Plus /> {t(ui('priceLists.new'))}
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              variant='outline'
+              nativeButton={false}
+              render={
+                <Link
+                  to={`/functions/sales/overview${subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : ''}#sales-price-volume-analytics`}
+                />
+              }
+            >
+              <ChartNoAxesCombined className='size-4' />
+              {t('enterprise.salesAnalytics.openFromPriceList')}
             </Button>
-          ) : null
+            {canWrite ? (
+              <Button onClick={startCreate}>
+                <Plus /> {t(ui('priceLists.new'))}
+              </Button>
+            ) : null}
+          </div>
         }
       />
       <ReadOnlyNotice canManage={canWrite} />

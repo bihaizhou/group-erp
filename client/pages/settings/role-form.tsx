@@ -1032,6 +1032,24 @@ function RoleEditor(): ReactElement {
                   pageLabel={(node) =>
                     allTargets.get(node.pageKey ?? '')?.tabLabel ?? node.label
                   }
+                  nodeSearchText={(node) => {
+                    const target = node.pageKey
+                      ? allTargets.get(node.pageKey)
+                      : undefined;
+                    if (!target) return [];
+                    return pageFieldResourcesForTarget(
+                      target,
+                      catalogResources,
+                    ).flatMap((resource) =>
+                      resource.fields.flatMap((field) => [
+                        field.field,
+                        field.label,
+                        field.titleKey
+                          ? t(field.titleKey, { defaultValue: field.label })
+                          : field.label,
+                      ]),
+                    );
+                  }}
                   labels={{
                     dataRanges: (count) => t('settings.dataRanges', { count }),
                     scopeExplanation: t('settings.scopeExplanation'),

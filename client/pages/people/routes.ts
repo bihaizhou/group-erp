@@ -172,6 +172,17 @@ export const peopleRoutes: AppClientRouteDefinition[] = [
         },
         componentLoader: () => import('./history.js'),
       },
+      {
+        name: 'people-audit-logs-alias',
+        path: '/human-resources/auditLogs',
+        auth: 'required',
+        breadcrumb: { title: 'people.history' },
+        authz: {
+          resource: { type: 'page', id: 'people-history' },
+          action: 'access',
+        },
+        componentLoader: () => import('./history.js'),
+      },
     ],
   },
   {

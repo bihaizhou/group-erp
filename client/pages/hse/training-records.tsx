@@ -185,7 +185,16 @@ export default function HseTrainingRecordsPage() {
   });
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...emptyForm(), subjectId });
+    const curEmpId = options.data?.data.currentEmployeeId ?? '';
+    const curEmp = (options.data?.data.employees ?? []).find(
+      (emp) =>
+        emp.id === curEmpId && (!subjectId || emp.subjectId === subjectId),
+    );
+    setForm({
+      ...emptyForm(),
+      subjectId,
+      personId: curEmp?.id ?? '',
+    });
     setOpen(true);
   };
   const openEdit = (row: HseTrainingRecord) => {
@@ -433,7 +442,28 @@ export default function HseTrainingRecordsPage() {
                 <span>{t('hse.fields.person')}</span>
                 <HseSelect
                   value={form.personId}
-                  onChange={(value) => set('personId', value)}
+                  onChange={(value) => {
+                    const pickedEmp = (options.data?.data.employees ?? []).find(
+                      (emp) => emp.id === value,
+                    );
+                    const matchingCerts = (
+                      certificatesQuery.data?.data ?? []
+                    ).filter(
+                      (cert) =>
+                        cert.holderId === value ||
+                        (cert.holderType === 'person' &&
+                          pickedEmp &&
+                          cert.holderName === pickedEmp.name),
+                    );
+                    setForm((current) => ({
+                      ...current,
+                      personId: value,
+                      certificateId:
+                        matchingCerts.length === 1
+                          ? matchingCerts[0].id
+                          : current.certificateId,
+                    }));
+                  }}
                   options={employees}
                   placeholder={t('hse.selectPerson')}
                 />

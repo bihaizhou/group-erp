@@ -31,6 +31,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { peopleServiceToken } from '../providers/people.js';
 import { databaseManagerToken } from '@nocobase/db';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import { deliverInAppSafe } from '../providers/approval-orchestrator.js';
 import {
   assertFieldsWritable,
   redactRecord,
@@ -707,7 +709,7 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
               input: z.record(z.string(), z.json()).optional(),
             }),
           ),
-          async (c) => {
+          async (c): Promise<Response> => {
             const who = actor(c);
             who.companyReview =
               kind === 'workforcePlans' &&
@@ -720,24 +722,92 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
               action: 'review',
             });
             const body = c.req.valid('json');
-            return c.json({
-              data:
-                kind === 'changes' && body.transition === 'approve'
-                  ? await service.decide(
-                      kind,
-                      c.req.valid('param').id,
-                      body,
-                      who,
-                      c.get('peoplePolicies'),
-                    )
-                  : await service.fire(
-                      kind,
-                      c.req.valid('param').id,
-                      body,
-                      who,
-                      c.get('peoplePolicies'),
-                    ),
-            });
+            const recordId = c.req.valid('param').id;
+            const result =
+              kind === 'changes' && body.transition === 'approve'
+                ? await service.decide(
+                    kind,
+                    recordId,
+                    body,
+                    who,
+                    c.get('peoplePolicies'),
+                  )
+                : await service.fire(
+                    kind,
+                    recordId,
+                    body,
+                    who,
+                    c.get('peoplePolicies'),
+                  );
+            if (
+              kind === 'changes' &&
+              ['submit', 'approve', 'return'].includes(body.transition) &&
+              app.container.has(inAppNotificationStoreToken)
+            ) {
+              const inAppStore = app.container.resolve(
+                inAppNotificationStoreToken,
+              );
+              const rec = (result ?? {}) as Record<string, unknown>;
+              const changeTitle =
+                (typeof rec.name === 'string' && rec.name) ||
+                (typeof rec.code === 'string' && rec.code) ||
+                recordId.slice(0, 8);
+              const pendingTasks = (await database
+                .repository('peopleApprovalTasks')
+                .findMany({
+                  filter: { changeId: recordId, status: 'pending' },
+                  limit: 10,
+                })
+                .catch(() => [])) as Array<Record<string, unknown>>;
+              const nextAssigneeIds = [
+                ...new Set(
+                  pendingTasks.flatMap((t) =>
+                    Array.isArray(t.candidates)
+                      ? (t.candidates as Array<{ id?: unknown }>)
+                          .map((cand) =>
+                            typeof cand?.id === 'string' ? cand.id : '',
+                          )
+                          .filter((id) => id && id !== who.id)
+                      : [],
+                  ),
+                ),
+              ];
+              if (nextAssigneeIds.length > 0) {
+                const stageTitle =
+                  typeof pendingTasks[0]?.title === 'string'
+                    ? pendingTasks[0].title
+                    : '审批';
+                await deliverInAppSafe(
+                  inAppStore,
+                  nextAssigneeIds,
+                  `待审批人事异动：${changeTitle}`,
+                  `${who.name} 提交/推进了人事异动（当前节点：${stageTitle}），请前往审批中心处理。`,
+                  `people-change-todo:${recordId}`,
+                );
+              }
+              const createdBy =
+                typeof rec.createdBy === 'string' ? rec.createdBy : '';
+              if (
+                createdBy &&
+                createdBy !== who.id &&
+                (body.transition === 'approve' || body.transition === 'return')
+              ) {
+                const statusLabel =
+                  body.transition === 'return'
+                    ? '已退回修改'
+                    : nextAssigneeIds.length > 0
+                      ? '当前节点已同意并流转下一级'
+                      : '已审批通过';
+                await deliverInAppSafe(
+                  inAppStore,
+                  [createdBy],
+                  `人事异动${statusLabel}：${changeTitle}`,
+                  `处理人：${who.name}${body.reason ? ` · 说明：${body.reason}` : ''}`,
+                  `people-change-result:${recordId}`,
+                );
+              }
+            }
+            return c.json({ data: result });
           },
         );
     }

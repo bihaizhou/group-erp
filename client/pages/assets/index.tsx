@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { Download, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -65,6 +66,7 @@ type Options = {
     code: string;
     name: string;
     subjectId: string | null;
+    unitName?: string | null;
   }[];
   categories: string[];
   permissions: { manage: boolean; readAll: boolean; approve: boolean };
@@ -92,18 +94,26 @@ type Form = {
   location: string;
   acquiredOn: string;
   originalCost: string;
+  sourceDocumentId: string;
   notes: string;
 };
 
+const suggestAssetCode = () =>
+  `FA-${businessDate().replace(/-/g, '')}-${Math.floor(Math.random() * 0xffff)
+    .toString(16)
+    .toUpperCase()
+    .padStart(4, '0')}`;
+
 const emptyForm = (subjectId = ''): Form => ({
   subjectId,
-  code: '',
+  code: suggestAssetCode(),
   name: '',
   category: '',
   custodianEmployeeId: '',
   location: '',
   acquiredOn: businessDate(),
   originalCost: '',
+  sourceDocumentId: '',
   notes: '',
 });
 
@@ -121,27 +131,62 @@ const statusTone = (
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+const formatAssetCost = (cost: string | null, currency: string | null) => {
+  if (!cost) return '—';
+  const num = Number(cost);
+  if (!Number.isFinite(num)) return `${cost} ${currency ?? ''}`.trim();
+  const formatted = num.toLocaleString('zh-CN', {
+    minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return !currency || currency.toUpperCase() === 'CNY'
+    ? `¥${formatted}`
+    : `${formatted} ${currency}`;
+};
+
 export default function AssetsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toast = useToaster();
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('assets-list');
   const showField = (field: string) =>
     pageFields.visible('people.assets', field);
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   const subjectId = search.get('subjectId') ?? '';
+  const urlAssetId = search.get('id') ?? '';
+  const urlCustodian = search.get('custodianEmployeeId') ?? '';
+  const urlFromReceiptId = search.get('fromReceiptId') ?? '';
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
-  const [custodian, setCustodian] = useState('');
-  const [open, setOpen] = useState(false);
+  const [custodian, setCustodian] = useState(() => urlCustodian);
+  const [open, setOpen] = useState(() => Boolean(urlFromReceiptId));
   const [editing, setEditing] = useState<Asset | null>(null);
   const [q, setQ] = useState('');
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const [detailId, setDetailId] = useState<string | null>(() => urlAssetId || null);
+  const [form, setForm] = useState<Form>(() => ({
+    ...emptyForm(subjectId),
+    ...(urlFromReceiptId
+      ? {
+          sourceDocumentId: urlFromReceiptId,
+          name: search.get('name') ?? '',
+          originalCost: search.get('cost') ?? '',
+          acquiredOn: search.get('acquiredOn') || businessDate(),
+          notes: search.get('notes') ?? '',
+        }
+      : {}),
+  }));
   const [formError, setFormError] = useState('');
   const [action, setAction] = useState<{
     row: Asset;
-    kind: 'assign' | 'return' | 'scrap' | 'approve' | 'reject';
+    kind:
+      | 'assign'
+      | 'return'
+      | 'maintenance'
+      | 'completeMaintenance'
+      | 'scrap'
+      | 'approve'
+      | 'reject';
   } | null>(null);
   const [employeeId, setEmployeeId] = useState('');
   const [note, setNote] = useState('');
@@ -221,6 +266,7 @@ export default function AssetsPage() {
       location: row.location ?? '',
       acquiredOn: row.acquiredOn ?? '',
       originalCost: row.originalCost ?? '',
+      sourceDocumentId: row.sourceDocumentId ?? '',
       notes: row.notes ?? '',
     });
     setOpen(true);
@@ -267,13 +313,31 @@ export default function AssetsPage() {
               location: form.location.trim() || null,
               acquiredOn: form.acquiredOn || null,
               originalCost: form.originalCost.trim() || null,
+              ...(form.sourceDocumentId.trim()
+                ? { sourceDocumentId: form.sourceDocumentId.trim() }
+                : {}),
               notes: form.notes.trim() || null,
             },
           }),
     onSuccess: async () => {
       setOpen(false);
       setEditing(null);
+      if (urlFromReceiptId) {
+        const next = new URLSearchParams();
+        if (subjectId) next.set('subjectId', subjectId);
+        setSearch(next, { replace: true });
+      }
+      toast.show({
+        type: 'success',
+        title: editing ? t('assets.edit') : t('assets.create'),
+      });
       await refresh();
+    },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: errorText(err),
+      });
     },
   });
   const act = useMutation({
@@ -290,6 +354,8 @@ export default function AssetsPage() {
                 location: location.trim() || null,
                 note: note.trim() || null,
               }
+            : kind === 'maintenance' || kind === 'completeMaintenance'
+              ? { version: row.version, note: note.trim() || null }
             : kind === 'scrap'
               ? { version: row.version, reason: note.trim() }
               : {
@@ -302,7 +368,9 @@ export default function AssetsPage() {
           ? `assets/${row.id}/scrap/request`
           : kind === 'approve' || kind === 'reject'
             ? `assets/${row.id}/scrap/decision`
-            : `assets/${row.id}/${kind}`;
+            : kind === 'completeMaintenance'
+              ? `assets/${row.id}/complete-maintenance`
+              : `assets/${row.id}/${kind}`;
       return api.request({ path, method: 'POST', json });
     },
     onSuccess: async () => {
@@ -310,7 +378,11 @@ export default function AssetsPage() {
       setEmployeeId('');
       setNote('');
       setLocation('');
+      toast.show({ type: 'success', title: t('assets.save') });
       await refresh();
+    },
+    onError: (err) => {
+      toast.show({ type: 'error', title: errorText(err) });
     },
   });
   const bulkAct = useMutation({
@@ -355,7 +427,14 @@ export default function AssetsPage() {
   });
   const openAction = (
     row: Asset,
-    kind: 'assign' | 'return' | 'scrap' | 'approve' | 'reject',
+    kind:
+      | 'assign'
+      | 'return'
+      | 'maintenance'
+      | 'completeMaintenance'
+      | 'scrap'
+      | 'approve'
+      | 'reject',
   ) => {
     act.reset();
     setAction({ row, kind });
@@ -388,6 +467,33 @@ export default function AssetsPage() {
               onClick={() => void list.refetch()}
             >
               <RefreshCw className='size-4' />
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={!rows.length}
+              onClick={() => {
+                const csv = buildExcelCsv(rows, [
+                  { key: 'code', label: t('assets.fields.code') },
+                  { key: 'name', label: t('assets.fields.name') },
+                  { key: 'category', label: t('assets.fields.category') },
+                  { key: 'location', label: t('assets.fields.location') },
+                  { key: 'acquiredOn', label: t('assets.fields.acquiredOn') },
+                  {
+                    key: 'originalCost',
+                    label: t('assets.fields.originalCost'),
+                  },
+                  {
+                    key: 'status',
+                    label: t('assets.fields.status'),
+                    value: (r) => t(`assets.status.${r.status}`),
+                  },
+                ]);
+                downloadCsvFile(`assets-${businessDate()}.csv`, csv);
+              }}
+            >
+              <Download className='size-4' />
+              {t('enterprise.print.exportExcel')}
             </Button>
             {canManage ? (
               <Button onClick={openCreate}>
@@ -499,7 +605,7 @@ export default function AssetsPage() {
         <p className='text-sm text-muted-foreground'>{t('assets.loading')}</p>
       ) : rows.length ? (
         <>
-          <div className='overflow-hidden rounded-lg border bg-card'>
+          <div className='overflow-x-auto rounded-lg border bg-card'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -534,9 +640,11 @@ export default function AssetsPage() {
                   <TableHead>{t('assets.fields.location')}</TableHead>
                 ) : null}
                 {showField('originalCost') ? (
-                  <TableHead>{t('assets.fields.originalCost')}</TableHead>
+                  <TableHead className='whitespace-nowrap text-right'>
+                    {t('assets.fields.originalCost')}
+                  </TableHead>
                 ) : null}
-                <TableHead className='text-right'>
+                <TableHead className='sticky right-0 bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                   {t('assets.fields.actions')}
                 </TableHead>
               </TableRow>
@@ -590,13 +698,11 @@ export default function AssetsPage() {
                     <TableCell>{row.location ?? '—'}</TableCell>
                   ) : null}
                   {showField('originalCost') ? (
-                    <TableCell>
-                      {row.originalCost
-                        ? `${row.originalCost} ${row.currency ?? ''}`
-                        : '—'}
+                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      {formatAssetCost(row.originalCost, row.currency)}
                     </TableCell>
                   ) : null}
-                  <TableCell className='whitespace-nowrap text-right'>
+                  <TableCell className='sticky right-0 bg-card whitespace-nowrap text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                     <div className='inline-flex items-center justify-end gap-1'>
                       <Button
                         size='sm'
@@ -654,6 +760,23 @@ export default function AssetsPage() {
                                     {t('assets.return')}
                                   </DropdownMenuItem>
                                 ) : null}
+                                {row.status === 'maintenance' ? (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      openAction(row, 'completeMaintenance')
+                                    }
+                                  >
+                                    {t('assets.completeMaintenance')}
+                                  </DropdownMenuItem>
+                                ) : (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      openAction(row, 'maintenance')
+                                    }
+                                  >
+                                    {t('assets.maintenance')}
+                                  </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem
                                   onClick={() => openAction(row, 'scrap')}
                                 >
@@ -769,12 +892,17 @@ export default function AssetsPage() {
                 <select
                   className={nativeSelectClass}
                   value={form.custodianEmployeeId}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    const picked = formEmployees.find((e) => e.id === nextId);
                     setForm({
                       ...form,
-                      custodianEmployeeId: event.target.value,
-                    })
-                  }
+                      custodianEmployeeId: nextId,
+                      ...(!form.location.trim() && picked?.unitName
+                        ? { location: picked.unitName }
+                        : {}),
+                    });
+                  }}
                 >
                   <option value=''>{t('assets.noCustodian')}</option>
                   {formEmployees.map((employee) => (
@@ -1116,10 +1244,11 @@ export default function AssetsPage() {
                   <span className='text-muted-foreground'>
                     {t('assets.fields.originalCost')}
                   </span>
-                  <p>
-                    {detail.data.data.originalCost
-                      ? `${detail.data.data.originalCost} ${detail.data.data.currency ?? ''}`
-                      : '—'}
+                  <p className='tabular-nums'>
+                    {formatAssetCost(
+                      detail.data.data.originalCost,
+                      detail.data.data.currency,
+                    )}
                   </p>
                 </div>
                 {detail.data.data.sourceDocumentId ? (
@@ -1160,7 +1289,7 @@ export default function AssetsPage() {
                         className='rounded-md border p-2 text-xs'
                       >
                         <span className='font-medium'>
-                          {t(`assets.event.${event.action}`, {
+                          {t(`assets.event.${event.action.toLowerCase()}`, {
                             defaultValue: event.action,
                           })}
                         </span>

@@ -177,7 +177,42 @@ export async function pageFieldVisibilityConfig(
   const inherited = fallbackPageKey
     ? await rowsFor(database, permissionSetKey, fallbackPageKey)
     : [];
-  return resolvePageFieldVisibility(own, inherited, fallbackPageKey);
+  const resolved = resolvePageFieldVisibility(own, inherited, fallbackPageKey);
+  if (resolved.fields.length === 0) {
+    // Surface seeded resource-level field policies (e.g., commercial price
+    // masking defaults in `appFieldPolicies`) in the role editor so admins see
+    // the exact effective baseline instead of misleading "editable" defaults.
+    const legacyRows = await database
+      .repository('appFieldPolicies')
+      .findMany({
+        filter: (filter) =>
+          filter.string('permissionSetKey').eq(permissionSetKey),
+        limit: 500,
+      })
+      .catch(() => [] as Record<string, unknown>[]);
+    const seededFields: PageFieldVisibilityRow[] = [];
+    for (const row of legacyRows) {
+      const resource = asText(row.resource);
+      const field = asText(row.field);
+      const access = asText(row.access);
+      if (!resource || !field || resource === '$default') continue;
+      if (access !== 'hidden' && access !== 'visible') continue;
+      seededFields.push({
+        resource,
+        field,
+        visible: access === 'visible',
+        writable: false,
+      });
+    }
+    if (seededFields.length > 0) {
+      return {
+        ...resolved,
+        configured: true,
+        fields: mergeRowsByField(seededFields),
+      };
+    }
+  }
+  return resolved;
 }
 
 /**

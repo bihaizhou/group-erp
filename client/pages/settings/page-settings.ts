@@ -59,10 +59,18 @@ function childTabLabel(
     : node.label;
   const parts = rest.split(' · ');
   const short = suffixTabLabel(pageKey, labels);
-  // Nested pages (收货 · 新建, 物料 · 编辑…) keep their group so several
-  // "新建" entries under one page stay distinguishable.
-  if (parts.length > 2 && short && !short.includes(' · ')) {
-    return `${parts[parts.length - 2]} · ${short}`;
+  // Nested pages (收货 · 新建, 冲销 · 新建, 物料 · 编辑…) keep their group so
+  // several "新建" entries under one page stay distinguishable, while plain
+  // "列表 · 编辑" / "详情 · 编辑" collapse to "编辑".
+  const group = parts[parts.length - 2];
+  if (
+    parts.length >= 2 &&
+    short &&
+    !short.includes(' · ') &&
+    group !== labels.list &&
+    group !== labels.detail
+  ) {
+    return `${group} · ${short}`;
   }
   if (short) return short;
   return rest.replaceAll(' · ', ' / ');

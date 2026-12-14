@@ -6,6 +6,8 @@ import {
   Eye,
   KeyRound,
   ListFilter,
+  MessageSquare,
+  ScrollText,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -100,6 +102,28 @@ const baseEntries = [
       action: 'access',
     } satisfies AuthorizationRequirement,
   },
+  {
+    id: 'dingtalk',
+    path: '/settings/dingtalk',
+    icon: MessageSquare,
+    titleKey: 'settingsHub.dingtalk',
+    hintKey: 'settingsHub.dingtalkHint',
+    requirement: {
+      resource: { type: 'settings', id: 'authorization.permission-sets' },
+      action: 'read',
+    } satisfies AuthorizationRequirement,
+  },
+  {
+    id: 'audit-center',
+    path: '/settings/audit-logs',
+    icon: ScrollText,
+    titleKey: 'settingsHub.auditCenter',
+    hintKey: 'settingsHub.auditCenterHint',
+    requirement: {
+      resource: { type: 'settings', id: 'authorization.permission-sets' },
+      action: 'read',
+    } satisfies AuthorizationRequirement,
+  },
 ] as const;
 
 /** Landing page for the settings section: /settings itself has no other content once no page is selected. */
@@ -110,6 +134,8 @@ export default function SettingsOverviewPage() {
   const defaultAccessAccess = useCan(baseEntries[2].requirement);
   const identityPreviewAccess = useCan(baseEntries[3].requirement);
   const positionPermAccess = useCan(baseEntries[4].requirement);
+  const dingtalkAccess = useCan(baseEntries[5].requirement);
+  const auditCenterAccess = useCan(baseEntries[6].requirement);
 
   const procRev = useCan({
     resource: { type: 'page', id: REVIEW_ENTRY_CANDIDATES[0].pageId },
@@ -144,6 +170,8 @@ export default function SettingsOverviewPage() {
     defaultAccessAccess,
     identityPreviewAccess,
     positionPermAccess,
+    dingtalkAccess,
+    auditCenterAccess,
   ];
   const visible: {
     id: string;

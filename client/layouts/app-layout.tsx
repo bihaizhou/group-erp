@@ -6,8 +6,10 @@ import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
 import { ErrorBoundary } from 'react-error-boundary';
 import { Outlet, useLocation } from 'react-router';
 
+import { AccountCenterDialog } from '#components/account-center-dialog';
 import { BrandWatermark } from '#components/brand-watermark';
 import { Breadcrumbs } from '#components/breadcrumbs';
+import { CommandPalette } from '#components/command-palette';
 
 import { RouteTreeProvider } from '../routing/route-context.js';
 
@@ -27,6 +29,7 @@ import { AppBrand } from './components/app-brand.js';
 import { HeaderActions } from './components/header-actions.js';
 import { CompanySwitcher } from './components/company-switcher.js';
 import { IdentityPreviewBanner } from './components/identity-preview-banner.js';
+import { MobileBottomNav } from './components/mobile-bottom-nav.js';
 import { AppSidebarFooter } from './components/sidebar-footer.js';
 import {
   useRouteNavigation,
@@ -104,7 +107,7 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
                   <BrandWatermark className='-z-10' />
                   {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
               moved by the page's scrolling nor stretched by its height. */}
-                  <div className='h-full overflow-y-auto'>
+                  <div className='h-full overflow-y-auto pb-16 sm:pb-0'>
                     <Outlet />
                   </div>
                 </main>
@@ -112,6 +115,9 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
             </AppSidebarProvider>
           </PageBreadcrumbProvider>
           <FloatingChat />
+          <CommandPalette menuItems={menuItems} />
+          <AccountCenterDialog />
+          <MobileBottomNav />
         </ChatProvider>
       </RouteTreeProvider>
     </ErrorBoundary>

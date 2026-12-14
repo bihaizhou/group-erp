@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RouteDialog } from '#components/route-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+import { Spinner } from '#components/ui/spinner';
 import { RadioGroup, RadioGroupItem } from '#components/ui/radio-group';
 import { Label } from '#components/ui/label';
 import { Field, FieldLabel } from '#components/ui/field';
@@ -173,6 +174,7 @@ export default function MaterialPicker() {
               }
               onClick={apply}
             >
+              {preview.isFetching || detail.isFetching ? <Spinner /> : null}
               {t(ui('use'))}
             </Button>
           </>
@@ -213,6 +215,7 @@ export default function MaterialPicker() {
                   value={skuId}
                   onValueChange={(id: string) => {
                     setRule('base');
+                    setQuantity((cur) => (cur.trim() ? cur : '1'));
                     updateParams((p) => p.set('pickSku', id));
                   }}
                 >

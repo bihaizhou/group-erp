@@ -9,16 +9,22 @@ import {
   Link,
   Outlet,
   useLocation,
+  useNavigate,
   useParams,
   useResolvedPath,
 } from 'react-router';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
+import {
+  ApprovalTimeline,
+  MobileApprovalBar,
+} from '#components/approval-timeline';
 import { PageContainer } from '#components/page-container';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { PageHeader } from '#components/page-header';
 import { BackButton } from '#components/back-button';
+import { DocumentComments } from '#components/document-comments';
 import { RouteChildPage } from '#components/route-child-page';
 import { Button } from '#components/ui/button';
 import {
@@ -66,6 +72,7 @@ export default function RequestDetail() {
     ownPath = useResolvedPath('.').pathname,
     related = ownPath.includes('/related/'),
     location = useLocation(),
+    navigate = useNavigate(),
     message = useIssueError(),
     refresh = useIssueRefresh(),
     api = useApiClient(),
@@ -425,6 +432,37 @@ export default function RequestDetail() {
               }}
             />
             <History requestId={row.id} recent={row.recentHistory} />
+            <ApprovalTimeline domain='requisition' entityId={row.id} />
+            <DocumentComments
+              entityType='materialIssueRequest'
+              entityId={row.id}
+              subjectId={row.subjectId}
+            />
+            <MobileApprovalBar
+              visible={
+                !related &&
+                row.status === 'pending' &&
+                (capsFor('approve').enabled || capsFor('return').enabled)
+              }
+              onApprove={
+                capsFor('approve').enabled
+                  ? () =>
+                      void navigate({
+                        pathname: 'actions/approve',
+                        search: location.search,
+                      })
+                  : undefined
+              }
+              onReject={
+                capsFor('return').enabled
+                  ? () =>
+                      void navigate({
+                        pathname: 'actions/return',
+                        search: location.search,
+                      })
+                  : undefined
+              }
+            />
           </div>
         ) : null}
       </PageContainer>

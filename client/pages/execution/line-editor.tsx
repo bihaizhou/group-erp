@@ -183,11 +183,14 @@ export function LineEditor({
       ),
     pageSize = count ? 50 : 100,
     priceLookupKey =
-      config.kind === 'salesOrders' &&
-      unitPriceWritable &&
-      draft.subjectId &&
-      draft.partnerId
-        ? `${draft.subjectId}|${draft.partnerId}|${draft.occurredOn}|${draft.lines
+      (config.kind === 'salesOrders' &&
+        unitPriceWritable &&
+        draft.subjectId &&
+        draft.partnerId) ||
+      (config.kind === 'purchaseOrders' &&
+        unitPriceWritable &&
+        draft.subjectId)
+        ? `${config.kind}|${draft.subjectId}|${draft.partnerId}|${draft.occurredOn}|${draft.lines
             .map((row) => `${row.id}:${row.selection?.skuId ?? ''}`)
             .join(',')}`
         : '';
@@ -196,6 +199,7 @@ export function LineEditor({
     if (!priceLookupKey) return;
     let cancelled = false;
     const current = draftRef.current;
+    const isPurchase = config.kind === 'purchaseOrders';
     const targets = current.lines
       .filter(
         (row) =>
@@ -208,15 +212,28 @@ export function LineEditor({
         try {
           const res = await api.request<{
             data: { unitPrice: string | null } | null;
-          }>({
-            path: 'sales/price-lists/resolve',
-            query: {
-              subjectId: current.subjectId,
-              customerId: current.partnerId,
-              skuId: target.skuId,
-              ...(current.occurredOn ? { date: current.occurredOn } : {}),
-            },
-          });
+          }>(
+            isPurchase
+              ? {
+                  path: 'procurement/orders/last-price',
+                  query: {
+                    subjectId: current.subjectId,
+                    skuId: target.skuId,
+                    ...(current.partnerId
+                      ? { partnerId: current.partnerId }
+                      : {}),
+                  },
+                }
+              : {
+                  path: 'sales/price-lists/resolve',
+                  query: {
+                    subjectId: current.subjectId,
+                    customerId: current.partnerId,
+                    skuId: target.skuId,
+                    ...(current.occurredOn ? { date: current.occurredOn } : {}),
+                  },
+                },
+          );
           return { ...target, resolved: res.data?.unitPrice ?? null };
         } catch {
           return { ...target, resolved: undefined };
@@ -250,7 +267,9 @@ export function LineEditor({
             }
           }
         } else {
-          nextUnpriced[row.id] = true;
+          if (!isPurchase) {
+            nextUnpriced[row.id] = true;
+          }
           if (autoPricesRef.current.has(row.id) && row.unitPrice) {
             autoPricesRef.current.delete(row.id);
             changed = true;
@@ -269,7 +288,7 @@ export function LineEditor({
     return () => {
       cancelled = true;
     };
-  }, [api, priceLookupKey]);
+  }, [api, config.kind, priceLookupKey]);
 
   const replace = (line: InputLine) => {
       const prevLine = draft.lines.find((row) => row.id === line.id);

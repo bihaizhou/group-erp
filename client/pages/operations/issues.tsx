@@ -51,6 +51,14 @@ const statusTone = (status: string) =>
     : status === 'in_progress'
       ? 'info'
       : 'warning';
+const addDaysYmd = (ymd: string, days: number): string => {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return d.toISOString().slice(0, 10);
+};
+const suggestedDueAtBySeverity = (severity: string, baseDate = today()) =>
+  addDaysYmd(baseDate, severity === 'high' ? 2 : severity === 'medium' ? 5 : 7);
 const emptyForm = () => ({
   sourceType: 'other',
   title: '',
@@ -58,7 +66,7 @@ const emptyForm = () => ({
   severity: 'medium',
   ownerId: '',
   ownerName: '',
-  dueAt: today(),
+  dueAt: suggestedDueAtBySeverity('medium'),
   businessDate: today(),
 });
 
@@ -123,9 +131,9 @@ export default function OperationsIssuesPage() {
     (position) => position.subjectId === subjectId,
   );
   const effectiveOwnerId =
-    form.ownerId || (positions.length === 1 ? positions[0].id : '');
+    form.ownerId || (positions.length > 0 ? positions[0].id : '');
   const effectiveOwnerName =
-    form.ownerName || (positions.length === 1 ? positions[0].name : '');
+    form.ownerName || (positions.length > 0 ? positions[0].name : '');
   const todayStr = today();
   const create = useMutation({
     mutationFn: () =>
@@ -501,9 +509,29 @@ export default function OperationsIssuesPage() {
                   <select
                     className={nativeSelectClass}
                     value={form.severity}
-                    onChange={(event) =>
-                      setForm({ ...form, severity: event.target.value })
-                    }
+                    onChange={(event) => {
+                      const nextSeverity = event.target.value;
+                      setForm((current) => {
+                        const prevSuggested = suggestedDueAtBySeverity(
+                          current.severity,
+                          current.businessDate,
+                        );
+                        const shouldUpdateDue =
+                          !current.dueAt || current.dueAt === prevSuggested;
+                        return {
+                          ...current,
+                          severity: nextSeverity,
+                          ...(shouldUpdateDue
+                            ? {
+                                dueAt: suggestedDueAtBySeverity(
+                                  nextSeverity,
+                                  current.businessDate,
+                                ),
+                              }
+                            : {}),
+                        };
+                      });
+                    }}
                   >
                     {(['low', 'medium', 'high'] as const).map((value) => (
                       <option key={value} value={value}>

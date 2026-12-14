@@ -208,6 +208,10 @@ export interface PermissionEditorProps {
   readonly pageLabel?: (
     node: PermissionEditorNavigationNode,
   ) => string | undefined;
+  /** Extra searchable keywords (e.g. configurable field labels) attached to a page node. */
+  readonly nodeSearchText?: (
+    node: PermissionEditorNavigationNode,
+  ) => readonly string[];
 }
 
 const DEFAULT_LABELS: Required<PermissionEditorLabels> = {
@@ -249,22 +253,31 @@ const DEFAULT_LABELS: Required<PermissionEditorLabels> = {
 
 function navigationSearchContext(
   nodes: readonly PermissionEditorNavigationNode[],
+  extraSearchText?: (node: PermissionEditorNavigationNode) => readonly string[],
 ): ReadonlyMap<string, readonly string[]> {
   const result = new Map<string, readonly string[]>();
   const visit = (
     items: readonly PermissionEditorNavigationNode[],
     parents: readonly string[],
+    ownerRowId?: string,
   ): void => {
     for (const node of items) {
+      const ownExtra = extraSearchText?.(node) ?? [];
       const context = [
         ...parents,
         node.label,
         node.hint ?? '',
         node.path ?? '',
+        ...ownExtra,
       ];
-      if (node.rowId)
-        result.set(node.rowId, [...(result.get(node.rowId) ?? []), ...context]);
-      visit(node.children ?? [], context);
+      const targetRowId = node.rowId ?? (node.hint ? ownerRowId : undefined);
+      if (targetRowId) {
+        result.set(targetRowId, [
+          ...(result.get(targetRowId) ?? []),
+          ...context,
+        ]);
+      }
+      visit(node.children ?? [], context, node.rowId ?? ownerRowId);
     }
   };
   visit(nodes, []);
@@ -276,9 +289,18 @@ function visibleNavigation(
   rows: ReadonlyMap<string, PermissionEditorRow>,
   filtering = false,
   search = '',
+  extraSearchText?: (node: PermissionEditorNavigationNode) => readonly string[],
 ): readonly PermissionEditorNavigationNode[] {
   const needle = search.trim().toLocaleLowerCase();
   const used = new Set<string>();
+  const keepInherited = (
+    items: readonly PermissionEditorNavigationNode[],
+  ): PermissionEditorNavigationNode[] =>
+    items.flatMap((child) =>
+      child.hint !== undefined
+        ? [{ ...child, children: keepInherited(child.children ?? []) }]
+        : [],
+    );
   const visit = (
     items: readonly PermissionEditorNavigationNode[],
   ): PermissionEditorNavigationNode[] =>
@@ -291,21 +313,28 @@ function visibleNavigation(
       const children = visit(node.children ?? []);
       if (filtering) {
         if (rowId) {
-          // A matched page keeps its inherited routes available to the page
-          // drawer when searching; status filtering still hides unrelated
-          // branches.
+          // A matched page keeps its inherited sub-pages available both when
+          // searching and when filtering by Granted/Ungranted status, while
+          // unrelated branch children still respect the active filter.
+          const mergedChildren = needle
+            ? (node.children ?? [])
+            : [
+                ...keepInherited(node.children ?? []),
+                ...children.filter((child) => child.hint === undefined),
+              ];
           return [
             {
               ...node,
               rowId,
-              children: needle ? (node.children ?? []) : children,
+              children: mergedChildren,
             },
           ];
         }
+        const extra = extraSearchText?.(node)?.join(' ') ?? '';
         const inheritedMatch =
           Boolean(needle) &&
           node.hint !== undefined &&
-          `${node.label} ${node.path ?? ''}`
+          `${node.label} ${node.path ?? ''} ${extra}`
             .toLocaleLowerCase()
             .includes(needle);
         if (inheritedMatch) {
@@ -892,9 +921,13 @@ function PermissionNavigation({
 
 function PermissionNavigationSection({
   section,
+  nodeSearchText,
   ...props
 }: {
   readonly section: PermissionEditorSection;
+  readonly nodeSearchText?: (
+    node: PermissionEditorNavigationNode,
+  ) => readonly string[];
 } & Omit<
   Parameters<typeof PermissionNavigation>[0],
   'nodes' | 'rows'
@@ -926,6 +959,7 @@ function PermissionNavigationSection({
           rows,
           props.filtering,
           props.search,
+          nodeSearchText,
         )}
       />
     </div>
@@ -1190,6 +1224,7 @@ export function PermissionEditor({
   pageConfiguredKeys,
   advancedPageKeys,
   pageLabel,
+  nodeSearchText,
 }: PermissionEditorProps): ReactElement {
   const words = { ...DEFAULT_LABELS, ...labels };
   const [selected, setSelected] = useState(sections[0]?.id ?? '');
@@ -1214,7 +1249,10 @@ export function PermissionEditor({
   const visible = available
     .filter((section) => filtering || section.id === active)
     .map((section) => {
-      const context = navigationSearchContext(section.navigation ?? []);
+      const context = navigationSearchContext(
+        section.navigation ?? [],
+        nodeSearchText,
+      );
       return {
         ...section,
         groups: section.groups
@@ -1451,6 +1489,7 @@ export function PermissionEditor({
                           pageConfiguredKeys={pageConfiguredKeys}
                           advancedPageKeys={advancedPageKeys}
                           pageLabel={pageLabel}
+                          nodeSearchText={nodeSearchText}
                           section={section}
                           prefix={`${id}-${section.id}`}
                           collapsed={collapsed}

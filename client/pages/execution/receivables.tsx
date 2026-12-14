@@ -109,7 +109,7 @@ export default function ReceivablesPage() {
     [customerId, setCustomerId] = useState(''),
     [customer, setCustomer] = useState<Choice | null>(null),
     [page, setPage] = useState(1),
-    [detailId, setDetailId] = useState(''),
+    [detailId, setDetailId] = useState(() => params.get('id') ?? ''),
     [paymentOpen, setPaymentOpen] = useState(false),
     [editOpen, setEditOpen] = useState(false),
     [editAmount, setEditAmount] = useState(''),
@@ -121,6 +121,7 @@ export default function ReceivablesPage() {
     [reference, setReference] = useState(''),
     [note, setNote] = useState(''),
     [pending, setPending] = useState(false),
+    [exporting, setExporting] = useState(false),
     [formError, setFormError] = useState<unknown>(),
     api = useApiClient(),
     toast = useToaster(),
@@ -231,6 +232,28 @@ export default function ReceivablesPage() {
     `/functions/warehouse/outbounds/${encodeURIComponent(documentId)}?subjectId=${encodeURIComponent(subjectId)}`;
   const orderUrl = (orderId: string) =>
     `/functions/sales/orders/${encodeURIComponent(orderId)}?subjectId=${encodeURIComponent(subjectId)}`;
+  const fetchAllReceivables = async (): Promise<Receivable[]> => {
+    const all: Receivable[] = [];
+    let currentPage = 1;
+    const chunkSize = 100;
+    for (;;) {
+      const res = await api.request<Page>({
+        path: 'sales/receivables',
+        query: {
+          subjectId,
+          ...(status ? { status } : {}),
+          ...(customerId ? { customerId } : {}),
+          page: currentPage,
+          pageSize: chunkSize,
+        },
+      });
+      const batch = res.data ?? [];
+      all.push(...batch);
+      if (batch.length < chunkSize || all.length >= res.meta.total) break;
+      currentPage += 1;
+    }
+    return all;
+  };
   return (
     <PageContainer>
       <PageHeader
@@ -241,93 +264,117 @@ export default function ReceivablesPage() {
             <Button
               variant='outline'
               size='sm'
-              disabled={!list.data?.data.length}
+              disabled={!list.data?.data.length || exporting}
               onClick={() => {
-                const rows = list.data?.data ?? [];
-                const csv = buildExcelCsv(rows, [
-                  {
-                    key: 'documentId',
-                    label: t(ui('receivables.document')),
-                    value: (r) => r.document?.code ?? '—',
-                  },
-                  {
-                    key: 'orderId',
-                    label: t(ui('receivables.order')),
-                    value: (r) => r.order?.code ?? '—',
-                  },
-                  {
-                    key: 'customerId',
-                    label: t(ui('receivables.customer')),
-                    value: (r) => r.customer?.name ?? '—',
-                  },
-                  { key: 'amount', label: t(ui('receivables.amount')) },
-                  { key: 'paidAmount', label: t(ui('receivables.paid')) },
-                  {
-                    key: 'outstanding',
-                    label: t(ui('receivables.outstanding')),
-                  },
-                  { key: 'dueDate', label: t(ui('receivables.dueDate')) },
-                  {
-                    key: 'status',
-                    label: t(ui('receivables.status')),
-                    value: (r) => t(ui(`receivableStatus.${r.status}`)),
-                  },
-                ]);
-                downloadCsvFile(
-                  `${t(ui('receivables.exportFilename'))}-${today}.csv`,
-                  csv,
-                );
+                void (async () => {
+                  setExporting(true);
+                  try {
+                    const rows = await fetchAllReceivables();
+                    const csv = buildExcelCsv(rows, [
+                      {
+                        key: 'documentId',
+                        label: t(ui('receivables.document')),
+                        value: (r) => r.document?.code ?? '—',
+                      },
+                      {
+                        key: 'orderId',
+                        label: t(ui('receivables.order')),
+                        value: (r) => r.order?.code ?? '—',
+                      },
+                      {
+                        key: 'customerId',
+                        label: t(ui('receivables.customer')),
+                        value: (r) => r.customer?.name ?? '—',
+                      },
+                      { key: 'amount', label: t(ui('receivables.amount')) },
+                      { key: 'paidAmount', label: t(ui('receivables.paid')) },
+                      {
+                        key: 'outstanding',
+                        label: t(ui('receivables.outstanding')),
+                      },
+                      { key: 'dueDate', label: t(ui('receivables.dueDate')) },
+                      {
+                        key: 'status',
+                        label: t(ui('receivables.status')),
+                        value: (r) => t(ui(`receivableStatus.${r.status}`)),
+                      },
+                    ]);
+                    downloadCsvFile(
+                      `${t(ui('receivables.exportFilename'))}-${today}.csv`,
+                      csv,
+                    );
+                  } catch (err) {
+                    toast.show({
+                      type: 'error',
+                      title: err instanceof Error ? err.message : String(err),
+                    });
+                  } finally {
+                    setExporting(false);
+                  }
+                })();
               }}
             >
               <Download className='size-4' />
-              {t(ui('receivables.exportExcel'))}
+              {exporting ? t('common.exporting') : t(ui('receivables.exportExcel'))}
             </Button>
             <Button
               variant='outline'
               size='sm'
-              disabled={!list.data?.data.length}
+              disabled={!list.data?.data.length || exporting}
               onClick={() => {
-                const rows = list.data?.data ?? [];
-                const statementTitle = t(ui('receivables.statementTitle'));
-                const body = `
-                  <div class="voucher-header">
-                    <h1 class="voucher-title">${escapeHtml(statementTitle)}</h1>
-                    <div class="voucher-sub">${escapeHtml(t(ui('receivables.printedAt')))}: ${escapeHtml(new Date().toLocaleString(i18n.language))}</div>
-                  </div>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>${escapeHtml(t(ui('receivables.document')))}</th>
-                        <th>${escapeHtml(t(ui('receivables.customer')))}</th>
-                        <th class="num">${escapeHtml(t(ui('receivables.amount')))}</th>
-                        <th class="num">${escapeHtml(t(ui('receivables.paid')))}</th>
-                        <th class="num">${escapeHtml(t(ui('receivables.outstanding')))}</th>
-                        <th>${escapeHtml(t(ui('receivables.status')))}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${rows
-                        .map(
-                          (r) => `<tr>
-                            <td>${escapeHtml(r.document?.code ?? '—')}</td>
-                            <td>${escapeHtml(r.customer?.name ?? '—')}</td>
-                            <td class="num">${escapeHtml(formatAmount(r.amount, i18n.language))} ${escapeHtml(r.currency)}</td>
-                            <td class="num">${escapeHtml(formatAmount(r.paidAmount, i18n.language))}</td>
-                            <td class="num">${escapeHtml(formatAmount(r.outstanding, i18n.language))}</td>
-                            <td>${escapeHtml(t(ui(`receivableStatus.${r.status}`)))}</td>
-                          </tr>`,
-                        )
-                        .join('')}
-                    </tbody>
-                  </table>
-                  <div class="sign-grid">
-                    <div class="sign-item">${escapeHtml(t(ui('receivables.signSales')))}</div>
-                    <div class="sign-item">${escapeHtml(t(ui('receivables.signFinance')))}</div>
-                    <div class="sign-item">${escapeHtml(t(ui('receivables.signCustomer')))}</div>
-                    <div class="sign-item">${escapeHtml(t(ui('receivables.signDate')))}</div>
-                  </div>
-                `;
-                printHtmlVoucher(statementTitle, body);
+                void (async () => {
+                  setExporting(true);
+                  try {
+                    const rows = await fetchAllReceivables();
+                    const statementTitle = t(ui('receivables.statementTitle'));
+                    const body = `
+                      <div class="voucher-header">
+                        <h1 class="voucher-title">${escapeHtml(statementTitle)}</h1>
+                        <div class="voucher-sub">${escapeHtml(t(ui('receivables.printedAt')))}: ${escapeHtml(new Date().toLocaleString(i18n.language))}</div>
+                      </div>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>${escapeHtml(t(ui('receivables.document')))}</th>
+                            <th>${escapeHtml(t(ui('receivables.customer')))}</th>
+                            <th class="num">${escapeHtml(t(ui('receivables.amount')))}</th>
+                            <th class="num">${escapeHtml(t(ui('receivables.paid')))}</th>
+                            <th class="num">${escapeHtml(t(ui('receivables.outstanding')))}</th>
+                            <th>${escapeHtml(t(ui('receivables.status')))}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${rows
+                            .map(
+                              (r) => `<tr>
+                                <td>${escapeHtml(r.document?.code ?? '—')}</td>
+                                <td>${escapeHtml(r.customer?.name ?? '—')}</td>
+                                <td class="num">${escapeHtml(formatAmount(r.amount, i18n.language))} ${escapeHtml(r.currency)}</td>
+                                <td class="num">${escapeHtml(formatAmount(r.paidAmount, i18n.language))}</td>
+                                <td class="num">${escapeHtml(formatAmount(r.outstanding, i18n.language))}</td>
+                                <td>${escapeHtml(t(ui(`receivableStatus.${r.status}`)))}</td>
+                              </tr>`,
+                            )
+                            .join('')}
+                        </tbody>
+                      </table>
+                      <div class="sign-grid">
+                        <div class="sign-item">${escapeHtml(t(ui('receivables.signSales')))}</div>
+                        <div class="sign-item">${escapeHtml(t(ui('receivables.signFinance')))}</div>
+                        <div class="sign-item">${escapeHtml(t(ui('receivables.signCustomer')))}</div>
+                        <div class="sign-item">${escapeHtml(t(ui('receivables.signDate')))}</div>
+                      </div>
+                    `;
+                    printHtmlVoucher(statementTitle, body);
+                  } catch (err) {
+                    toast.show({
+                      type: 'error',
+                      title: err instanceof Error ? err.message : String(err),
+                    });
+                  } finally {
+                    setExporting(false);
+                  }
+                })();
               }}
             >
               <Printer className='size-4' />
@@ -435,7 +482,9 @@ export default function ReceivablesPage() {
                       {t(ui('receivables.status'))}
                     </TableHead>
                   )}
-                  <TableHead />
+                  <TableHead className='sticky right-0 z-10 bg-hover text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
+                    <span className='sr-only'>{t(ui('receivables.detail'))}</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -443,7 +492,7 @@ export default function ReceivablesPage() {
                   <TableRow key={row.id}>
                     {showField('documentId') && (
                       <TableCell
-                        className='max-w-44 truncate font-mono text-xs'
+                        className='max-w-36 truncate font-mono text-xs'
                         title={row.document?.code ?? row.order?.code ?? undefined}
                       >
                         {row.document?.code ? (
@@ -470,7 +519,7 @@ export default function ReceivablesPage() {
                     </TableCell>
                     {showField('customerId') && (
                       <TableCell
-                        className='max-w-44 truncate'
+                        className='max-w-36 truncate'
                         title={
                           row.customer
                             ? `${row.customer.code} · ${row.customer.name}`
@@ -518,7 +567,7 @@ export default function ReceivablesPage() {
                         </StatusBadge>
                       </TableCell>
                     )}
-                    <TableCell className='whitespace-nowrap text-right'>
+                    <TableCell className='sticky right-0 z-10 whitespace-nowrap bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                       <Button
                         size='sm'
                         variant='outline'

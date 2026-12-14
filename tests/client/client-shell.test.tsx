@@ -94,14 +94,8 @@ describe('application shell', () => {
     expect(
       screen.queryByRole('link', { name: 'Settings' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText('AI builds freely.')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'NocoBase' })).toHaveAttribute(
-      'href',
-      'https://www.nocobase.com',
-    );
-    expect(
-      screen.getByText('NocoBase', { selector: 'a' }).parentElement,
-    ).toHaveTextContent('NocoBase keeps it reliable.');
+    expect(screen.getByText('Integrated Operations & Finance')).toBeVisible();
+    expect(screen.getByText('Qinwang Tech Group ERP')).toBeVisible();
     expect(screen.getByText('Default Template')).toHaveClass('truncate');
     expect(screen.getByText('v0.0.0')).toHaveClass('truncate');
     // shadcn's edge rail, with a translated label in place of its built-in one.
@@ -208,7 +202,7 @@ describe('application shell', () => {
     ).toHaveAttribute('aria-pressed', 'true');
     // The footer keeps only its shield; focusing it shows the slogan, name and version.
     const footerIcon = screen.getByRole('img', {
-      name: 'AI builds freely. NocoBase keeps it reliable. Default Template v0.0.0',
+      name: 'Integrated Operations & Finance Qinwang Tech Group ERP Default Template v0.0.0',
     });
     act(() => footerIcon.focus());
     expect(

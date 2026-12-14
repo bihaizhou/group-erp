@@ -1,9 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useResolvedPath } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { ApiClientError } from '@nocobase/app-client';
+import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, Plus } from 'lucide-react';
+import { Download, MoreHorizontal, Plus } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
+import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -346,6 +348,76 @@ export default function ExecutionList() {
       ),
     },
   ];
+  const api = useApiClient();
+  const toast = useToaster();
+  const [exporting, setExporting] = useState(false);
+  const handleExportAll = async () => {
+    if (!subjectId) return;
+    setExporting(true);
+    try {
+      const rowsAll: ExecutionRecord[] = [];
+      let currentPage = 1;
+      const chunkSize = 100;
+      for (;;) {
+        const res = await api.request<Page<ExecutionRecord>>({
+          path: config.api,
+          query: {
+            subjectId,
+            ...(config.kind === 'inbounds' ? { direction: 'inbound' } : {}),
+            ...(config.kind === 'outbounds' ? { direction: 'outbound' } : {}),
+            ...(warehouseId ? { warehouseId } : {}),
+            ...(status ? { status } : {}),
+            ...(search.trim() ? { q: search.trim() } : {}),
+            page: currentPage,
+            pageSize: chunkSize,
+          },
+        });
+        const batch = res.data ?? [];
+        rowsAll.push(...batch);
+        if (batch.length < chunkSize || rowsAll.length >= res.meta.total) break;
+        currentPage += 1;
+      }
+      const csv = buildExcelCsv(rowsAll, [
+        { key: 'code', label: t('enterprise.print.code') },
+        {
+          key: 'status',
+          label: t('enterprise.print.status'),
+          value: (r) => t(ui(`states.${r.status}`)),
+        },
+        {
+          key: 'warehouse',
+          label: t('enterprise.print.warehouse'),
+          value: (r) => r.display?.warehouse?.name ?? '',
+        },
+        {
+          key: 'partner',
+          label: isOrder(config)
+            ? t(
+                config.kind === 'purchaseOrders'
+                  ? 'enterprise.print.supplier'
+                  : 'enterprise.print.customer',
+              )
+            : t('enterprise.print.company'),
+          value: (r) =>
+            r.display?.partner?.name ?? r.display?.company?.name ?? '',
+        },
+        { key: 'occurredOn', label: t('enterprise.print.date') },
+        { key: 'totalAmount', label: t('enterprise.print.total') },
+        { key: 'notes', label: t('enterprise.print.notes') },
+      ]);
+      downloadCsvFile(
+        `${config.page}-${businessDate()}.csv`,
+        csv,
+      );
+    } catch (err) {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
   const columns = allColumns.filter((column) => {
     const id =
       column.id ??
@@ -366,6 +438,19 @@ export default function ExecutionList() {
                 busy={result.isFetching}
                 onClick={() => void result.refetch()}
               />
+              {read.can && subjectId && (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={exporting || !result.data?.data.length}
+                  onClick={() => void handleExportAll()}
+                >
+                  <Download className='size-4' />
+                  {exporting
+                    ? t('common.exporting')
+                    : t('enterprise.print.exportExcel')}
+                </Button>
+              )}
               {create.can && subjectId && newButton}
             </>
           }

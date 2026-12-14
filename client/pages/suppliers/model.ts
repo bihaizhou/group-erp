@@ -4,7 +4,15 @@ export interface Identity {
   code: string;
   name: string;
   registrationCode: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  taxNumber?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  address?: string | null;
   status: Status;
+  roles?: string[];
   revision: number;
   updatedAt: string;
 }
@@ -27,6 +35,7 @@ export interface Relationship {
   subjectId: string;
   notes: string;
   status: Status;
+  roles?: string[];
   revision: number;
   updatedAt: string;
   identity: Identity;
@@ -37,6 +46,7 @@ export interface Applicability {
   partnerId: string;
   scopeMode: 'all' | 'selected';
   status: Status;
+  roles?: string[];
   revision: number;
   regionIds: string[];
   subjectIds: string[];

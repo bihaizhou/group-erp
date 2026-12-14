@@ -139,4 +139,12 @@ export const fieldLabel = {
   recordName: 'Record name',
   actorId: 'Actor',
   fields: 'Fields',
+  contactName: 'Contact person',
+  contactPhone: 'Phone',
+  contactEmail: 'Email',
+  taxNumber: 'Tax ID',
+  bankName: 'Bank name',
+  bankAccount: 'Bank account',
+  address: 'Address',
+  idempotencyKey: 'Idempotency key',
 };

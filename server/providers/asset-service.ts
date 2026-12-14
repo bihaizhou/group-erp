@@ -201,15 +201,50 @@ export class AssetService {
       filter: subjectId ? { id: subjectId } : undefined,
       limit: 1000,
     });
-    const employees = await this.database
-      .repository('personnelEmployees')
-      .findMany({
+    const [employees, assignments, units] = await Promise.all([
+      this.database.repository('personnelEmployees').findMany({
         filter: {
           status: 'active',
           ...(subjectId ? { subjectId } : {}),
         },
         limit: 5000,
-      });
+      }),
+      this.database
+        .repository('personnelAssignments')
+        .findMany({
+          filter: subjectId ? { subjectId } : undefined,
+          limit: 5000,
+        })
+        .catch(() => [] as Record<string, unknown>[]),
+      this.database
+        .repository('orgUnits')
+        .findMany({
+          filter: subjectId ? { subjectId } : undefined,
+          limit: 2000,
+        })
+        .catch(() => [] as Record<string, unknown>[]),
+    ]);
+    const unitNameById = new Map<string, string>();
+    for (const u of units) {
+      const uid = text(u.id);
+      const uname = text(u.name);
+      if (uid && uname) unitNameById.set(uid, uname);
+    }
+    const unitNameByPersonId = new Map<string, string>();
+    for (const asgn of assignments) {
+      const pid = text(asgn.personId);
+      if (!pid) continue;
+      const data =
+        asgn.data && typeof asgn.data === 'object'
+          ? (asgn.data as Record<string, unknown>)
+          : {};
+      if (text(data.type) && text(data.type) !== 'primary') continue;
+      const unitId = text(asgn.unitId) || text(data.unitId);
+      const uname = unitNameById.get(unitId);
+      if (uname && !unitNameByPersonId.has(pid)) {
+        unitNameByPersonId.set(pid, uname);
+      }
+    }
     return {
       subjects: subjects.map((row) => ({
         id: text(row.id),
@@ -220,6 +255,7 @@ export class AssetService {
         code: text(row.code),
         name: text(row.name),
         subjectId: text(row.subjectId) || null,
+        unitName: unitNameByPersonId.get(text(row.id)) ?? null,
       })),
       categories: [
         'electronics',
@@ -624,6 +660,98 @@ export class AssetService {
         fromEmployeeId,
         fromLocation,
         toLocation: input.location ?? fromLocation,
+        actorId: principal.id,
+        note: input.note ?? null,
+      });
+    });
+    return this.detail(principal, id, scope);
+  }
+
+  async sendToMaintenance(
+    principal: AssetPrincipal,
+    id: string,
+    input: { version: number; note?: string | null },
+    scope: AssetScope,
+  ) {
+    if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
+    await this.database.transaction(async (c) => {
+      const row = await c.repository('assets').findOne({ filter: { id } });
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
+        throw new AssetError('ASSET_NOT_FOUND');
+      const currentStatus = text(row.status);
+      if (currentStatus === 'scrapped' || row.scrapPending === true)
+        throw new AssetError('ASSET_INVALID', 'ASSET_SCRAPPED');
+      if (currentStatus === 'maintenance')
+        throw new AssetError('ASSET_INVALID', 'ASSET_ALREADY_MAINTENANCE');
+      await this.updateVersioned(c, {
+        filter: { id, version: input.version },
+        values: {
+          status: 'maintenance',
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: new Date(),
+        },
+      });
+      await this.event(c, {
+        assetId: id,
+        subjectId: text(row.subjectId),
+        action: 'maintenance',
+        fromStatus: currentStatus,
+        toStatus: 'maintenance',
+        actorId: principal.id,
+        note: input.note ?? null,
+      });
+    });
+    return this.detail(principal, id, scope);
+  }
+
+  async completeMaintenance(
+    principal: AssetPrincipal,
+    id: string,
+    input: { version: number; note?: string | null },
+    scope: AssetScope,
+  ) {
+    if (!scope.manage) throw new AssetError('ASSET_FORBIDDEN');
+    const preflight = await this.database
+      .repository('assets')
+      .findOne({ filter: { id } });
+    if (
+      !preflight ||
+      !(await this.allowedSubject(principal, preflight, scope, true))
+    )
+      throw new AssetError('ASSET_NOT_FOUND');
+    await this.database.transaction(async (c) => {
+      const row = await c.repository('assets').findOne({ filter: { id } });
+      if (!row || text(row.subjectId) !== text(preflight.subjectId))
+        throw new AssetError('ASSET_NOT_FOUND');
+      if (text(row.status) !== 'maintenance')
+        throw new AssetError('ASSET_INVALID', 'ASSET_NOT_IN_MAINTENANCE');
+      const nextStatus = text(row.custodianEmployeeId)
+        ? 'assigned'
+        : 'in_stock';
+      await this.updateVersioned(c, {
+        filter: { id, version: input.version, status: 'maintenance' },
+        values: {
+          status: nextStatus,
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: new Date(),
+        },
+      });
+      await this.event(c, {
+        assetId: id,
+        subjectId: text(row.subjectId),
+        action: 'complete_maintenance',
+        fromStatus: 'maintenance',
+        toStatus: nextStatus,
         actorId: principal.id,
         note: input.note ?? null,
       });

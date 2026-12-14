@@ -34,6 +34,7 @@ import {
   HseRefresh,
   HseStatus,
 } from './controls.js';
+import { HseOverviewCharts } from '#components/module-charts';
 import type { HseOverview } from './model.js';
 
 export default function HseOverviewPage() {
@@ -66,13 +67,34 @@ export default function HseOverviewPage() {
         })
       : '—';
   const stats = result
-    ? [
-        ['incidentsOpen', result.counts.incidentsOpen],
-        ['incidentsLti', result.counts.incidentsLti],
-        ['hazardsOpen', result.counts.hazardsOpen],
-        ['hazardsOverdue', result.counts.hazardsOverdue],
-        ['certificatesExpiring90', result.counts.certificatesExpiring90],
-      ].filter(([key]) => showField(String(key)))
+    ? (
+        [
+          ['incidentsOpen', result.counts.incidentsOpen, '/functions/hse/incidents'],
+          ['incidentsLti', result.counts.incidentsLti, '/functions/hse/incidents'],
+          ['hazardsOpen', result.counts.hazardsOpen, '/functions/hse/hazards'],
+          ['hazardsOverdue', result.counts.hazardsOverdue, '/functions/hse/hazards'],
+          [
+            'workPermitsActive',
+            result.counts.workPermitsActive ?? 0,
+            '/functions/hse/work-permits',
+          ],
+          [
+            'actionsOpen',
+            result.counts.actionsOpen ?? 0,
+            '/functions/hse/actions',
+          ],
+          [
+            'actionsOverdue',
+            result.counts.actionsOverdue ?? 0,
+            '/functions/hse/actions',
+          ],
+          [
+            'certificatesExpiring90',
+            result.counts.certificatesExpiring90,
+            '/functions/hse/certificates',
+          ],
+        ] as const
+      ).filter(([key]) => showField(String(key)))
     : [];
   return (
     <PageContainer>
@@ -123,24 +145,35 @@ export default function HseOverviewPage() {
         <HseLoading />
       ) : (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'>
-            {stats.map(([key, value]) => (
-              <Card key={String(key)}>
-                <CardHeader>
-                  <CardDescription>
-                    {key === 'certificatesExpiring90'
-                      ? t('hse.metrics.certificatesExpiringInDays', {
-                          days: horizonDays,
-                        })
-                      : t(`hse.metrics.${String(key)}`)}
-                  </CardDescription>
-                  <CardTitle className='text-3xl tabular-nums'>
-                    {Number(value).toLocaleString(i18n.language)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
+          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+            {stats.map(([key, value, to]) => (
+              <Link
+                key={String(key)}
+                to={`${to}${companyQuery}`}
+                className='block transition-transform hover:-translate-y-0.5'
+              >
+                <Card className='h-full hover:border-primary/40'>
+                  <CardHeader>
+                    <CardDescription>
+                      {key === 'certificatesExpiring90'
+                        ? t('hse.metrics.certificatesExpiringInDays', {
+                            days: horizonDays,
+                          })
+                        : t(`hse.metrics.${String(key)}`)}
+                    </CardDescription>
+                    <CardTitle className='text-3xl tabular-nums'>
+                      {Number(value).toLocaleString(i18n.language)}
+                    </CardTitle>
+                  </CardHeader>
+                </Card>
+              </Link>
             ))}
           </div>
+          <HseOverviewCharts
+            subjectId={subjectId}
+            counts={result.counts}
+            expiringCertificates={result.expiringCertificates}
+          />
           <div className='grid gap-4 xl:grid-cols-2'>
             <Card>
               <CardHeader>

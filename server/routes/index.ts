@@ -26,6 +26,8 @@ import { pageFieldVisibilityRoutes } from './page-field-visibility.js';
 import { identityPreviewRoutes } from './identity-preview.js';
 import { assetRoutes } from './assets.js';
 import { slagFinanceRoutes } from './slag-finance.js';
+import { approvalsWorkbenchRoutes } from './approvals-workbench.js';
+import { dingtalkRoutes } from './dingtalk.js';
 import {
   supplyChainFileApiGuard,
   supplyChainFileContentGuard,
@@ -74,6 +76,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   identityPreviewRoutes,
   assetRoutes,
   slagFinanceRoutes,
+  approvalsWorkbenchRoutes,
+  dingtalkRoutes,
   supplyChainFileApiGuard,
   supplyChainFileContentGuard,
   ...supplyChainFileRoutes,

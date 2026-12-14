@@ -5,6 +5,8 @@ import {
   KeyRound,
   ListFilter,
   Eye,
+  MessageSquare,
+  ScrollText,
 } from 'lucide-react';
 import {
   defineAppRoutes,
@@ -160,6 +162,42 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
             navigation: { title: 'identityPreview.title', icon: Eye },
             breadcrumb: { title: 'identityPreview.title' },
             componentLoader: () => import('./identity-preview.js'),
+          },
+          {
+            name: 'settingsDingtalk',
+            path: '/dingtalk',
+            auth: 'required',
+            authz: {
+              resource: {
+                type: 'settings',
+                id: 'authorization.permission-sets',
+              },
+              action: 'read',
+            },
+            navigation: {
+              title: 'enterprise.dingtalk.title',
+              icon: MessageSquare,
+            },
+            breadcrumb: { title: 'enterprise.dingtalk.title' },
+            componentLoader: () => import('./dingtalk.js'),
+          },
+          {
+            name: 'settingsAuditCenter',
+            path: '/audit-logs',
+            auth: 'required',
+            authz: {
+              resource: {
+                type: 'settings',
+                id: 'authorization.permission-sets',
+              },
+              action: 'read',
+            },
+            navigation: {
+              title: 'enterprise.auditCenter.title',
+              icon: ScrollText,
+            },
+            breadcrumb: { title: 'enterprise.auditCenter.title' },
+            componentLoader: () => import('./audit-center.js'),
           },
         ],
       },

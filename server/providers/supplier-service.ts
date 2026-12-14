@@ -307,7 +307,8 @@ export class SupplierService {
       ]);
   }
   async identities(query: SupplierPage, p: MaterialPolicies) {
-    const repo = this.repo(this.db.connection(), 'businessPartners', p);
+    const c = this.db.connection();
+    const repo = this.repo(c, 'businessPartners', p);
     const filter = query.q ? this.identitySearch(query.q) : undefined;
     const [rows, total] = await Promise.all([
       repo.findMany({
@@ -318,8 +319,32 @@ export class SupplierService {
       }),
       repo.count({ filter }),
     ]);
+    const ids = rows
+      .map((r) => (typeof r.id === 'string' ? r.id : ''))
+      .filter(Boolean);
+    const roleMap = new Map<string, string[]>();
+    if (ids.length > 0) {
+      const policies = await c
+        .repository('partnerRolePolicies')
+        .findMany({
+          filter: (f) => materialIdFilter(f, 'partnerId', ids),
+          limit: ids.length * 4,
+        })
+        .catch(() => []);
+      for (const pol of policies) {
+        const pid = typeof pol.partnerId === 'string' ? pol.partnerId : '';
+        const r = typeof pol.partnerRole === 'string' ? pol.partnerRole : '';
+        if (!pid || !r) continue;
+        const list = roleMap.get(pid) ?? [];
+        if (!list.includes(r)) list.push(r);
+        roleMap.set(pid, list);
+      }
+    }
     return {
-      data: rows.map((r) => this.identity(r)),
+      data: rows.map((r) => ({
+        ...this.identity(r),
+        roles: roleMap.get(typeof r.id === 'string' ? r.id : '') ?? [],
+      })),
       meta: { page: query.page, pageSize: query.pageSize, total },
     };
   }
@@ -420,6 +445,9 @@ export class SupplierService {
           'SUPPLIER_FORBIDDEN',
           'SUPPLIER_NOT_FOUND',
           'SUPPLIER_COMPANY_UNAVAILABLE',
+          'CUSTOMER_FORBIDDEN',
+          'CUSTOMER_NOT_FOUND',
+          'CUSTOMER_COMPANY_UNAVAILABLE',
         ].includes(error.reason ?? '')
       )
         return false;
@@ -779,6 +807,13 @@ export class SupplierService {
             code: input.code,
             name: input.name,
             registrationCode: input.registrationCode,
+            contactName: input.contactName,
+            contactPhone: input.contactPhone,
+            contactEmail: input.contactEmail,
+            taxNumber: input.taxNumber,
+            bankName: input.bankName,
+            bankAccount: input.bankAccount,
+            address: input.address,
           },
           actor,
           p,
@@ -1751,6 +1786,23 @@ export class SupplierService {
         ...(input.registrationCode === undefined
           ? {}
           : { registrationCode: input.registrationCode }),
+        ...(input.contactName === undefined
+          ? {}
+          : { contactName: input.contactName }),
+        ...(input.contactPhone === undefined
+          ? {}
+          : { contactPhone: input.contactPhone }),
+        ...(input.contactEmail === undefined
+          ? {}
+          : { contactEmail: input.contactEmail }),
+        ...(input.taxNumber === undefined
+          ? {}
+          : { taxNumber: input.taxNumber }),
+        ...(input.bankName === undefined ? {} : { bankName: input.bankName }),
+        ...(input.bankAccount === undefined
+          ? {}
+          : { bankAccount: input.bankAccount }),
+        ...(input.address === undefined ? {} : { address: input.address }),
       },
       actor,
       p,

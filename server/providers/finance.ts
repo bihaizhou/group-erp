@@ -16,7 +16,7 @@ export default class FinanceProvider extends ServiceProvider<Application> {
     authz.settings.add({
       id: 'finance',
       title: { key: 'finance.settings', ns: 'group-erp' },
-      actions: settingsActions(['read', 'manage', 'readAll']),
+      actions: settingsActions(['read', 'manage', 'approve', 'readAll']),
     });
     authz.ui.place(
       { type: 'settings', id: 'finance' },

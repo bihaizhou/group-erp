@@ -14,6 +14,9 @@ vi.mock('@nocobase/app-client', () => ({
   useApiClient: () => ({
     request: vi.fn().mockResolvedValue({ data: [], meta: { total: 0 } }),
   }),
+  useToaster: () => ({
+    show: vi.fn(),
+  }),
 }));
 vi.mock('../../client/hooks/use-module-access.js', async (importOriginal) => {
   const actual =

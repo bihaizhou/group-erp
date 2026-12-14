@@ -98,7 +98,17 @@ export class TradeOrderService {
           revise: ['approved'],
           cancel: ['draft', 'pending', 'approved'],
           reassign: ['pending'],
-          copy: ['cancelled'],
+          copy: [
+            'draft',
+            'pending',
+            'approved',
+            'inExecution',
+            'partiallyFulfilled',
+            'fulfilled',
+            'completed',
+            'closed',
+            'cancelled',
+          ],
           closeRemainder: ['approved'],
         },
         actions: Record<
@@ -647,11 +657,12 @@ export class TradeOrderService {
           );
         },
         async () => {
+          let copySupersedesId: string | null = null;
           if (copyFrom) {
             const source = await this.records.head(c, kind, copyFrom, p);
             this.records.expect(source, input as z.infer<typeof orderUpdate>);
-            if (source.status !== 'cancelled')
-              return fail('STOCK_COPY_NOT_CANCELLED');
+            // Cancelled orders link supersedesId; active/completed orders clone as independent drafts.
+            copySupersedesId = source.status === 'cancelled' ? copyFrom : null;
           }
           let head = id ? await this.records.head(c, kind, id, p) : null;
           if (head) {
@@ -694,7 +705,7 @@ export class TradeOrderService {
             temporaryReason: content.temporaryReason ?? null,
             partnerSnapshot: resolved.partner,
             totalAmount: resolved.totalAmount,
-            supersedesId: copyFrom ?? head?.supersedesId ?? null,
+            supersedesId: copyFrom ? copySupersedesId : (head?.supersedesId ?? null),
           };
           if (!head)
             head = await this.records.create(c, kind, values, actor, p);

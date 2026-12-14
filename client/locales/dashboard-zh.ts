@@ -48,7 +48,7 @@ export const dashboard = {
   },
   people: {
     title: '人事看板',
-    description: '集团职能人事档案与异动的整体情况，直接进入日常办理。',
+    description: '当前权限范围内的员工档案、劳动合同与人事异动概览，直接进入日常办理。',
     metrics: {
       activeEmployees: '在职员工',
       pendingChanges: '待审异动',

@@ -145,6 +145,42 @@ export default function SupplierDetail() {
               </Card>
               <Card>
                 <CardHeader>
+                  <CardTitle>
+                    {t('enterprise.partnerProfile.contactSection')}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className='grid min-w-0 gap-3 sm:grid-cols-2'>
+                    {(
+                      [
+                        ['contactName', row.identity.contactName],
+                        ['contactPhone', row.identity.contactPhone],
+                        ['contactEmail', row.identity.contactEmail],
+                        ['taxNumber', row.identity.taxNumber],
+                        ['bankName', row.identity.bankName],
+                        ['bankAccount', row.identity.bankAccount],
+                        ['address', row.identity.address],
+                      ] as const
+                    )
+                      .filter(([key]) => showIdentity(key))
+                      .map(([key, value]) => (
+                        <div
+                          key={key}
+                          className={`grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] gap-3 ${key === 'address' ? 'sm:col-span-2' : ''}`}
+                        >
+                          <dt className='text-sm text-muted-foreground'>
+                            {t(`enterprise.partnerProfile.${key}`)}
+                          </dt>
+                          <dd className='min-w-0 break-words text-sm'>
+                            {value || '—'}
+                          </dd>
+                        </div>
+                      ))}
+                  </dl>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
                   <CardTitle>{t('procurement.scope')}</CardTitle>
                 </CardHeader>
                 <CardContent className='flex flex-col gap-5'>

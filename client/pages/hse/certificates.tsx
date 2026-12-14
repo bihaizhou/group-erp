@@ -37,6 +37,7 @@ import {
   HseStatus,
 } from './controls.js';
 import { HseAttachments } from './attachments.js';
+import { businessDate } from '#lib/business-date';
 import {
   certificateStatusKeys,
   certificateTypeKeys,
@@ -45,17 +46,32 @@ import {
   type HsePage,
 } from './model.js';
 
-const emptyForm = () => ({
-  subjectId: '',
-  holderType: 'company',
-  holderId: '',
-  holderName: '',
-  certType: 'pollution',
-  certNo: '',
-  issuedAt: '',
-  expiresAt: '',
-  authority: '',
-});
+function addYearsYmd(ymd: string, years: number): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const date = new Date(
+    Date.UTC(parts[0] + years, parts[1] - 1, parts[2]),
+  );
+  return date.toISOString().slice(0, 10);
+}
+
+const defaultCertYears = (certType: string) =>
+  ['pollution', 'safety', 'special_operation'].includes(certType) ? 3 : 1;
+
+const emptyForm = () => {
+  const today = businessDate();
+  return {
+    subjectId: '',
+    holderType: 'company',
+    holderId: '',
+    holderName: '',
+    certType: 'pollution',
+    certNo: '',
+    issuedAt: today,
+    expiresAt: addYearsYmd(today, defaultCertYears('pollution')),
+    authority: '',
+  };
+};
 
 export default function HseCertificatesPage() {
   const { t, i18n } = useTranslation();

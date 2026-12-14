@@ -24,6 +24,7 @@ import {
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
 import { Badge } from '#components/ui/badge';
+import { PersonnelContractChart } from '#components/module-charts';
 
 type EmployeeRow = {
   id: string;
@@ -134,12 +135,12 @@ export default function PersonnelOverviewPage() {
         description={t('dashboard.people.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
-      <DashboardMetricGrid className='xl:grid-cols-5'>
+      <DashboardMetricGrid className='grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5'>
         {employees.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.activeEmployees')}
             value={activeEmployees.data}
-            isLoading={activeEmployees.isPending}
+            isLoading={activeEmployees.isLoading}
             icon={Contact}
             to='/functions/personnel/employees?status=active'
           />
@@ -148,7 +149,7 @@ export default function PersonnelOverviewPage() {
           <DashboardMetric
             label={t('dashboard.people.metrics.pendingChanges')}
             value={pendingChanges.data}
-            isLoading={pendingChanges.isPending}
+            isLoading={pendingChanges.isLoading}
             icon={ArrowLeftRight}
             to='/functions/personnel/changes?status=pending'
           />
@@ -157,7 +158,7 @@ export default function PersonnelOverviewPage() {
           <DashboardMetric
             label={t('dashboard.people.metrics.employments')}
             value={employmentCount.data}
-            isLoading={employmentCount.isPending}
+            isLoading={employmentCount.isLoading}
             icon={FileUser}
             to='/functions/personnel/employments'
           />
@@ -166,7 +167,7 @@ export default function PersonnelOverviewPage() {
           <DashboardMetric
             label={t('dashboard.people.metrics.assignments')}
             value={assignmentCount.data}
-            isLoading={assignmentCount.isPending}
+            isLoading={assignmentCount.isLoading}
             icon={BriefcaseBusiness}
             to='/functions/personnel/assignments'
           />
@@ -175,12 +176,18 @@ export default function PersonnelOverviewPage() {
           <DashboardMetric
             label={t('dashboard.people.metrics.contracts')}
             value={contractExpiries.data}
-            isLoading={contractExpiries.isPending}
+            isLoading={contractExpiries.isLoading}
             icon={CalendarClock}
             to='/functions/personnel/employments'
           />
         ) : null}
       </DashboardMetricGrid>
+      {employments.can ? (
+        <PersonnelContractChart
+          contracts={recentContracts.data ?? []}
+          loading={recentContracts.isLoading}
+        />
+      ) : null}
       {employments.can ? (
         <DashboardTableCard
           title={t('dashboard.people.contractExpiries')}

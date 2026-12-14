@@ -69,6 +69,14 @@ import {
   executionRepo as repo,
   executionCompany,
 } from '../providers/execution-access.js';
+import { databaseManagerToken } from '@nocobase/db';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  deliverInAppSafe,
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import { inventoryError as fail } from '../providers/inventory-quantity.js';
 
 type Env = AuthEnv &
@@ -88,6 +96,10 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
       transfers = app.container.resolve(stockTransferServiceToken),
       counts = app.container.resolve(stockCountServiceToken),
       materials = app.container.resolve(supplyChainMaterialServiceToken),
+      db = app.container.resolve(databaseManagerToken),
+      inAppStore = app.container.has(inAppNotificationStoreToken)
+        ? app.container.resolve(inAppNotificationStoreToken)
+        : undefined,
       p = (c: Context<Env>) => c.get('executionPolicies'),
       actor = (c: Context<Env>) => ({ id: c.get('auth')!.user.id }),
       errors = {
@@ -702,45 +714,95 @@ const warehousePageKeys = (
           async (c) => {
             const id = c.req.valid('param').id,
               input = c.req.valid('json');
-            if (kind === 'stockDocuments')
-              return c.json({
-                data:
-                  action === 'post'
-                    ? await warehouse.post(id, input, actor(c), await access(c))
-                    : await warehouse.fire(
-                        id,
-                        action as
-                          | 'submit'
-                          | 'approve'
-                          | 'return'
-                          | 'withdraw'
-                          | 'revise'
-                          | 'cancel'
-                          | 'reassign',
-                        input,
-                        actor(c),
-                        await access(c),
-                      ),
+            const authUser = c.get('auth')!.user;
+            const actorName =
+              (typeof authUser.name === 'string' && authUser.name) ||
+              (typeof authUser.email === 'string' ? authUser.email : '');
+            let delegatedFrom: { id: string | null; name: string | null } = {
+              id: null,
+              name: null,
+            };
+            if (action === 'approve') {
+              let gateDomain =
+                kind === 'stockTransfers'
+                  ? 'transfer'
+                  : kind === 'stockCounts'
+                    ? 'count'
+                    : 'inbound';
+              if (kind === 'stockDocuments') {
+                const docRow = (await db
+                  .repository('stockDocuments')
+                  .findOne({ filter: { id } })
+                  .catch(() => null)) as Record<string, unknown> | null;
+                if (docRow?.direction === 'outbound') gateDomain = 'outbound';
+              }
+              const gate = await enforceDirectApproveStageGate(db, {
+                domain: gateDomain,
+                entityId: id,
+                actorUserId: String(authUser.id),
+                actorName,
+                comment: typeof input.reason === 'string' ? input.reason : null,
+                inAppStore,
               });
-            if (kind === 'stockTransfers')
-              return c.json({
-                data: await transfers.fire(
-                  id,
-                  action as
-                    | 'submit'
-                    | 'approve'
-                    | 'return'
-                    | 'withdraw'
-                    | 'revise'
-                    | 'cancel'
-                    | 'reassign',
-                  input,
-                  actor(c),
-                  p(c),
-                ),
-              });
-            return c.json({
-              data: await counts.fire(
+              if (gate.intercepted) {
+                if (gate.denied) {
+                  throw new ApiError({
+                    status: 'FAILED_PRECONDITION',
+                    domain: 'approvals',
+                    reason: 'STAGE_NOT_ASSIGNED',
+                    message: gate.message,
+                  });
+                }
+                return c.json({
+                  data: {
+                    id,
+                    status: 'pending',
+                    stageAdvanced: gate.stageAdvanced,
+                    nextStageName: gate.nextStageName,
+                  },
+                });
+              }
+              delegatedFrom = {
+                id: gate.onBehalfOfUserId,
+                name: gate.onBehalfOfName,
+              };
+            }
+            let data: unknown;
+            if (kind === 'stockDocuments') {
+              data =
+                action === 'post'
+                  ? await warehouse.post(id, input, actor(c), await access(c))
+                  : await warehouse.fire(
+                      id,
+                      action as
+                        | 'submit'
+                        | 'approve'
+                        | 'return'
+                        | 'withdraw'
+                        | 'revise'
+                        | 'cancel'
+                        | 'reassign',
+                      input,
+                      actor(c),
+                      await access(c),
+                    );
+            } else if (kind === 'stockTransfers') {
+              data = await transfers.fire(
+                id,
+                action as
+                  | 'submit'
+                  | 'approve'
+                  | 'return'
+                  | 'withdraw'
+                  | 'revise'
+                  | 'cancel'
+                  | 'reassign',
+                input,
+                actor(c),
+                p(c),
+              );
+            } else {
+              data = await counts.fire(
                 id,
                 action as
                   | 'start'
@@ -753,8 +815,96 @@ const warehousePageKeys = (
                 input,
                 actor(c),
                 p(c),
-              ),
-            });
+              );
+            }
+            const rec = (data ?? {}) as Record<string, unknown>;
+            const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+            const isOut = rec.direction === 'outbound';
+            const domain =
+              kind === 'stockDocuments'
+                ? isOut
+                  ? 'outbound'
+                  : 'inbound'
+                : kind === 'stockTransfers'
+                  ? 'transfer'
+                  : 'count';
+            const code =
+              typeof rec.code === 'string' && rec.code
+                ? rec.code
+                : id.slice(0, 8);
+            const title =
+              (typeof rec.notes === 'string' && rec.notes) || code;
+            const suffix = sid ? `?subjectId=${encodeURIComponent(sid)}` : '';
+            const detailUrl =
+              kind === 'stockDocuments'
+                ? `/functions/warehouse/${isOut ? 'outbounds' : 'inbounds'}/${id}${suffix}`
+                : kind === 'stockTransfers'
+                  ? `/functions/warehouse/transfers/${id}${suffix}`
+                  : `/functions/warehouse/counts/${id}${suffix}`;
+            if (action === 'submit') {
+              await onApprovalSubmitted(db, {
+                domain,
+                entityId: id,
+                subjectId: sid,
+                code,
+                title,
+                initiatorUserId: String(authUser.id),
+                initiatorName: actorName,
+                detailUrl,
+                inAppStore,
+              });
+            } else if (
+              action === 'approve' ||
+              action === 'return' ||
+              action === 'withdraw' ||
+              action === 'cancel'
+            ) {
+              await onApprovalDecided(db, {
+                domain,
+                entityId: id,
+                subjectId: sid,
+                code,
+                title,
+                action,
+                actorUserId: String(authUser.id),
+                actorName,
+                onBehalfOfUserId: delegatedFrom.id,
+                onBehalfOfName: delegatedFrom.name,
+                comment: typeof input.reason === 'string' ? input.reason : null,
+                detailUrl,
+                initiatorUserId:
+                  typeof rec.createdBy === 'string' ? rec.createdBy : null,
+                inAppStore,
+              });
+            } else if (
+              action === 'post' &&
+              kind === 'stockDocuments' &&
+              rec.kind === 'issue' &&
+              typeof rec.issueRequestId === 'string' &&
+              rec.issueRequestId &&
+              inAppStore
+            ) {
+              const reqRow = (await db
+                .repository('materialIssueRequests')
+                .findOne({ filter: { id: rec.issueRequestId } })
+                .catch(() => null)) as Record<string, unknown> | null;
+              const recipientUid =
+                typeof reqRow?.recipientAccountId === 'string'
+                  ? reqRow.recipientAccountId
+                  : typeof reqRow?.requesterAccountId === 'string'
+                    ? reqRow.requesterAccountId
+                    : '';
+              if (recipientUid && recipientUid !== String(authUser.id)) {
+                await deliverInAppSafe(
+                  inAppStore,
+                  [recipientUid],
+                  `领用出库已过账待签收：${code}`,
+                  `仓库已发放领用物料（出库单 ${code}），请前往领用申请页确认签收。`,
+                  `issue-posted:${id}`,
+                );
+              }
+            }
+            return c.json({ data });
           },
         );
     }

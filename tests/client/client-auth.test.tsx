@@ -97,10 +97,14 @@ describe('application authentication pages', () => {
       name: 'About this application',
     });
     expect(panel).toHaveClass('hidden', 'xl:block');
-    expect(panel).toHaveTextContent('AI-native application platform');
-    expect(panel).toHaveTextContent('AI-native frontend');
-    expect(panel).toHaveTextContent('NocoBase foundation');
-    expect(panel).toHaveTextContent('Freedom above. Confidence below.');
+    expect(panel).toHaveTextContent(
+      'Qinwang Group · Enterprise Resource Planning',
+    );
+    expect(panel).toHaveTextContent('End-to-End Operations');
+    expect(panel).toHaveTextContent('Enterprise Access & Controls');
+    expect(panel).toHaveTextContent(
+      'Qinwang Tech Group · Digital Operations Platform',
+    );
   });
 
   it('shows the action error', () => {

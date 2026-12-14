@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardCheck, Plus } from 'lucide-react';
+import { playErrorFeedback, playSuccessFeedback } from '#lib/field-feedback';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -63,6 +64,7 @@ const lines = (value: string) =>
 export default function HseInspectionsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pageFields = usePageFieldVisibility('hse-inspections');
@@ -82,6 +84,9 @@ export default function HseInspectionsPage() {
   } | null>(null);
   const [findingsCount, setFindingsCount] = useState('0');
   const [note, setNote] = useState('');
+  const [checkStates, setCheckStates] = useState<
+    Record<number, 'pass' | 'fail' | 'na'>
+  >({});
   const [params] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '';
   const options = useQuery({
@@ -152,17 +157,35 @@ export default function HseInspectionsPage() {
           });
     },
     onSuccess: () => {
+      playSuccessFeedback();
       setOpen(false);
       setEditing(null);
       setForm(emptyForm());
       void queryClient.invalidateQueries({ queryKey: ['hse-inspections'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
+      toaster.show({ type: 'success', title: t('hse.save') });
+    },
+    onError: () => {
+      playErrorFeedback();
     },
   });
   const complete = useMutation({
     retry: false,
     mutationFn: (goToHazard: boolean) => {
       if (!transition) throw new Error('No transition selected');
+      const failedItems = transition.row.checklist
+        .map((item, idx) =>
+          checkStates[idx] === 'fail' ? `${idx + 1}. ${item}` : null,
+        )
+        .filter((v): v is string => Boolean(v));
+      const combinedNote = [
+        note.trim(),
+        failedItems.length > 0
+          ? `${t('enterprise.frontline.checklistFail')}: ${failedItems.join('; ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
       return api
         .request({
           path: `hse/inspections/${transition.row.id}/transitions`,
@@ -171,23 +194,31 @@ export default function HseInspectionsPage() {
             version: transition.row.version,
             action: 'complete',
             findingsCount: Number(findingsCount) || 0,
-            note: note.trim() || undefined,
+            note: combinedNote || undefined,
           },
         })
-        .then(() => ({ row: transition.row, goToHazard }));
+        .then(() => ({ row: transition.row, goToHazard, combinedNote }));
     },
-    onSuccess: ({ row, goToHazard }) => {
+    onSuccess: ({ row, goToHazard, combinedNote }) => {
+      playSuccessFeedback();
       setTransition(null);
+      setCheckStates({});
       void queryClient.invalidateQueries({ queryKey: ['hse-inspections'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
+      toaster.show({ type: 'success', title: t('hse.action.complete') });
       if (goToHazard) {
         const next = new URLSearchParams();
         if (row.subjectId) next.set('subjectId', row.subjectId);
         next.set('source', 'inspection');
         next.set('sourceRef', row.id);
         if (row.unitId) next.set('unitId', row.unitId);
+        if (row.inspectorId) next.set('inspectorId', row.inspectorId);
+        if (combinedNote) next.set('description', combinedNote);
         void navigate(`/functions/hse/hazards?${next.toString()}`);
       }
+    },
+    onError: () => {
+      playErrorFeedback();
     },
   });
   const openCreate = () => {
@@ -221,6 +252,11 @@ export default function HseInspectionsPage() {
   const openComplete = (row: HseInspection) => {
     setFindingsCount(String(row.findingsCount ?? 0));
     setNote('');
+    const init: Record<number, 'pass' | 'fail' | 'na'> = {};
+    row.checklist.forEach((_, idx) => {
+      init[idx] = 'pass';
+    });
+    setCheckStates(init);
     setTransition({ row, action: 'complete' });
   };
   const knownErrorCodes = [
@@ -637,6 +673,71 @@ export default function HseInspectionsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
+            {transition && transition.row.checklist.length > 0 ? (
+              <div className='grid max-h-60 gap-2 overflow-y-auto rounded-lg border bg-muted/20 p-2.5'>
+                {transition.row.checklist
+                  .reduce<{ key: string; text: string; idx: number }[]>(
+                    (acc, item, idx) => {
+                      const seen = acc.filter((x) => x.text === item).length;
+                      acc.push({ key: `${item}::${seen}`, text: item, idx });
+                      return acc;
+                    },
+                    [],
+                  )
+                  .map(({ key, text: item, idx }) => {
+                    const state = checkStates[idx] ?? 'pass';
+                    const updateState = (nextVal: 'pass' | 'fail' | 'na') => {
+                      const updated = { ...checkStates, [idx]: nextVal };
+                      setCheckStates(updated);
+                      const fails = Object.values(updated).filter(
+                        (v) => v === 'fail',
+                      ).length;
+                      setFindingsCount(String(fails));
+                    };
+                    return (
+                      <div
+                        key={key}
+                        className='flex flex-col gap-1.5 rounded-md border bg-background px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between'
+                      >
+                      <span className='text-xs leading-snug'>
+                        {idx + 1}. {item}
+                      </span>
+                      <div className='flex shrink-0 items-center gap-1'>
+                        <Button
+                          type='button'
+                          size='sm'
+                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                          variant={state === 'pass' ? 'default' : 'outline'}
+                          onClick={() => updateState('pass')}
+                        >
+                          {t('enterprise.frontline.checklistPass')}
+                        </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                          variant={
+                            state === 'fail' ? 'destructive' : 'outline'
+                          }
+                          onClick={() => updateState('fail')}
+                        >
+                          {t('enterprise.frontline.checklistFail')}
+                        </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                          variant={state === 'na' ? 'secondary' : 'outline'}
+                          onClick={() => updateState('na')}
+                        >
+                          {t('enterprise.frontline.checklistNa')}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
             <label className='grid gap-1.5 text-sm'>
               <span>{t('hse.fields.findingsCount')}</span>
               <Input

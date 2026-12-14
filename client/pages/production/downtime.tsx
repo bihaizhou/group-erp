@@ -375,33 +375,61 @@ export default function ProductionDowntimePage() {
                       </td>
                     ) : null}
                     <td className='py-2'>
-                      {row.status === 'open' ? (
-                        <div className='flex flex-wrap gap-2'>
+                      <div className='flex flex-wrap gap-2'>
+                        {row.equipmentId ? (
                           <Button
                             variant='outline'
                             size='sm'
-                            disabled={!access.canManage}
-                            onClick={() => {
-                              setClosingRow(row);
-                              setEndedAt(nowInput());
-                              setResolution('');
-                            }}
+                            nativeButton={false}
+                            render={
+                              <Link
+                                to={`/functions/production/equipment?${new URLSearchParams(
+                                  {
+                                    tab: 'orders',
+                                    ...(urlSubjectId
+                                      ? { subjectId: urlSubjectId }
+                                      : {}),
+                                    ...(selectedUnit
+                                      ? { unitId: selectedUnit }
+                                      : {}),
+                                    equipmentId: row.equipmentId,
+                                    description: row.description,
+                                  },
+                                ).toString()}`}
+                              />
+                            }
                           >
-                            {t('production.downtimeClose')}
+                            {t('production.reportOrder')}
                           </Button>
-                          <Button
-                            variant='outline'
-                            size='sm'
-                            disabled={!access.canManage}
-                            onClick={() => {
-                              setCancellingRow(row);
-                              setCancelReason('');
-                            }}
-                          >
-                            {t('production.downtimeCancel')}
-                          </Button>
-                        </div>
-                      ) : null}
+                        ) : null}
+                        {row.status === 'open' ? (
+                          <>
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              disabled={!access.canManage}
+                              onClick={() => {
+                                setClosingRow(row);
+                                setEndedAt(nowInput());
+                                setResolution('');
+                              }}
+                            >
+                              {t('production.downtimeClose')}
+                            </Button>
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              disabled={!access.canManage}
+                              onClick={() => {
+                                setCancellingRow(row);
+                                setCancelReason('');
+                              }}
+                            >
+                              {t('production.downtimeCancel')}
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))

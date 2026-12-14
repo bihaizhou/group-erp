@@ -2,8 +2,9 @@ import { useAuthenticationErrorResolver } from '@nocobase/app-plugin-authenticat
 import { useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
-import { LogOut, UserRound } from 'lucide-react';
+import { LogOut, UserCog, UserRound } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
+import { OPEN_ACCOUNT_CENTER_EVENT } from '#components/account-center-dialog';
 
 import {
   DropdownMenu,
@@ -73,6 +74,15 @@ export function UserMenu(): ReactElement {
           ) : null}
         </div>
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() =>
+            window.dispatchEvent(new CustomEvent(OPEN_ACCOUNT_CENTER_EVENT))
+          }
+          className='gap-2'
+        >
+          <UserCog className='size-4' />
+          {t('enterprise.accountCenter.menuItem')}
+        </DropdownMenuItem>
         <LanguageSwitcher />
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -121,15 +131,33 @@ export function UserMenu(): ReactElement {
   );
 }
 
+const ROLE_TITLE_PATTERN =
+  /(?:项目|集团|总部|管理员|操作员|操作工|采购员|销售员|司磅员|班组长|主管|专员|出纳|厂长|副总|总监|审核人|审定|待定岗|仓管|安环|资产|人事|行政|财务|生产|运营|质量|检验|系统|员工|自助|经理|财务会计|主数据)/u;
+
 function getInitials(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) {
     return '?';
   }
-  // When a display name carries a role prefix like "项目采购员(郑采购)" or "一线操作工（赵大勇）",
-  // extract the person's actual name inside parentheses so different plant users don't all show "项".
-  const inner = /[（(]([^()（）]+)[)）]\s*$/u.exec(trimmed)?.[1]?.trim();
-  const target = inner || trimmed;
+  // Handle both "黄会计（项目财务会计）" (person before parens) and "项目采购员（郑采购）"
+  // (role prefix before parens) so every plant employee shows their own surname initial.
+  const parenMatch = /^([^()（）]+?)\s*[（(]([^()（）]+)[)）]\s*$/u.exec(
+    trimmed,
+  );
+  let target = trimmed;
+  if (parenMatch) {
+    const outer = parenMatch[1]?.trim() ?? '';
+    const inner = parenMatch[2]?.trim() ?? '';
+    const outerIsRole = ROLE_TITLE_PATTERN.test(outer) && outer.length >= 4;
+    const innerIsRole = ROLE_TITLE_PATTERN.test(inner) || inner.length >= 4;
+    if (outer && innerIsRole && !outerIsRole) {
+      target = outer;
+    } else if (inner && outerIsRole && !innerIsRole) {
+      target = inner;
+    } else {
+      target = outer || inner || trimmed;
+    }
+  }
   const words = target.split(/\s+/).filter(Boolean);
   if (words.length === 0) {
     return '?';

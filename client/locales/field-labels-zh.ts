@@ -137,4 +137,12 @@ export const fieldLabel = {
   recordName: '记录名称',
   actorId: '操作人',
   fields: '字段值',
+  contactName: '联系人',
+  contactPhone: '联系电话',
+  contactEmail: '联系邮箱',
+  taxNumber: '纳税人识别号',
+  bankName: '开户银行',
+  bankAccount: '银行账号',
+  address: '注册/收发货地址',
+  idempotencyKey: '幂等防重键',
 };

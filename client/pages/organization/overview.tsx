@@ -135,9 +135,13 @@ function SubjectTree({
             <summary className='flex cursor-pointer list-none items-center gap-2 rounded-lg p-2 hover:bg-muted'>
               <ChevronRightIcon className='size-4 shrink-0 transition-transform group-open:rotate-90' />
               <Building2 className='size-4 shrink-0' />
-              <span className='min-w-0 break-words text-sm font-medium'>
+              <Link
+                to={`/organization/subjects/${row.id}`}
+                onClick={(event) => event.stopPropagation()}
+                className='min-w-0 break-words text-sm font-medium text-primary underline-offset-4 hover:underline'
+              >
                 {row.name}
-              </span>
+              </Link>
               <OrgStatus status={row.status} />
             </summary>
             <div className='ml-4 border-l pl-3'>
@@ -180,7 +184,13 @@ function UnitTree({
             <details open>
               <summary className='flex cursor-pointer items-center gap-2 p-2 text-sm'>
                 <Layers className='size-4 shrink-0' />
-                <span className='break-words'>{row.name}</span>
+                <Link
+                  to={`/organization/units/${row.id}`}
+                  onClick={(event) => event.stopPropagation()}
+                  className='break-words text-primary underline-offset-4 hover:underline'
+                >
+                  {row.name}
+                </Link>
                 <OrgStatus status={row.status} />
               </summary>
               <div className='ml-4 border-l pl-3'>
@@ -193,7 +203,12 @@ function UnitTree({
                         key={p.id}
                       >
                         <BriefcaseBusiness className='size-4 shrink-0' />
-                        <span className='break-words'>{p.name}</span>
+                        <Link
+                          to={`/organization/positions/${p.id}`}
+                          className='break-words text-primary underline-offset-4 hover:underline'
+                        >
+                          {p.name}
+                        </Link>
                         <OrgStatus status={p.status} />
                       </li>
                     ))}

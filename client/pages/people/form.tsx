@@ -666,7 +666,11 @@ function RecordForm({
       });
       await refresh(result.data, kind);
       onDirty(false);
-      if (thenSubmit && !record && kind === 'changes') {
+      if (
+        thenSubmit &&
+        (!record || record.status === 'draft') &&
+        kind === 'changes'
+      ) {
         try {
           const fired = await api.request<{ data: Row }>({
             path: `people/${kind}/${result.data.id}/fire`,

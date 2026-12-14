@@ -144,7 +144,11 @@ export default function ExecutionAction() {
     };
     try {
       const result = await api.request<{
-        data: Partial<ExecutionRecord> & { id: string };
+        data: Partial<ExecutionRecord> & {
+          id: string;
+          stageAdvanced?: boolean;
+          nextStageName?: string | null;
+        };
       }>({
         path: `${config.api}/${id}/${action}`,
         method: 'POST',
@@ -158,7 +162,11 @@ export default function ExecutionAction() {
       );
       toast.show({
         type: 'success',
-        title: t(ui('actionSucceeded'), { action: actionLabel }),
+        title: result.data.stageAdvanced
+          ? t('enterprise.inbox.stageAdvanced', {
+              stage: result.data.nextStageName ?? '',
+            })
+          : t(ui('actionSucceeded'), { action: actionLabel }),
       });
       try {
         await completeRead();

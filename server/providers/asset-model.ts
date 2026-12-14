@@ -104,6 +104,14 @@ export const assetReturn = z
   .strict();
 export type AssetReturn = z.infer<typeof assetReturn>;
 
+export const assetMaintenance = z
+  .object({
+    version,
+    note: optionalText(1000),
+  })
+  .strict();
+export type AssetMaintenance = z.infer<typeof assetMaintenance>;
+
 export const assetBatchAssign = z
   .object({
     ids: z.array(id).min(1).max(200),

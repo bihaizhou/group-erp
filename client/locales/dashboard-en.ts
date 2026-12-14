@@ -49,7 +49,7 @@ export const dashboard = {
   people: {
     title: 'Personnel dashboard',
     description:
-      'A group-wide view of the personnel records and changes that keep the functional personnel pages moving.',
+      'Overview of employee records, contracts, and personnel changes within your scope.',
     metrics: {
       activeEmployees: 'Active employees',
       pendingChanges: 'Changes awaiting review',

@@ -7,6 +7,12 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
+import {
+  enforceDirectApproveStageGate,
+  onApprovalDecided,
+  onApprovalSubmitted,
+} from '../providers/approval-orchestrator.js';
 import { databaseManagerToken } from '@nocobase/db';
 import {
   ApiError,
@@ -32,6 +38,7 @@ import {
   assetIdParams,
   assetQuery,
   assetReturn,
+  assetMaintenance,
   assetScrapDecision,
   assetScrapRequest,
   assetUpdate,
@@ -105,6 +112,9 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       auth = app.container.resolve(authenticationToken),
       authz = app.container.resolve(authorizationToken),
       db = app.container.resolve(databaseManagerToken),
+      inAppStore = app.container.has(inAppNotificationStoreToken)
+        ? app.container.resolve(inAppNotificationStoreToken)
+        : undefined,
       router = new Hono<Env>();
     router.use('*', auth.required(), authz.middleware());
     const actor = (c: Context<Env>) => ({
@@ -374,6 +384,48 @@ export const assetRoutes: AppApiRouteContribution<Application> =
     }
 
     router.post(
+      '/:id/maintenance',
+      allowed('manage'),
+      describe(
+        'assetSendToMaintenance',
+        'Send a fixed asset to maintenance',
+        dataResponse(object),
+      ),
+      apiValidator('param', assetIdParams),
+      apiValidator('json', assetMaintenance),
+      async (c) =>
+        c.json({
+          data: await service.sendToMaintenance(
+            actor(c),
+            c.req.valid('param').id,
+            c.req.valid('json'),
+            await scoped(c),
+          ),
+        }),
+    );
+
+    router.post(
+      '/:id/complete-maintenance',
+      allowed('manage'),
+      describe(
+        'assetCompleteMaintenance',
+        'Mark a fixed asset maintenance completed and restore availability',
+        dataResponse(object),
+      ),
+      apiValidator('param', assetIdParams),
+      apiValidator('json', assetMaintenance),
+      async (c) =>
+        c.json({
+          data: await service.completeMaintenance(
+            actor(c),
+            c.req.valid('param').id,
+            c.req.valid('json'),
+            await scoped(c),
+          ),
+        }),
+    );
+
+    router.post(
       '/:id/scrap/request',
       allowed('manage'),
       describe(
@@ -384,12 +436,40 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', assetIdParams),
       apiValidator('json', assetScrapRequest),
       async (c) => {
+        const id = c.req.valid('param').id;
+        const body = c.req.valid('json');
         const data = await service.requestScrap(
           actor(c),
-          c.req.valid('param').id,
-          c.req.valid('json'),
+          id,
+          body,
           await scoped(c),
         );
+        const rec = data as unknown as Record<string, unknown>;
+        const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+        const code =
+          typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
+        const title =
+          (typeof rec.name === 'string' && rec.name) || code;
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        await onApprovalSubmitted(db, {
+          domain: 'asset_scrap',
+          entityId: id,
+          subjectId: sid,
+          code,
+          title,
+          amount:
+            typeof rec.originalCost === 'string' ||
+            typeof rec.originalCost === 'number'
+              ? rec.originalCost
+              : null,
+          initiatorUserId: String(authUser.id),
+          initiatorName: actorName,
+          detailUrl: `/functions/assets${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`,
+          inAppStore,
+        });
         return c.json({ data });
       },
     );
@@ -404,13 +484,80 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', assetIdParams),
       apiValidator('json', assetScrapDecision),
-      async (c) => {
+      async (c): Promise<Response> => {
+        const id = c.req.valid('param').id;
+        const body = c.req.valid('json');
+        const authUser = c.get('auth')!.user;
+        const actorName =
+          (typeof authUser.name === 'string' && authUser.name) ||
+          (typeof authUser.email === 'string' ? authUser.email : '');
+        let delegatedFrom: { id: string | null; name: string | null } = {
+          id: null,
+          name: null,
+        };
+        if (body.approve) {
+          const gate = await enforceDirectApproveStageGate(db, {
+            domain: 'asset_scrap',
+            entityId: id,
+            actorUserId: String(authUser.id),
+            actorName,
+            comment: body.note ?? null,
+            inAppStore,
+          });
+          if (gate.intercepted) {
+            if (gate.denied) {
+              throw new ApiError({
+                status: 'FAILED_PRECONDITION',
+                domain: 'approvals',
+                reason: 'STAGE_NOT_ASSIGNED',
+                message: gate.message,
+              });
+            }
+            return c.json({
+              data: {
+                id,
+                scrapPending: true,
+                stageAdvanced: gate.stageAdvanced,
+                nextStageName: gate.nextStageName,
+              },
+            });
+          }
+          delegatedFrom = {
+            id: gate.onBehalfOfUserId,
+            name: gate.onBehalfOfName,
+          };
+        }
         const data = await service.decideScrap(
           actor(c),
-          c.req.valid('param').id,
-          c.req.valid('json'),
+          id,
+          body,
           await scoped(c),
         );
+        const rec = data as unknown as Record<string, unknown>;
+        const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
+        const code =
+          typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
+        const title =
+          (typeof rec.name === 'string' && rec.name) || code;
+        await onApprovalDecided(db, {
+          domain: 'asset_scrap',
+          entityId: id,
+          subjectId: sid,
+          code,
+          title,
+          action: body.approve ? 'approve' : 'reject',
+          actorUserId: String(authUser.id),
+          actorName,
+          onBehalfOfUserId: delegatedFrom.id,
+          onBehalfOfName: delegatedFrom.name,
+          comment: body.note ?? null,
+          detailUrl: `/functions/assets${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`,
+          initiatorUserId:
+            typeof rec.scrapRequestedBy === 'string'
+              ? rec.scrapRequestedBy
+              : null,
+          inAppStore,
+        });
         return c.json({ data });
       },
     );

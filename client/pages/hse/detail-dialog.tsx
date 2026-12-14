@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   Dialog,
@@ -109,10 +110,24 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
                 value={hazard.discoveredAt.slice(0, 10)}
               />
               {hazard.sourceRef ? (
-                <Field
-                  label={t('hse.fields.sourceRef')}
-                  value={hazard.sourceRef}
-                />
+                <div>
+                  <span className='text-muted-foreground'>
+                    {t('hse.fields.sourceRef')}
+                  </span>
+                  <p>
+                    <Link
+                      className='font-medium text-primary underline-offset-4 hover:underline'
+                      onClick={onClose}
+                      to={`/functions/hse/inspections${hazard.subjectId ? `?subjectId=${encodeURIComponent(hazard.subjectId)}` : ''}`}
+                    >
+                      {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
+                        hazard.sourceRef,
+                      )
+                        ? `${t('hse.inspections')} (${hazard.sourceRef.slice(0, 8)})`
+                        : hazard.sourceRef}
+                    </Link>
+                  </p>
+                </div>
               ) : null}
               <Field
                 label={t('hse.fields.location')}

@@ -29,6 +29,7 @@ export type OperationsSource =
   'hse' | 'production' | 'warehouse' | 'sales' | 'procurement' | 'people';
 export type OperationsScope = {
   readAll: boolean;
+  manage?: boolean;
   /**
    * Per-source-module read grants. The overview aggregates source tables
    * directly, so a block is only computed (and its tables only read) when
@@ -196,9 +197,18 @@ export class OperationsService {
           principal,
         );
         if (company) {
-          if (requested && requested !== company)
-            throw new OperationsError('OPERATIONS_FORBIDDEN');
-          return company;
+          // Group HQ operations admins (employed at a 'group' entity with readAll + manage)
+          // are authorized to supervise and log targets/issues across all active subsidiaries.
+          const ownSubject = await this.database
+            .repository('orgSubjects')
+            .findOne({ filter: { id: company } });
+          const isGroupHqAdmin =
+            Boolean(scope.manage) && text(ownSubject?.type) === 'group';
+          if (!isGroupHqAdmin) {
+            if (requested && requested !== company)
+              throw new OperationsError('OPERATIONS_FORBIDDEN');
+            return company;
+          }
         }
       }
       if (requested) {
@@ -439,17 +449,7 @@ export class OperationsService {
         source: 'warehouse',
         repository: 'stockBalances',
         limit: 20000,
-        base: (f) => [f.string('subjectId').notEmpty()],
-      },
-      {
-        key: 'receipts',
-        source: 'warehouse',
-        repository: 'stockDocuments',
-        limit: 20000,
-        base: (f) => [
-          f.string('kind').eq('productionReceipt'),
-          f.date('occurredOn').on(date),
-        ],
+        base: () => [],
       },
       {
         key: 'incidents',
@@ -509,42 +509,6 @@ export class OperationsService {
         ],
       },
       {
-        key: 'salesOrderLines',
-        source: 'sales',
-        repository: 'salesOrderLines',
-        limit: 50000,
-        base: (f) => [f.string('status').eq('active')],
-      },
-      {
-        key: 'purchaseOrderLines',
-        source: 'procurement',
-        repository: 'purchaseOrderLines',
-        limit: 50000,
-        base: (f) => [f.string('status').eq('active')],
-      },
-      {
-        key: 'salesShipments',
-        source: 'sales',
-        repository: 'stockDocuments',
-        limit: 20000,
-        base: (f) => [
-          f.string('kind').eq('salesShipment'),
-          f.date('occurredOn').on(date),
-          f.string('status').eq('posted'),
-        ],
-      },
-      {
-        key: 'purchaseReceipts',
-        source: 'procurement',
-        repository: 'stockDocuments',
-        limit: 20000,
-        base: (f) => [
-          f.string('kind').eq('purchaseReceipt'),
-          f.date('occurredOn').on(date),
-          f.string('status').eq('posted'),
-        ],
-      },
-      {
         key: 'maintenanceOrders',
         source: 'production',
         repository: 'prdMaintenanceOrders',
@@ -560,19 +524,14 @@ export class OperationsService {
         source: 'production',
         repository: 'prdDowntimeEvents',
         limit: 5000,
-        // Downtime rows stay whole: minutesToday aggregates every event that
-        // started on the business date, not only currently open ones.
-        base: (f) => [f.string('subjectId').notEmpty()],
+        base: () => [],
       },
       {
         key: 'assignments',
         source: 'people',
         repository: 'personnelAssignments',
         limit: 20000,
-        base: (f) => [
-          f.string('status').eq('active'),
-          f.string('personId').notEmpty(),
-        ],
+        base: (f) => [f.string('status').eq('active')],
       },
     ];
     if (subjectIds !== null && subjectIds.length === 0) {
@@ -583,9 +542,29 @@ export class OperationsService {
       };
     }
     const truncated = new Set<string>();
-    const tables = {} as OverviewTables;
-    await Promise.all(
-      specs.map(async ({ key, source, repository, limit, base }) => {
+    const tables = emptyOverviewTables();
+    const safeFindMany = async (
+      repository: string,
+      options?: Record<string, unknown>,
+    ): Promise<Record<string, unknown>[]> => {
+      try {
+        return await this.database
+          .repository(repository)
+          .findMany(options as never);
+      } catch (err) {
+        console.warn(
+          `[operations-service] failed to load table "${repository}":`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return [];
+      }
+    };
+
+    const needDayStockDocs =
+      can('warehouse') || can('sales') || can('procurement');
+
+    await Promise.all([
+      ...specs.map(async ({ key, source, repository, limit, base }) => {
         const permitted =
           source === null
             ? true
@@ -596,15 +575,19 @@ export class OperationsService {
           tables[key] = [];
           return;
         }
-        const rows = (await this.database.repository(repository).findMany({
-          filter: (f: FilterBuilder) => {
-            const nodes = base(f);
-            if (subjectIds !== null)
-              nodes.push(subjectIdIn(f, 'subjectId', subjectIds));
-            return f.and(nodes);
-          },
+        const rows = await safeFindMany(repository, {
+          ...(subjectIds !== null || base.length > 0
+            ? {
+                filter: (f: FilterBuilder) => {
+                  const nodes = base(f);
+                  if (subjectIds !== null)
+                    nodes.push(subjectIdIn(f, 'subjectId', subjectIds));
+                  return nodes.length === 1 ? nodes[0] : f.and(nodes);
+                },
+              }
+            : {}),
           limit: limit + 1,
-        })) as Record<string, unknown>[];
+        });
         if (rows.length > limit) {
           const label =
             source === null
@@ -616,17 +599,101 @@ export class OperationsService {
         }
         tables[key] = rows.length > limit ? rows.slice(0, limit) : rows;
       }),
-    );
-    const positions = can('people')
-      ? ((await this.database.repository('orgPositions').findMany({
-          filter: { status: 'active' },
-          limit: 5001,
-        })) as Record<string, unknown>[])
+      // Single merged scan of stockDocuments for the target date instead of 3 parallel 20k scans
+      needDayStockDocs
+        ? (async () => {
+            const docs = await safeFindMany('stockDocuments', {
+              filter: (f: FilterBuilder) => {
+                const nodes: FilterNode[] = [f.date('occurredOn').on(date)];
+                if (subjectIds !== null)
+                  nodes.push(subjectIdIn(f, 'subjectId', subjectIds));
+                return nodes.length === 1 ? nodes[0] : f.and(nodes);
+              },
+              limit: 20001,
+            });
+            if (docs.length > 20000) {
+              truncated.add('warehouse:receipts');
+              docs.length = 20000;
+            }
+            if (can('warehouse')) {
+              tables.receipts = docs.filter(
+                (r) => text(r.kind) === 'productionReceipt',
+              );
+            }
+            if (can('sales')) {
+              tables.salesShipments = docs.filter(
+                (r) =>
+                  text(r.kind) === 'salesShipment' &&
+                  text(r.status) === 'posted',
+              );
+            }
+            if (can('procurement')) {
+              tables.purchaseReceipts = docs.filter(
+                (r) =>
+                  text(r.kind) === 'purchaseReceipt' &&
+                  text(r.status) === 'posted',
+              );
+            }
+          })()
+        : Promise.resolve(),
+    ]);
+
+    // Only load order lines for the exact approved orders (eliminates 50k full-table scans!)
+    const approvedSalesIds = can('sales')
+      ? tables.salesOrders
+          .filter((r) => text(r.status) === 'approved')
+          .map((r) => text(r.id))
+          .filter(Boolean)
       : [];
+    const approvedPurchaseIds = can('procurement')
+      ? tables.purchaseOrders
+          .filter((r) => text(r.status) === 'approved')
+          .map((r) => text(r.id))
+          .filter(Boolean)
+      : [];
+
+    const [salesLines, purchaseLines, positions] = await Promise.all([
+      approvedSalesIds.length > 0
+        ? safeFindMany('salesOrderLines', {
+            filter: (f: FilterBuilder) =>
+              f.and([
+                f.string('status').eq('active'),
+                subjectIdIn(f, 'orderId', approvedSalesIds),
+              ]),
+            limit: 50001,
+          })
+        : Promise.resolve([]),
+      approvedPurchaseIds.length > 0
+        ? safeFindMany('purchaseOrderLines', {
+            filter: (f: FilterBuilder) =>
+              f.and([
+                f.string('status').eq('active'),
+                subjectIdIn(f, 'orderId', approvedPurchaseIds),
+              ]),
+            limit: 50001,
+          })
+        : Promise.resolve([]),
+      can('people')
+        ? safeFindMany('orgPositions', {
+            filter: { status: 'active' },
+            limit: 5001,
+          })
+        : Promise.resolve([]),
+    ]);
+    if (salesLines.length > 50000) {
+      truncated.add('sales:salesOrderLines');
+      salesLines.length = 50000;
+    }
+    if (purchaseLines.length > 50000) {
+      truncated.add('procurement:purchaseOrderLines');
+      purchaseLines.length = 50000;
+    }
     if (positions.length > 5000) {
       truncated.add('people:positions');
       positions.length = 5000;
     }
+    tables.salesOrderLines = salesLines;
+    tables.purchaseOrderLines = purchaseLines;
     return { tables, positions, truncated: [...truncated].sort() };
   }
 
@@ -949,10 +1016,24 @@ export class OperationsService {
     // `subjectRows` caps the list at the query's own limit; the whole
     // authorized batch is loaded here so a group larger than one IN-list
     // chunk still renders every company card.
-    const batch = subjects;
+    // Sort operating project companies ('company') before HQ ('group') so plant cards lead.
+    const batch = [...subjects].sort((a, b) => {
+      const rank = (row: Record<string, unknown>) =>
+        text(row.type) === 'company' ? 0 : text(row.type) === 'group' ? 2 : 1;
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      return text(a.name).localeCompare(text(b.name), 'zh-CN');
+    });
     const ids = batch.map((subject) => text(subject.id));
-    const names = new Map(
-      batch.map((subject) => [text(subject.id), text(subject.name)]),
+    const metaById = new Map(
+      batch.map((subject) => [
+        text(subject.id),
+        {
+          name: text(subject.name),
+          code: text(subject.code),
+          type: text(subject.type),
+        },
+      ]),
     );
     const { tables, positions, truncated } = await this.loadOverviewTables(
       ids,
@@ -970,17 +1051,22 @@ export class OperationsService {
         bucket[key].push(row);
       }
     }
-    const items = ids.map((id) =>
-      this.buildOverview(
-        id,
-        names.get(id) ?? id,
-        date,
-        buckets.get(id) ?? emptyOverviewTables(),
-        positions,
-        scope,
-        truncated,
-      ),
-    );
+    const items = ids.map((id) => {
+      const meta = metaById.get(id);
+      return {
+        ...this.buildOverview(
+          id,
+          meta?.name ?? id,
+          date,
+          buckets.get(id) ?? emptyOverviewTables(),
+          positions,
+          scope,
+          truncated,
+        ),
+        subjectCode: meta?.code ?? null,
+        subjectType: meta?.type ?? null,
+      };
+    });
     return { date, items };
   }
 

@@ -18,12 +18,23 @@ export function useModuleAccess(checks: readonly AccessCheck[]) {
     revision = useAuthorizationRevision(),
     [allowed, setAllowed] = useState<ReadonlySet<string>>(() => new Set()),
     [isPending, setIsPending] = useState(true);
+  const signature = JSON.stringify(
+    [
+      ...new Map(
+        checks.map((check) => [
+          accessKey(check),
+          { type: check.type, id: check.id, action: check.action },
+        ]),
+      ).values(),
+    ].sort((a, b) => accessKey(a).localeCompare(accessKey(b))),
+  );
   useEffect(() => {
     let cancelled = false;
+    const parsed = JSON.parse(signature) as AccessCheck[];
     void (async () => {
-      const unique = new Map(checks.map((check) => [accessKey(check), check])),
-        results = await Promise.all(
-          [...unique].map(async ([key, check]) => {
+      const results = await Promise.all(
+          parsed.map(async (check) => {
+            const key = accessKey(check);
             try {
               return (await client.can({
                 resource: { type: check.type, id: check.id },
@@ -46,6 +57,6 @@ export function useModuleAccess(checks: readonly AccessCheck[]) {
     return () => {
       cancelled = true;
     };
-  }, [client, revision, checks]);
+  }, [client, revision, signature]);
   return { allowed, isPending };
 }

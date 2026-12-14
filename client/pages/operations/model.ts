@@ -12,6 +12,8 @@ export type OperationsOverview = {
   date: string;
   subjectId: string | null;
   subjectName: string | null;
+  subjectCode?: string | null;
+  subjectType?: string | null;
   production: {
     reports: number;
     processed: string;

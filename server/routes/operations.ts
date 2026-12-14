@@ -195,6 +195,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         );
       return {
         readAll,
+        manage: await granted({ type: 'settings', id: 'operations' }, 'manage'),
         sources: {
           hse: await granted({ type: 'settings', id: 'hse' }, 'read'),
           production: await granted(

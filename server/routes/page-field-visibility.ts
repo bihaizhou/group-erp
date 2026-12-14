@@ -26,6 +26,7 @@ import {
   pageKeyVariants,
   rebuildFieldPoliciesFromPages,
 } from '../providers/page-field-visibility.js';
+import { recordSystemAudit } from '../providers/finance-governance.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 
@@ -246,6 +247,18 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
             permissionSetKey,
             userId,
           );
+        });
+        const actor = c.get('auth')!.user;
+        await recordSystemAudit(db, {
+          module: 'permissions',
+          entityType: 'pageFieldVisibility',
+          entityId: `${permissionSetKey}:${pageKey}`,
+          action: 'update',
+          actorId: String(actor.id),
+          actorName:
+            (typeof actor.name === 'string' && actor.name) ||
+            (typeof actor.email === 'string' ? actor.email : null),
+          summary: `更新权限集 ${permissionSetKey} 在页面 ${pageKey} 的字段可见性（模式：${mode ?? 'override'}，配置项 ${deduped.size} 个）`,
         });
         return c.json({
           data: await pageFieldVisibilityConfig(

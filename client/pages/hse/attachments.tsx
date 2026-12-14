@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Paperclip } from 'lucide-react';
+import { Camera, Paperclip } from 'lucide-react';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -44,7 +44,8 @@ export function HseAttachments({
     queryClient = useQueryClient(),
     [open, setOpen] = useState(false),
     [failed, setFailed] = useState(''),
-    inputRef = useRef<HTMLInputElement>(null);
+    inputRef = useRef<HTMLInputElement>(null),
+    cameraRef = useRef<HTMLInputElement>(null);
   const files = useQuery({
     queryKey: ['hse-files', scope, scopeId],
     enabled: open,
@@ -128,19 +129,44 @@ export function HseAttachments({
               </p>
             )}
             {canWrite ? (
-              <div className='grid gap-1'>
-                <input
-                  ref={inputRef}
-                  type='file'
-                  multiple
-                  accept='image/jpeg,image/png,image/webp,application/pdf'
-                  className='text-sm'
-                  onChange={(event) => {
-                    const selected = [...(event.target.files ?? [])];
-                    if (selected.length) upload.mutate(selected);
-                    event.target.value = '';
-                  }}
-                />
+              <div className='grid gap-2'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    className='min-h-10 sm:min-h-8'
+                    disabled={upload.isPending}
+                    onClick={() => cameraRef.current?.click()}
+                  >
+                    <Camera className='size-4' />
+                    {t('enterprise.frontline.cameraPhoto')}
+                  </Button>
+                  <input
+                    ref={cameraRef}
+                    type='file'
+                    multiple
+                    accept='image/*'
+                    capture='environment'
+                    className='hidden'
+                    onChange={(event) => {
+                      const selected = [...(event.target.files ?? [])];
+                      if (selected.length) upload.mutate(selected);
+                      event.target.value = '';
+                    }}
+                  />
+                  <input
+                    ref={inputRef}
+                    type='file'
+                    multiple
+                    accept='image/jpeg,image/png,image/webp,application/pdf'
+                    className='text-sm'
+                    onChange={(event) => {
+                      const selected = [...(event.target.files ?? [])];
+                      if (selected.length) upload.mutate(selected);
+                      event.target.value = '';
+                    }}
+                  />
+                </div>
                 <p className='text-xs text-muted-foreground'>
                   {t('hse.attachments.hint')}
                 </p>

@@ -5,11 +5,14 @@ import { useApiClient } from '@nocobase/app-client';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation } from 'react-router';
 import {
+  Download,
   MoreHorizontalIcon,
   PlusIcon,
   UsersRound,
   ArrowDownUp,
 } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
+import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -140,6 +143,23 @@ export default function PeopleList({ kind }: { kind: Kind }) {
             {data.data && (rows.length > 0 || filtered) && canWrite
               ? add
               : null}
+            {rows.length > 0 ? (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => {
+                  const csv = buildExcelCsv(rows, [
+                    { key: 'code', label: t('enterprise.print.code') },
+                    { key: 'name', label: t('enterprise.print.colName') },
+                    { key: 'status', label: t('enterprise.print.status') },
+                  ]);
+                  downloadCsvFile(`people-${kind}-${businessDate()}.csv`, csv);
+                }}
+              >
+                <Download className='size-4' />
+                {t('enterprise.print.exportExcel')}
+              </Button>
+            ) : null}
             <PeopleRefresh
               busy={data.isFetching || options.isFetching}
               onClick={() => {
@@ -308,7 +328,7 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                     </Button>
                   </TableHead>
                 ) : null}
-                <TableHead>
+                <TableHead className='sticky right-0 z-10 w-12 bg-hover text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                   <span className='sr-only'>{t('people.actions')}</span>
                 </TableHead>
               </TableRow>
@@ -326,7 +346,12 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                     </Link>
                   </TableCell>
                   {showColumn('code') ? (
-                    <TableCell>{row.code}</TableCell>
+                    <TableCell
+                      className='max-w-44 truncate font-mono text-xs'
+                      title={row.code}
+                    >
+                      {row.code}
+                    </TableCell>
                   ) : null}
                   {showColumn('subjectId') ? (
                     <TableCell>
@@ -373,11 +398,11 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                     </TableCell>
                   ) : null}
                   {showColumn('updatedAt') ? (
-                    <TableCell className='whitespace-nowrap'>
+                    <TableCell className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'>
                       {new Date(row.updatedAt).toLocaleString(i18n.language)}
                     </TableCell>
                   ) : null}
-                  <TableCell>
+                  <TableCell className='sticky right-0 z-10 w-12 bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         render={

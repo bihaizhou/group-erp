@@ -52,6 +52,13 @@ export const supplierResource: CompositeResource = {
           'code',
           'name',
           'registrationCode',
+          'contactName',
+          'contactPhone',
+          'contactEmail',
+          'taxNumber',
+          'bankName',
+          'bankAccount',
+          'address',
           'status',
         ]);
       if (

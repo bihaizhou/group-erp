@@ -1,4 +1,5 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import type { DatabaseManager } from '@nocobase/db';
 
 export type ImWebhookProvider = 'wecom' | 'dingtalk';
 
@@ -12,9 +13,11 @@ export interface ImAlertEvent {
     | 'weighbill_void'
     | 'hse_alert'
     | 'system_test';
+  subjectId?: string | null;
   companyName?: string;
   actorName?: string;
   summary: string;
+  actionUrl?: string;
   details?: Record<string, string | number | null | undefined>;
 }
 
@@ -22,6 +25,46 @@ export interface ImWebhookConfig {
   provider: ImWebhookProvider;
   url: string;
   secret?: string;
+}
+
+const ALLOWED_WEBHOOK_HOSTS: Readonly<Record<ImWebhookProvider, readonly string[]>> = {
+  dingtalk: ['oapi.dingtalk.com'],
+  wecom: ['qyapi.weixin.qq.com'],
+};
+
+const ALL_ALLOWED_WEBHOOK_HOSTS = new Set<string>([
+  ...ALLOWED_WEBHOOK_HOSTS.dingtalk,
+  ...ALLOWED_WEBHOOK_HOSTS.wecom,
+]);
+
+/**
+ * Validates that a webhook URL targets an official HTTPS DingTalk or WeCom
+ * endpoint only, preventing SSRF against internal network/metadata hosts.
+ */
+export function validateSafeWebhookUrl(
+  rawUrl: string,
+  provider?: ImWebhookProvider,
+): { ok: true; url: string; host: string } | { ok: false; error: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: 'Webhook URL 格式无效。' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: '安全拦截：Webhook 仅允许 HTTPS 协议。' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowed = provider
+    ? ALLOWED_WEBHOOK_HOSTS[provider].includes(host)
+    : ALL_ALLOWED_WEBHOOK_HOSTS.has(host);
+  if (!allowed) {
+    return {
+      ok: false,
+      error: `安全拦截：不允许的 Webhook 域名 (${host})，仅支持钉钉 (oapi.dingtalk.com) 或企业微信 (qyapi.weixin.qq.com) 官方地址。`,
+    };
+  }
+  return { ok: true, url: parsed.toString(), host };
 }
 
 const SEVERITY_BADGE: Record<ImAlertEvent['severity'], string> = {
@@ -70,6 +113,9 @@ export function buildImWebhookPayload(
       }
     }
   }
+  if (event.actionUrl) {
+    lines.push('', `[点击前往 ERP 处理](${event.actionUrl})`);
+  }
   const markdownText = lines.join('\n');
 
   if (provider === 'dingtalk') {
@@ -102,23 +148,117 @@ export function resolveImWebhookConfig(): ImWebhookConfig | null {
   return { provider, url, secret };
 }
 
+async function logImDelivery(
+  database: DatabaseManager | undefined,
+  entry: {
+    subjectId?: string | null;
+    channel: string;
+    category: string;
+    title: string;
+    targetUrl?: string | null;
+    status: 'sent' | 'failed' | 'skipped';
+    errorMessage?: string | null;
+    payloadSummary?: string | null;
+  },
+): Promise<void> {
+  if (!database) return;
+  try {
+    await database.repository('imNotificationLogs').createOne({
+      values: {
+        id: randomUUID(),
+        subjectId: entry.subjectId ?? null,
+        channel: entry.channel,
+        category: entry.category,
+        title: entry.title.slice(0, 255),
+        recipientUserId: null,
+        recipientExternalId: null,
+        targetUrl: entry.targetUrl ? entry.targetUrl.split('?')[0] : null,
+        status: entry.status,
+        errorMessage: entry.errorMessage ?? null,
+        payloadSummary: entry.payloadSummary?.slice(0, 1000) ?? null,
+        createdAt: new Date().toISOString(),
+      } as never,
+    });
+  } catch {
+    // Graceful skip when table is absent in minimal test harnesses
+  }
+}
+
 /**
- * Sends a WeCom/DingTalk notification asynchronously with timeout & 1 retry.
- * Never throws into business transactions when no webhook is configured or
- * external IM network is unreachable.
+ * Resolves the effective webhook config from DB (`orgDingtalkConfigs`) first,
+ * then falls back to process environment variables.
+ */
+export async function resolveEffectiveWebhookConfig(
+  database?: DatabaseManager,
+): Promise<ImWebhookConfig | null> {
+  if (database) {
+    try {
+      const cfg = (await database
+        .repository('orgDingtalkConfigs')
+        .findOne({ filter: { scopeKey: 'global' } })) as Record<
+        string,
+        unknown
+      > | null;
+      if (
+        cfg &&
+        cfg.enabled !== false &&
+        cfg.enableWebhookAlerts !== false &&
+        typeof cfg.webhookUrl === 'string' &&
+        cfg.webhookUrl.trim()
+      ) {
+        const provider: ImWebhookProvider =
+          cfg.webhookProvider === 'wecom' ? 'wecom' : 'dingtalk';
+        return {
+          provider,
+          url: cfg.webhookUrl.trim(),
+          secret:
+            typeof cfg.webhookSecret === 'string' && cfg.webhookSecret.trim()
+              ? cfg.webhookSecret.trim()
+              : undefined,
+        };
+      }
+    } catch {
+      // Fallback to env vars when table not yet migrated
+    }
+  }
+  return resolveImWebhookConfig();
+}
+
+/**
+ * Sends a WeCom/DingTalk notification asynchronously with SSRF validation,
+ * timeout & 1 retry. Never throws into business transactions when no webhook
+ * is configured or external IM network is unreachable.
  */
 export async function dispatchImNotification(
   event: ImAlertEvent,
   overrideConfig?: ImWebhookConfig | null,
+  database?: DatabaseManager,
 ): Promise<{ sent: boolean; skipped?: boolean; error?: string }> {
   const cfg =
-    overrideConfig !== undefined ? overrideConfig : resolveImWebhookConfig();
+    overrideConfig !== undefined
+      ? overrideConfig
+      : await resolveEffectiveWebhookConfig(database);
   if (!cfg) return { sent: false, skipped: true };
+
+  const safeCheck = validateSafeWebhookUrl(cfg.url, cfg.provider);
+  if (!safeCheck.ok) {
+    await logImDelivery(database, {
+      subjectId: event.subjectId,
+      channel: `${cfg.provider}_webhook`,
+      category: event.category,
+      title: event.title,
+      targetUrl: cfg.url,
+      status: 'failed',
+      errorMessage: safeCheck.error,
+      payloadSummary: event.summary,
+    });
+    return { sent: false, error: safeCheck.error };
+  }
 
   const targetUrl =
     cfg.provider === 'dingtalk' && cfg.secret
-      ? signDingTalkUrl(cfg.url, cfg.secret)
-      : cfg.url;
+      ? signDingTalkUrl(safeCheck.url, cfg.secret)
+      : safeCheck.url;
   const payload = buildImWebhookPayload(cfg.provider, event);
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -132,19 +272,49 @@ export async function dispatchImNotification(
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
-        if (res.ok) return { sent: true };
+        if (res.ok) {
+          await logImDelivery(database, {
+            subjectId: event.subjectId,
+            channel: `${cfg.provider}_webhook`,
+            category: event.category,
+            title: event.title,
+            targetUrl: safeCheck.url,
+            status: 'sent',
+            payloadSummary: event.summary,
+          });
+          return { sent: true };
+        }
         if (attempt === 1) {
-          return { sent: false, error: `HTTP ${res.status}` };
+          const error = `HTTP ${res.status}`;
+          await logImDelivery(database, {
+            subjectId: event.subjectId,
+            channel: `${cfg.provider}_webhook`,
+            category: event.category,
+            title: event.title,
+            targetUrl: safeCheck.url,
+            status: 'failed',
+            errorMessage: error,
+            payloadSummary: event.summary,
+          });
+          return { sent: false, error };
         }
       } finally {
         clearTimeout(timer);
       }
     } catch (err) {
       if (attempt === 1) {
-        return {
-          sent: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
+        const error = err instanceof Error ? err.message : String(err);
+        await logImDelivery(database, {
+          subjectId: event.subjectId,
+          channel: `${cfg.provider}_webhook`,
+          category: event.category,
+          title: event.title,
+          targetUrl: safeCheck.url,
+          status: 'failed',
+          errorMessage: error,
+          payloadSummary: event.summary,
+        });
+        return { sent: false, error };
       }
     }
   }

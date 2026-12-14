@@ -145,6 +145,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     // its own.
     authz: 'skip',
     auth: 'required',
+    breadcrumb: { title: 'navigation.inbox' },
     componentLoader: () => import('./pages/inbox.js'),
     name: 'inbox',
     path: '/inbox',

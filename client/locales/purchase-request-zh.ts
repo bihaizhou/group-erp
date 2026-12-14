@@ -71,6 +71,10 @@ export const requestUi = {
   mergeSourceCount_one: '{{count}}条来源',
   mergeSourceCount_other: '{{count}}条来源',
   mergeEmpty: '没有符合筛选条件的已批准明细。',
+  mergeCreatePo: '去新建采购单',
+  mergeCreatePoSelected: '合并生成采购单（{{count}} 张申请）',
+  mergeSelectSingleCompany: '合并下单请先筛选或仅勾选同一公司的申请。',
+  mergeSelectAll: '全选当前页',
   noEmploymentHint:
     '当前账号没有有效任职。请联系管理员维护任职和部门后再新建采购申请。',
   noProcurementPositionHint:

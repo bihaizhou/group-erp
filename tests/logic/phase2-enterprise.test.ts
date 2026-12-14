@@ -11,7 +11,9 @@ import {
   buildImWebhookPayload,
   dispatchImNotification,
   signDingTalkUrl,
+  validateSafeWebhookUrl,
 } from '../../server/providers/im-webhook.js';
+import { assertFinanceFourEyes } from '../../server/providers/finance-governance.js';
 
 describe('Phase 2: Moving Weighted Average inventory costing', () => {
   test('computes exact moving weighted average cost across multiple receipts and issues with zero residue', () => {
@@ -78,8 +80,10 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         { id: 'sku-sand', code: 'SAND-ECO', name: '环保再生砂' },
       ],
       purchaseOrderLines: [
-        { id: 'pol-chem', skuId: 'sku-chem', unitPrice: '1800.00' },
-        { id: 'pol-liner', skuId: 'sku-liner', unitPrice: '2500.00' },
+        { id: 'pol-chem', subjectId: 'co-1', skuId: 'sku-chem', unitPrice: '1800.00' },
+        { id: 'pol-liner', subjectId: 'co-1', skuId: 'sku-liner', unitPrice: '2500.00' },
+        // Rogue subsidiary price MUST NOT leak into co-1 costing
+        { id: 'pol-rogue', subjectId: 'co-2', skuId: 'sku-chem', unitPrice: '999999.00' },
       ],
       salesPriceLists: [
         {
@@ -104,7 +108,10 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
           status: 'active',
         },
       ],
-      salesOrderLines: [],
+      salesOrderLines: [
+        // Rogue subsidiary sales price MUST NOT leak into co-1 joint-cost market reference
+        { id: 'sol-rogue', subjectId: 'co-2', skuId: 'sku-iron', unitPrice: '999999.00' },
+      ],
       prdSlagWeighbills: [
         {
           id: 'wb-1',
@@ -168,26 +175,28 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         },
       ],
       stockDocumentLines: [
-        { documentId: 'doc-wb-in', skuId: 'sku-slag', quantity: '50' },
+        { subjectId: 'co-1', documentId: 'doc-wb-in', skuId: 'sku-slag', quantity: '50' },
         {
+          subjectId: 'co-1',
           documentId: 'doc-po-in',
           skuId: 'sku-chem',
           quantity: '2',
           purchaseOrderLineId: 'pol-chem',
         },
         {
+          subjectId: 'co-1',
           documentId: 'doc-po-in',
           skuId: 'sku-liner',
           quantity: '4',
           purchaseOrderLineId: 'pol-liner',
         },
-        { documentId: 'doc-req-issue', skuId: 'sku-liner', quantity: '2' },
-        { documentId: 'doc-prod-issue', skuId: 'sku-slag', quantity: '50' },
-        { documentId: 'doc-prod-issue', skuId: 'sku-chem', quantity: '0.5' },
-        { documentId: 'doc-prod-rcpt', skuId: 'sku-iron', quantity: '4' },
-        { documentId: 'doc-prod-rcpt', skuId: 'sku-al', quantity: '1' },
-        { documentId: 'doc-prod-rcpt', skuId: 'sku-sand', quantity: '35' },
-        { documentId: 'doc-sales-ship', skuId: 'sku-iron', quantity: '2' },
+        { subjectId: 'co-1', documentId: 'doc-req-issue', skuId: 'sku-liner', quantity: '2' },
+        { subjectId: 'co-1', documentId: 'doc-prod-issue', skuId: 'sku-slag', quantity: '50' },
+        { subjectId: 'co-1', documentId: 'doc-prod-issue', skuId: 'sku-chem', quantity: '0.5' },
+        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-iron', quantity: '4' },
+        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-al', quantity: '1' },
+        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-sand', quantity: '35' },
+        { subjectId: 'co-1', documentId: 'doc-sales-ship', skuId: 'sku-iron', quantity: '2' },
       ],
     };
 
@@ -376,5 +385,62 @@ describe('Phase 2: WeCom / DingTalk IM webhook notifications', () => {
       null,
     );
     expect(skipped).toEqual({ sent: false, skipped: true });
+
+    // SSRF allowlist protection
+    expect(
+      validateSafeWebhookUrl(
+        'https://oapi.dingtalk.com/robot/send?access_token=abc',
+        'dingtalk',
+      ).ok,
+    ).toBe(true);
+    expect(
+      validateSafeWebhookUrl(
+        'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc',
+        'wecom',
+      ).ok,
+    ).toBe(true);
+    expect(
+      validateSafeWebhookUrl('http://169.254.169.254/latest/meta-data').ok,
+    ).toBe(false);
+    expect(validateSafeWebhookUrl('https://evil.example.com/hook').ok).toBe(
+      false,
+    );
+    expect(
+      validateSafeWebhookUrl('http://oapi.dingtalk.com/robot/send').ok,
+    ).toBe(false);
+  });
+
+  test('enforces four-eyes SoD on high-risk finance actions', () => {
+    expect(() =>
+      assertFinanceFourEyes({
+        actorId: 'u-acct-1',
+        originActorId: 'u-acct-1',
+        isSuperAdmin: false,
+        canApprove: false,
+        actionLabel: '反结账',
+      }),
+    ).toThrow(/内控双人复核拦截/);
+
+    // Different reviewer passes
+    expect(() =>
+      assertFinanceFourEyes({
+        actorId: 'u-acct-2',
+        originActorId: 'u-acct-1',
+        isSuperAdmin: false,
+        canApprove: false,
+        actionLabel: '反结账',
+      }),
+    ).not.toThrow();
+
+    // Finance approver passes
+    expect(() =>
+      assertFinanceFourEyes({
+        actorId: 'u-acct-1',
+        originActorId: 'u-acct-1',
+        isSuperAdmin: false,
+        canApprove: true,
+        actionLabel: '反结账',
+      }),
+    ).not.toThrow();
   });
 });

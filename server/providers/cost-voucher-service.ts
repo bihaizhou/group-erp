@@ -213,10 +213,10 @@ export async function computeMovingWeightedCostReport(
       { subjectId, status: 'posted' },
       500,
     ),
-    findAllChunked(database, 'stockDocumentLines', undefined, 500),
+    findAllChunked(database, 'stockDocumentLines', { subjectId }, 500),
     findAllChunked(database, 'stockMovements', { subjectId }, 500),
-    findAllChunked(database, 'purchaseOrderLines', undefined, 500),
-    findAllChunked(database, 'salesOrderLines', undefined, 500),
+    findAllChunked(database, 'purchaseOrderLines', { subjectId }, 500),
+    findAllChunked(database, 'salesOrderLines', { subjectId }, 500),
     findAllChunked(database, 'salesPriceLists', { subjectId }, 500),
     findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
     findAllChunked(database, 'materialSkus', undefined, 500),
@@ -237,10 +237,11 @@ export async function computeMovingWeightedCostReport(
     ]),
   );
 
-  // Build cost-price lookup from PO lines and purchase-mode weighbills
+  // Build cost-price lookup strictly scoped to this company's PO lines and purchase-mode weighbills
   const poLinePrice = new Map<string, string>();
   const skuLatestCostPrice = new Map<string, string>();
   for (const pl of poLines) {
+    if (pl.subjectId && text(pl.subjectId) !== subjectId) continue;
     const up = text(pl.unitPrice);
     if (up && toCents(up) > 0n) {
       poLinePrice.set(text(pl.id), up);
@@ -249,6 +250,7 @@ export async function computeMovingWeightedCostReport(
   }
   const wbByDocId = new Map<string, Row>();
   for (const wb of weighbills) {
+    if (wb.subjectId && text(wb.subjectId) !== subjectId) continue;
     if (text(wb.status) === 'void') continue;
     if (text(wb.stockDocumentId)) wbByDocId.set(text(wb.stockDocumentId), wb);
     if (
@@ -260,9 +262,10 @@ export async function computeMovingWeightedCostReport(
     }
   }
 
-  // Build market reference price lookup for finished-goods joint-cost allocation
+  // Build market reference price lookup strictly scoped to this company for finished-goods joint-cost allocation
   const skuMarketRefPrice = new Map<string, string>();
   for (const pl of priceLists) {
+    if (pl.subjectId && text(pl.subjectId) !== subjectId) continue;
     if (text(pl.status) === 'inactive') continue;
     const up = text(pl.unitPrice);
     if (text(pl.skuId) && up && toCents(up) > 0n) {
@@ -270,6 +273,7 @@ export async function computeMovingWeightedCostReport(
     }
   }
   for (const sl of soLines) {
+    if (sl.subjectId && text(sl.subjectId) !== subjectId) continue;
     const up = text(sl.unitPrice);
     if (text(sl.skuId) && up && toCents(up) > 0n) {
       skuMarketRefPrice.set(text(sl.skuId), up);

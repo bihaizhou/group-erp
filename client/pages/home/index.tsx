@@ -1,6 +1,7 @@
+import { useState, type FormEvent } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
-import { useQuery } from '@tanstack/react-query';
+import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
   ArrowDownToLine,
@@ -11,6 +12,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Clock,
   Coins,
   FileCheck2,
   PackageSearch,
@@ -34,8 +36,19 @@ import {
   CardContent,
   CardFooter,
 } from '#components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '#components/ui/dialog';
 import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
+import { nativeSelectClass } from '#components/native-controls';
 import { StatusBadge } from '#components/status-badge';
+import { ExecutivePulseStrip } from '#components/module-charts';
+import { businessDate } from '#lib/business-date';
 import {
   accessKey,
   useModuleAccess,
@@ -68,6 +81,27 @@ const page = (id: string): AccessCheck => ({
 });
 
 const dailyShortcuts: readonly ShortcutItem[] = [
+  {
+    id: 'operationsOverview',
+    labelKey: 'erp.shortcut.operationsOverview',
+    to: '/functions/operations/overview',
+    icon: ChartNoAxesCombined,
+    check: page('operations-overview'),
+  },
+  {
+    id: 'financeOverview',
+    labelKey: 'erp.shortcut.financeOverview',
+    to: '/functions/finance',
+    icon: Coins,
+    check: page('finance-overview'),
+  },
+  {
+    id: 'salesReceivables',
+    labelKey: 'erp.shortcut.salesReceivables',
+    to: '/functions/sales/receivables',
+    icon: Coins,
+    check: page('sales-receivables'),
+  },
   {
     id: 'weighbills',
     labelKey: 'erp.shortcut.weighbills',
@@ -146,27 +180,6 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     check: page('sales-orders'),
   },
   {
-    id: 'financeOverview',
-    labelKey: 'erp.shortcut.financeOverview',
-    to: '/functions/finance',
-    icon: Coins,
-    check: page('finance-overview'),
-  },
-  {
-    id: 'salesReceivables',
-    labelKey: 'erp.shortcut.salesReceivables',
-    to: '/functions/sales/receivables',
-    icon: Coins,
-    check: page('sales-receivables'),
-  },
-  {
-    id: 'operationsOverview',
-    labelKey: 'erp.shortcut.operationsOverview',
-    to: '/functions/operations/overview',
-    icon: ChartNoAxesCombined,
-    check: page('operations-overview'),
-  },
-  {
     id: 'hseHazards',
     labelKey: 'erp.shortcut.hseHazards',
     to: '/functions/hse/hazards',
@@ -233,110 +246,60 @@ const allHomeChecks: readonly AccessCheck[] = [
   settingsCheck('authorization.permission-sets', 'read'),
   settingsCheck('hse', 'approve'),
   settingsCheck('assets', 'approve'),
-  composite('purchase.requests', 'review'),
-  composite('purchase.orders', 'review'),
-  composite('issue.requests', 'review'),
+  settingsCheck('production', 'approve'),
+  settingsCheck('organization', 'approve'),
+  page('production-overtime'),
+  composite('procurement.requests', 'review'),
+  composite('procurement.orders', 'review'),
+  composite('requisitions.requests', 'review'),
   composite('sales.orders', 'review'),
   composite('warehouse.documents', 'review'),
   composite('warehouse.transfers', 'review'),
   composite('warehouse.counts', 'review'),
 ];
 
-type QueueSpec = {
-  id: string;
-  path: string;
-  companiesPath?: string;
-  query?: Record<string, string | number>;
-  countField?: 'scrapPending';
-};
-
-const approvalQueueSpecs: Record<string, QueueSpec> = {
-  reviewPr: {
-    id: 'reviewPr',
-    path: 'procurement/requests',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewPo: {
-    id: 'reviewPo',
-    path: 'procurement/orders',
-    companiesPath: 'procurement/orders/companies',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewReq: {
-    id: 'reviewReq',
-    path: 'requisitions/requests',
-    companiesPath: 'requisitions/requestCompanies',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewSo: {
-    id: 'reviewSo',
-    path: 'sales/orders',
-    companiesPath: 'sales/orders/companies',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewInbounds: {
-    id: 'reviewInbounds',
-    path: 'warehouse/documents',
-    companiesPath: 'warehouse/documents/companies',
-    query: { direction: 'inbound', status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewOutbounds: {
-    id: 'reviewOutbounds',
-    path: 'warehouse/documents',
-    companiesPath: 'warehouse/documents/companies',
-    query: { direction: 'outbound', status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewTransfers: {
-    id: 'reviewTransfers',
-    path: 'warehouse/transfers',
-    companiesPath: 'warehouse/transfers/companies',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewCounts: {
-    id: 'reviewCounts',
-    path: 'warehouse/counts',
-    companiesPath: 'warehouse/counts/companies',
-    query: { status: 'pending', page: 1, pageSize: 1 },
-  },
-  reviewPermits: {
-    id: 'reviewPermits',
-    path: 'hse/work-permits',
-    query: { status: 'submitted', page: 1, pageSize: 1 },
-  },
-  reviewAssets: {
-    id: 'reviewAssets',
-    path: 'assets',
-    query: { page: 1, pageSize: 200 },
-    countField: 'scrapPending',
-  },
-  reviewPersonnel: {
-    id: 'reviewPersonnel',
-    path: 'people/approvals/todo',
-  },
-};
-
 export default function HomePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const api = useApiClient();
+  const toast = useToaster();
+  const queryClient = useQueryClient();
   const { allowed, isPending } = useModuleAccess(allHomeChecks);
+  const [essOvertimeOpen, setEssOvertimeOpen] = useState(false);
+  const [essOtDate, setEssOtDate] = useState(() => businessDate());
+  const [essOtHours, setEssOtHours] = useState('2');
+  const [essOtType, setEssOtType] = useState<'weekday' | 'weekend' | 'holiday'>(
+    'weekday',
+  );
+  const [essOtComp, setEssOtComp] = useState<'comp_off' | 'pay'>('comp_off');
+  const [essOtReason, setEssOtReason] = useState('');
+
+  const [essHazardOpen, setEssHazardOpen] = useState(false);
+  const [essHazardLoc, setEssHazardLoc] = useState('');
+  const [essHazardLevel, setEssHazardLevel] = useState<'general' | 'major'>(
+    'general',
+  );
+  const [essHazardDesc, setEssHazardDesc] = useState('');
   const has = (check: AccessCheck) => allowed.has(accessKey(check));
 
   // Unified pending-approval capability checks driven via useModuleAccess so Plant GMs / Approvers never hunt across 8 menus.
-  const canReviewPr = has(composite('purchase.requests', 'review'));
-  const canReviewPo = has(composite('purchase.orders', 'review'));
-  const canReviewReq = has(composite('issue.requests', 'review'));
+  const canReviewPr = has(composite('procurement.requests', 'review'));
+  const canReviewPo = has(composite('procurement.orders', 'review'));
+  const canReviewReq = has(composite('requisitions.requests', 'review'));
   const canReviewSo = has(composite('sales.orders', 'review'));
   const canReviewStock = has(composite('warehouse.documents', 'review'));
   const canReviewTransfer = has(composite('warehouse.transfers', 'review'));
   const canReviewCount = has(composite('warehouse.counts', 'review'));
   const canApproveHse = has(settingsCheck('hse', 'approve'));
   const canApproveAsset = has(settingsCheck('assets', 'approve'));
+  const canApproveProd = has(settingsCheck('production', 'approve'));
+  const canApproveOrg = has(settingsCheck('organization', 'approve'));
   const canApprovePersonnel = has(page('people-approvals'));
 
   const approvalLinks = [
     canReviewPr && allowed.has(accessKey(page('procurement-requests')))
       ? {
           id: 'reviewPr',
+          domain: 'pr',
           label: t('erp.shortcut.reviewPr'),
           to: '/functions/procurement/requests?status=pending',
         }
@@ -344,6 +307,7 @@ export default function HomePage() {
     canReviewPo && allowed.has(accessKey(page('procurement-orders')))
       ? {
           id: 'reviewPo',
+          domain: 'po',
           label: t('erp.shortcut.reviewPo'),
           to: '/functions/procurement/orders?status=pending',
         }
@@ -351,6 +315,7 @@ export default function HomePage() {
     canReviewReq && allowed.has(accessKey(page('requisitions-requests')))
       ? {
           id: 'reviewReq',
+          domain: 'requisition',
           label: t('erp.shortcut.reviewReq'),
           to: '/functions/requisitions/requests?status=pending',
         }
@@ -358,6 +323,7 @@ export default function HomePage() {
     canReviewSo && allowed.has(accessKey(page('sales-orders')))
       ? {
           id: 'reviewSo',
+          domain: 'so',
           label: t('erp.shortcut.reviewSo'),
           to: '/functions/sales/orders?status=pending',
         }
@@ -365,6 +331,7 @@ export default function HomePage() {
     canReviewStock && allowed.has(accessKey(page('warehouse-inbounds')))
       ? {
           id: 'reviewInbounds',
+          domain: 'inbound',
           label: t('erp.shortcut.reviewInbounds'),
           to: '/functions/warehouse/inbounds?status=pending',
         }
@@ -372,6 +339,7 @@ export default function HomePage() {
     canReviewStock && allowed.has(accessKey(page('warehouse-outbounds')))
       ? {
           id: 'reviewOutbounds',
+          domain: 'outbound',
           label: t('erp.shortcut.reviewOutbounds'),
           to: '/functions/warehouse/outbounds?status=pending',
         }
@@ -379,6 +347,7 @@ export default function HomePage() {
     canReviewTransfer && allowed.has(accessKey(page('warehouse-transfers')))
       ? {
           id: 'reviewTransfers',
+          domain: 'transfer',
           label: t('erp.shortcut.reviewTransfers'),
           to: '/functions/warehouse/transfers?status=pending',
         }
@@ -386,6 +355,7 @@ export default function HomePage() {
     canReviewCount && allowed.has(accessKey(page('warehouse-counts')))
       ? {
           id: 'reviewCounts',
+          domain: 'count',
           label: t('erp.shortcut.reviewCounts'),
           to: '/functions/warehouse/counts?status=pending',
         }
@@ -393,6 +363,7 @@ export default function HomePage() {
     canApproveHse && allowed.has(accessKey(page('hse-work-permits')))
       ? {
           id: 'reviewPermits',
+          domain: 'hse_permit',
           label: t('erp.shortcut.reviewPermits'),
           to: '/functions/hse/work-permits?status=submitted',
         }
@@ -400,91 +371,73 @@ export default function HomePage() {
     canApproveAsset && allowed.has(accessKey(page('people-assets')))
       ? {
           id: 'reviewAssets',
+          domain: 'asset_scrap',
           label: t('erp.shortcut.reviewAssets'),
           to: '/functions/assets',
+        }
+      : null,
+    canApproveProd && allowed.has(accessKey(page('production-shift-reports')))
+      ? {
+          id: 'reviewShiftReports',
+          domain: 'shift_report',
+          label: t('enterprise.inbox.domain.shift_report'),
+          to: '/functions/production/shift-reports',
+        }
+      : null,
+    canApproveProd && allowed.has(accessKey(page('production-overtime')))
+      ? {
+          id: 'reviewOvertime',
+          domain: 'overtime',
+          label: t('enterprise.inbox.domain.overtime'),
+          to: '/functions/production/overtime',
+        }
+      : null,
+    canApproveOrg
+      ? {
+          id: 'reviewOrgChange',
+          domain: 'org_change',
+          label: t('enterprise.inbox.domain.org_change'),
+          to: '/inbox?tab=approvals&domain=org_change',
         }
       : null,
     canApprovePersonnel
       ? {
           id: 'reviewPersonnel',
+          domain: 'people_change',
           label: t('erp.shortcut.reviewPersonnel'),
           to: '/functions/personnel/approvals',
         }
       : null,
-  ].filter((x): x is { id: string; label: string; to: string } => x !== null);
+  ].filter(
+    (x): x is { id: string; domain: string; label: string; to: string } =>
+      x !== null,
+  );
 
-  const approvalIds = approvalLinks.map((item) => item.id).join(',');
-  const pendingCounts = useQuery({
+  // Single aggregated query replaces 11+ per-module count requests & includes delegated/transferred tasks
+  const unifiedPending = useQuery({
     retry: false,
-    staleTime: 30_000,
-    enabled: !isPending && approvalLinks.length > 0,
-    queryKey: ['home-approval-counts', approvalIds],
-    queryFn: async ({ signal }) => {
-      const companiesCache = new Map<string, Promise<string[]>>();
-      const loadCompanies = (path: string) => {
-        let cached = companiesCache.get(path);
-        if (!cached) {
-          cached = api
-            .request<{ data: { id: string }[] }>({
-              path,
-              query: { page: 1, pageSize: 10 },
-              signal,
-            })
-            .then((res) => (res.data ?? []).map((item) => item.id))
-            .catch(() => []);
-          companiesCache.set(path, cached);
-        }
-        return cached;
-      };
-      const entries = await Promise.all(
-        approvalLinks.map(async (item): Promise<[string, number | null]> => {
-          const spec = approvalQueueSpecs[item.id];
-          if (!spec) return [item.id, null];
-          try {
-            if (spec.companiesPath) {
-              const ids = await loadCompanies(spec.companiesPath);
-              if (ids.length === 0) return [item.id, 0];
-              const totals = await Promise.all(
-                ids.map((subjectId) =>
-                  api
-                    .request<{ meta?: { total?: number } }>({
-                      path: spec.path,
-                      query: { ...spec.query, subjectId },
-                      signal,
-                    })
-                    .then((res) => Number(res.meta?.total ?? 0))
-                    .catch(() => 0),
-                ),
-              );
-              return [
-                item.id,
-                totals.reduce((sum, value) => sum + value, 0),
-              ];
-            }
-            const res = await api.request<{
-              data?: { scrapPending?: boolean }[];
-              meta?: { total?: number };
-            }>({
-              path: spec.path,
-              query: spec.query,
-              signal,
-            });
-            if (spec.countField === 'scrapPending') {
-              return [
-                item.id,
-                (res.data ?? []).filter((row) => row.scrapPending === true)
-                  .length,
-              ];
-            }
-            return [item.id, Number(res.meta?.total ?? 0)];
-          } catch {
-            return [item.id, null];
-          }
-        }),
-      );
-      return Object.fromEntries(entries);
-    },
+    staleTime: 20_000,
+    enabled: !isPending,
+    queryKey: ['unified-approvals-pending'],
+    queryFn: ({ signal }) =>
+      api
+        .request<{
+          data?: {
+            total?: number;
+            countsByDomain?: Record<string, number>;
+          };
+        }>({
+          path: 'approvals/pending',
+          signal,
+        })
+        .catch(() => null),
   });
+  const unifiedPayload =
+    unifiedPending.data?.data && !Array.isArray(unifiedPending.data.data)
+      ? unifiedPending.data.data
+      : null;
+  const pendingByDomain = unifiedPayload?.countsByDomain ?? {};
+  const unifiedPendingTotal = Number(unifiedPayload?.total ?? 0);
 
   const canAccessSettings =
     allowed.has(accessKey({ type: 'settings', id: 'users', action: 'read' })) ||
@@ -523,57 +476,565 @@ export default function HomePage() {
       : []),
   ];
 
-  const shortcuts = dailyShortcuts
-    .filter((item) => allowed.has(accessKey(item.check)))
-    .slice(0, 8);
+  const profileQuery = useQuery({
+    retry: false,
+    staleTime: 60_000,
+    enabled: !isPending && modules.length === 0,
+    queryKey: ['account-profile-summary'],
+    queryFn: ({ signal }) =>
+      api
+        .request<{
+          data?: {
+            employee?: {
+              code?: string;
+              name?: string;
+              companyName?: string | null;
+              unitName?: string | null;
+              positionName?: string | null;
+            } | null;
+            myAssetsCount?: number;
+            myAssets?: {
+              id: string;
+              code: string;
+              name: string;
+              category: string;
+              location: string;
+              status: string;
+            }[];
+            recentInitiated?: {
+              id: string;
+              domain: string;
+              code: string;
+              title: string;
+              status: string;
+              detailUrl: string;
+              createdAt: string;
+            }[];
+            dingtalkBound?: boolean;
+          };
+        }>({ path: 'account/profile-summary', signal })
+        .catch(() => null),
+  });
+  const essProfile =
+    profileQuery.data?.data && !Array.isArray(profileQuery.data.data)
+      ? profileQuery.data.data
+      : null;
+
+  const submitEssOvertime = useMutation({
+    mutationFn: () =>
+      api.request<{ data: { id: string; requestNo: string } }>({
+        path: 'account/ess/overtime',
+        method: 'POST',
+        json: {
+          businessDate: essOtDate,
+          hours: Number(essOtHours),
+          type: essOtType,
+          compensation: essOtComp,
+          reason: essOtReason.trim(),
+        },
+      }),
+    onSuccess: (res) => {
+      toast.show({
+        type: 'success',
+        title: t('enterprise.ess.overtimeSubmitted', {
+          code: res.data?.requestNo ?? '',
+        }),
+      });
+      setEssOvertimeOpen(false);
+      setEssOtReason('');
+      void queryClient.invalidateQueries({
+        queryKey: ['account-profile-summary'],
+      });
+    },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const submitEssHazard = useMutation({
+    mutationFn: () =>
+      api.request<{ data: { id: string } }>({
+        path: 'account/ess/hazard',
+        method: 'POST',
+        json: {
+          location: essHazardLoc.trim(),
+          level: essHazardLevel,
+          description: essHazardDesc.trim(),
+        },
+      }),
+    onSuccess: () => {
+      toast.show({
+        type: 'success',
+        title: t('enterprise.ess.hazardSubmitted'),
+      });
+      setEssHazardOpen(false);
+      setEssHazardLoc('');
+      setEssHazardDesc('');
+    },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const handleEssOvertime = (e: FormEvent) => {
+    e.preventDefault();
+    if (!essOtReason.trim()) return;
+    submitEssOvertime.mutate();
+  };
+
+  const handleEssHazard = (e: FormEvent) => {
+    e.preventDefault();
+    if (!essHazardLoc.trim() || !essHazardDesc.trim()) return;
+    submitEssHazard.mutate();
+  };
+
+  // Show all authorized shortcuts (executives no longer lose finance/operations shortcuts to a fixed slice cap)
+  const shortcuts = dailyShortcuts.filter((item) =>
+    allowed.has(accessKey(item.check)),
+  );
 
   return (
     <PageContainer className='max-w-6xl'>
       <PageHeader title={t('erp.title')} description={t('erp.description')} />
       {!isPending && modules.length === 0 ? (
-        <Card className='mb-4 border-dashed'>
+        <Card className='mb-4'>
           <CardHeader>
-            <CardTitle>{t('erp.noModulesTitle')}</CardTitle>
-            <CardDescription>{t('erp.noModulesDescription')}</CardDescription>
+            <CardTitle>{t('enterprise.ess.title')}</CardTitle>
+            <CardDescription>{t('enterprise.ess.description')}</CardDescription>
           </CardHeader>
+          <CardContent className='space-y-4'>
+            {essProfile?.employee ? (
+              <>
+                <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+                  <div className='rounded-lg border p-3'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.ess.company')}
+                    </div>
+                    <div className='mt-1 font-medium'>
+                      {essProfile.employee.companyName || '—'}
+                    </div>
+                  </div>
+                  <div className='rounded-lg border p-3'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.ess.unit')} / {t('enterprise.ess.position')}
+                    </div>
+                    <div className='mt-1 font-medium'>
+                      {[
+                        essProfile.employee.unitName,
+                        essProfile.employee.positionName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}
+                    </div>
+                  </div>
+                  <div className='rounded-lg border p-3'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.ess.myAssets')}
+                    </div>
+                    <div className='mt-1 font-medium tabular-nums'>
+                      {essProfile.myAssetsCount ?? 0}
+                    </div>
+                  </div>
+                  <div className='rounded-lg border p-3'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.ess.dingtalkStatus')}
+                    </div>
+                    <div className='mt-1'>
+                      <StatusBadge
+                        tone={essProfile.dingtalkBound ? 'success' : 'neutral'}
+                      >
+                        {essProfile.dingtalkBound
+                          ? t('enterprise.ess.dingtalkBound')
+                          : t('enterprise.ess.dingtalkUnbound')}
+                      </StatusBadge>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Frontline Self-Service Quick Actions */}
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={() => setEssOvertimeOpen(true)}
+                  >
+                    <Clock className='size-3.5' />
+                    {t('enterprise.ess.quickOvertime')}
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    onClick={() => setEssHazardOpen(true)}
+                  >
+                    <ShieldAlert className='size-3.5' />
+                    {t('enterprise.ess.quickHazard')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    nativeButton={false}
+                    render={<Link to='/inbox?tab=approvals&view=initiated' />}
+                  >
+                    {t('enterprise.ess.openInitiated')}
+                    <ArrowRight className='size-3.5' />
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    nativeButton={false}
+                    render={<Link to='/inbox' />}
+                  >
+                    {t('enterprise.ess.openInbox')}
+                    <ArrowRight className='size-3.5' />
+                  </Button>
+                </div>
+
+                <div className='grid gap-4 lg:grid-cols-2'>
+                  <div className='space-y-2 rounded-lg border p-3.5'>
+                    <div className='text-sm font-medium'>
+                      {t('enterprise.ess.myAssetsList')}
+                    </div>
+                    {(essProfile.myAssets ?? []).length === 0 ? (
+                      <p className='text-xs text-muted-foreground'>
+                        {t('enterprise.ess.noAssets')}
+                      </p>
+                    ) : (
+                      <ul className='space-y-1.5 text-xs'>
+                        {(essProfile.myAssets ?? []).map((a) => (
+                          <li
+                            key={a.id}
+                            className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2.5 py-1.5'
+                          >
+                            <span className='min-w-0 truncate font-medium'>
+                              <span className='mr-1.5 font-mono text-muted-foreground'>
+                                {a.code}
+                              </span>
+                              {a.name}
+                            </span>
+                            <span className='shrink-0 text-muted-foreground'>
+                              {a.location || a.category || '—'}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className='space-y-2 rounded-lg border p-3.5'>
+                    <div className='text-sm font-medium'>
+                      {t('enterprise.ess.recentInitiatedTitle')}
+                    </div>
+                    {(essProfile.recentInitiated ?? []).length === 0 ? (
+                      <p className='text-xs text-muted-foreground'>
+                        {t('enterprise.ess.noRecentInitiated')}
+                      </p>
+                    ) : (
+                      <ul className='space-y-1.5 text-xs'>
+                        {(essProfile.recentInitiated ?? []).map((item) => (
+                          <li
+                            key={item.id}
+                            className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2.5 py-1.5'
+                          >
+                            <div className='min-w-0'>
+                              <span className='mr-1.5 font-mono font-medium'>
+                                {item.code}
+                              </span>
+                              <span className='truncate text-muted-foreground'>
+                                {item.title}
+                              </span>
+                            </div>
+                            <div className='flex shrink-0 items-center gap-1.5'>
+                              <StatusBadge
+                                tone={
+                                  item.status === 'approved'
+                                    ? 'success'
+                                    : item.status === 'rejected' ||
+                                        item.status === 'returned'
+                                      ? 'warning'
+                                      : 'info'
+                                }
+                                size='sm'
+                              >
+                                {t(
+                                  `enterprise.inbox.status.${item.status}` as never,
+                                  { defaultValue: item.status },
+                                )}
+                              </StatusBadge>
+                              <span className='text-[11px] text-muted-foreground'>
+                                {item.createdAt
+                                  ? new Date(
+                                      item.createdAt,
+                                    ).toLocaleDateString(i18n.language)
+                                  : ''}
+                              </span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <p className='text-sm text-muted-foreground'>
+                  {t('enterprise.ess.unassigned')}
+                </p>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to='/inbox' />}
+                >
+                  {t('enterprise.ess.openInbox')}
+                  <ArrowRight className='size-3.5' />
+                </Button>
+              </div>
+            )}
+            <div className='border-t pt-3 text-xs text-muted-foreground'>
+              {t('enterprise.ess.securityHint')}
+            </div>
+          </CardContent>
         </Card>
       ) : null}
 
-      {approvalLinks.length > 0 ? (
-        <Card className='mb-4'>
-          <CardHeader className='pb-3'>
-            <CardTitle className='flex items-center gap-2 text-base'>
-              <FileCheck2 className='size-4 text-primary' />
-              {t('erp.approvalsTitle')}
-            </CardTitle>
-            <CardDescription>{t('erp.approvalsDescription')}</CardDescription>
-          </CardHeader>
-          <CardContent className='flex flex-wrap gap-2'>
-            {approvalLinks.map((item) => {
-              const count = pendingCounts.data?.[item.id];
-              return (
-                <Button
-                  key={item.id}
-                  variant='outline'
-                  size='sm'
-                  nativeButton={false}
-                  render={<Link to={item.to} />}
+      {/* Self-Service Overtime Dialog */}
+      <Dialog open={essOvertimeOpen} onOpenChange={setEssOvertimeOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('enterprise.ess.quickOvertime')}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleEssOvertime} className='space-y-3'>
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.overtimeDate')}
+                </span>
+                <Input
+                  type='date'
+                  value={essOtDate}
+                  onChange={(e) => setEssOtDate(e.target.value)}
+                  required
+                />
+              </label>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.overtimeHours')}
+                </span>
+                <Input
+                  type='number'
+                  step='0.5'
+                  min='0.5'
+                  max='16'
+                  value={essOtHours}
+                  onChange={(e) => setEssOtHours(e.target.value)}
+                  required
+                />
+              </label>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.overtimeType')}
+                </span>
+                <select
+                  value={essOtType}
+                  onChange={(e) =>
+                    setEssOtType(
+                      e.target.value as 'weekday' | 'weekend' | 'holiday',
+                    )
+                  }
+                  className={nativeSelectClass}
                 >
-                  <CheckCircle2 className='size-3.5 text-primary' />
-                  {item.label}
-                  {typeof count === 'number' ? (
-                    <StatusBadge
-                      size='sm'
-                      tone={count > 0 ? 'warning' : 'neutral'}
-                      className='ml-1 px-1.5 tabular-nums'
-                    >
-                      {count}
-                    </StatusBadge>
-                  ) : null}
-                </Button>
-              );
-            })}
-          </CardContent>
+                  <option value='weekday'>
+                    {t('enterprise.ess.overtimeWeekday')}
+                  </option>
+                  <option value='weekend'>
+                    {t('enterprise.ess.overtimeWeekend')}
+                  </option>
+                  <option value='holiday'>
+                    {t('enterprise.ess.overtimeHoliday')}
+                  </option>
+                </select>
+              </label>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.overtimeComp')}
+                </span>
+                <select
+                  value={essOtComp}
+                  onChange={(e) =>
+                    setEssOtComp(e.target.value as 'comp_off' | 'pay')
+                  }
+                  className={nativeSelectClass}
+                >
+                  <option value='comp_off'>
+                    {t('enterprise.ess.overtimeCompOff')}
+                  </option>
+                  <option value='pay'>
+                    {t('enterprise.ess.overtimeCompPay')}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <label className='grid gap-1 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('enterprise.ess.overtimeReason')}
+              </span>
+              <textarea
+                rows={3}
+                value={essOtReason}
+                onChange={(e) => setEssOtReason(e.target.value)}
+                required
+                className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
+              />
+            </label>
+            <DialogFooter>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setEssOvertimeOpen(false)}
+              >
+                {t('enterprise.inbox.cancelAction')}
+              </Button>
+              <Button type='submit' disabled={submitEssOvertime.isPending}>
+                {t('enterprise.inbox.confirmAction')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Self-Service Safety Hazard Dialog */}
+      <Dialog open={essHazardOpen} onOpenChange={setEssHazardOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('enterprise.ess.quickHazard')}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleEssHazard} className='space-y-3'>
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.hazardLocation')}
+                </span>
+                <Input
+                  value={essHazardLoc}
+                  onChange={(e) => setEssHazardLoc(e.target.value)}
+                  required
+                />
+              </label>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.hazardLevel')}
+                </span>
+                <select
+                  value={essHazardLevel}
+                  onChange={(e) =>
+                    setEssHazardLevel(e.target.value as 'general' | 'major')
+                  }
+                  className={nativeSelectClass}
+                >
+                  <option value='general'>
+                    {t('enterprise.ess.hazardGeneral')}
+                  </option>
+                  <option value='major'>
+                    {t('enterprise.ess.hazardMajor')}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <label className='grid gap-1 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('enterprise.ess.hazardDesc')}
+              </span>
+              <textarea
+                rows={3}
+                value={essHazardDesc}
+                onChange={(e) => setEssHazardDesc(e.target.value)}
+                required
+                className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
+              />
+            </label>
+            <DialogFooter>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setEssHazardOpen(false)}
+              >
+                {t('enterprise.inbox.cancelAction')}
+              </Button>
+              <Button type='submit' disabled={submitEssHazard.isPending}>
+                {t('enterprise.inbox.confirmAction')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ExecutivePulseStrip
+        enabled={
+          !isPending &&
+          (has(page('operations-overview')) || has(page('finance-overview')))
+        }
+      />
+
+      {approvalLinks.length > 0 || unifiedPendingTotal > 0 ? (
+        <Card className='mb-4'>
+          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2 pb-3'>
+            <div>
+              <CardTitle className='flex items-center gap-2 text-base'>
+                <FileCheck2 className='size-4 text-primary' />
+                {t('erp.approvalsTitle')}
+                {unifiedPendingTotal > 0 ? (
+                  <StatusBadge tone='warning' size='sm'>
+                    {unifiedPendingTotal}
+                  </StatusBadge>
+                ) : null}
+              </CardTitle>
+              <CardDescription>{t('erp.approvalsDescription')}</CardDescription>
+            </div>
+            <Button
+              size='sm'
+              nativeButton={false}
+              render={<Link to='/inbox?tab=approvals' />}
+            >
+              {t('enterprise.inbox.tabApprovals')}
+              <ArrowRight className='size-3.5' />
+            </Button>
+          </CardHeader>
+          {approvalLinks.length > 0 ? (
+            <CardContent className='flex flex-wrap gap-2'>
+              {approvalLinks.map((item) => {
+                const count = pendingByDomain[item.domain];
+                return (
+                  <Button
+                    key={item.id}
+                    variant='outline'
+                    size='sm'
+                    nativeButton={false}
+                    render={<Link to={item.to} />}
+                  >
+                    <CheckCircle2 className='size-3.5 text-primary' />
+                    {item.label}
+                    {typeof count === 'number' ? (
+                      <StatusBadge
+                        size='sm'
+                        tone={count > 0 ? 'warning' : 'neutral'}
+                        className='ml-1 px-1.5 tabular-nums'
+                      >
+                        {count}
+                      </StatusBadge>
+                    ) : null}
+                  </Button>
+                );
+              })}
+            </CardContent>
+          ) : null}
         </Card>
       ) : null}
 

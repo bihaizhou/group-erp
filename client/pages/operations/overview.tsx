@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import {
+  ArrowLeft,
   Boxes,
   Building2,
   ChevronRight,
@@ -30,6 +31,7 @@ import { cn } from 'cn';
 import { PageContainer } from '#components/page-container';
 import { businessDate } from '#hooks/business-date';
 import { PageHeader } from '#components/page-header';
+import { StatusBadge } from '#components/status-badge';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import {
   DashboardMetric,
@@ -69,6 +71,10 @@ import {
   TableHeader,
   TableRow,
 } from '#components/ui/table';
+import {
+  CompanyComparisonChart,
+  OperationsTrendChart,
+} from './trend-charts.js';
 import type { OperationsCompanyOverview, OperationsOverview } from './model.js';
 
 const displayNumber = (
@@ -105,14 +111,22 @@ const withSubject = (to: string, subjectId: string | null): string =>
 
 type ShowField = (field: string) => boolean;
 
-function ErrorNotice({ onRetry }: { onRetry: () => void }) {
+function ErrorNotice({
+  error,
+  onRetry,
+}: {
+  error?: unknown;
+  onRetry: () => void;
+}) {
   const { t } = useTranslation();
+  const detail =
+    error instanceof Error && error.message ? error.message : null;
   return (
     <Alert variant='destructive'>
       <CircleAlert aria-hidden />
       <AlertTitle>{t('operations.loadFailed')}</AlertTitle>
       <AlertDescription className='break-words'>
-        {t('operations.loadFailedDescription')}
+        {detail ?? t('operations.loadFailedDescription')}
       </AlertDescription>
       <AlertAction>
         <Button type='button' variant='outline' size='sm' onClick={onRetry}>
@@ -532,7 +546,13 @@ function UnitOutputCard({
         )}
         {!masked ? (
           <div className='mt-auto pt-3'>
-            <DashboardViewAll to='/functions/production/shift-reports'>
+            <DashboardViewAll
+              to={
+                data.subjectId
+                  ? `/functions/production/shift-reports?subjectId=${encodeURIComponent(data.subjectId)}`
+                  : '/functions/production/shift-reports'
+              }
+            >
               {t('operations.viewShiftReports')}
             </DashboardViewAll>
           </div>
@@ -629,6 +649,9 @@ function SummaryView({
     resource: { type: 'page', id: 'production-equipment' },
     action: 'access',
   });
+  const drillSuffix = data.subjectId
+    ? `?subjectId=${encodeURIComponent(data.subjectId)}`
+    : '';
   return (
     <div className='space-y-4'>
       <DashboardMetricGrid>
@@ -647,6 +670,7 @@ function SummaryView({
               : t('operations.maskedHint')
           }
           icon={Boxes}
+          to={`/functions/production/shift-reports${drillSuffix}`}
         />
         <DashboardMetric
           label={t('operations.metal')}
@@ -656,6 +680,7 @@ function SummaryView({
               : '—'
           }
           icon={Gem}
+          to={`/functions/production/shift-reports${drillSuffix}`}
         />
         <DashboardMetric
           label={t('operations.sand')}
@@ -665,6 +690,7 @@ function SummaryView({
               : '—'
           }
           icon={Mountain}
+          to={`/functions/production/shift-reports${drillSuffix}`}
         />
         <DashboardMetric
           label={t('operations.metalRate')}
@@ -673,8 +699,11 @@ function SummaryView({
             rate === null ? t('operations.rateEmpty') : t('operations.rateHint')
           }
           icon={Gauge}
+          to={`/functions/operations/targets${drillSuffix}`}
         />
       </DashboardMetricGrid>
+
+      <OperationsTrendChart subjectId={data.subjectId} />
 
       <div className='grid gap-4 lg:grid-cols-3'>
         <UnitOutputCard data={data} showField={showField} />
@@ -870,27 +899,11 @@ function CompanyComparison({
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.language;
-  const columns = [
-    { field: 'company', label: t('operations.company') },
-    { field: 'processed', label: t('operations.processed') },
-    { field: 'metalRate', label: t('operations.metalRate') },
-    { field: 'stockMetal', label: t('operations.stockMetal') },
-    { field: 'stockSand', label: t('operations.stockSand') },
-    { field: 'salesOpen', label: t('operations.salesOpen') },
-    { field: 'procurementOpen', label: t('operations.procurementOpen') },
-    { field: 'peopleActive', label: t('operations.peopleActive') },
-    { field: 'issueOpen', label: t('operations.issueOpen') },
-  ].filter((column) => column.field === 'company' || showField(column.field));
-  // A source is partially masked when some company blocks are visible and
-  // others are null; summing only the visible blocks would understate the group
-  // total, so the total row carries an explicit caveat. A source masked for
-  // every company keeps the plain '—' total.
+  const items = data?.items ?? [];
+
   const partial = (isNull: (item: OperationsOverview) => boolean) =>
     Boolean(
-      data &&
-      data.items.length > 1 &&
-      data.items.some(isNull) &&
-      !data.items.every(isNull),
+      items.length > 1 && items.some(isNull) && !items.every(isNull),
     );
   const totalsPartiallyMasked =
     partial((item) => item.production === null) ||
@@ -898,268 +911,356 @@ function CompanyComparison({
     partial((item) => item.sales === null) ||
     partial((item) => item.procurement === null) ||
     partial((item) => item.people === null);
-  const head = (
-    <TableHeader>
-      <TableRow className='bg-muted/50 hover:bg-muted/50'>
-        {columns.map((column, index) => (
-          <TableHead
-            key={column.field}
-            scope='col'
-            className={cn(index === 0 ? 'min-w-44' : 'text-right')}
-          >
-            {column.label}
-          </TableHead>
-        ))}
-      </TableRow>
-    </TableHeader>
+
+  const totalProcessed = items.reduce(
+    (sum, item) => sum + (Number(item.production?.processed ?? 0) || 0),
+    0,
   );
+  const totalMetal = items.reduce(
+    (sum, item) => sum + (Number(item.production?.metal ?? 0) || 0),
+    0,
+  );
+  const totalSand = items.reduce(
+    (sum, item) => sum + (Number(item.production?.sand ?? 0) || 0),
+    0,
+  );
+  const totalReports = items.reduce(
+    (sum, item) => sum + (item.production?.reports ?? 0),
+    0,
+  );
+  const groupMetalRate =
+    totalProcessed > 0 ? ((totalMetal / totalProcessed) * 100).toFixed(1) : null;
+  const totalOpenIssues = items.reduce(
+    (sum, item) => sum + item.issues.open,
+    0,
+  );
+  const totalOpenHazards = items.reduce(
+    (sum, item) => sum + (item.hse?.hazardsOpen ?? 0),
+    0,
+  );
+  const allProdMasked =
+    items.length > 0 && items.every((item) => item.production === null);
+
   return (
-    <Card className='min-w-0'>
-      <CardHeader>
-        <CardTitle>{t('operations.companiesTitle')}</CardTitle>
-        <CardDescription>
-          {t('operations.companiesDescription')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <div className='space-y-5'>
+      {!loading && items.length > 1 ? (
+        <DashboardMetricGrid>
+          <DashboardMetric
+            label={`${t('operations.companiesTotal')} · ${t('operations.processed')}`}
+            value={
+              allProdMasked
+                ? '—'
+                : `${displayNumber(Math.round(totalProcessed * 100) / 100, language)} ${t('operations.unitTon')}`
+            }
+            hint={
+              allProdMasked
+                ? t('operations.maskedHint')
+                : t('operations.reportsCount', {
+                    count: totalReports.toLocaleString(language),
+                  })
+            }
+            icon={Boxes}
+          />
+          <DashboardMetric
+            label={`${t('operations.companiesTotal')} · ${t('operations.metal')}`}
+            value={
+              allProdMasked
+                ? '—'
+                : `${displayNumber(Math.round(totalMetal * 1000) / 1000, language)} ${t('operations.unitTon')}`
+            }
+            hint={
+              groupMetalRate !== null
+                ? `${t('operations.metalRate')} ${displayRate(groupMetalRate, language)}`
+                : t('operations.rateEmpty')
+            }
+            icon={Gem}
+          />
+          <DashboardMetric
+            label={`${t('operations.companiesTotal')} · ${t('operations.sand')}`}
+            value={
+              allProdMasked
+                ? '—'
+                : `${displayNumber(Math.round(totalSand * 100) / 100, language)} ${t('operations.unitTon')}`
+            }
+            icon={Mountain}
+          />
+          <DashboardMetric
+            label={`${t('operations.issueOpen')} / ${t('operations.hazardsOpen')}`}
+            value={`${totalOpenIssues.toLocaleString(language)} / ${totalOpenHazards.toLocaleString(language)}`}
+            hint={
+              totalsPartiallyMasked
+                ? t('operations.companiesTotalPartial')
+                : undefined
+            }
+            icon={ShieldAlert}
+          />
+        </DashboardMetricGrid>
+      ) : null}
+
+      {!loading && items.length > 0 ? (
+        <CompanyComparisonChart items={items} onSelectCompany={onSelect} />
+      ) : null}
+
+      <div className='space-y-3'>
+        <div className='flex flex-wrap items-baseline justify-between gap-2'>
+          <div>
+            <h2 className='text-base font-semibold tracking-tight'>
+              {t('operations.companiesTitle')}
+            </h2>
+            <p className='text-xs text-muted-foreground'>
+              {t('operations.companiesDescription')}
+            </p>
+          </div>
+          {totalsPartiallyMasked ? (
+            <span className='text-xs text-muted-foreground'>
+              {t('operations.companiesTotalPartial')}
+            </span>
+          ) : null}
+        </div>
+
         {loading ? (
-          <Table>
-            {head}
-            <TableBody>
-              {['one', 'two', 'three', 'four', 'five'].map((row) => (
-                <TableRow key={row}>
-                  {columns.map((column) => (
-                    <TableCell key={column.field}>
-                      <Skeleton className='h-4 w-full max-w-24' />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : data && data.items.length ? (
-          <Table>
-            {head}
-            <TableBody>
-              {data.items.map((item) => (
-                <TableRow
+          <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-3'>
+            {[0, 1, 2].map((idx) => (
+              <GroupSkeleton key={idx} />
+            ))}
+          </div>
+        ) : items.length > 0 ? (
+          <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-3'>
+            {items.map((item) => {
+              const openRisks =
+                item.issues.open +
+                (item.hse?.hazardsOpen ?? 0) +
+                (item.hse?.incidentsOpen ?? 0);
+              const overdueRisks =
+                item.issues.overdue + (item.hse?.hazardsOverdue ?? 0);
+              const companyName =
+                item.subjectName ?? t('operations.allCompanies');
+              const isGroup = item.subjectType === 'group';
+              return (
+                <button
                   key={item.subjectId ?? item.subjectName ?? item.date}
-                  className='group/row'
+                  type='button'
+                  onClick={() => onSelect(item.subjectId ?? '')}
+                  aria-label={t('operations.companyDetail', {
+                    name: companyName,
+                  })}
+                  className='group flex h-full w-full flex-col rounded-xl border bg-card p-5 text-left transition-all hover:border-primary/50 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
                 >
-                  <TableCell>
-                    <button
-                      type='button'
-                      onClick={() => onSelect(item.subjectId ?? '')}
-                      aria-label={t('operations.companyDetail', {
-                        name: item.subjectName ?? t('operations.allCompanies'),
-                      })}
-                      className='inline-flex items-center gap-1 whitespace-nowrap text-left font-medium transition-colors hover:text-primary focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                  {/* Card Header */}
+                  <div className='flex items-start justify-between gap-3'>
+                    <div className='flex min-w-0 items-start gap-2.5'>
+                      <span className='mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary'>
+                        <Building2 aria-hidden className='size-4' />
+                      </span>
+                      <div className='min-w-0'>
+                        <h3 className='truncate text-base font-semibold tracking-tight transition-colors group-hover:text-primary'>
+                          {companyName}
+                        </h3>
+                        <div className='mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
+                          {item.subjectCode ? (
+                            <span className='font-mono'>{item.subjectCode}</span>
+                          ) : null}
+                          <StatusBadge
+                            tone={isGroup ? 'neutral' : 'info'}
+                            size='sm'
+                          >
+                            {isGroup
+                              ? t('operations.companyTypeGroup')
+                              : t('operations.companyTypeCompany')}
+                          </StatusBadge>
+                        </div>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      tone={
+                        overdueRisks > 0
+                          ? 'warning'
+                          : openRisks > 0
+                            ? 'info'
+                            : 'success'
+                      }
+                      size='sm'
                     >
-                      {item.subjectName ?? t('operations.allCompanies')}
+                      {overdueRisks > 0
+                        ? t('operations.companyCardOverdue', {
+                            count: overdueRisks,
+                          })
+                        : openRisks > 0
+                          ? t('operations.companyCardAttention', {
+                              count: openRisks,
+                            })
+                          : t('operations.companyCardHealthy')}
+                    </StatusBadge>
+                  </div>
+
+                  {/* Primary Production KPI Panel (mirrors Summary top metrics) */}
+                  <div className='mt-4 grid grid-cols-2 gap-3 rounded-lg bg-muted/35 p-3.5'>
+                    {showField('processed') ? (
+                      <div>
+                        <div className='text-[11px] text-muted-foreground'>
+                          {t('operations.processed')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold tabular-nums'>
+                          {item.production !== null
+                            ? `${displayNumber(item.production.processed, language)} ${t('operations.unitTon')}`
+                            : '—'}
+                        </div>
+                        <div className='text-[11px] text-muted-foreground'>
+                          {item.production !== null
+                            ? t('operations.reportsCount', {
+                                count: item.production.reports.toLocaleString(
+                                  language,
+                                ),
+                              })
+                            : t('operations.maskedHint')}
+                        </div>
+                      </div>
+                    ) : null}
+                    {showField('metalRate') ? (
+                      <div>
+                        <div className='text-[11px] text-muted-foreground'>
+                          {t('operations.metalRate')}
+                        </div>
+                        <div className='mt-0.5 text-lg font-semibold text-primary tabular-nums'>
+                          {item.production !== null
+                            ? displayRate(item.production.metalRate, language)
+                            : '—'}
+                        </div>
+                        <div className='text-[11px] text-muted-foreground tabular-nums'>
+                          {item.production !== null
+                            ? `${t('operations.metal')} ${displayNumber(item.production.metal, language)} ${t('operations.unitTon')}`
+                            : '—'}
+                        </div>
+                      </div>
+                    ) : null}
+                    <div>
+                      <div className='text-[11px] text-muted-foreground'>
+                        {t('operations.sand')}
+                      </div>
+                      <div className='mt-0.5 text-sm font-medium tabular-nums'>
+                        {item.production !== null
+                          ? `${displayNumber(item.production.sand, language)} ${t('operations.unitTon')}`
+                          : '—'}
+                      </div>
+                    </div>
+                    {showField('peopleActive') ? (
+                      <div>
+                        <div className='text-[11px] text-muted-foreground'>
+                          {t('operations.peopleActive')}
+                        </div>
+                        <div className='mt-0.5 text-sm font-medium tabular-nums'>
+                          {item.people !== null
+                            ? displayNumber(item.people.active, language)
+                            : '—'}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Secondary Cross-Module Snapshot */}
+                  <div className='mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2 text-xs'>
+                    {showField('stockMetal') ? (
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='text-muted-foreground'>
+                          {t('operations.stockMetal')}
+                        </span>
+                        <span className='font-medium tabular-nums'>
+                          {item.warehouse !== null &&
+                          item.warehouse.stockConfigured
+                            ? `${displayNumber(item.warehouse.stockMetal, language)} ${t('operations.unitTon')}`
+                            : '—'}
+                        </span>
+                      </div>
+                    ) : null}
+                    {showField('stockSand') ? (
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='text-muted-foreground'>
+                          {t('operations.stockSand')}
+                        </span>
+                        <span className='font-medium tabular-nums'>
+                          {item.warehouse !== null &&
+                          item.warehouse.stockConfigured
+                            ? `${displayNumber(item.warehouse.stockSand, language)} ${t('operations.unitTon')}`
+                            : '—'}
+                        </span>
+                      </div>
+                    ) : null}
+                    {showField('salesOpen') ? (
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='text-muted-foreground'>
+                          {t('operations.salesOpen')}
+                        </span>
+                        <span className='font-medium tabular-nums'>
+                          {item.sales !== null
+                            ? displayNumber(item.sales.openOrders, language)
+                            : '—'}
+                        </span>
+                      </div>
+                    ) : null}
+                    {showField('procurementOpen') ? (
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='text-muted-foreground'>
+                          {t('operations.procurementOpen')}
+                        </span>
+                        <span className='font-medium tabular-nums'>
+                          {item.procurement !== null
+                            ? displayNumber(
+                                item.procurement.openOrders,
+                                language,
+                              )
+                            : '—'}
+                        </span>
+                      </div>
+                    ) : null}
+                    {showField('issueOpen') ? (
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='text-muted-foreground'>
+                          {t('operations.issueOpen')}
+                        </span>
+                        <span
+                          className={cn(
+                            'font-medium tabular-nums',
+                            item.issues.open > 0 && 'text-destructive',
+                          )}
+                        >
+                          {displayNumber(item.issues.open, language)}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className='flex items-center justify-between gap-2'>
+                      <span className='text-muted-foreground'>
+                        {t('operations.hazardsOpen')}
+                      </span>
+                      <span
+                        className={cn(
+                          'font-medium tabular-nums',
+                          (item.hse?.hazardsOpen ?? 0) > 0 && 'text-destructive',
+                        )}
+                      >
+                        {item.hse !== null
+                          ? displayNumber(item.hse.hazardsOpen, language)
+                          : '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Card Footer Drill-down CTA */}
+                  <div className='mt-auto flex items-center justify-between border-t pt-3.5 text-xs'>
+                    <span className='text-muted-foreground tabular-nums'>
+                      {item.date}
+                    </span>
+                    <span className='inline-flex items-center gap-1 font-medium text-primary'>
+                      {t('operations.enterCompanySummary')}
                       <ChevronRight
                         aria-hidden
-                        className='size-3.5 text-muted-foreground'
+                        className='size-3.5 transition-transform group-hover:translate-x-0.5'
                       />
-                    </button>
-                  </TableCell>
-                  {showField('processed') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.production !== null
-                        ? displayNumber(item.production.processed, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('metalRate') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.production !== null
-                        ? displayRate(item.production.metalRate, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('stockMetal') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.warehouse !== null && item.warehouse.stockConfigured
-                        ? displayNumber(item.warehouse.stockMetal, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('stockSand') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.warehouse !== null && item.warehouse.stockConfigured
-                        ? displayNumber(item.warehouse.stockSand, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('salesOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.sales !== null
-                        ? displayNumber(item.sales.openOrders, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('procurementOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.procurement !== null
-                        ? displayNumber(item.procurement.openOrders, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('peopleActive') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {item.people !== null
-                        ? displayNumber(item.people.active, language)
-                        : '—'}
-                    </TableCell>
-                  ) : null}
-                  {showField('issueOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {displayNumber(item.issues.open, language)}
-                    </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
-              {data.items.length > 1 ? (
-                <TableRow className='border-t-2 font-medium'>
-                  <TableCell>{t('operations.companiesTotal')}</TableCell>
-                  {showField('processed') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every((item) => item.production === null)
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + Number(item.production?.processed ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('metalRate') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {(() => {
-                        const metal = data.items.reduce(
-                          (total, item) =>
-                            total + Number(item.production?.metal ?? 0),
-                          0,
-                        );
-                        const processed = data.items.reduce(
-                          (total, item) =>
-                            total + Number(item.production?.processed ?? 0),
-                          0,
-                        );
-                        return processed > 0
-                          ? `${displayNumber(
-                              ((metal / processed) * 100).toFixed(1),
-                              language,
-                            )}%`
-                          : '—';
-                      })()}
-                    </TableCell>
-                  ) : null}
-                  {showField('stockMetal') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every(
-                        (item) =>
-                          item.warehouse === null ||
-                          !item.warehouse.stockConfigured,
-                      )
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + Number(item.warehouse?.stockMetal ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('stockSand') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every(
-                        (item) =>
-                          item.warehouse === null ||
-                          !item.warehouse.stockConfigured,
-                      )
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + Number(item.warehouse?.stockSand ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('salesOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every((item) => item.sales === null)
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + (item.sales?.openOrders ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('procurementOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every((item) => item.procurement === null)
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + (item.procurement?.openOrders ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('peopleActive') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {data.items.every((item) => item.people === null)
-                        ? '—'
-                        : displayNumber(
-                            data.items.reduce(
-                              (total, item) =>
-                                total + (item.people?.active ?? 0),
-                              0,
-                            ),
-                            language,
-                          )}
-                    </TableCell>
-                  ) : null}
-                  {showField('issueOpen') ? (
-                    <TableCell className='text-right tabular-nums'>
-                      {displayNumber(
-                        data.items.reduce(
-                          (total, item) => total + item.issues.open,
-                          0,
-                        ),
-                        language,
-                      )}
-                    </TableCell>
-                  ) : null}
-                </TableRow>
-              ) : null}
-              {data.items.length > 1 && totalsPartiallyMasked ? (
-                <TableRow className='text-xs text-muted-foreground'>
-                  <TableCell
-                    colSpan={columns.length}
-                    className='whitespace-normal py-2'
-                  >
-                    {t('operations.companiesTotalPartial')}
-                  </TableCell>
-                </TableRow>
-              ) : null}
-            </TableBody>
-          </Table>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         ) : (
           <EmptyPanel
             icon={Building2}
@@ -1167,8 +1268,8 @@ function CompanyComparison({
             description={t('operations.noCompaniesDescription')}
           />
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
@@ -1199,6 +1300,7 @@ export default function OperationsOverviewPage() {
   const [params, setParams] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
   const [view, setView] = useState<'summary' | 'companies'>('summary');
+  const [drilledFromCards, setDrilledFromCards] = useState(false);
   const todayStr = businessDate();
   const yesterdayStr = shiftDate(todayStr, -1);
   const [date, setDate] = useState(() => todayStr);
@@ -1235,8 +1337,10 @@ export default function OperationsOverviewPage() {
       : (companies.data?.data.items ?? []).some((item) =>
           Boolean(item.notes.truncated?.length),
         );
+  const queryClient = useQueryClient();
   const refresh = () => {
     void overview.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['slag-trends'] });
     if (view === 'companies') void companies.refetch();
   };
   const selectCompany = (id: string) => {
@@ -1249,6 +1353,7 @@ export default function OperationsOverviewPage() {
       },
       { replace: true },
     );
+    setDrilledFromCards(true);
     setView('summary');
   };
   return (
@@ -1322,8 +1427,35 @@ export default function OperationsOverviewPage() {
         </div>
 
         <TabsContent value='summary' className='space-y-4'>
+          {drilledFromCards && overview.data?.data.subjectName ? (
+            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-sm'>
+              <div className='flex items-center gap-2 font-medium'>
+                <Building2 aria-hidden className='size-4 text-primary' />
+                <span>
+                  {t('operations.viewingCompany', {
+                    name: overview.data.data.subjectName,
+                  })}
+                </span>
+              </div>
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                onClick={() => {
+                  setDrilledFromCards(false);
+                  setView('companies');
+                }}
+              >
+                <ArrowLeft aria-hidden className='size-3.5' />
+                {t('operations.backToCompanies')}
+              </Button>
+            </div>
+          ) : null}
           {overview.isError ? (
-            <ErrorNotice onRetry={() => void overview.refetch()} />
+            <ErrorNotice
+              error={overview.error}
+              onRetry={() => void overview.refetch()}
+            />
           ) : null}
           {overview.isPending ? (
             <SummarySkeleton />
@@ -1334,7 +1466,10 @@ export default function OperationsOverviewPage() {
 
         <TabsContent value='companies' className='space-y-4'>
           {companies.isError ? (
-            <ErrorNotice onRetry={() => void companies.refetch()} />
+            <ErrorNotice
+              error={companies.error}
+              onRetry={() => void companies.refetch()}
+            />
           ) : (
             <CompanyComparison
               data={companies.data?.data}

@@ -3,7 +3,9 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation } from 'react-router';
-import { MoreHorizontal, Plus, PackageSearch, ArrowDownUp } from 'lucide-react';
+import { Download, MoreHorizontal, Plus, PackageSearch, ArrowDownUp } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
+import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -228,6 +230,24 @@ export default function MaterialList() {
             canCreate
               ? add
               : null}
+            {!retiredFilter ? (
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={!rows.length}
+                onClick={() => {
+                  const csv = buildExcelCsv(rows, [
+                    { key: 'code', label: t('enterprise.print.colCode') },
+                    { key: 'name', label: t('enterprise.print.colName') },
+                    { key: 'status', label: t('enterprise.print.status') },
+                  ]);
+                  downloadCsvFile(`materials-${kind}-${businessDate()}.csv`, csv);
+                }}
+              >
+                <Download className='size-4' />
+                {t('enterprise.print.exportExcel')}
+              </Button>
+            ) : null}
             {!retiredFilter ? (
               <Refresh
                 busy={data.isFetching}

@@ -27,6 +27,7 @@ import {
   RefreshCw,
   RotateCcw,
   Scale,
+  TrendingDown,
   TrendingUp,
   Unlock,
   Upload,
@@ -36,6 +37,8 @@ import {
   MovingAverageCostDialog,
   VoucherWorkbenchDialog,
 } from './phase2-dialogs.js';
+import { SlagSourcePricesDialog } from '../production/slag-source-prices-dialog.js';
+import { FinanceExecutiveAnalytics } from './analytics-charts.js';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -136,7 +139,7 @@ type PeriodRow = {
   id: string;
   subjectId: string;
   period: string;
-  status: 'open' | 'closed';
+  status: 'open' | 'closed' | 'reopen_pending';
   closedBy: string | null;
   closedAt: string | null;
   reopenedBy: string | null;
@@ -302,6 +305,10 @@ export function FinanceOverviewPage(): ReactElement {
     resource: { type: 'settings', id: 'finance' },
     action: 'manage',
   });
+  const { can: canApproveFinance } = useCan({
+    resource: { type: 'settings', id: 'finance' },
+    action: 'approve',
+  });
   const { can: canAccessReceivables } = useCan({
     resource: { type: 'page', id: 'sales-receivables' },
     action: 'access',
@@ -380,6 +387,7 @@ export function FinanceOverviewPage(): ReactElement {
   const [auditOpen, setAuditOpen] = useState(false);
   const [costingOpen, setCostingOpen] = useState(false);
   const [voucherOpen, setVoucherOpen] = useState(false);
+  const [contractPricesOpen, setContractPricesOpen] = useState(false);
   const auditQuery = useQuery({
     retry: false,
     enabled: auditOpen,
@@ -473,6 +481,7 @@ export function FinanceOverviewPage(): ReactElement {
   const refreshAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['finance-payables'] });
     void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['finance-analytics'] });
     void queryClient.invalidateQueries({ queryKey: ['finance-periods'] });
     void queryClient.invalidateQueries({ queryKey: ['finance-audit-logs'] });
   };
@@ -655,7 +664,7 @@ export function FinanceOverviewPage(): ReactElement {
   const reopenPeriod = useMutation({
     mutationFn: (payload: { period: string; reason: string }) =>
       api.request({
-        path: 'finance/periods/reopen',
+        path: 'finance/periods/reopen-request',
         method: 'POST',
         json: {
           subjectId,
@@ -669,7 +678,7 @@ export function FinanceOverviewPage(): ReactElement {
       refreshAll();
       toaster.show({
         type: 'success',
-        title: t('finance.center.periodReopenedToast', {
+        title: t('finance.center.reopenRequestedToast', {
           period: payload.period,
         }),
       });
@@ -825,40 +834,98 @@ export function FinanceOverviewPage(): ReactElement {
     dateFrom || dateTo || searchText.trim() || directionFilter || statusFilter,
   );
 
-  const handleExportPayablesCsv = () => {
-    const csv = buildExcelCsv(items, [
-      { key: 'payableNo', label: t('finance.center.colPayableNo') },
-      {
-        key: 'direction',
-        label: t('finance.center.colDirection'),
-        value: (r) =>
-          r.direction === 'receivable'
-            ? t('finance.center.dirReceivable')
-            : t('finance.center.dirPayableLong'),
-      },
-      {
-        key: 'sourceType',
-        label: t('finance.center.colSource'),
-        value: (r) => t(`finance.center.source.${r.sourceType}`),
-      },
-      { key: 'counterpartyName', label: t('finance.center.colCounterparty') },
-      { key: 'businessDate', label: t('finance.center.colBusinessDate') },
-      { key: 'amount', label: t('finance.center.colAmount') },
-      { key: 'taxRate', label: t('finance.center.colTaxRate') },
-      { key: 'taxAmount', label: t('finance.center.colTaxAmount') },
-      { key: 'paidAmount', label: t('finance.center.colPaidAmount') },
-      { key: 'invoiceNo', label: t('finance.center.colInvoiceNo') },
-      {
-        key: 'status',
-        label: t('finance.center.colStatus'),
-        value: (r) => t(`finance.center.status.${r.status}`),
-      },
-      { key: 'notes', label: t('finance.center.colNotes') },
-    ]);
-    downloadCsvFile(
-      `${t('finance.center.exportFilePrefix')}-${businessDate()}.csv`,
-      csv,
-    );
+  const [exporting, setExporting] = useState(false);
+
+  const fetchAllFilteredPayables = async (): Promise<PayableRow[]> => {
+    const all: PayableRow[] = [];
+    let currentPage = 1;
+    const chunkSize = 500;
+    for (;;) {
+      const res = await api.request<{
+        data: { items: PayableRow[] };
+        meta?: { total: number; page: number; pageSize: number };
+      }>({
+        path: 'finance/payables',
+        query: {
+          ...(subjectId ? { subjectId } : {}),
+          ...(dateFrom ? { dateFrom } : {}),
+          ...(dateTo ? { dateTo } : {}),
+          ...(searchText.trim() ? { q: searchText.trim() } : {}),
+          ...(directionFilter ? { direction: directionFilter } : {}),
+          ...(statusFilter ? { status: statusFilter } : {}),
+          page: currentPage,
+          pageSize: chunkSize,
+        },
+      });
+      const batch = res.data.items ?? [];
+      all.push(...batch);
+      const totalRows = res.meta?.total ?? all.length;
+      if (batch.length < chunkSize || all.length >= totalRows) break;
+      currentPage += 1;
+    }
+    return all;
+  };
+
+  const handleExportPayablesCsv = async () => {
+    setExporting(true);
+    try {
+      const allRows = await fetchAllFilteredPayables();
+      const csv = buildExcelCsv(allRows, [
+        { key: 'payableNo', label: t('finance.center.colPayableNo') },
+        {
+          key: 'direction',
+          label: t('finance.center.colDirection'),
+          value: (r) =>
+            r.direction === 'receivable'
+              ? t('finance.center.dirReceivable')
+              : t('finance.center.dirPayableLong'),
+        },
+        {
+          key: 'sourceType',
+          label: t('finance.center.colSource'),
+          value: (r) => t(`finance.center.source.${r.sourceType}`),
+        },
+        { key: 'counterpartyName', label: t('finance.center.colCounterparty') },
+        { key: 'businessDate', label: t('finance.center.colBusinessDate') },
+        { key: 'amount', label: t('finance.center.colAmount') },
+        { key: 'taxRate', label: t('finance.center.colTaxRate') },
+        { key: 'taxAmount', label: t('finance.center.colTaxAmount') },
+        { key: 'paidAmount', label: t('finance.center.colPaidAmount') },
+        { key: 'invoiceNo', label: t('finance.center.colInvoiceNo') },
+        {
+          key: 'status',
+          label: t('finance.center.colStatus'),
+          value: (r) => t(`finance.center.status.${r.status}`),
+        },
+        { key: 'notes', label: t('finance.center.colNotes') },
+      ]);
+      downloadCsvFile(
+        `${t('finance.center.exportFilePrefix')}-${businessDate()}.csv`,
+        csv,
+      );
+    } catch (err) {
+      toaster.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePrintAllStatement = async () => {
+    setExporting(true);
+    try {
+      const allRows = await fetchAllFilteredPayables();
+      printFinanceStatement(t, i18n.language, s, allRows, dateFrom, dateTo);
+    } catch (err) {
+      toaster.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleDownloadTemplate = () => {
@@ -904,7 +971,7 @@ export function FinanceOverviewPage(): ReactElement {
           <div className='flex flex-wrap items-center gap-2'>
             <Button
               variant='outline'
-              size='icon'
+              size='icon-sm'
               aria-label={t('finance.center.refresh')}
               onClick={refreshAll}
             >
@@ -913,7 +980,7 @@ export function FinanceOverviewPage(): ReactElement {
 
             <DropdownMenu>
               <DropdownMenuTrigger
-                className={buttonVariants({ variant: 'outline' })}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
               >
                 <Download className='size-4' />
                 {t('finance.center.dataAndPrintMenu')}
@@ -932,23 +999,17 @@ export function FinanceOverviewPage(): ReactElement {
                   </DropdownMenuItem>
                 ) : null}
                 <DropdownMenuItem
-                  disabled={items.length === 0}
-                  onClick={handleExportPayablesCsv}
+                  disabled={items.length === 0 || exporting}
+                  onClick={() => void handleExportPayablesCsv()}
                 >
                   <Download className='size-4' />
-                  {t('finance.center.exportExcel')}
+                  {exporting
+                    ? t('common.exporting')
+                    : t('finance.center.exportExcel')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() =>
-                    printFinanceStatement(
-                      t,
-                      i18n.language,
-                      s,
-                      items,
-                      dateFrom,
-                      dateTo,
-                    )
-                  }
+                  disabled={exporting}
+                  onClick={() => void handlePrintAllStatement()}
                 >
                   <Printer className='size-4' />
                   {t('finance.center.printStatement')}
@@ -958,7 +1019,7 @@ export function FinanceOverviewPage(): ReactElement {
 
             <DropdownMenu>
               <DropdownMenuTrigger
-                className={buttonVariants({ variant: 'outline' })}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
               >
                 <Calculator className='size-4' />
                 {t('finance.center.accountingMenu')}
@@ -980,7 +1041,13 @@ export function FinanceOverviewPage(): ReactElement {
                     {t('finance.center.vouchersAndErp')}
                   </DropdownMenuItem>
                 ) : null}
-                {canManageFinance && subjectId ? (
+                {(canManageFinance || canApproveFinance) && subjectId ? (
+                  <DropdownMenuItem onClick={() => setContractPricesOpen(true)}>
+                    <FileSpreadsheet className='size-4' />
+                    {t('finance.center.contractPricesMenu')}
+                  </DropdownMenuItem>
+                ) : null}
+                {(canManageFinance || canApproveFinance) && subjectId ? (
                   <DropdownMenuItem onClick={() => setPeriodOpen(true)}>
                     <Lock className='size-4' />
                     {t('finance.center.periodLock')}
@@ -1000,6 +1067,7 @@ export function FinanceOverviewPage(): ReactElement {
             {canManageFinance && subjectId ? (
               <Button
                 variant='outline'
+                size='sm'
                 disabled={syncPo.isPending}
                 onClick={() => syncPo.mutate()}
               >
@@ -1008,6 +1076,7 @@ export function FinanceOverviewPage(): ReactElement {
             ) : null}
             {canManageFinance ? (
               <Button
+                size='sm'
                 disabled={!subjectId}
                 onClick={() => {
                   setForm((prev) =>
@@ -1032,7 +1101,10 @@ export function FinanceOverviewPage(): ReactElement {
         }
       />
 
-      <ReadOnlyNotice canManage={canManageFinance} canApprove={false} />
+      <ReadOnlyNotice
+        canManage={canManageFinance}
+        canApprove={canApproveFinance}
+      />
 
       <div className='flex flex-wrap items-end justify-between gap-3 rounded-lg border bg-card p-3'>
         <div className='flex flex-wrap items-end gap-3'>
@@ -1175,14 +1247,20 @@ export function FinanceOverviewPage(): ReactElement {
         </Alert>
       ) : null}
 
-      <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
             <CardDescription>{t('finance.center.kpiUnitMargin')}</CardDescription>
-            <TrendingUp className='size-4 text-primary' />
+            {(s?.unitMargin ?? 0) < 0 ? (
+              <TrendingDown className='size-4 text-destructive' />
+            ) : (
+              <TrendingUp className='size-4 text-primary' />
+            )}
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-semibold tabular-nums'>
+            <div
+              className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
+            >
               ¥{(s?.unitMargin ?? 0).toLocaleString()} /{' '}
               {t('finance.center.tonUnit')}
             </div>
@@ -1206,7 +1284,10 @@ export function FinanceOverviewPage(): ReactElement {
             <p className='mt-1 text-xs text-muted-foreground'>
               {t('finance.center.kpiTotalRevenueSub', {
                 disposal: (s?.disposalFeeRevenue ?? 0).toLocaleString(),
-                sales: (s?.salesOrderAmount ?? 0).toLocaleString(),
+                sales: Math.max(
+                  s?.salesOrderAmount ?? 0,
+                  s?.salesReceivableTotal ?? 0,
+                ).toLocaleString(),
               })}
             </p>
           </CardContent>
@@ -1249,6 +1330,8 @@ export function FinanceOverviewPage(): ReactElement {
           </CardContent>
         </Card>
       </div>
+
+      <FinanceExecutiveAnalytics subjectId={subjectId} />
 
       <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>
         <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>
@@ -1365,7 +1448,7 @@ export function FinanceOverviewPage(): ReactElement {
                     <TableHead className='whitespace-nowrap px-2'>
                       {t('finance.center.colStatus')}
                     </TableHead>
-                    <TableHead className='whitespace-nowrap px-2 text-right'>
+                    <TableHead className='sticky right-0 z-10 whitespace-nowrap bg-card px-2 text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                       {t('finance.center.colActions')}
                     </TableHead>
                   </TableRow>
@@ -1500,7 +1583,7 @@ export function FinanceOverviewPage(): ReactElement {
                               {t(`finance.center.status.${row.status}`)}
                             </StatusBadge>
                           </TableCell>
-                          <TableCell className='whitespace-nowrap px-2 text-right'>
+                          <TableCell className='sticky right-0 z-10 whitespace-nowrap bg-card px-2 text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
                             <div className='inline-flex items-center justify-end gap-1'>
                               <Button
                                 size='sm'
@@ -1958,38 +2041,40 @@ export function FinanceOverviewPage(): ReactElement {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
-            <div className='grid gap-2 rounded-md border p-3 sm:grid-cols-2'>
-              <label className='grid gap-1 text-xs'>
-                <span className='text-muted-foreground'>
-                  {t('finance.center.targetPeriodLabel')}
-                </span>
-                <Input
-                  type='month'
-                  value={targetPeriod}
-                  onChange={(e) => setTargetPeriod(e.target.value)}
-                />
-              </label>
-              <label className='grid gap-1 text-xs'>
-                <span className='text-muted-foreground'>
-                  {t('finance.center.periodReasonLabel')}
-                </span>
-                <Input
-                  placeholder={t('finance.center.periodReasonPlaceholder')}
-                  value={periodReason}
-                  onChange={(e) => setPeriodReason(e.target.value)}
-                />
-              </label>
-              <div className='sm:col-span-2'>
-                <Button
-                  size='sm'
-                  disabled={closePeriod.isPending || !targetPeriod}
-                  onClick={() => closePeriod.mutate()}
-                >
-                  <Lock className='size-3.5' />
-                  {t('finance.center.lockPeriodBtn', { period: targetPeriod })}
-                </Button>
+            {canManageFinance ? (
+              <div className='grid gap-2 rounded-md border p-3 sm:grid-cols-2'>
+                <label className='grid gap-1 text-xs'>
+                  <span className='text-muted-foreground'>
+                    {t('finance.center.targetPeriodLabel')}
+                  </span>
+                  <Input
+                    type='month'
+                    value={targetPeriod}
+                    onChange={(e) => setTargetPeriod(e.target.value)}
+                  />
+                </label>
+                <label className='grid gap-1 text-xs'>
+                  <span className='text-muted-foreground'>
+                    {t('finance.center.periodReasonLabel')}
+                  </span>
+                  <Input
+                    placeholder={t('finance.center.periodReasonPlaceholder')}
+                    value={periodReason}
+                    onChange={(e) => setPeriodReason(e.target.value)}
+                  />
+                </label>
+                <div className='sm:col-span-2'>
+                  <Button
+                    size='sm'
+                    disabled={closePeriod.isPending || !targetPeriod}
+                    onClick={() => closePeriod.mutate()}
+                  >
+                    <Lock className='size-3.5' />
+                    {t('finance.center.lockPeriodBtn', { period: targetPeriod })}
+                  </Button>
+                </div>
               </div>
-            </div>
+            ) : null}
 
             <div className='max-h-56 overflow-y-auto rounded-md border'>
               <Table>
@@ -2021,12 +2106,20 @@ export function FinanceOverviewPage(): ReactElement {
                         </TableCell>
                         <TableCell>
                           <StatusBadge
-                            tone={p.status === 'closed' ? 'warning' : 'success'}
+                            tone={
+                              p.status === 'closed'
+                                ? 'warning'
+                                : p.status === 'reopen_pending'
+                                  ? 'info'
+                                  : 'success'
+                            }
                             size='sm'
                           >
                             {p.status === 'closed'
                               ? t('finance.center.periodClosed')
-                              : t('finance.center.periodOpen')}
+                              : p.status === 'reopen_pending'
+                                ? t('finance.center.periodReopenPending')
+                                : t('finance.center.periodOpen')}
                           </StatusBadge>
                         </TableCell>
                         <TableCell className='max-w-[160px] truncate text-xs text-muted-foreground'>
@@ -2044,8 +2137,19 @@ export function FinanceOverviewPage(): ReactElement {
                               }}
                             >
                               <Unlock className='size-3.5' />
-                              {t('finance.center.reopenBtn')}
+                              {t('finance.center.requestReopenBtn')}
                             </Button>
+                          ) : p.status === 'reopen_pending' ? (
+                            <Link
+                              to='/inbox?tab=approvals&domain=period_reopen'
+                              className={buttonVariants({
+                                variant: 'outline',
+                                size: 'sm',
+                              })}
+                            >
+                              <ArrowUpRight className='size-3.5' />
+                              {t('finance.center.viewReopenApproval')}
+                            </Link>
                           ) : null}
                         </TableCell>
                       </TableRow>
@@ -2123,7 +2227,9 @@ export function FinanceOverviewPage(): ReactElement {
                           </TableCell>
                           <TableCell className='whitespace-nowrap'>
                             <StatusBadge tone='neutral' size='sm'>
-                              {t(`finance.center.auditAction.${log.action}`)}
+                              {t(`finance.center.auditAction.${log.action}`, {
+                                defaultValue: log.action,
+                              })}
                             </StatusBadge>
                           </TableCell>
                           <TableCell className='whitespace-nowrap font-mono text-xs'>
@@ -2498,6 +2604,13 @@ export function FinanceOverviewPage(): ReactElement {
         onOpenChange={setVoucherOpen}
         subjectId={subjectId}
         canManage={canManageFinance}
+      />
+
+      <SlagSourcePricesDialog
+        open={contractPricesOpen}
+        onOpenChange={setContractPricesOpen}
+        subjectId={subjectId}
+        canManage={canManageFinance || canApproveFinance}
       />
     </PageContainer>
   );

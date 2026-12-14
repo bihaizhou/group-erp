@@ -18,6 +18,8 @@ import {
   useDashboardRefresh,
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
+import { SalesOverviewCharts } from '#components/module-charts';
+import { SalesAnalyticsPanel } from './sales-analytics-panel.js';
 
 type OrderRow = {
   id: string;
@@ -134,6 +136,8 @@ export default function SalesOverviewPage() {
           />
         ) : null}
       </DashboardMetricGrid>
+      <SalesAnalyticsPanel subjectId={subjectId} enabled={orders.can} />
+      <SalesOverviewCharts subjectId={subjectId} canOrders={orders.can} />
       {orders.can ? (
         <DashboardTableCard
           title={t('dashboard.sales.recentOrders')}

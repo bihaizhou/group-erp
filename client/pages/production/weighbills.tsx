@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
@@ -6,14 +13,29 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban,
+  CloudUpload,
   Download,
+  FileSpreadsheet,
   PackagePlus,
   Plus,
   Printer,
   RefreshCw,
   Scale,
   Upload,
+  WifiOff,
 } from 'lucide-react';
+import {
+  SlagSourcePricesDialog,
+  type SlagSourcePriceRow,
+} from './slag-source-prices-dialog.js';
+import {
+  enqueueOfflineItem,
+  playErrorFeedback,
+  playSuccessFeedback,
+  readOfflineQueue,
+  removeOfflineItem,
+  type OfflineQueuedEntry,
+} from '#lib/field-feedback';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -62,8 +84,8 @@ type Weighbill = {
   moisturePct: string;
   dryTons: string;
   settlementMode: 'disposal_fee' | 'purchase_cost';
-  unitPrice: string;
-  amount: string;
+  unitPrice: string | null;
+  amount: string | null;
   warehouseId?: string | null;
   stockDocumentId: string | null;
   status: string;
@@ -76,6 +98,7 @@ type Weighbill = {
 type WeighbillListResult = {
   data: {
     items: Weighbill[];
+    priceMasked?: boolean;
     summary: {
       count: number;
       netTons: number;
@@ -101,7 +124,12 @@ type ImportResult = {
 
 type TranslateFn = ReturnType<typeof useTranslation>['t'];
 
-function printWeighbillTicket(t: TranslateFn, locale: string, row: Weighbill) {
+function printWeighbillTicket(
+  t: TranslateFn,
+  locale: string,
+  row: Weighbill,
+  priceMasked: boolean,
+) {
   const modeLabel =
     row.settlementMode === 'disposal_fee'
       ? t('production.weighbillUi.modeDisposalLong')
@@ -157,12 +185,16 @@ function printWeighbillTicket(t: TranslateFn, locale: string, row: Weighbill) {
           <th>${escapeHtml(t('production.weighbillUi.colMode'))}</th>
           <td>${escapeHtml(modeLabel)}</td>
         </tr>
-        <tr>
+        ${
+          priceMasked || row.unitPrice === null
+            ? ''
+            : `<tr>
           <th>${escapeHtml(t('production.weighbillUi.colUnitPrice'))}</th>
           <td class="num">¥${escapeHtml(row.unitPrice)}</td>
           <th>${escapeHtml(t('production.weighbillUi.colAmount'))}</th>
-          <td class="num"><strong>¥${escapeHtml(row.amount)}</strong></td>
-        </tr>
+          <td class="num"><strong>¥${escapeHtml(row.amount ?? '0.00')}</strong></td>
+        </tr>`
+        }
         <tr>
           <th>${escapeHtml(t('production.weighbillUi.ticketNotesCol'))}</th>
           <td colspan="3">${escapeHtml(notesText)}</td>
@@ -239,9 +271,22 @@ export default function ProductionWeighbillsPage() {
     resource: { type: 'page', id: 'warehouse-inbounds' },
     action: 'access',
   });
+  const { can: canViewFinance } = useCan({
+    resource: { type: 'settings', id: 'finance' },
+    action: 'read',
+  });
+  const { can: canManageFinance } = useCan({
+    resource: { type: 'settings', id: 'finance' },
+    action: 'manage',
+  });
+  const { can: canApproveFinance } = useCan({
+    resource: { type: 'settings', id: 'finance' },
+    action: 'approve',
+  });
   const canCreateWeighbill = canManageProd || canReportWeighbill;
   const canVoidWeighbill = canManageProd;
   const canCreateInbound = canCreateWeighbill || canWarehouseCreate;
+  const canManageContractPrices = canManageFinance || canApproveFinance;
 
   const setup = useQuery({
     retry: false,
@@ -279,9 +324,69 @@ export default function ProductionWeighbillsPage() {
     skus[0]?.id ??
     '';
 
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+  const [exporting, setExporting] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+  );
+  const [offlineQueue, setOfflineQueue] = useState<
+    OfflineQueuedEntry<Record<string, unknown>>[]
+  >(() => readOfflineQueue<Record<string, unknown>>('weighbills'));
+  const [syncingOffline, setSyncingOffline] = useState(false);
+
+  const syncOfflineQueue = async () => {
+    const queued = readOfflineQueue<Record<string, unknown>>('weighbills');
+    if (queued.length === 0 || syncingOffline) return;
+    setSyncingOffline(true);
+    let synced = 0;
+    try {
+      for (const entry of queued) {
+        try {
+          await api.request({
+            path: 'slag/weighbills',
+            method: 'POST',
+            json: entry.payload,
+          });
+          setOfflineQueue(removeOfflineItem('weighbills', entry.id));
+          synced += 1;
+        } catch {
+          break;
+        }
+      }
+      if (synced > 0) {
+        playSuccessFeedback();
+        void queryClient.invalidateQueries({ queryKey: ['slag-weighbills'] });
+        void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
+        toaster.show({
+          type: 'success',
+          title: t('enterprise.frontline.syncedOffline', { count: synced }),
+        });
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
   const list = useQuery({
     retry: false,
-    queryKey: ['slag-weighbills', subjectId, dateFrom, dateTo, searchText],
+    queryKey: ['slag-weighbills', subjectId, dateFrom, dateTo, searchText, page],
     queryFn: ({ signal }) =>
       api.request<WeighbillListResult>({
         path: 'slag/weighbills',
@@ -290,12 +395,17 @@ export default function ProductionWeighbillsPage() {
           ...(dateFrom ? { dateFrom } : {}),
           ...(dateTo ? { dateTo } : {}),
           ...(searchText.trim() ? { q: searchText.trim() } : {}),
+          page,
+          pageSize,
         },
         signal,
       }),
   });
+  const totalWeighbills = list.data?.meta?.total ?? list.data?.data.items.length ?? 0;
+  const totalWeighbillPages = Math.max(1, Math.ceil(totalWeighbills / pageSize));
 
   const [open, setOpen] = useState(false);
+  const [pricesOpen, setPricesOpen] = useState(false);
   const [keepOpenAfterSave, setKeepOpenAfterSave] = useState(false);
   const [formSubmitted, setFormSubmitted] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Set<string>>(
@@ -377,6 +487,7 @@ export default function ProductionWeighbillsPage() {
         },
       }),
     onSuccess: (res) => {
+      playSuccessFeedback();
       setFormSubmitted(false);
       setTouchedFields(new Set());
       setAutoFillHint('');
@@ -402,6 +513,7 @@ export default function ProductionWeighbillsPage() {
       });
     },
     onError: (err) => {
+      playErrorFeedback();
       toaster.show({
         type: 'error',
         title:
@@ -540,9 +652,53 @@ export default function ProductionWeighbillsPage() {
       return;
     }
     if (!moistureValid || price < 0) {
+      playErrorFeedback();
       toaster.show({
         type: 'error',
         title: t('production.weighbillUi.validationMoistureError'),
+      });
+      return;
+    }
+    if (!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      const payload = {
+        subjectId,
+        unitId: units.find((u) => u.subjectId === subjectId)?.id ?? null,
+        businessDate: form.businessDate,
+        plateNo: form.plateNo.trim(),
+        sourceName: form.sourceName.trim(),
+        skuId: form.skuId || slagSkuDefault || null,
+        warehouseId: form.warehouseId || rawSlagWarehouseDefault || null,
+        grossTons: gross,
+        tareTons: tare,
+        moisturePct: safeMoisture,
+        settlementMode: form.settlementMode,
+        unitPrice: price,
+        autoSettlement: form.autoSettlement,
+        notes: form.notes.trim() || null,
+      };
+      setOfflineQueue(
+        enqueueOfflineItem(
+          'weighbills',
+          payload,
+          `${form.plateNo.trim()} · ${previewNet}t`,
+        ),
+      );
+      playSuccessFeedback();
+      if (saveAndNext) {
+        setForm((old) => ({
+          ...old,
+          plateNo: '',
+          grossTons: '',
+          tareTons: '',
+          notes: '',
+        }));
+      } else {
+        setOpen(false);
+      }
+      setFormSubmitted(false);
+      toaster.show({
+        type: 'info',
+        title: t('enterprise.frontline.queuedOffline'),
       });
       return;
     }
@@ -600,12 +756,51 @@ export default function ProductionWeighbillsPage() {
       ).slice(0, 30),
     [items],
   );
+  const sourcePricesQuery = useQuery({
+    retry: false,
+    enabled: Boolean(subjectId),
+    staleTime: 60_000,
+    queryKey: ['slag-source-prices', subjectId],
+    queryFn: ({ signal }) =>
+      api.request<{
+        data: { items: SlagSourcePriceRow[]; priceMasked: boolean };
+      }>({
+        path: 'slag/source-prices',
+        query: { subjectId },
+        signal,
+      }),
+  });
+  const contractPrices = useMemo(
+    () => sourcePricesQuery.data?.data.items ?? [],
+    [sourcePricesQuery.data?.data.items],
+  );
+  const priceMasked =
+    list.data?.data.priceMasked ??
+    sourcePricesQuery.data?.data.priceMasked ??
+    !canViewFinance;
+  const matchContractPrice = (
+    sourceName: string,
+    mode: 'disposal_fee' | 'purchase_cost',
+  ): string | null => {
+    const normalized = sourceName.trim().toLowerCase();
+    if (!normalized) return null;
+    const hit = contractPrices.find(
+      (p) =>
+        p.sourceName.trim().toLowerCase() === normalized &&
+        p.settlementMode === mode &&
+        p.unitPrice !== null,
+    );
+    return hit?.unitPrice ?? null;
+  };
   const sourceSuggestions = useMemo(
     () =>
       Array.from(
-        new Set(items.map((r) => r.sourceName.trim()).filter(Boolean)),
-      ).slice(0, 30),
-    [items],
+        new Set([
+          ...contractPrices.map((p) => p.sourceName.trim()).filter(Boolean),
+          ...items.map((r) => r.sourceName.trim()).filter(Boolean),
+        ]),
+      ).slice(0, 40),
+    [contractPrices, items],
   );
   const markTouched = (field: string) =>
     setTouchedFields((prev) => {
@@ -614,59 +809,166 @@ export default function ProductionWeighbillsPage() {
       next.add(field);
       return next;
     });
+  const plantDefaultsQuery = useQuery({
+    retry: false,
+    enabled: Boolean(subjectId),
+    staleTime: 60_000,
+    queryKey: ['slag-plate-defaults-plant', subjectId],
+    queryFn: ({ signal }) =>
+      api.request<{
+        data?: {
+          plantDefaults?: {
+            moisturePct: number;
+            settlementMode: 'disposal_fee' | 'purchase_cost';
+            unitPrice: number | null;
+            warehouseId: string | null;
+            skuId: string | null;
+          } | null;
+        };
+      }>({
+        path: 'slag/weighbills/plate-defaults',
+        query: { subjectId },
+        signal,
+      }),
+  });
+
+  const plateLookupRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (plateLookupRef.current) clearTimeout(plateLookupRef.current);
+    };
+  }, []);
+
   const handlePlateChange = (value: string) => {
-    const matched = lastByPlate.get(value.trim().toUpperCase());
-    if (!matched) {
-      setForm((cur) => ({ ...cur, plateNo: value }));
+    const normalized = value.trim().toUpperCase();
+    const matched = lastByPlate.get(normalized);
+    if (matched) {
+      setForm((cur) => ({
+        ...cur,
+        plateNo: value,
+        tareTons: touchedFields.has('tareTons')
+          ? cur.tareTons
+          : String(matched.tareTons ?? cur.tareTons),
+        sourceName: touchedFields.has('sourceName')
+          ? cur.sourceName
+          : matched.sourceName || cur.sourceName,
+        moisturePct: touchedFields.has('moisturePct')
+          ? cur.moisturePct
+          : String(matched.moisturePct ?? cur.moisturePct),
+        settlementMode: touchedFields.has('settlementMode')
+          ? cur.settlementMode
+          : matched.settlementMode,
+        unitPrice: priceMasked
+          ? '0'
+          : touchedFields.has('unitPrice')
+            ? cur.unitPrice
+            : matched.unitPrice != null
+              ? String(matched.unitPrice)
+              : cur.unitPrice,
+        warehouseId:
+          !touchedFields.has('warehouseId') &&
+          matched.warehouseId &&
+          companyWarehouses.some((w) => w.id === matched.warehouseId)
+            ? matched.warehouseId
+            : cur.warehouseId,
+      }));
+      setAutoFillHint('plate');
       return;
     }
-    setForm((cur) => ({
-      ...cur,
-      plateNo: value,
-      tareTons: touchedFields.has('tareTons')
-        ? cur.tareTons
-        : String(matched.tareTons ?? cur.tareTons),
-      sourceName: touchedFields.has('sourceName')
-        ? cur.sourceName
-        : matched.sourceName || cur.sourceName,
-      moisturePct: touchedFields.has('moisturePct')
-        ? cur.moisturePct
-        : String(matched.moisturePct ?? cur.moisturePct),
-      settlementMode: touchedFields.has('settlementMode')
-        ? cur.settlementMode
-        : matched.settlementMode,
-      unitPrice: touchedFields.has('unitPrice')
-        ? cur.unitPrice
-        : String(matched.unitPrice ?? cur.unitPrice),
-      warehouseId:
-        !touchedFields.has('warehouseId') &&
-        matched.warehouseId &&
-        companyWarehouses.some((w) => w.id === matched.warehouseId)
-          ? matched.warehouseId
-          : cur.warehouseId,
-    }));
-    setAutoFillHint('plate');
+    setForm((cur) => ({ ...cur, plateNo: value }));
+    if (plateLookupRef.current) clearTimeout(plateLookupRef.current);
+    if (subjectId && normalized.length >= 4) {
+      plateLookupRef.current = setTimeout(() => {
+        void api
+          .request<{
+            data?: {
+              plateMatch?: {
+                tareTons: number;
+                sourceName: string;
+                moisturePct: number;
+                settlementMode: 'disposal_fee' | 'purchase_cost';
+                unitPrice: number | null;
+                warehouseId: string | null;
+              } | null;
+            };
+          }>({
+            path: 'slag/weighbills/plate-defaults',
+            query: { subjectId, plateNo: normalized },
+          })
+          .then((res) => {
+            const pm = res.data?.plateMatch;
+            if (!pm) return;
+            setForm((cur) => {
+              if (cur.plateNo.trim().toUpperCase() !== normalized) return cur;
+              return {
+                ...cur,
+                tareTons: touchedFields.has('tareTons')
+                  ? cur.tareTons
+                  : String(pm.tareTons),
+                sourceName: touchedFields.has('sourceName')
+                  ? cur.sourceName
+                  : pm.sourceName || cur.sourceName,
+                moisturePct: touchedFields.has('moisturePct')
+                  ? cur.moisturePct
+                  : String(pm.moisturePct),
+                settlementMode: touchedFields.has('settlementMode')
+                  ? cur.settlementMode
+                  : pm.settlementMode,
+                unitPrice:
+                  !priceMasked &&
+                  !touchedFields.has('unitPrice') &&
+                  pm.unitPrice !== null
+                    ? String(pm.unitPrice)
+                    : cur.unitPrice,
+                warehouseId:
+                  !touchedFields.has('warehouseId') &&
+                  pm.warehouseId &&
+                  companyWarehouses.some((w) => w.id === pm.warehouseId)
+                    ? pm.warehouseId
+                    : cur.warehouseId,
+              };
+            });
+            setAutoFillHint('plate');
+          })
+          .catch(() => undefined);
+      }, 280);
+    }
   };
   const handleSourceChange = (value: string) => {
     markTouched('sourceName');
     const matched = lastBySource.get(value.trim());
-    if (!matched) {
+    const contractMatch = contractPrices.find(
+      (p) => p.sourceName.trim().toLowerCase() === value.trim().toLowerCase(),
+    );
+    if (!matched && !contractMatch) {
       setForm((cur) => ({ ...cur, sourceName: value }));
       return;
     }
-    setForm((cur) => ({
-      ...cur,
-      sourceName: value,
-      moisturePct: touchedFields.has('moisturePct')
-        ? cur.moisturePct
-        : String(matched.moisturePct ?? cur.moisturePct),
-      settlementMode: touchedFields.has('settlementMode')
+    setForm((cur) => {
+      const nextMode = touchedFields.has('settlementMode')
         ? cur.settlementMode
-        : matched.settlementMode,
-      unitPrice: touchedFields.has('unitPrice')
-        ? cur.unitPrice
-        : String(matched.unitPrice ?? cur.unitPrice),
-    }));
+        : (contractMatch?.settlementMode ??
+          matched?.settlementMode ??
+          cur.settlementMode);
+      const nextContractPrice = matchContractPrice(value, nextMode);
+      return {
+        ...cur,
+        sourceName: value,
+        moisturePct:
+          !touchedFields.has('moisturePct') && matched
+            ? String(matched.moisturePct ?? cur.moisturePct)
+            : cur.moisturePct,
+        settlementMode: nextMode,
+        unitPrice: priceMasked
+          ? '0'
+          : touchedFields.has('unitPrice')
+            ? cur.unitPrice
+            : (nextContractPrice ??
+              (matched?.unitPrice != null
+                ? String(matched.unitPrice)
+                : cur.unitPrice)),
+      };
+    });
     setAutoFillHint('source');
   };
   const summary = list.data?.data.summary ?? {
@@ -681,44 +983,85 @@ export default function ProductionWeighbillsPage() {
     ? `?subjectId=${encodeURIComponent(subjectId)}`
     : '';
 
-  const handleExportCsv = () => {
-    const csv = buildExcelCsv(items, [
-      { key: 'weighbillNo', label: t('production.weighbillUi.colNo') },
-      {
-        key: 'businessDate',
-        label: t('production.weighbillUi.fieldBusinessDate'),
-      },
-      { key: 'plateNo', label: t('production.weighbillUi.colPlate') },
-      { key: 'sourceName', label: t('production.weighbillUi.colSourcePlant') },
-      { key: 'grossTons', label: t('production.weighbillUi.colGrossTons') },
-      { key: 'tareTons', label: t('production.weighbillUi.colTareTons') },
-      { key: 'netTons', label: t('production.weighbillUi.colNetTons') },
-      { key: 'moisturePct', label: t('production.weighbillUi.colMoisture') },
-      { key: 'dryTons', label: t('production.weighbillUi.colDryTons') },
-      {
-        key: 'settlementMode',
-        label: t('production.weighbillUi.colMode'),
-        value: (r) =>
-          r.settlementMode === 'disposal_fee'
-            ? t('production.weighbillUi.modeDisposal')
-            : t('production.weighbillUi.modePurchase'),
-      },
-      { key: 'unitPrice', label: t('production.weighbillUi.colUnitPrice') },
-      { key: 'amount', label: t('production.weighbillUi.colAmount') },
-      {
-        key: 'status',
-        label: t('production.weighbillUi.colStatus'),
-        value: (r) =>
-          r.status === 'void'
-            ? t('production.weighbillUi.statusVoid')
-            : t('production.weighbillUi.statusActive'),
-      },
-      { key: 'notes', label: t('production.weighbillUi.colNotes') },
-    ]);
-    downloadCsvFile(
-      `${t('production.weighbillUi.exportFilePrefix')}-${businessDate()}.csv`,
-      csv,
-    );
+  const handleExportCsv = async () => {
+    setExporting(true);
+    try {
+      const allRows: Weighbill[] = [];
+      let currentPage = 1;
+      const chunkSize = 500;
+      for (;;) {
+        const res = await api.request<WeighbillListResult>({
+          path: 'slag/weighbills',
+          query: {
+            ...(subjectId ? { subjectId } : {}),
+            ...(dateFrom ? { dateFrom } : {}),
+            ...(dateTo ? { dateTo } : {}),
+            ...(searchText.trim() ? { q: searchText.trim() } : {}),
+            page: currentPage,
+            pageSize: chunkSize,
+          },
+        });
+        const batch = res.data.items ?? [];
+        allRows.push(...batch);
+        const totalRows = res.meta?.total ?? allRows.length;
+        if (batch.length < chunkSize || allRows.length >= totalRows) break;
+        currentPage += 1;
+      }
+      const csv = buildExcelCsv(allRows, [
+        { key: 'weighbillNo', label: t('production.weighbillUi.colNo') },
+        {
+          key: 'businessDate',
+          label: t('production.weighbillUi.fieldBusinessDate'),
+        },
+        { key: 'plateNo', label: t('production.weighbillUi.colPlate') },
+        { key: 'sourceName', label: t('production.weighbillUi.colSourcePlant') },
+        { key: 'grossTons', label: t('production.weighbillUi.colGrossTons') },
+        { key: 'tareTons', label: t('production.weighbillUi.colTareTons') },
+        { key: 'netTons', label: t('production.weighbillUi.colNetTons') },
+        { key: 'moisturePct', label: t('production.weighbillUi.colMoisture') },
+        { key: 'dryTons', label: t('production.weighbillUi.colDryTons') },
+        {
+          key: 'settlementMode',
+          label: t('production.weighbillUi.colMode'),
+          value: (r) =>
+            r.settlementMode === 'disposal_fee'
+              ? t('production.weighbillUi.modeDisposal')
+              : t('production.weighbillUi.modePurchase'),
+        },
+        ...(priceMasked
+          ? []
+          : [
+              {
+                key: 'unitPrice' as const,
+                label: t('production.weighbillUi.colUnitPrice'),
+              },
+              {
+                key: 'amount' as const,
+                label: t('production.weighbillUi.colAmount'),
+              },
+            ]),
+        {
+          key: 'status',
+          label: t('production.weighbillUi.colStatus'),
+          value: (r) =>
+            r.status === 'void'
+              ? t('production.weighbillUi.statusVoid')
+              : t('production.weighbillUi.statusActive'),
+        },
+        { key: 'notes', label: t('production.weighbillUi.colNotes') },
+      ]);
+      downloadCsvFile(
+        `${t('production.weighbillUi.exportFilePrefix')}-${businessDate()}.csv`,
+        csv,
+      );
+    } catch (err) {
+      toaster.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleDownloadTemplate = () => {
@@ -785,11 +1128,13 @@ export default function ProductionWeighbillsPage() {
             </Button>
             <Button
               variant='outline'
-              disabled={items.length === 0}
-              onClick={handleExportCsv}
+              disabled={items.length === 0 || exporting}
+              onClick={() => void handleExportCsv()}
             >
               <Download className='size-4' />
-              {t('production.weighbillUi.exportExcel')}
+              {exporting
+                ? t('common.exporting')
+                : t('production.weighbillUi.exportExcel')}
             </Button>
             {canCreateWeighbill ? (
               <Button
@@ -804,6 +1149,16 @@ export default function ProductionWeighbillsPage() {
                 {t('production.weighbillUi.bulkImport')}
               </Button>
             ) : null}
+            {canManageContractPrices ? (
+              <Button
+                variant='outline'
+                disabled={!subjectId}
+                onClick={() => setPricesOpen(true)}
+              >
+                <FileSpreadsheet className='size-4' />
+                {t('production.weighbillUi.contractPricesBtn')}
+              </Button>
+            ) : null}
             {canCreateWeighbill ? (
               <Button
                 disabled={!subjectId}
@@ -811,13 +1166,31 @@ export default function ProductionWeighbillsPage() {
                   setFormSubmitted(false);
                   setTouchedFields(new Set());
                   setAutoFillHint('');
+                  const plantDef = plantDefaultsQuery.data?.data?.plantDefaults;
                   setForm((old) => ({
                     ...old,
+                    ...(plantDef
+                      ? {
+                          moisturePct: String(plantDef.moisturePct),
+                          settlementMode: plantDef.settlementMode,
+                          unitPrice:
+                            !priceMasked && plantDef.unitPrice !== null
+                              ? String(plantDef.unitPrice)
+                              : '0',
+                        }
+                      : priceMasked
+                        ? { unitPrice: '0' }
+                        : {}),
                     warehouseId:
                       companyWarehouses.some((w) => w.id === old.warehouseId)
                         ? old.warehouseId
-                        : rawSlagWarehouseDefault,
-                    skuId: old.skuId || slagSkuDefault,
+                        : plantDef?.warehouseId &&
+                            companyWarehouses.some(
+                              (w) => w.id === plantDef.warehouseId,
+                            )
+                          ? plantDef.warehouseId
+                          : rawSlagWarehouseDefault,
+                    skuId: old.skuId || plantDef?.skuId || slagSkuDefault,
                   }));
                   setOpen(true);
                 }}
@@ -834,6 +1207,32 @@ export default function ProductionWeighbillsPage() {
         canManage={canCreateWeighbill}
         canApprove={canCreateInbound}
       />
+
+      {!isOnline || offlineQueue.length > 0 ? (
+        <Alert>
+          <WifiOff className='size-4' />
+          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+            <span>
+              {!isOnline
+                ? t('enterprise.frontline.offlineBanner')
+                : t('enterprise.frontline.offlineQueueCount', {
+                    count: offlineQueue.length,
+                  })}
+            </span>
+            {offlineQueue.length > 0 ? (
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={!isOnline || syncingOffline}
+                onClick={() => void syncOfflineQueue()}
+              >
+                <CloudUpload className='size-3.5' />
+                {t('enterprise.frontline.syncOfflineNow')} ({offlineQueue.length})
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className='flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3'>
         <label className='grid gap-1 text-xs'>
@@ -920,16 +1319,26 @@ export default function ProductionWeighbillsPage() {
         <Card>
           <CardContent className='py-4'>
             <div className='text-xs text-muted-foreground'>
-              {t('production.weighbillUi.kpiSettlement')}
+              {priceMasked
+                ? t('production.weighbillUi.kpiAvgMoisture')
+                : t('production.weighbillUi.kpiSettlement')}
             </div>
             <div className='mt-1 text-2xl font-semibold tabular-nums'>
-              ¥{summary.disposalFeeAmount.toLocaleString()}
-              {summary.purchaseCostAmount > 0 ? (
-                <span className='ml-2 text-sm font-normal text-muted-foreground'>
-                  / {t('production.weighbillUi.purchaseShortPrefix')} ¥
-                  {summary.purchaseCostAmount.toLocaleString()}
-                </span>
-              ) : null}
+              {priceMasked ? (
+                summary.netTons > 0
+                  ? `${(((summary.netTons - summary.dryTons) / summary.netTons) * 100).toFixed(1)}%`
+                  : '—'
+              ) : (
+                <>
+                  ¥{summary.disposalFeeAmount.toLocaleString()}
+                  {summary.purchaseCostAmount > 0 ? (
+                    <span className='ml-2 text-sm font-normal text-muted-foreground'>
+                      / {t('production.weighbillUi.purchaseShortPrefix')} ¥
+                      {summary.purchaseCostAmount.toLocaleString()}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -971,7 +1380,9 @@ export default function ProductionWeighbillsPage() {
                   {t('production.weighbillUi.colWeight')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap text-right'>
-                  {t('production.weighbillUi.colSettlement')}
+                  {priceMasked
+                    ? t('production.weighbillUi.colMode')
+                    : t('production.weighbillUi.colSettlement')}
                 </TableHead>
                 <TableHead className='whitespace-nowrap'>
                   {t('production.weighbillUi.colStatus')}
@@ -1068,9 +1479,11 @@ export default function ProductionWeighbillsPage() {
                               : t('production.weighbillUi.modePurchase')}
                           </StatusBadge>
                         </div>
-                        <div className='mt-0.5 font-medium'>
-                          ¥{Number(row.amount).toLocaleString()}
-                        </div>
+                        {!priceMasked && row.amount !== null ? (
+                          <div className='mt-0.5 font-medium'>
+                            ¥{Number(row.amount).toLocaleString()}
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell className='align-top'>
                         <div className='flex flex-col items-start gap-1'>
@@ -1097,7 +1510,12 @@ export default function ProductionWeighbillsPage() {
                             className='px-2'
                             title={t('production.weighbillUi.printTooltip')}
                             onClick={() =>
-                              printWeighbillTicket(t, i18n.language, row)
+                              printWeighbillTicket(
+                                t,
+                                i18n.language,
+                                row,
+                                priceMasked,
+                              )
                             }
                           >
                             <Printer className='size-3.5' />
@@ -1148,6 +1566,37 @@ export default function ProductionWeighbillsPage() {
               )}
             </TableBody>
           </Table>
+          {totalWeighbills > pageSize ? (
+            <div className='flex items-center justify-between border-t px-4 py-2.5 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('common.pageSummary', {
+                  page,
+                  pages: totalWeighbillPages,
+                  total: totalWeighbills,
+                })}
+              </span>
+              <div className='flex items-center gap-2'>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {t('common.prevPage')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={page >= totalWeighbillPages}
+                  onClick={() =>
+                    setPage((p) => Math.min(totalWeighbillPages, p + 1))
+                  }
+                >
+                  {t('common.nextPage')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -1315,11 +1764,18 @@ export default function ProductionWeighbillsPage() {
                 value={form.settlementMode}
                 onChange={(e) => {
                   markTouched('settlementMode');
+                  const nextMode = e.target.value as
+                    | 'disposal_fee'
+                    | 'purchase_cost';
+                  const contractPrice = priceMasked
+                    ? '0'
+                    : matchContractPrice(form.sourceName, nextMode);
                   setForm({
                     ...form,
-                    settlementMode: e.target.value as
-                      | 'disposal_fee'
-                      | 'purchase_cost',
+                    settlementMode: nextMode,
+                    ...(!priceMasked
+                      ? { unitPrice: contractPrice ?? '0' }
+                      : {}),
                   });
                 }}
               >
@@ -1331,20 +1787,22 @@ export default function ProductionWeighbillsPage() {
                 </option>
               </select>
             </label>
-            <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>
-                {t('production.weighbillUi.colUnitPrice')}
-              </span>
-              <Input
-                type='number'
-                step='0.01'
-                value={form.unitPrice}
-                onChange={(e) => {
-                  markTouched('unitPrice');
-                  setForm({ ...form, unitPrice: e.target.value });
-                }}
-              />
-            </label>
+            {!priceMasked ? (
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('production.weighbillUi.colUnitPrice')}
+                </span>
+                <Input
+                  type='number'
+                  step='0.01'
+                  value={form.unitPrice}
+                  onChange={(e) => {
+                    markTouched('unitPrice');
+                    setForm({ ...form, unitPrice: e.target.value });
+                  }}
+                />
+              </label>
+            ) : null}
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
                 {t('production.weighbillUi.fieldWarehouse')}
@@ -1378,11 +1836,16 @@ export default function ProductionWeighbillsPage() {
               />
             </label>
             <div className='rounded-md bg-muted/40 px-3 py-2 text-xs sm:col-span-2'>
-              {t('production.weighbillUi.livePreview', {
-                net: previewNet,
-                dry: previewDry,
-                amount: previewAmt.toLocaleString(),
-              })}
+              {priceMasked
+                ? t('production.weighbillUi.livePreviewMasked', {
+                    net: previewNet,
+                    dry: previewDry,
+                  })
+                : t('production.weighbillUi.livePreview', {
+                    net: previewNet,
+                    dry: previewDry,
+                    amount: previewAmt.toLocaleString(),
+                  })}
             </div>
             <label className='flex items-center gap-2 text-xs sm:col-span-2'>
               <input
@@ -1405,12 +1868,17 @@ export default function ProductionWeighbillsPage() {
               <Button
                 type='button'
                 variant='secondary'
+                className='min-h-11 sm:min-h-8'
                 disabled={create.isPending}
                 onClick={(e) => handleCreate(e, true)}
               >
                 {t('production.weighbillUi.saveAndNextBtn')}
               </Button>
-              <Button type='submit' disabled={create.isPending}>
+              <Button
+                type='submit'
+                className='min-h-11 sm:min-h-8'
+                disabled={create.isPending}
+              >
                 {create.isPending
                   ? t('production.weighbillUi.saving')
                   : t('production.weighbillUi.saveBtn')}
@@ -1558,6 +2026,12 @@ export default function ProductionWeighbillsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      <SlagSourcePricesDialog
+        open={pricesOpen}
+        onOpenChange={setPricesOpen}
+        subjectId={subjectId}
+        canManage={canManageContractPrices}
+      />
     </PageContainer>
   );
 }

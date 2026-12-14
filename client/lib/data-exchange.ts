@@ -27,7 +27,7 @@ function sanitizeCsvCell(value: unknown): string {
 }
 
 /** Builds a UTF-8 CSV with BOM so Microsoft Excel opens Chinese headers without mojibake. */
-export function buildExcelCsv<T extends Record<string, unknown>>(
+export function buildExcelCsv<T extends object>(
   rows: readonly T[],
   columns: readonly ExportColumn<T>[],
 ): string {
@@ -35,7 +35,11 @@ export function buildExcelCsv<T extends Record<string, unknown>>(
   const lines = rows.map((row) =>
     columns
       .map((col) =>
-        sanitizeCsvCell(col.value ? col.value(row) : row[col.key]),
+        sanitizeCsvCell(
+          col.value
+            ? col.value(row)
+            : (row as Record<string, unknown>)[col.key],
+        ),
       )
       .join(','),
   );
@@ -187,33 +191,74 @@ export function printHtmlVoucher(title: string, bodyHtml: string): void {
 <body>${bodyHtml}</body>
 </html>`;
 
+  // Non-blocking in-app print preview overlay so clicking Print never freezes
+  // the browser tab with a synchronous OS modal before the user inspects the voucher.
+  const existing = document.getElementById('erp-voucher-print-preview');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'erp-voucher-print-preview';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', title);
+  overlay.style.cssText =
+    'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.58);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+  const panel = document.createElement('div');
+  panel.style.cssText =
+    'background:#ffffff;color:#0f172a;border-radius:12px;width:min(920px,96vw);height:min(820px,92vh);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 48px rgba(0,0,0,0.28);';
+
+  const header = document.createElement('div');
+  header.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;';
+
+  const heading = document.createElement('div');
+  heading.textContent = title;
+  heading.style.cssText = 'font-size:14px;font-weight:600;';
+
+  const btnGroup = document.createElement('div');
+  btnGroup.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+  const printBtn = document.createElement('button');
+  printBtn.type = 'button';
+  printBtn.textContent = '打印 / 另存 PDF';
+  printBtn.style.cssText =
+    'height:32px;padding:0 14px;border-radius:6px;border:none;background:#1d4ed8;color:#ffffff;font-size:13px;font-weight:500;cursor:pointer;';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = '关闭';
+  closeBtn.style.cssText =
+    'height:32px;padding:0 12px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:13px;cursor:pointer;';
+
   const iframe = document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  document.body.appendChild(iframe);
+  iframe.title = title;
+  iframe.style.cssText = 'flex:1;width:100%;border:0;background:#ffffff;';
+  iframe.srcdoc = html;
 
-  const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
-  if (!doc) {
-    document.body.removeChild(iframe);
-    return;
-  }
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  const triggerPrint = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      window.setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
-    }
+  const cleanup = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
   };
-  window.setTimeout(triggerPrint, 120);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') cleanup();
+  };
+  window.addEventListener('keydown', onKeyDown);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) cleanup();
+  });
+  closeBtn.addEventListener('click', cleanup);
+  printBtn.addEventListener('click', () => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+  });
+
+  btnGroup.appendChild(printBtn);
+  btnGroup.appendChild(closeBtn);
+  header.appendChild(heading);
+  header.appendChild(btnGroup);
+  panel.appendChild(header);
+  panel.appendChild(iframe);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
 }

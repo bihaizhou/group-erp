@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseManager } from '@nocobase/db';
 import type { InAppStore } from '@nocobase/app-plugin-notification-in-app/server';
 import { businessDate } from './business-date.js';
+import { syncAccountPositionPermissions } from './position-permission-sync.js';
+import { recordSystemAudit } from './finance-governance.js';
+import { runSlaEscalationSweep } from './approval-orchestrator.js';
 
 /** How many days before the contract end the reminder is delivered. */
 export const CONTRACT_REMINDER_DAYS = 30;
@@ -60,6 +63,8 @@ export class ContractReminders {
         return !endDate || endDate >= today;
       });
     this.lastRun = today;
+    await this.syncExpiredPositionPermissions(today);
+    await runSlaEscalationSweep(this.database, this.store).catch(() => undefined);
     if (!due.length) return { delivered: 0, skipped: false };
     const employeeIds = [...new Set(due.map((row) => row.employeeId))];
     const employeeSet = new Set(employeeIds);
@@ -225,5 +230,81 @@ export class ContractReminders {
       return new Map();
     }
     return result;
+  }
+
+  /**
+   * Daily reconciliation for time-bound position assignments that have expired
+   * (`endDate <= today`), revoking stale position-derived permission sets
+   * automatically without disturbing manual grants.
+   */
+  private async syncExpiredPositionPermissions(today: string): Promise<void> {
+    try {
+      const assignments = await this.database
+        .repository('personnelAssignments')
+        .findMany({ filter: { status: 'active' }, limit: 10000 });
+      const expiredPersonIds = new Set<string>();
+      for (const row of assignments) {
+        const raw = row.data;
+        let endDate = '';
+        if (raw && typeof raw === 'object') {
+          endDate = text((raw as Record<string, unknown>).endDate);
+        } else if (typeof raw === 'string') {
+          try {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            endDate = text(parsed.endDate);
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+        if (endDate && endDate <= today) {
+          const personId = text(row.personId);
+          if (personId) expiredPersonIds.add(personId);
+        }
+      }
+      if (expiredPersonIds.size === 0) return;
+      const employees = await this.database
+        .repository('personnelEmployees')
+        .findMany({ filter: { status: 'active' }, limit: 10000 });
+      const accountIds = [
+        ...new Set(
+          employees
+            .filter((emp) => expiredPersonIds.has(text(emp.id)))
+            .map((emp) => text(emp.accountId))
+            .filter(Boolean),
+        ),
+      ];
+      const conn = this.database.connection();
+      for (const accountId of accountIds) {
+        try {
+          const synced = await syncAccountPositionPermissions(
+            conn,
+            accountId,
+            this.timeZone,
+          );
+          if (synced.revoked > 0 || synced.granted > 0) {
+            await recordSystemAudit(this.database, {
+              module: 'permissions',
+              entityType: 'positionExpirySync',
+              entityId: accountId,
+              action: 'auto_sync',
+              actorId: 'system',
+              actorName: 'System Scheduler',
+              summary: `任职到期自动权限同步（账号 ${accountId}，新增 ${synced.granted}，自动回收 ${synced.revoked}）`,
+              after: synced,
+            });
+          }
+        } catch (err) {
+          console.warn(
+            `[position-expiry-sync] failed for account ${accountId}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+    } catch (err) {
+      console.warn(
+        '[position-expiry-sync] daily sweep failed:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   }
 }

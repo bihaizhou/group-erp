@@ -1,10 +1,12 @@
 import { DatePicker } from '#components/date-picker';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
-import { ApiClientError } from '@nocobase/app-client';
+import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, Plus } from 'lucide-react';
+import { Download, MoreHorizontal, Plus } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
+import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -359,9 +361,41 @@ export default function InventoryPage() {
                 id: 'source',
                 header: t(ui('source')),
                 enableSorting: false,
-                cell: ({ row }: { row: { original: InventoryRow } }) =>
-                  row.original.source?.code ??
-                  (row.original.sourceRestricted ? t(ui('restricted')) : '—'),
+                cell: ({ row }: { row: { original: InventoryRow } }) => {
+                  const src = row.original.source;
+                  if (!src) {
+                    return row.original.sourceRestricted
+                      ? t(ui('restricted'))
+                      : '—';
+                  }
+                  const suffix = row.original.subjectId
+                    ? `?subjectId=${encodeURIComponent(row.original.subjectId)}`
+                    : '';
+                  const to =
+                    row.original.sourceKind === 'issue'
+                      ? `/functions/requisitions/requests/${src.id}${suffix}`
+                      : row.original.sourceKind === 'sales'
+                        ? `/functions/sales/orders/${src.id}${suffix}`
+                        : src.kind &&
+                            [
+                              'issue',
+                              'salesShipment',
+                              'productionIssue',
+                              'purchaseReturn',
+                              'transferDispatch',
+                              'loss',
+                            ].includes(src.kind)
+                          ? `/functions/warehouse/outbounds/${src.id}${suffix}`
+                          : `/functions/warehouse/inbounds/${src.id}${suffix}`;
+                  return (
+                    <Link
+                      className='font-medium text-primary underline-offset-4 hover:underline'
+                      to={to}
+                    >
+                      {src.code}
+                    </Link>
+                  );
+                },
               },
             ]
           : []),
@@ -449,6 +483,65 @@ export default function InventoryPage() {
           ) : null,
       },
     ];
+  const api = useApiClient();
+  const toast = useToaster();
+  const [exporting, setExporting] = useState(false);
+  const handleExportInventory = async () => {
+    if (!subjectId) return;
+    setExporting(true);
+    try {
+      const endpoint = `warehouse/inventory${view === 'balances' ? '' : `/${view}`}`;
+      const all: InventoryRow[] = [];
+      let currentPage = 1;
+      const chunkSize = 100;
+      for (;;) {
+        const res = await api.request<Page<InventoryRow>>({
+          path: endpoint,
+          query: {
+            subjectId,
+            ...(warehouseId ? { warehouseId } : {}),
+            ...(search.trim() ? { q: search.trim() } : {}),
+            ...(quality ? { quality } : {}),
+            page: currentPage,
+            pageSize: chunkSize,
+          },
+        });
+        const batch = res.data ?? [];
+        all.push(...batch);
+        if (batch.length < chunkSize || all.length >= res.meta.total) break;
+        currentPage += 1;
+      }
+      const csv = buildExcelCsv(all, [
+        {
+          key: 'warehouse',
+          label: t('enterprise.print.warehouse'),
+          value: (r) => r.warehouse?.name ?? r.warehouseId ?? '',
+        },
+        {
+          key: 'skuCode',
+          label: t('enterprise.print.colCode'),
+          value: (r) => r.material?.code ?? r.skuId,
+        },
+        {
+          key: 'skuName',
+          label: t('enterprise.print.colName'),
+          value: (r) => r.material?.name ?? '',
+        },
+        { key: 'quality', label: t('enterprise.print.status') },
+        { key: 'quantity', label: t('enterprise.print.colQty') },
+        { key: 'reservedQuantity', label: t('execution.reservedQuantity') },
+        { key: 'available', label: t('execution.available') },
+      ]);
+      downloadCsvFile(`inventory-${view}-${businessDate()}.csv`, csv);
+    } catch (err) {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
   return (
     <>
       <PageContainer>
@@ -461,6 +554,19 @@ export default function InventoryPage() {
                 busy={result.isFetching}
                 onClick={() => void result.refetch()}
               />
+              {read.can && subjectId && (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={exporting || !rows.length}
+                  onClick={() => void handleExportInventory()}
+                >
+                  <Download className='size-4' />
+                  {exporting
+                    ? t('common.exporting')
+                    : t('enterprise.print.exportExcel')}
+                </Button>
+              )}
               {reserve.can && (
                 <Button
                   nativeButton={false}
@@ -524,14 +630,17 @@ export default function InventoryPage() {
                         />
                       </label>
                     ))}
-                  <div className='w-full sm:min-w-0 sm:flex-1'>
+                  <label className='grid w-full gap-1 text-sm sm:min-w-48 sm:flex-1'>
+                    <span className='text-muted-foreground'>
+                      {t(ui('searchMaterials'))}
+                    </span>
                     <Input
                       {...inputProps}
                       aria-label={t(ui('searchMaterials'))}
                       placeholder={t(ui('searchMaterials'))}
                       maxLength={200}
                     />
-                  </div>
+                  </label>
                   <label className='grid w-full shrink-0 gap-1 text-sm sm:w-40'>
                     <span className='text-muted-foreground'>
                       {t(ui('quality'))}

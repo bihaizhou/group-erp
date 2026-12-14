@@ -28,6 +28,64 @@ const precedence: Record<FieldAccess, number> = {
 const asText = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
+/**
+ * Determines whether a permission set's grants touch the business domain of a
+ * field-policy resource. Used in legacy (non-ladder) mode so a role that holds
+ * an explicit commercial permission set (e.g. `sales-order-operator` with
+ * implicit `write`) overrides a restrictive default on a secondary set (e.g.
+ * `warehouse-stock-reader` with `hidden` on `execution.document.line.unitPrice`),
+ * without letting unrelated sets such as `member` or `materials-reader` defeat
+ * price masking for warehouse-only staff.
+ */
+function parseGrants(raw: unknown): Array<{ resource?: { type?: string; id?: string } }> {
+  let cur = raw;
+  for (let i = 0; i < 3; i += 1) {
+    if (typeof cur === 'string') {
+      try {
+        cur = JSON.parse(cur);
+      } catch {
+        return [];
+      }
+    } else {
+      break;
+    }
+  }
+  return Array.isArray(cur)
+    ? (cur as Array<{ resource?: { type?: string; id?: string } }>)
+    : [];
+}
+
+function setTouchesFieldResource(
+  grants: readonly { resource?: { type?: string; id?: string } }[],
+  fieldResource: string,
+): boolean {
+  const domain = fieldResource.split('.')[0] ?? '';
+  for (const grant of grants) {
+    const rType = grant.resource?.type ?? '';
+    const rId = grant.resource?.id ?? '';
+    if (!rId) continue;
+    if (fieldResource === 'execution.document.line') {
+      if (
+        rType === 'composite' &&
+        (rId === 'sales.orders' ||
+          rId === 'procurement.orders' ||
+          rId === 'warehouse.documents' ||
+          rId === 'warehouse.transfers' ||
+          rId === 'warehouse.counts' ||
+          rId === 'warehouse.inventory')
+      ) {
+        return true;
+      }
+      if (rType === 'settings' && rId === 'finance') return true;
+      continue;
+    }
+    if (domain && (rId === domain || rId.startsWith(`${domain}.`) || rId.startsWith(`${domain}-`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const isAccess = (value: unknown): value is FieldAccess =>
   value === 'hidden' || value === 'visible' || value === 'write';
 
@@ -94,6 +152,7 @@ export async function fieldPoliciesFor(
   });
   let ladderModel = false;
   const merged = new Map<string, FieldPolicyView>();
+  const restrictedBySet = new Map<string, Set<string>>();
   for (const row of policies) {
     const access = row.access;
     if (!isAccess(access)) continue;
@@ -107,12 +166,54 @@ export async function fieldPoliciesFor(
       continue;
     }
     const key = `${resource}.${field}`;
+    const setKey = asText(row.permissionSetKey);
+    if (setKey && access !== 'write') {
+      const restricted = restrictedBySet.get(setKey) ?? new Set<string>();
+      restricted.add(key);
+      restrictedBySet.set(setKey, restricted);
+    }
     const current = merged.get(key);
     if (!current || precedence[access] > precedence[current.access]) {
       merged.set(key, { resource, field, access });
     }
   }
-  if (!ladderModel) return [...merged.values()];
+  if (!ladderModel) {
+    const businessSets = [...sets].filter((k) => k !== 'member');
+    const restrictedKeys = [...merged.entries()].filter(
+      ([, view]) => view.access !== 'write',
+    );
+    if (businessSets.length > 1 && restrictedKeys.length > 0) {
+      const setRows = await database
+        .repository('authorizationPermissionSets')
+        .findMany({
+          filter: (filter) =>
+            filter.or(
+              businessSets.map((key) => filter.string('key').eq(key)),
+            ),
+          limit: businessSets.length,
+        })
+        .catch(() => [] as Record<string, unknown>[]);
+      const grantsBySet = new Map<
+        string,
+        Array<{ resource?: { type?: string; id?: string } }>
+      >();
+      for (const row of setRows) {
+        const k = asText(row.key);
+        if (k) grantsBySet.set(k, parseGrants(row.grants));
+      }
+      for (const [key, view] of restrictedKeys) {
+        const hasUnrestrictedGrantingSet = businessSets.some((setKey) => {
+          if (restrictedBySet.get(setKey)?.has(key)) return false;
+          const grants = grantsBySet.get(setKey);
+          return Boolean(grants && setTouchesFieldResource(grants, view.resource));
+        });
+        if (hasUnrestrictedGrantingSet) {
+          merged.set(key, { ...view, access: 'write' });
+        }
+      }
+    }
+    return [...merged.values()];
+  }
   // Ladder model: every catalog field is hidden unless explicitly granted.
   const catalog = await catalogFor(database);
   for (const entry of catalog) {

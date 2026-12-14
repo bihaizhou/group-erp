@@ -18,10 +18,24 @@ const registrationCode = z
   .pipe(z.string().max(128))
   .nullable()
   .transform((v) => v || null);
+const nullableText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .transform((v) => v || null);
 export const supplierIdentityFields = {
   code: normalizedCode,
   name: z.string().trim().min(1).max(200),
   registrationCode: registrationCode.default(null),
+  contactName: nullableText(120).default(null),
+  contactPhone: nullableText(64).default(null),
+  contactEmail: nullableText(200).default(null),
+  taxNumber: nullableText(64).default(null),
+  bankName: nullableText(200).default(null),
+  bankAccount: nullableText(128).default(null),
+  address: nullableText(500).default(null),
 };
 const notes = z.string().trim().max(2000).default('');
 export const supplierCreate = z.strictObject({
@@ -49,6 +63,13 @@ export const supplierIdentityUpdate = supplierMutation.extend({
   // wipe a column the caller cannot see (the shared service otherwise treats
   // the schema default as an explicit null).
   registrationCode: registrationCode.optional(),
+  contactName: nullableText(120).optional(),
+  contactPhone: nullableText(64).optional(),
+  contactEmail: nullableText(200).optional(),
+  taxNumber: nullableText(64).optional(),
+  bankName: nullableText(200).optional(),
+  bankAccount: nullableText(128).optional(),
+  address: nullableText(500).optional(),
 });
 export const supplierPage = z.strictObject({
   q: z.string().trim().max(200).default(''),
@@ -71,6 +92,13 @@ export const supplierIdentityView = z.object({
   code: z.string(),
   name: z.string(),
   registrationCode: z.string().nullable(),
+  contactName: z.string().nullable().default(null),
+  contactPhone: z.string().nullable().default(null),
+  contactEmail: z.string().nullable().default(null),
+  taxNumber: z.string().nullable().default(null),
+  bankName: z.string().nullable().default(null),
+  bankAccount: z.string().nullable().default(null),
+  address: z.string().nullable().default(null),
   status: z.enum(['active', 'inactive']),
   revision: z.number(),
   updatedAt: z.string(),
@@ -118,6 +146,13 @@ export const supplierIdentityColumns = [
   'code',
   'name',
   'registrationCode',
+  'contactName',
+  'contactPhone',
+  'contactEmail',
+  'taxNumber',
+  'bankName',
+  'bankAccount',
+  'address',
   'status',
   'revision',
   'lifecycleVersion',

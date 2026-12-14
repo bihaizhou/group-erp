@@ -10,6 +10,8 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { randomUuid } from '#lib/random-id';
 import { revealFormError } from '#lib/form-feedback';
+import { useDraftAutoSave } from '#hooks/use-draft-autosave';
+import { useHotkeys } from '#hooks/use-hotkeys';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { BackButton } from '#components/back-button';
 import { PageContainer } from '#components/page-container';
@@ -77,15 +79,68 @@ interface RequestAllocationOption {
   requestId: string;
   requestVersionId: string;
   code: string;
+  neededOn?: string | null;
+  suggestedSupplierId?: string | null;
   skuId?: string;
   baseUnitId?: string;
   unitId?: string;
   unitRuleId?: string | null;
   numeratorSnapshot?: string | null;
   denominatorSnapshot?: string | null;
+  material?: {
+    code?: string;
+    name?: string;
+    unitName?: string;
+    baseUnitName?: string;
+  } | null;
   baseQuantity: string;
   allocatedQuantity: string;
   remainingQuantity: string;
+}
+
+const warehouseMemoryKey = (
+  subjectId: string,
+  pageKind: string,
+  docKind: string,
+) => `erp:lastWarehouse:${subjectId}:${pageKind}:${docKind}`;
+
+function readRememberedWarehouse(
+  subjectId: string,
+  pageKind: string,
+  docKind: string,
+): string {
+  if (typeof window === 'undefined' || !subjectId) return '';
+  try {
+    return window.localStorage.getItem(
+      warehouseMemoryKey(subjectId, pageKind, docKind),
+    ) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveRememberedWarehouse(
+  subjectId: string,
+  pageKind: string,
+  docKind: string,
+  warehouseId: string,
+): void {
+  if (typeof window === 'undefined' || !subjectId || !warehouseId) return;
+  try {
+    window.localStorage.setItem(
+      warehouseMemoryKey(subjectId, pageKind, docKind),
+      warehouseId,
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function sumDecimalStrings(a: string, b: string): string {
+  const numA = Number(a);
+  const numB = Number(b);
+  if (!Number.isFinite(numA) || !Number.isFinite(numB)) return a;
+  return String(Math.round((numA + numB) * 1_000_000) / 1_000_000);
 }
 
 export default function ExecutionForm() {
@@ -263,6 +318,23 @@ function FormBody({
       config.kind === 'purchaseOrders' && mode === 'new'
         ? (params.get('requestId') ?? '')
         : '',
+    prRequestIdsParam =
+      config.kind === 'purchaseOrders' && mode === 'new'
+        ? (params.get('requestIds') ?? '')
+        : '',
+    prRequestIds = prRequestIdsParam
+      ? [
+          ...new Set(
+            prRequestIdsParam
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean),
+          ),
+        ]
+      : prRequestId
+        ? [prRequestId]
+        : [],
+    prRequestKey = prRequestIds.join(','),
     initialDraft = () => {
       if (mode === 'edit' && initial) return recordDraft(initial);
       if (mode === 'copy' && initial) {
@@ -280,7 +352,7 @@ function FormBody({
       if (isOrder(config) && value.occurredOn && !value.period) {
         value.period = value.occurredOn.slice(0, 7);
       }
-      if (prRequestId) {
+      if (prRequestKey) {
         value.demandMode = 'request';
       }
       value.warehouseId = params.get('warehouseId') ?? '';
@@ -340,20 +412,36 @@ function FormBody({
       busy,
       ownPath,
     ),
+    isFormDirty = !committed && (!same(draft, baseline) || !!changeReason),
+    autoDraft = useDraftAutoSave<Draft>({
+      storageKey: `execution:${config.kind}:${mode}:${initial?.id ?? 'new'}`,
+      value: draft,
+      enabled: mode === 'new' || mode === 'edit',
+      isDirty: isFormDirty,
+    }),
     warehousesList = useExecutionQuery<Page<Choice>>(
       `${config.api}/warehouses`,
-      { subjectId: draft.subjectId, page: 1, pageSize: 2 },
+      { subjectId: draft.subjectId, page: 1, pageSize: 50 },
       mode === 'new' && !nested && !!draft.subjectId && !draft.warehouseId,
     ),
     prOptions = useExecutionQuery<Page<RequestAllocationOption>>(
       `${config.api}/requestOptions`,
       {
         subjectId: draft.subjectId,
-        requestId: prRequestId,
+        ...(prRequestIds.length === 1
+          ? { requestId: prRequestIds[0] }
+          : prRequestIds.length > 1
+            ? { requestIds: prRequestKey }
+            : {}),
+        ...(mode === 'edit' && version ? { excludeOrderId: version.id } : {}),
         page: 1,
         pageSize: 100,
       },
-      Boolean(prRequestId && draft.subjectId),
+      Boolean(
+        config.kind === 'purchaseOrders' &&
+          draft.subjectId &&
+          (prRequestKey || draft.demandMode === 'request'),
+      ),
     ),
     source = useExecutionQuery<Page<Source>>(
       `${config.api}/sourceOptions`,
@@ -395,82 +483,125 @@ function FormBody({
     ),
     selectedSource = source.data?.data[0];
 
-  // Auto-select sole warehouse when creating a new record.
-  const soleWarehouse =
-    mode === 'new' &&
-    !nested &&
-    !draft.warehouseId &&
-    warehousesList.data?.meta.total === 1
-      ? warehousesList.data.data[0]
+  // Auto-select sole warehouse OR user's last-used warehouse for this (company, docKind).
+  const rememberedWarehouseId =
+    mode === 'new' && !nested && !draft.warehouseId
+      ? readRememberedWarehouse(draft.subjectId, config.kind, draft.kind)
+      : '';
+  const autoWarehouse =
+    mode === 'new' && !nested && !draft.warehouseId && warehousesList.data
+      ? warehousesList.data.meta.total === 1
+        ? warehousesList.data.data[0]
+        : rememberedWarehouseId
+          ? warehousesList.data.data.find((w) => w.id === rememberedWarehouseId)
+          : undefined
       : undefined;
   if (
-    soleWarehouse &&
-    autoWarehouseKey !== `${draft.subjectId}:${soleWarehouse.id}`
+    autoWarehouse &&
+    autoWarehouseKey !==
+      `${draft.subjectId}:${config.kind}:${draft.kind}:${autoWarehouse.id}`
   ) {
-    const nextKey = `${draft.subjectId}:${soleWarehouse.id}`;
+    const nextKey = `${draft.subjectId}:${config.kind}:${draft.kind}:${autoWarehouse.id}`;
     setAutoWarehouseKey(nextKey);
     const applyWarehouse = (old: Draft): Draft =>
-      old.warehouseId ? old : { ...old, warehouseId: soleWarehouse.id };
+      old.warehouseId ? old : { ...old, warehouseId: autoWarehouse.id };
     setDraft(applyWarehouse);
     setBaseline(applyWarehouse);
   }
 
-  // Auto-populate purchase order lines from PR (?requestId=...).
+  // Auto-populate purchase order lines (plus supplier & delivery date) from PR (?requestId=... or ?requestIds=...).
   if (
-    prRequestId &&
+    prRequestKey &&
     prOptions.data &&
-    autoPrKey !== `${draft.subjectId}:${prRequestId}`
+    autoPrKey !== `${draft.subjectId}:${prRequestKey}`
   ) {
-    const nextKey = `${draft.subjectId}:${prRequestId}`;
+    const nextKey = `${draft.subjectId}:${prRequestKey}`;
     setAutoPrKey(nextKey);
     if (draft.lines.length === 0) {
-      const openLines: InputLine[] = prOptions.data.data
-        .filter(
-          (item) =>
-            item.requestId === prRequestId &&
-            item.remainingQuantity &&
-            item.remainingQuantity !== '0' &&
-            item.skuId &&
-            item.baseUnitId,
-        )
-        .map((item) => {
-          const converted =
-            item.unitRuleId && item.unitId
-              ? exactSourceQuantity(
-                  item.remainingQuantity,
-                  item.numeratorSnapshot,
-                  item.denominatorSnapshot,
-                )
-              : undefined;
-          const usePackaged = Boolean(converted && item.unitRuleId && item.unitId);
-          return {
+      const requestedIdSet = new Set(prRequestIds);
+      const matchingItems = prOptions.data.data.filter(
+        (item) =>
+          requestedIdSet.has(item.requestId) &&
+          item.remainingQuantity &&
+          item.remainingQuantity !== '0' &&
+          item.skuId &&
+          item.baseUnitId,
+      );
+      const mergedBySku = new Map<string, InputLine>();
+      for (const item of matchingItems) {
+        const converted =
+          item.unitRuleId && item.unitId
+            ? exactSourceQuantity(
+                item.remainingQuantity,
+                item.numeratorSnapshot,
+                item.denominatorSnapshot,
+              )
+            : undefined;
+        const usePackaged = Boolean(converted && item.unitRuleId && item.unitId);
+        const unitId = usePackaged ? item.unitId! : item.baseUnitId!;
+        const unitRuleId = usePackaged ? item.unitRuleId! : undefined;
+        const qty = usePackaged ? converted! : item.remainingQuantity;
+        const mergeKey = `${item.skuId}:${unitId}:${unitRuleId ?? ''}`;
+        const alloc = {
+          requestId: item.requestId,
+          requestLineId: item.id,
+          requestVersionId: item.requestVersionId,
+          baseQuantity: item.remainingQuantity,
+        };
+        const existing = mergedBySku.get(mergeKey);
+        if (existing && existing.selection) {
+          existing.selection = {
+            ...existing.selection,
+            quantity: sumDecimalStrings(existing.selection.quantity, qty),
+          };
+          existing.allocations = [...(existing.allocations ?? []), alloc];
+        } else {
+          mergedBySku.set(mergeKey, {
             id: randomUuid(),
             selection: {
               kind: 'known',
               subjectId: draft.subjectId,
               skuId: item.skuId!,
-              unitId: usePackaged ? item.unitId! : item.baseUnitId!,
-              ...(usePackaged ? { unitRuleId: item.unitRuleId! } : {}),
-              quantity: usePackaged ? converted! : item.remainingQuantity,
+              unitId,
+              ...(unitRuleId ? { unitRuleId } : {}),
+              quantity: qty,
             },
             notes: '',
             unitPrice: null,
-            allocations: [
-              {
-                requestId: item.requestId,
-                requestLineId: item.id,
-                requestVersionId: item.requestVersionId,
-                baseQuantity: item.remainingQuantity,
-              },
-            ],
+            allocations: [alloc],
             quality: 'qualified',
-          };
-        });
+          });
+        }
+      }
+      const openLines = [...mergedBySku.values()];
+      const neededDates = matchingItems
+        .map((item) => (item.neededOn ? item.neededOn.slice(0, 10) : ''))
+        .filter(Boolean)
+        .sort();
+      const earliestNeededOn = neededDates[0] ?? '';
+      const supplierIds = [
+        ...new Set(
+          matchingItems
+            .map((item) => item.suggestedSupplierId ?? '')
+            .filter(Boolean),
+        ),
+      ];
+      const commonSupplierId = supplierIds.length === 1 ? supplierIds[0] : '';
       if (openLines.length > 0) {
         const applyPr = (old: Draft): Draft =>
           old.lines.length
             ? old
-            : { ...old, demandMode: 'request', lines: openLines };
+            : {
+                ...old,
+                demandMode: 'request',
+                lines: openLines,
+                ...(!old.deliveryOn && earliestNeededOn
+                  ? { deliveryOn: earliestNeededOn }
+                  : {}),
+                ...(!old.partnerId && commonSupplierId
+                  ? { partnerId: commonSupplierId }
+                  : {}),
+              };
         setDraft(applyPr);
         setBaseline(applyPr);
       }
@@ -716,6 +847,15 @@ function FormBody({
       });
       setCommitted(result.data);
       setBaseline(draft);
+      if (draft.subjectId && draft.warehouseId) {
+        saveRememberedWarehouse(
+          draft.subjectId,
+          config.kind,
+          draft.kind,
+          draft.warehouseId,
+        );
+      }
+      autoDraft.clearDraft();
       if (followUp) {
         const actionTitle = t(ui(`actions.${followUp}`));
         try {
@@ -790,6 +930,22 @@ function FormBody({
       setBusy(false);
     }
   };
+  useHotkeys(
+    [
+      {
+        key: 's',
+        ctrlOrMeta: true,
+        allowInInput: true,
+        handler: () => {
+          if (!busy && !committed) {
+            const formEl = document.querySelector<HTMLFormElement>('form');
+            formEl?.requestSubmit();
+          }
+        },
+      },
+    ],
+    !busy && !committed,
+  );
   return (
     <>
       <BackButton />
@@ -801,6 +957,43 @@ function FormBody({
             : t(ui(`descriptions.${config.kind}`))
         }
       />
+      {autoDraft.hasDraft && autoDraft.savedDraft && !isFormDirty ? (
+        <Alert className='mb-3'>
+          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+            <span>
+              {t('enterprise.draft.found', {
+                time: new Date(autoDraft.savedDraft.savedAt).toLocaleTimeString(),
+              })}
+            </span>
+            <span className='flex items-center gap-2'>
+              <Button
+                type='button'
+                size='sm'
+                onClick={() => {
+                  if (autoDraft.savedDraft) {
+                    setDraft(autoDraft.savedDraft.data);
+                    autoDraft.clearDraft();
+                    toast.show({
+                      type: 'success',
+                      title: t('enterprise.draft.restored'),
+                    });
+                  }
+                }}
+              >
+                {t('enterprise.draft.restore')}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                onClick={autoDraft.dismissPrompt}
+              >
+                {t('enterprise.draft.discard')}
+              </Button>
+            </span>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {!!error && (
         <ErrorNotice
           error={error}
@@ -1327,6 +1520,196 @@ function FormBody({
                 </RadioGroup>
                 {errors.demandMode && (
                   <FieldError>{t(ui(errors.demandMode))}</FieldError>
+                )}
+                {draft.demandMode === 'request' && draft.subjectId && (
+                  (() => {
+                    const allocatedIds = new Set(
+                      draft.lines.flatMap((line) =>
+                        (line.allocations ?? []).map((a) => a.requestLineId),
+                      ),
+                    );
+                    const poolItems = (prOptions.data?.data ?? []).filter(
+                      (item) =>
+                        item.remainingQuantity &&
+                        item.remainingQuantity !== '0' &&
+                        item.skuId &&
+                        item.baseUnitId &&
+                        !allocatedIds.has(item.id),
+                    );
+                    const importItems = (
+                      selectedItems: RequestAllocationOption[],
+                    ) => {
+                      if (!selectedItems.length) return;
+                      const nextLines = structuredClone(draft.lines);
+                      let earliestNeededOn = draft.deliveryOn;
+                      const supplierIds = new Set<string>();
+                      for (const item of selectedItems) {
+                        if (item.neededOn) {
+                          const d = item.neededOn.slice(0, 10);
+                          if (!earliestNeededOn || d < earliestNeededOn)
+                            earliestNeededOn = d;
+                        }
+                        if (item.suggestedSupplierId) {
+                          supplierIds.add(item.suggestedSupplierId);
+                        }
+                        const converted =
+                          item.unitRuleId && item.unitId
+                            ? exactSourceQuantity(
+                                item.remainingQuantity,
+                                item.numeratorSnapshot,
+                                item.denominatorSnapshot,
+                              )
+                            : undefined;
+                        const usePackaged = Boolean(
+                          converted && item.unitRuleId && item.unitId,
+                        );
+                        const unitId = usePackaged
+                          ? item.unitId!
+                          : item.baseUnitId!;
+                        const unitRuleId = usePackaged
+                          ? item.unitRuleId!
+                          : undefined;
+                        const qty = usePackaged
+                          ? converted!
+                          : item.remainingQuantity;
+                        const alloc = {
+                          requestId: item.requestId,
+                          requestLineId: item.id,
+                          requestVersionId: item.requestVersionId,
+                          baseQuantity: item.remainingQuantity,
+                        };
+                        const existing = nextLines.find(
+                          (line) =>
+                            line.selection?.skuId === item.skuId &&
+                            line.selection?.unitId === unitId &&
+                            (line.selection?.unitRuleId ?? '') ===
+                              (unitRuleId ?? ''),
+                        );
+                        if (existing && existing.selection) {
+                          existing.selection = {
+                            ...existing.selection,
+                            quantity: sumDecimalStrings(
+                              existing.selection.quantity || '0',
+                              qty,
+                            ),
+                          };
+                          existing.allocations = [
+                            ...(existing.allocations ?? []),
+                            alloc,
+                          ];
+                        } else {
+                          nextLines.push({
+                            id: randomUuid(),
+                            selection: {
+                              kind: 'known',
+                              subjectId: draft.subjectId,
+                              skuId: item.skuId!,
+                              unitId,
+                              ...(unitRuleId ? { unitRuleId } : {}),
+                              quantity: qty,
+                            },
+                            notes: '',
+                            unitPrice: null,
+                            allocations: [alloc],
+                            quality: 'qualified',
+                          });
+                        }
+                      }
+                      const commonSupplier =
+                        !draft.partnerId && supplierIds.size === 1
+                          ? [...supplierIds][0]
+                          : '';
+                      update({
+                        ...draft,
+                        demandMode: 'request',
+                        lines: nextLines,
+                        ...(!draft.deliveryOn && earliestNeededOn
+                          ? { deliveryOn: earliestNeededOn }
+                          : {}),
+                        ...(commonSupplier ? { partnerId: commonSupplier } : {}),
+                      });
+                    };
+                    return (
+                      <div className='grid gap-2.5 rounded-lg border bg-muted/20 p-3.5'>
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <div>
+                            <div className='text-sm font-medium'>
+                              {t(ui('prPoolTitle'))}
+                            </div>
+                            <p className='text-xs text-muted-foreground'>
+                              {t(ui('prPoolHint'))}
+                            </p>
+                          </div>
+                          {poolItems.length > 0 ? (
+                            <Button
+                              type='button'
+                              size='sm'
+                              variant='outline'
+                              disabled={busy}
+                              onClick={() => importItems(poolItems)}
+                            >
+                              {t(ui('prPoolImportAll'), {
+                                count: poolItems.length,
+                              })}
+                            </Button>
+                          ) : null}
+                        </div>
+                        {prOptions.isLoading ? (
+                          <p className='text-xs text-muted-foreground'>
+                            {t(ui('loading'))}
+                          </p>
+                        ) : poolItems.length === 0 ? (
+                          <p className='text-xs text-muted-foreground'>
+                            {t(ui('prPoolEmpty'))}
+                          </p>
+                        ) : (
+                          <div className='max-h-56 divide-y overflow-y-auto rounded-md border bg-card'>
+                            {poolItems.map((item) => (
+                              <div
+                                key={item.id}
+                                className='flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm'
+                              >
+                                <div className='min-w-0 flex-1'>
+                                  <div className='flex flex-wrap items-center gap-2'>
+                                    <span className='font-mono text-xs font-medium text-primary'>
+                                      {item.code}
+                                    </span>
+                                    <span className='truncate font-medium'>
+                                      {item.material?.code
+                                        ? `${item.material.code} · `
+                                        : ''}
+                                      {item.material?.name ?? item.skuId}
+                                    </span>
+                                  </div>
+                                  <div className='mt-0.5 text-xs text-muted-foreground tabular-nums'>
+                                    {t(ui('remainingQuantity'))}:{' '}
+                                    <strong className='text-foreground'>
+                                      {item.remainingQuantity}
+                                    </strong>{' '}
+                                    {item.material?.baseUnitName ??
+                                      item.material?.unitName ??
+                                      ''}
+                                    {item.neededOn
+                                      ? ` · ${t(ui('prPoolNeededOn'))} ${item.neededOn.slice(0, 10)}`
+                                      : ''}
+                                  </div>
+                                </div>
+                                <Button
+                                  type='button'
+                                  size='sm'
+                                  variant='secondary'
+                                  disabled={busy}
+                                  onClick={() => importItems([item])}
+                                >
+                                  {t(ui('prPoolImportOne'))}
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 )}
                 {draft.demandMode === 'temporary' &&
                   draft.lines.some(

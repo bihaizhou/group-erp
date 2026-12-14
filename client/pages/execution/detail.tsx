@@ -5,12 +5,19 @@ import {
   Link,
   Outlet,
   useLocation,
+  useNavigate,
   useParams,
   useResolvedPath,
 } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Plus, History, FileCheck2, MoreHorizontal } from 'lucide-react';
+import { Plus, History, FileCheck2, MoreHorizontal, Printer } from 'lucide-react';
+import {
+  ApprovalTimeline,
+  MobileApprovalBar,
+} from '#components/approval-timeline';
 import { BackButton } from '#components/back-button';
+import { DocumentComments } from '#components/document-comments';
+import { printExecutionDocument } from '#lib/erp-print';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { RouteChildPage } from '#components/route-child-page';
@@ -89,6 +96,7 @@ export default function ExecutionDetail() {
   const { id: routeId, documentId } = useParams(),
     { t, i18n } = useTranslation(),
     location = useLocation(),
+    navigate = useNavigate(),
     ownPath = useResolvedPath('.').pathname,
     // The parent detail stays mounted under the execution-document layer, and the
     // router exposes the child's `documentId` to both. Only the layer itself may
@@ -235,6 +243,99 @@ export default function ExecutionDetail() {
                         void versions.refetch();
                       }}
                     />
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      onClick={() =>
+                        printExecutionDocument({
+                          docTitle: row.kind
+                            ? t(ui(`kinds.${row.kind}`))
+                            : t(ui(`titles.${config.kind}`)),
+                          code: row.code,
+                          statusLabel: t(ui(`states.${row.status}`)),
+                          companyName: row.display.company?.name,
+                          partnerLabel: isOrder(config)
+                            ? t(
+                                config.kind === 'purchaseOrders'
+                                  ? 'enterprise.print.supplier'
+                                  : 'enterprise.print.customer',
+                              )
+                            : undefined,
+                          partnerName: row.display.partner?.name,
+                          warehouseName: row.display.warehouse?.name,
+                          occurredOn: row.occurredOn,
+                          deliveryOn: row.deliveryOn ?? undefined,
+                          currency: row.currency,
+                          totalAmount: row.totalAmount ?? undefined,
+                          notes: row.notes || undefined,
+                          lines: row.lines.map((line, idx) => ({
+                            lineNo: idx + 1,
+                            skuCode: line.materialSnapshot.code,
+                            skuName: line.materialSnapshot.name,
+                            spec: line.materialSnapshot.specification,
+                            unitName: line.materialSnapshot.unitName,
+                            quantity: line.quantity,
+                            unitPrice: line.unitPrice,
+                            amount: line.amount,
+                            notes: line.notes,
+                          })),
+                          labels: {
+                            code: t('enterprise.print.code'),
+                            status: t('enterprise.print.status'),
+                            company: t('enterprise.print.company'),
+                            warehouse: t('enterprise.print.warehouse'),
+                            date: t('enterprise.print.date'),
+                            deliveryDate: t('enterprise.print.deliveryDate'),
+                            colNo: t('enterprise.print.colNo'),
+                            colCode: t('enterprise.print.colCode'),
+                            colName: t('enterprise.print.colName'),
+                            colUnit: t('enterprise.print.colUnit'),
+                            colQty: t('enterprise.print.colQty'),
+                            colPrice: t('enterprise.print.colPrice'),
+                            colAmount: t('enterprise.print.colAmount'),
+                            colNotes: t('enterprise.print.colNotes'),
+                            total: t('enterprise.print.total'),
+                            notes: t('enterprise.print.notes'),
+                            printedAt: t('enterprise.print.printedAt'),
+                            signPrepared: t('enterprise.print.signPrepared'),
+                            signApproved: t('enterprise.print.signApproved'),
+                            signCounterparty: t(
+                              'enterprise.print.signCounterparty',
+                            ),
+                            signDate: t('enterprise.print.signDate'),
+                          },
+                          locale: i18n.language,
+                        })
+                      }
+                    >
+                      <Printer className='size-4' />
+                      {t('enterprise.print.printDoc')}
+                    </Button>
+                    {row.kind === 'purchaseReceipt' &&
+                      row.status === 'posted' && (
+                        <Button
+                          variant='outline'
+                          nativeButton={false}
+                          render={
+                            <Link
+                              to={`/functions/assets?${new URLSearchParams({
+                                subjectId: row.subjectId,
+                                fromReceiptId: row.id,
+                                name:
+                                  row.lines[0]?.materialSnapshot.name ??
+                                  row.code,
+                                acquiredOn: row.occurredOn,
+                                ...(row.totalAmount
+                                  ? { cost: row.totalAmount }
+                                  : {}),
+                                notes: `${row.code}${row.notes ? ` · ${row.notes}` : ''}`,
+                              }).toString()}`}
+                            />
+                          }
+                        >
+                          {t(ui('registerFixedAsset'))}
+                        </Button>
+                      )}
                     {enabled('update') && (
                       <Button
                         variant='outline'
@@ -394,8 +495,20 @@ export default function ExecutionDetail() {
                         : []),
                       ...(row.display.issueRequest
                         ? [
-                            ['issueRequest', row.display.issueRequest.code],
-                            ['recipient', row.display.recipient?.name],
+                            [
+                              'issueRequest',
+                              <Link
+                                key='issue-req-link'
+                                className='font-medium text-primary underline-offset-4 hover:underline'
+                                to={`/functions/requisitions/requests/${row.display.issueRequest.id}?subjectId=${encodeURIComponent(row.subjectId)}`}
+                              >
+                                {row.display.issueRequest.code}
+                              </Link>,
+                            ] as [string, import('react').ReactNode],
+                            ['recipient', row.display.recipient?.name] as [
+                              string,
+                              import('react').ReactNode,
+                            ],
                           ]
                         : []),
                       ['reason', row.reason],
@@ -417,15 +530,24 @@ export default function ExecutionDetail() {
                       ...(row.evidence ? [['evidence', row.evidence]] : []),
                       ...(row.productionEvidence
                         ? [
-                            ...(row.productionEvidence.reference &&
-                            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
-                              row.productionEvidence.reference.trim(),
-                            )
+                            ...(row.productionEvidence.reference
                               ? [
                                   [
                                     'productionReference',
-                                    row.productionEvidence.reference,
-                                  ],
+                                    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
+                                      row.productionEvidence.reference.trim(),
+                                    ) ? (
+                                      <Link
+                                        key='prod-ref-link'
+                                        className='font-medium text-primary underline-offset-4 hover:underline'
+                                        to={`/functions/production/shift-reports?subjectId=${encodeURIComponent(row.subjectId)}`}
+                                      >
+                                        {t(ui('viewShiftReports'))}
+                                      </Link>
+                                    ) : (
+                                      row.productionEvidence.reference
+                                    ),
+                                  ] as [string, import('react').ReactNode],
                                 ]
                               : []),
                             [
@@ -452,15 +574,18 @@ export default function ExecutionDetail() {
                       .filter(
                         ([label]) =>
                           !label ||
-                          pageFields.visible('execution.document', label),
+                          pageFields.visible(
+                            'execution.document',
+                            String(label),
+                          ),
                       )
                       .map(([label, value]) => (
                         <div
-                          key={label}
+                          key={String(label)}
                           className='grid min-w-0 grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'
                         >
                           <dt className='text-sm text-muted-foreground'>
-                            {t(ui(label!))}
+                            {t(ui(String(label)))}
                           </dt>
                           <dd className='whitespace-pre-wrap break-words text-sm'>
                             {value || '—'}
@@ -1064,6 +1189,46 @@ export default function ExecutionDetail() {
                   </CardContent>
                 </Card>
               </div>
+              <ApprovalTimeline
+                domain={
+                  config.kind === 'purchaseOrders'
+                    ? 'po'
+                    : config.kind === 'salesOrders'
+                      ? 'so'
+                      : config.kind === 'inbounds'
+                        ? 'inbound'
+                        : config.kind === 'outbounds'
+                          ? 'outbound'
+                          : config.kind === 'stockTransfers'
+                            ? 'transfer'
+                            : 'count'
+                }
+                entityId={row.id}
+              />
+              <DocumentComments
+                entityType={config.kind}
+                entityId={row.id}
+                subjectId={row.subjectId}
+              />
+              <MobileApprovalBar
+                visible={
+                  row.status === 'pending' &&
+                  Boolean(
+                    caps.data?.data.actions.approve?.enabled ||
+                      caps.data?.data.actions.return?.enabled,
+                  )
+                }
+                onApprove={
+                  caps.data?.data.actions.approve?.enabled
+                    ? () => void navigate(link('actions/approve'))
+                    : undefined
+                }
+                onReject={
+                  caps.data?.data.actions.return?.enabled
+                    ? () => void navigate(link('actions/return'))
+                    : undefined
+                }
+              />
             </>
           ) : null}
         </PageContainer>

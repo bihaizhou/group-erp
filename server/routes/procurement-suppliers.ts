@@ -738,9 +738,18 @@ export function createPartnerRoutes(
       const body = c.req.valid('json');
       await assertPartnerWritable(
         c,
-        ['code', 'name', 'registrationCode'].filter(
-          (field) => (body as Record<string, unknown>)[field] != null,
-        ),
+        [
+          'code',
+          'name',
+          'registrationCode',
+          'contactName',
+          'contactPhone',
+          'contactEmail',
+          'taxNumber',
+          'bankName',
+          'bankAccount',
+          'address',
+        ].filter((field) => (body as Record<string, unknown>)[field] != null),
       );
       const created = await service.create(body, actor(c), policies(c));
       const [visible] = await visibleIdentity(c, [
@@ -875,7 +884,18 @@ export function createPartnerRoutes(
           .repository('businessPartners')
           .findOne({ filter: { id: c.req.valid('param').id } });
         const before = (current ?? {}) as Record<string, unknown>;
-        const changed = ['code', 'name', 'registrationCode'].filter((field) => {
+        const changed = [
+          'code',
+          'name',
+          'registrationCode',
+          'contactName',
+          'contactPhone',
+          'contactEmail',
+          'taxNumber',
+          'bankName',
+          'bankAccount',
+          'address',
+        ].filter((field) => {
           const provided = (body as Record<string, unknown>)[field];
           if (provided === undefined) return false;
           return (provided ?? null) !== (before[field] ?? null);

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileCheck2, Plus } from 'lucide-react';
+import { Download, FileCheck2, Plus, Printer } from 'lucide-react';
+import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
+import { printHseWorkPermit } from '#lib/erp-print';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -79,6 +81,7 @@ const lines = (value: string) =>
 export default function HseWorkPermitsPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
+  const toast = useToaster();
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
@@ -88,7 +91,10 @@ export default function HseWorkPermitsPage() {
   );
   const [typeFilter, setTypeFilter] = useState('');
   const [open, setOpen] = useState(false);
-  const [detailRow, setDetailRow] = useState<HseWorkPermit | null>(null);
+  const [detailRowState, setDetailRowState] = useState<HseWorkPermit | null>(
+    null,
+  );
+  const [dismissedUrlId, setDismissedUrlId] = useState('');
   const [editing, setEditing] = useState<HseWorkPermit | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [validationError, setValidationError] = useState('');
@@ -124,6 +130,11 @@ export default function HseWorkPermitsPage() {
   });
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
+  const currentEmployeeId = options.data?.data.currentEmployeeId ?? '';
+  const currentEmployee = (options.data?.data.employees ?? []).find(
+    (emp) => emp.id === currentEmployeeId,
+  );
+  const urlId = params.get('id') ?? '';
   const activeCompany = (options.data?.data.subjects ?? []).find(
     (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
   );
@@ -136,7 +147,7 @@ export default function HseWorkPermitsPage() {
   );
   const save = useMutation({
     retry: false,
-    mutationFn: () => {
+    mutationFn: async (submitAfter: boolean) => {
       const json = {
         unitId: form.unitId || null,
         workDescription: form.workDescription,
@@ -145,13 +156,13 @@ export default function HseWorkPermitsPage() {
         validTo: new Date(form.validTo).toISOString(),
         riskMeasures: lines(form.riskMeasures),
       };
-      return editing
-        ? api.request({
+      const res = editing
+        ? await api.request<{ data?: HseWorkPermit }>({
             path: `hse/work-permits/${editing.id}`,
             method: 'PATCH',
             json: { ...json, version: editing.version },
           })
-        : api.request({
+        : await api.request<{ data?: HseWorkPermit }>({
             path: 'hse/work-permits',
             method: 'POST',
             json: {
@@ -161,13 +172,34 @@ export default function HseWorkPermitsPage() {
               type: form.type,
             },
           });
+      if (submitAfter && res?.data?.id && res.data.status === 'draft') {
+        await api.request({
+          path: `hse/work-permits/${res.data.id}/transitions`,
+          method: 'POST',
+          json: {
+            version: res.data.version,
+            action: 'submit',
+          },
+        });
+      }
+      return res;
     },
     onSuccess: () => {
       setOpen(false);
       setEditing(null);
       setForm(emptyForm());
+      toast.show({
+        type: 'success',
+        title: t('hse.save'),
+      });
       void queryClient.invalidateQueries({ queryKey: ['hse-work-permits'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
+    },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
     },
   });
   const advance = useMutation({
@@ -185,15 +217,40 @@ export default function HseWorkPermitsPage() {
       });
     },
     onSuccess: () => {
+      const doneAction = transition?.action;
       setTransition(null);
+      toast.show({
+        type: 'success',
+        title: doneAction
+          ? t(`hse.permitAction.${doneAction}`)
+          : t('hse.save'),
+      });
       void queryClient.invalidateQueries({ queryKey: ['hse-work-permits'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
+    },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      });
     },
   });
   const openCreate = () => {
     setEditing(null);
     setValidationError('');
-    setForm({ ...emptyForm(), subjectId, permitNo: suggestPermitNo() });
+    const defaultUnit =
+      currentEmployee?.unitId &&
+      (!subjectId || currentEmployee.subjectId === subjectId)
+        ? currentEmployee.unitId
+        : '';
+    const base = emptyForm();
+    setForm({
+      ...base,
+      subjectId,
+      unitId: defaultUnit,
+      permitNo: suggestPermitNo(),
+      riskMeasures: t(`hse.permitTemplates.${base.type}`),
+    });
     setOpen(true);
   };
   const openEdit = (row: HseWorkPermit) => {
@@ -239,7 +296,16 @@ export default function HseWorkPermitsPage() {
     }
     return t('hse.saveFailed');
   };
-  const rows = list.data?.data ?? [];
+  const rows = useMemo(() => list.data?.data ?? [], [list.data?.data]);
+  const detailRow =
+    detailRowState ??
+    (urlId && dismissedUrlId !== urlId
+      ? (rows.find((r) => r.id === urlId) ?? null)
+      : null);
+  const setDetailRow = (next: HseWorkPermit | null) => {
+    setDetailRowState(next);
+    if (!next && urlId) setDismissedUrlId(urlId);
+  };
   const total = list.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / 20));
   const set = (key: keyof ReturnType<typeof emptyForm>, value: string) =>
@@ -262,6 +328,37 @@ export default function HseWorkPermitsPage() {
               busy={list.isFetching}
               onClick={() => void list.refetch()}
             />
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={!rows.length}
+              onClick={() => {
+                const csv = buildExcelCsv(rows, [
+                  { key: 'permitNo', label: t('enterprise.print.permitNo') },
+                  {
+                    key: 'type',
+                    label: t('enterprise.print.permitType'),
+                    value: (r) => t(`hse.workPermitType.${r.type}`),
+                  },
+                  { key: 'location', label: t('enterprise.print.location') },
+                  {
+                    key: 'workDescription',
+                    label: t('enterprise.print.content'),
+                  },
+                  { key: 'validFrom', label: t('hse.fields.validFrom') },
+                  { key: 'validTo', label: t('hse.fields.validTo') },
+                  {
+                    key: 'status',
+                    label: t('enterprise.print.status'),
+                    value: (r) => t(`hse.status.${r.status}`),
+                  },
+                ]);
+                downloadCsvFile(`work-permits-${businessDate()}.csv`, csv);
+              }}
+            >
+              <Download className='size-4' />
+              {t('enterprise.print.exportExcel')}
+            </Button>
             {canManage ? (
               <Button onClick={openCreate}>
                 <Plus />
@@ -392,6 +489,47 @@ export default function HseWorkPermitsPage() {
                       >
                         {t('hse.detail')}
                       </Button>
+                      <Button
+                        size='sm'
+                        variant='ghost'
+                        title={t('enterprise.print.printPermit')}
+                        onClick={() =>
+                          printHseWorkPermit({
+                            title: t('enterprise.print.permitTitle'),
+                            permitNo: row.permitNo,
+                            permitType: t(`hse.workPermitType.${row.type}`),
+                            status: t(`hse.status.${row.status}`),
+                            location: row.location,
+                            workContent: row.workDescription,
+                            startAt: stamp(row.validFrom),
+                            endAt: stamp(row.validTo),
+                            applicantName: row.applicantName ?? '',
+                            approverName: row.approverName ?? '',
+                            safetyMeasures: row.riskMeasures.join('\n'),
+                            labels: {
+                              permitNo: t('enterprise.print.permitNo'),
+                              type: t('enterprise.print.permitType'),
+                              status: t('enterprise.print.status'),
+                              location: t('enterprise.print.location'),
+                              window: t('enterprise.print.window'),
+                              applicant: t('enterprise.print.applicant'),
+                              approver: t('enterprise.print.approver'),
+                              content: t('enterprise.print.content'),
+                              safetyMeasures: t(
+                                'enterprise.print.safetyMeasures',
+                              ),
+                              printedAt: t('enterprise.print.printedAt'),
+                              signApplicant: t('enterprise.print.applicant'),
+                              signSafety: t('enterprise.print.signSafety'),
+                              signApprover: t('enterprise.print.approver'),
+                              signClosure: t('enterprise.print.signClosure'),
+                            },
+                            locale: i18n.language,
+                          })
+                        }
+                      >
+                        <Printer className='size-3.5' />
+                      </Button>
                       {(row.status === 'draft' || row.status === 'rejected') &&
                       canManage ? (
                         <>
@@ -519,7 +657,24 @@ export default function HseWorkPermitsPage() {
                 <span>{t('hse.fields.permitType')} *</span>
                 <HseSelect
                   value={form.type}
-                  onChange={(value) => set('type', value)}
+                  onChange={(value) =>
+                    setForm((current) => {
+                      const prevTemplate = t(
+                        `hse.permitTemplates.${current.type}`,
+                      );
+                      const shouldReplaceMeasures =
+                        !editing &&
+                        (!current.riskMeasures.trim() ||
+                          current.riskMeasures.trim() === prevTemplate.trim());
+                      return {
+                        ...current,
+                        type: value,
+                        ...(shouldReplaceMeasures
+                          ? { riskMeasures: t(`hse.permitTemplates.${value}`) }
+                          : {}),
+                      };
+                    })
+                  }
                   options={workPermitTypeKeys.map((key) => ({
                     id: key,
                     name: t(`hse.workPermitType.${key}`),
@@ -630,6 +785,7 @@ export default function HseWorkPermitsPage() {
               {t('hse.cancel')}
             </Button>
             <Button
+              variant='outline'
               onClick={() => {
                 if (
                   (!editing && (!form.subjectId || !form.permitNo.trim())) ||
@@ -643,12 +799,34 @@ export default function HseWorkPermitsPage() {
                   return;
                 }
                 setValidationError('');
-                save.mutate();
+                save.mutate(false);
               }}
               disabled={save.isPending}
             >
               {save.isPending ? t('hse.saving') : t('hse.save')}
             </Button>
+            {!editing || editing.status === 'draft' ? (
+              <Button
+                onClick={() => {
+                  if (
+                    (!editing && (!form.subjectId || !form.permitNo.trim())) ||
+                    !form.workDescription.trim() ||
+                    !form.location.trim() ||
+                    !form.validFrom ||
+                    !form.validTo ||
+                    lines(form.riskMeasures).length === 0
+                  ) {
+                    setValidationError(t('hse.requiredFieldsMissing'));
+                    return;
+                  }
+                  setValidationError('');
+                  save.mutate(true);
+                }}
+                disabled={save.isPending}
+              >
+                {save.isPending ? t('hse.saving') : t('hse.saveAndSubmit')}
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -662,7 +840,7 @@ export default function HseWorkPermitsPage() {
           <DialogHeader>
             <DialogTitle>
               {transition
-                ? t(`hse.action.${transition.action}`)
+                ? t(`hse.permitAction.${transition.action}`)
                 : t('hse.fields.actions')}
             </DialogTitle>
             <DialogDescription>
