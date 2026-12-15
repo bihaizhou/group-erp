@@ -1255,7 +1255,13 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           'sales-receivables',
         );
         return c.json({
-          data: redactRows(data, fp, 'sales.receivable'),
+          data: redactRows(data, fp, 'sales.receivable').map(row=>{
+            if(fp.some(p=>p.resource==='sales.receivable' && p.access==='hidden' &&
+              ['customerId','customer','documentId','document','currency','amount','paid','paidAmount','outstanding'].includes(p.field))) {
+              delete row.shipmentOutstanding;
+            }
+            return row;
+          }),
           meta: meta(query.page, query.pageSize, total),
         });
       },

@@ -221,6 +221,7 @@ export default function ProductionOverviewPage() {
         </p>
       ) : (
         <>
+          {todayReportsQuery.isSuccess && todayReportRows.length===0 && unitName && <p className='rounded-lg border bg-muted/40 p-3 text-sm'>{t('handoff.when',{date:today,unit:unitName})}</p>}
           <DashboardMetricGrid>
             {showField('processed') ? (
               <DashboardMetric

@@ -1,3 +1,4 @@
+import { computeShiftYieldMetrics, previewShift } from './yield.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -380,10 +381,20 @@ export default function ProductionReportPage() {
       ? String(Math.max(0, 720 - effectiveDowntimeMinutes))
       : form.runtimeMinutes;
 
+  const metrics = data?.report && data.report.status !== 'draft'
+    ? computeShiftYieldMetrics(data.report)
+    : previewShift(data?.materials ?? [],materialDrafts);
+  const missingPeople = rows.filter(r=>r.status==='unrecorded').length;
+  const needsExplanation = (seeQuantity && metrics.gap!==0) || missingPeople>0;
+  const canExplain = showShiftField('notes') && pageFields.writable('production.report.shift','notes');
   const save = useMutation({
     retry: false,
     mutationFn: () => {
       const locked = data?.report && data.report.status !== 'draft';
+      if(!locked && needsExplanation && canExplain && !form.notes.trim()){
+        document.getElementById('shift-handoff-notes')?.focus();
+        throw new Error(t('handoff.explain'));
+      }
       const payload = {
         unitId: activeUnitId,
         reportDate: activeDate,
@@ -740,7 +751,7 @@ export default function ProductionReportPage() {
               <CardTitle>{t('production.reportOutput')}</CardTitle>
               <CardDescription>
                 {data.report && data.report.status !== 'draft'
-                  ? t('production.reportLocked')
+                  ? (data.report ? t('handoff.locked',{state:t(('production.shiftReportStatus.'+data.report.status) as 'production.shiftReportStatus.confirmed')}) : t('production.reportReadOnly'))
                   : readOnly
                     ? t('production.reportReadOnly')
                     : t('production.reportOutputHint')}
@@ -814,37 +825,11 @@ export default function ProductionReportPage() {
                 </div>
               ) : null}
               {(() => {
-                if (!data.materials.length) return null;
-                let feedstockTons = 0;
-                let metalTons = 0;
-                let sandTons = 0;
-                for (const m of data.materials) {
-                  const qty = Number(materialDrafts[m.skuId]?.quantity || 0);
-                  if (!Number.isFinite(qty) || qty <= 0) continue;
-                  const hay = `${m.skuCode ?? ''} ${m.skuName ?? ''}`.toUpperCase();
-                  if (m.role === 'feedstock') {
-                    feedstockTons += qty;
-                  } else if (m.role === 'product' || m.role === 'byproduct') {
-                    if (
-                      hay.includes('SAND') ||
-                      hay.includes('砂') ||
-                      hay.includes('骨料') ||
-                      hay.includes('砖') ||
-                      m.role === 'byproduct'
-                    ) {
-                      sandTons += qty;
-                    } else {
-                      metalTons += qty;
-                    }
-                  }
-                }
-                const recoveryPct =
-                  feedstockTons > 0 ? (metalTons / feedstockTons) * 100 : null;
-                const sandPct =
-                  feedstockTons > 0 ? (sandTons / feedstockTons) * 100 : null;
+                if (!seeQuantity || !data.materials.length) return null;
+                const {feedstockTons,metalTons,sandTons,recoveryPct,sandPct}=metrics;
                 return (
                   <div className='rounded-lg border bg-muted/25 p-3'>
-                    <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+                    <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
                       <div>
                         <div className='text-xs text-muted-foreground'>
                           {t('production.yieldMetricFeedstock')}
@@ -895,7 +880,7 @@ export default function ProductionReportPage() {
                     {t(`production.materialRoles.${group.role}`)}
                   </p>
                   <div className='overflow-x-auto rounded-lg border'>
-                    <table className='w-full text-sm'>
+                    <table data-mobile-ledger className='w-full text-sm'>
                       <thead className='bg-muted/50 text-left'>
                         <tr>
                           <th className='whitespace-nowrap px-3 py-2'>
@@ -1019,11 +1004,18 @@ export default function ProductionReportPage() {
                   </div>
                 ) : null}
               </div>
+              {needsExplanation && <div className='space-y-1 rounded-lg border border-dashed bg-muted/40 p-3 text-sm' role='status'>
+                {seeQuantity && metrics.gap!==0 && <p>{t('handoff.gap',{tons:metrics.gap.toFixed(2)})} · {t('handoff.gapReason')}</p>}
+                {missingPeople>0 && <p>{t('handoff.attendance',{people:missingPeople})}</p>}
+                {!locked && canExplain && <p className='font-medium'>{t('handoff.explain')}</p>}
+              </div>}
               {showShiftField('notes') ? (
                 <label className='space-y-1 text-sm'>
                   <span>{t('production.notes')}</span>
                   <Textarea
-                    disabled={locked}
+                    id='shift-handoff-notes'
+                    aria-required={needsExplanation && canExplain}
+                    disabled={locked || !canExplain}
                     value={form.notes}
                     onChange={(event) => update({ notes: event.target.value })}
                   />
@@ -1406,7 +1398,7 @@ export default function ProductionReportPage() {
               <p className='text-sm text-muted-foreground'>
                 {readOnly
                   ? t('production.reportReadOnly')
-                  : t('production.reportLocked')}
+                  : (data.report ? t('handoff.locked',{state:t(('production.shiftReportStatus.'+data.report.status) as 'production.shiftReportStatus.confirmed')}) : t('production.reportReadOnly'))}
               </p>
             )}
             {noticeText ? (

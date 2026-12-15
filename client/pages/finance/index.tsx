@@ -1,3 +1,4 @@
+import { Collapsible,CollapsibleTrigger,CollapsibleContent } from '#components/ui/collapsible';
 import {
   useMemo,
   useRef,
@@ -88,6 +89,8 @@ import {
 } from '#lib/data-exchange';
 
 type FinanceSummary = {
+  estimateBaseTons:number;
+  pendingPricing:number;
   intakeNetTons: number;
   intakeDryTons: number;
   processedTons: number;
@@ -254,9 +257,11 @@ function printFinanceStatement(
         </tr>
         <tr>
           <th>${escapeHtml(t('finance.center.printUnitRevCost'))}</th>
-          <td class="num">¥${escapeHtml(summary?.unitRevenue ?? 0)} / ¥${escapeHtml(summary?.unitCost ?? 0)}</td>
+          <td class="num">${summary?.estimateBaseTons ? '¥'+escapeHtml(summary.unitRevenue)+' / ¥'+escapeHtml(summary.unitCost) : '—'}</td>
           <th>${escapeHtml(t('finance.center.printUnitMargin'))}</th>
-          <td class="num"><strong>¥${escapeHtml(summary?.unitMargin ?? 0)} / ${escapeHtml(tonUnit)}</strong></td>
+          <td class="num"><strong>${summary?.estimateBaseTons?'¥'+escapeHtml(summary.unitMargin)+' / '+escapeHtml(tonUnit):'—'}</strong></td>
+        </tr>
+        <tr><td colspan="4">${escapeHtml(t('handoff.formula',{tons:summary?.estimateBaseTons??0}))}</td>
         </tr>
       </tbody>
     </table>
@@ -1247,6 +1252,10 @@ export function FinanceOverviewPage(): ReactElement {
         </Alert>
       ) : null}
 
+      {!!s?.pendingPricing && <Alert><AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+        {t('handoff.pendingCount',{num:s.pendingPricing})}
+        {canAccessWeighbills && <Link className='font-medium text-primary underline' to={'/functions/production/weighbills'+companyQuery+(companyQuery?'&':'?')+'pricingState=pending'}>{t('handoff.goPrice')}</Link>}
+      </AlertDescription></Alert>}
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
@@ -1261,11 +1270,11 @@ export function FinanceOverviewPage(): ReactElement {
             <div
               className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
             >
-              ¥{(s?.unitMargin ?? 0).toLocaleString()} /{' '}
-              {t('finance.center.tonUnit')}
+              {s?.estimateBaseTons ? '¥'+s.unitMargin.toLocaleString()+' / '+t('finance.center.tonUnit') : t('handoff.noBase')}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
-              {t('finance.center.kpiUnitMarginSub', {
+              {t('handoff.formula',{tons:s?.estimateBaseTons??0})}{' '}
+              {!!s?.estimateBaseTons && t('finance.center.kpiUnitMarginSub', {
                 rev: s?.unitRevenue ?? 0,
                 cost: s?.unitCost ?? 0,
               })}
@@ -1284,10 +1293,7 @@ export function FinanceOverviewPage(): ReactElement {
             <p className='mt-1 text-xs text-muted-foreground'>
               {t('finance.center.kpiTotalRevenueSub', {
                 disposal: (s?.disposalFeeRevenue ?? 0).toLocaleString(),
-                sales: Math.max(
-                  s?.salesOrderAmount ?? 0,
-                  s?.salesReceivableTotal ?? 0,
-                ).toLocaleString(),
+                sales: (s?.salesReceivableTotal ?? 0).toLocaleString(),
               })}
             </p>
           </CardContent>
@@ -1331,7 +1337,10 @@ export function FinanceOverviewPage(): ReactElement {
         </Card>
       </div>
 
-      <FinanceExecutiveAnalytics subjectId={subjectId} />
+      <Collapsible defaultOpen={!canManageFinance}>
+        <CollapsibleTrigger render={<Button variant='outline'/>}>{t('handoff.trend')}</CollapsibleTrigger>
+        <CollapsibleContent><FinanceExecutiveAnalytics subjectId={subjectId} /></CollapsibleContent>
+      </Collapsible>
 
       <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>
         <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>

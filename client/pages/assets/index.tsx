@@ -159,6 +159,7 @@ export default function AssetsPage() {
   const urlFromReceiptId = search.get('fromReceiptId') ?? '';
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
+  const [custodianSearch,setCustodianSearch]=useState('');
   const [custodian, setCustodian] = useState(() => urlCustodian);
   const [open, setOpen] = useState(() => Boolean(urlFromReceiptId));
   const [editing, setEditing] = useState<Asset | null>(null);
@@ -540,6 +541,7 @@ export default function AssetsPage() {
             }}
           />
         </label>
+        <Input className='sm:max-w-48' value={custodianSearch} placeholder={t('handoff.custodian')} aria-label={t('handoff.custodian')} onChange={event=>setCustodianSearch(event.target.value)}/>
         <label className='grid w-full gap-1 text-sm sm:w-44'>
           <span className='text-muted-foreground'>
             {t('assets.fields.custodian')}
@@ -553,9 +555,9 @@ export default function AssetsPage() {
             }}
           >
             <option value=''>{t('assets.allCustodians')}</option>
-            {scopedEmployees.map((employee) => (
+            {scopedEmployees.filter(e=>e.id===custodian || (e.name+' '+e.code).toLowerCase().includes(custodianSearch.trim().toLowerCase())).map((employee) => (
               <option key={employee.id} value={employee.id}>
-                {employee.name}
+                {employee.name} · {employee.code}
               </option>
             ))}
           </select>

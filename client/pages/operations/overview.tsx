@@ -659,8 +659,8 @@ function SummaryView({
           label={t('operations.processed')}
           value={
             data.production
-              ? `${displayNumber(data.production.processed, language)} ${t('operations.unitTon')}`
-              : '—'
+              ? data.production.reports===0 ? t('handoff.noReport') : `${displayNumber(data.production.processed, language)} ${t('operations.unitTon')}`
+              : t('operations.maskedHint')
           }
           hint={
             data.production
@@ -676,8 +676,8 @@ function SummaryView({
           label={t('operations.metal')}
           value={
             data.production
-              ? `${displayNumber(data.production.metal, language)} ${t('operations.unitTon')}`
-              : '—'
+              ? data.production.reports===0 ? t('handoff.noReport') : `${displayNumber(data.production.metal, language)} ${t('operations.unitTon')}`
+              : t('operations.maskedHint')
           }
           icon={Gem}
           to={`/functions/production/shift-reports${drillSuffix}`}
@@ -686,8 +686,8 @@ function SummaryView({
           label={t('operations.sand')}
           value={
             data.production
-              ? `${displayNumber(data.production.sand, language)} ${t('operations.unitTon')}`
-              : '—'
+              ? data.production.reports===0 ? t('handoff.noReport') : `${displayNumber(data.production.sand, language)} ${t('operations.unitTon')}`
+              : t('operations.maskedHint')
           }
           icon={Mountain}
           to={`/functions/production/shift-reports${drillSuffix}`}
@@ -727,28 +727,28 @@ function SummaryView({
               value:
                 data.warehouse !== null && data.warehouse.stockConfigured
                   ? displayNumber(data.warehouse.stockMetal, language)
-                  : '—',
+                  : (data.warehouse === null ? t('operations.maskedHint') : t('handoff.unset')),
             },
             {
               label: t('operations.stockSand'),
               value:
                 data.warehouse !== null && data.warehouse.stockConfigured
                   ? displayNumber(data.warehouse.stockSand, language)
-                  : '—',
+                  : (data.warehouse === null ? t('operations.maskedHint') : t('handoff.unset')),
             },
             {
               label: t('operations.receiptDraft'),
               value:
                 data.warehouse !== null
                   ? displayNumber(data.warehouse.receiptDraft, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.receiptPostedLabel'),
               value:
                 data.warehouse !== null
                   ? displayNumber(data.warehouse.receiptPosted, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
           ]}
           links={
@@ -772,28 +772,28 @@ function SummaryView({
               value:
                 data.sales !== null
                   ? displayNumber(data.sales.openOrders, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.salesShippedToday'),
               value:
                 data.sales !== null
                   ? displayNumber(data.sales.shippedToday, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.procurementOpen'),
               value:
                 data.procurement !== null
                   ? displayNumber(data.procurement.openOrders, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.procurementReceivedToday'),
               value:
                 data.procurement !== null
                   ? displayNumber(data.procurement.receivedToday, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
           ]}
           links={[
@@ -828,28 +828,28 @@ function SummaryView({
               value:
                 data.people !== null
                   ? displayNumber(data.people.active, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.peopleProductionLabel'),
               value:
                 data.people !== null
                   ? displayNumber(data.people.production, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.maintenanceOpen'),
               value:
                 data.maintenance !== null
                   ? displayNumber(data.maintenance.openOrders, language)
-                  : '—',
+                  : t('operations.maskedHint'),
             },
             {
               label: t('operations.downtimeOpen'),
               value:
                 data.downtime !== null
                   ? displayNumber(data.downtime.open, language)
-                  : '—',
+                  : t('operations.maskedHint'),
               hint:
                 data.downtime !== null
                   ? t('operations.downtimeMinutes', {
@@ -949,7 +949,7 @@ function CompanyComparison({
             label={`${t('operations.companiesTotal')} · ${t('operations.processed')}`}
             value={
               allProdMasked
-                ? '—'
+                ? t('operations.maskedHint')
                 : `${displayNumber(Math.round(totalProcessed * 100) / 100, language)} ${t('operations.unitTon')}`
             }
             hint={
@@ -965,7 +965,7 @@ function CompanyComparison({
             label={`${t('operations.companiesTotal')} · ${t('operations.metal')}`}
             value={
               allProdMasked
-                ? '—'
+                ? t('operations.maskedHint')
                 : `${displayNumber(Math.round(totalMetal * 1000) / 1000, language)} ${t('operations.unitTon')}`
             }
             hint={
@@ -979,7 +979,7 @@ function CompanyComparison({
             label={`${t('operations.companiesTotal')} · ${t('operations.sand')}`}
             value={
               allProdMasked
-                ? '—'
+                ? t('operations.maskedHint')
                 : `${displayNumber(Math.round(totalSand * 100) / 100, language)} ${t('operations.unitTon')}`
             }
             icon={Mountain}
@@ -1102,8 +1102,8 @@ function CompanyComparison({
                         </div>
                         <div className='mt-0.5 text-lg font-semibold tabular-nums'>
                           {item.production !== null
-                            ? `${displayNumber(item.production.processed, language)} ${t('operations.unitTon')}`
-                            : '—'}
+                            ? item.production.reports===0?t('handoff.noReport'): `${displayNumber(item.production.processed, language)} ${t('operations.unitTon')}`
+                            : t('operations.maskedHint')}
                         </div>
                         <div className='text-[11px] text-muted-foreground'>
                           {item.production !== null
@@ -1123,13 +1123,13 @@ function CompanyComparison({
                         </div>
                         <div className='mt-0.5 text-lg font-semibold text-primary tabular-nums'>
                           {item.production !== null
-                            ? displayRate(item.production.metalRate, language)
-                            : '—'}
+                            ? item.production.reports===0?t('handoff.noReport'): displayRate(item.production.metalRate, language)
+                            : t('operations.maskedHint')}
                         </div>
                         <div className='text-[11px] text-muted-foreground tabular-nums'>
                           {item.production !== null
-                            ? `${t('operations.metal')} ${displayNumber(item.production.metal, language)} ${t('operations.unitTon')}`
-                            : '—'}
+                            ? item.production.reports===0?t('handoff.noReport'): `${t('operations.metal')} ${displayNumber(item.production.metal, language)} ${t('operations.unitTon')}`
+                            : t('operations.maskedHint')}
                         </div>
                       </div>
                     ) : null}
@@ -1139,8 +1139,8 @@ function CompanyComparison({
                       </div>
                       <div className='mt-0.5 text-sm font-medium tabular-nums'>
                         {item.production !== null
-                          ? `${displayNumber(item.production.sand, language)} ${t('operations.unitTon')}`
-                          : '—'}
+                          ? item.production.reports===0?t('handoff.noReport'): `${displayNumber(item.production.sand, language)} ${t('operations.unitTon')}`
+                          : t('operations.maskedHint')}
                       </div>
                     </div>
                     {showField('peopleActive') ? (
@@ -1151,7 +1151,7 @@ function CompanyComparison({
                         <div className='mt-0.5 text-sm font-medium tabular-nums'>
                           {item.people !== null
                             ? displayNumber(item.people.active, language)
-                            : '—'}
+                            : t('operations.maskedHint')}
                         </div>
                       </div>
                     ) : null}
@@ -1168,7 +1168,7 @@ function CompanyComparison({
                           {item.warehouse !== null &&
                           item.warehouse.stockConfigured
                             ? `${displayNumber(item.warehouse.stockMetal, language)} ${t('operations.unitTon')}`
-                            : '—'}
+                            : (item.warehouse===null?t('operations.maskedHint'):t('handoff.unset'))}
                         </span>
                       </div>
                     ) : null}
@@ -1181,7 +1181,7 @@ function CompanyComparison({
                           {item.warehouse !== null &&
                           item.warehouse.stockConfigured
                             ? `${displayNumber(item.warehouse.stockSand, language)} ${t('operations.unitTon')}`
-                            : '—'}
+                            : (item.warehouse===null?t('operations.maskedHint'):t('handoff.unset'))}
                         </span>
                       </div>
                     ) : null}
@@ -1193,7 +1193,7 @@ function CompanyComparison({
                         <span className='font-medium tabular-nums'>
                           {item.sales !== null
                             ? displayNumber(item.sales.openOrders, language)
-                            : '—'}
+                            : t('operations.maskedHint')}
                         </span>
                       </div>
                     ) : null}
@@ -1208,7 +1208,7 @@ function CompanyComparison({
                                 item.procurement.openOrders,
                                 language,
                               )
-                            : '—'}
+                            : t('operations.maskedHint')}
                         </span>
                       </div>
                     ) : null}
@@ -1239,7 +1239,7 @@ function CompanyComparison({
                       >
                         {item.hse !== null
                           ? displayNumber(item.hse.hazardsOpen, language)
-                          : '—'}
+                          : t('operations.maskedHint')}
                       </span>
                     </div>
                   </div>

@@ -88,6 +88,7 @@ export async function recordFinanceAudit(
     before?: unknown;
     after?: unknown;
   },
+  strict = false,
 ): Promise<void> {
   try {
     await database.repository('finAuditLogs').createOne({
@@ -108,6 +109,7 @@ export async function recordFinanceAudit(
       } as never,
     });
   } catch (err) {
+    if (strict) throw err;
     // Do not break minimal legacy test harnesses lacking the audit collection,
     // while keeping real database errors observable.
     const message = err instanceof Error ? err.message : String(err);

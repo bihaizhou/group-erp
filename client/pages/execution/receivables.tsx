@@ -62,6 +62,7 @@ type Receivable = {
   currency: string;
   paidAmount: string;
   outstanding: string;
+  shipmentOutstanding?: string | null;
   status: string;
   dueDate: string | null;
   priced: boolean;
@@ -544,14 +545,17 @@ export default function ReceivablesPage() {
                     )}
                     {showField('outstanding') && (
                       <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                        {formatAmount(row.outstanding, i18n.language)}{' '}
+                        {row.shipmentOutstanding != null && <div className='font-semibold text-primary'>
+                          {t('handoff.shipment',{amount: formatAmount(row.shipmentOutstanding,i18n.language),currency:row.currency})}
+                        </div>}
+                        {row.shipmentOutstanding != null && t('handoff.line')} {formatAmount(row.outstanding, i18n.language)}{' '}
                         {row.currency}
                       </TableCell>
                     )}
                     {showField('dueDate') && (
                       <TableCell className='whitespace-nowrap tabular-nums'>
                         <div className='flex items-center gap-1.5'>
-                          <span>{row.dueDate ?? '—'}</span>
+                          <span>{row.dueDate || (Number(row.outstanding)>0 ? t('handoff.noDue') : '—')}</span>
                           {isOverdue(row) && (
                             <Badge variant='destructive'>
                               {t(ui('receivables.overdue'))}

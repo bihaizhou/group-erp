@@ -95,6 +95,7 @@ export interface FinanceSummaryResult {
   unitRevenue: number;
   unitCost: number;
   unitMargin: number;
+  estimateBaseTons: number;
   poCount: number;
   soCount: number;
   weighbillCount: number;
@@ -341,17 +342,17 @@ export async function computeFinanceSummarySql(
   const manualReceivableAmount = toCents(fpRow.manual_rec);
 
   const baseTons = maxTons(processedTons, intakeNetTons);
-  const recognizedSales = maxMoney(salesReceivableTotal, salesOrderAmount);
+  const recognizedSales = salesReceivableTotal;
   const totalRevenue =
     disposalFeeRevenue + recognizedSales + manualReceivableAmount;
   const totalCost =
     rawSlagPurchaseCost +
     manualPayableAmount +
-    maxMoney(poPayableAmount, purchaseOrderAmount);
+    poPayableAmount;
 
   const unitRevenue = divideMoneyByTonsToCents(totalRevenue, baseTons);
   const unitCost = divideMoneyByTonsToCents(totalCost, baseTons);
-  const unitMargin = unitRevenue - unitCost;
+  const unitMargin = divideMoneyByTonsToCents(totalRevenue - totalCost, baseTons);
 
   return {
     intakeNetTons: tonsNumber(intakeNetTons),
@@ -375,6 +376,7 @@ export async function computeFinanceSummarySql(
     unitRevenue: moneyNumber(unitRevenue),
     unitCost: moneyNumber(unitCost),
     unitMargin: moneyNumber(unitMargin),
+    estimateBaseTons: tonsNumber(baseTons),
     poCount: Number(poRow.cnt ?? 0),
     soCount: Number(soRow.cnt ?? 0),
     weighbillCount: Number(wbRow.cnt ?? 0),

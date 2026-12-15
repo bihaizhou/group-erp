@@ -263,7 +263,16 @@ export default function ExecutionList() {
           ).length;
         return row.original.linesRestricted
           ? t(ui('restricted'))
-          : t(ui('completedLines'), { completed, total: lines.length });
+          : <div className='max-w-64 space-y-1 whitespace-normal'>
+            {lines.slice(0,2).map(line=>{
+              const snapshot=line.materialSnapshot;
+              const remaining=lineFacts(line).remaining;
+              return <div key={line.id} className='font-medium'>{snapshot?.name || snapshot?.code} {line.quantity} {snapshot?.unitName}
+                {isOrder(config) && remaining && Number(remaining)>0 && <div className='text-xs text-muted-foreground'>{t('handoff.remaining',{qty:remaining+(snapshot?.baseUnitName??'')})}</div>}
+              </div>;
+            })}
+            <span className='text-xs text-muted-foreground'>{t(ui('completedLines'), { completed, total: lines.length })}</span>
+          </div>;
       },
     },
     {
@@ -282,8 +291,13 @@ export default function ExecutionList() {
         ),
       ),
       enableSorting: true,
-      cell: ({ getValue }) => {
+      cell: ({ getValue,row }) => {
         const value = getValue<string | null>();
+        if(isOrder(config) && value && row.original.status==='approved' && value<businessDate() &&
+          !row.original.linesRestricted && row.original.lines?.some(l=>Number(lineFacts(l).remaining)>0)){
+          const days=Math.floor((Date.parse(businessDate())-Date.parse(value.slice(0,10)))/86400000);
+          return <div>{value}<div className='text-xs text-destructive'>{t('handoff.overdue',{days})}</div></div>;
+        }
         return value
           ? new Date(
               value.includes('T') ? value : `${value}T12:00:00`,

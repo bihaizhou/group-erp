@@ -165,16 +165,13 @@ const sumPayments = async (
   receivableIds: string[],
 ): Promise<Map<string, bigint>> => {
   const totals = new Map<string, bigint>();
-  // The filter capability does not accept `$in`, so each receivable is summed
-  // through its own indexed lookup (there is at most one page of rows).
-  for (const receivableId of receivableIds) {
-    const rows = await c.repository('salesPayments').findMany({
-      filter: { receivableId },
-      limit: 100_000,
-    });
-    let total = 0n;
-    for (const row of rows) total += amountCents(text(row.amount));
-    totals.set(receivableId, total);
+  for (let offset = 0; offset < receivableIds.length; offset += 400) {
+    const rows = await c.query.selectFrom('salesPayments').select(['receivableId','amount'])
+      .where('receivableId','in',receivableIds.slice(offset,offset+400)).execute();
+    for(const row of rows) {
+      const key = text(row.receivableId);
+      totals.set(key, (totals.get(key) ?? 0n) + amountCents(text(row.amount)));
+    }
   }
   return totals;
 };
@@ -576,7 +573,21 @@ export class SalesLedgerService {
       offset: (query.page - 1) * query.pageSize,
     });
     const total = await c.repository('salesReceivables').count({ filter });
-    return [await this.receivableViews(c, rows), total];
+    // Include sibling lines outside the current page and status filter.
+    const documents = [...new Set(rows.map(row=>text(row.documentId)).filter(Boolean))];
+    const lines = documents.length ? await c.query.selectFrom('salesReceivables')
+      .select(['id','documentId','customerId','currency','amount','status'])
+      .where('subjectId','=',query.subjectId).where('documentId','in',documents).execute() : [];
+    const paid = await sumPayments(c,lines.map(line=>text(line.id)));
+    const key = (line:Record<string,unknown>) => JSON.stringify([line.documentId,line.customerId,line.currency]);
+    const balances = new Map<string,bigint>();
+    for (const line of lines) {
+      if(line.status === 'void') continue;
+      const balance = amountCents(text(line.amount)) - (paid.get(text(line.id)) ?? 0n);
+      balances.set(key(line),(balances.get(key(line)) ?? 0n) + (balance > 0n ? balance : 0n));
+    }
+    const views = await this.receivableViews(c,rows);
+    return [views.map(view=>({...view,shipmentOutstanding:view.documentId ? amountText(balances.get(key(view)) ?? 0n) : null})),total];
   }
 
   async receivable(

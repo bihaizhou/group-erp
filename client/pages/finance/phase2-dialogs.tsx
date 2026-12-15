@@ -41,10 +41,13 @@ type SkuCostRow = {
 };
 
 type CostReport = {
+  allocation: {date:string;basis:string;missing:string[]}[];
   subjectId: string;
   period: string | null;
   items: SkuCostRow[];
   totals: {
+    periodSalesCost:number;
+    periodIssueCost:number;
     inboundCost: number;
     outboundCost: number;
     endingValue: number;
@@ -150,6 +153,11 @@ export function MovingAverageCostDialog({
             {t('finance.costing.description')}
           </DialogDescription>
         </DialogHeader>
+        {report && <div className='max-h-32 space-y-1 overflow-y-auto rounded-lg bg-muted p-3 text-sm'>
+          <strong>{t('handoff.soldCost',{amount:formatMoney(report.totals.periodSalesCost)})}</strong> · {t('handoff.basis')}
+          {report.totals.periodIssueCost>0 && <p>{t('handoff.issueCost',{amount:formatMoney(report.totals.periodIssueCost)})}</p>}
+          {report.allocation.filter(a=>!report.period || a.date.startsWith(report.period)).map(a=><p key={a.date}>{a.date} · {a.missing.length ? t('handoff.missing',{skus:a.missing.join(', ')}) : t('handoff.market')}</p>)}
+        </div>}
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <label className='grid gap-1 text-xs'>
             <span className='text-muted-foreground'>

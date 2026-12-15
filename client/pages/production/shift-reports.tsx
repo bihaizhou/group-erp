@@ -1,3 +1,4 @@
+import { computeShiftYieldMetrics } from './yield.js';
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient, useToaster } from '@nocobase/app-client';
@@ -61,39 +62,6 @@ const confirmErrorCodes = [
 ];
 type SetupResult = { data: ProductionSetup };
 type ListResult = { data: ShiftReportPage };
-const computeShiftYieldMetrics = (row: ShiftReport) => {
-  let feedstockTons = 0;
-  let metalTons = 0;
-  let sandTons = 0;
-  for (const m of row.materials ?? []) {
-    const qty = Number(m.quantity || 0);
-    if (!Number.isFinite(qty) || qty <= 0) continue;
-    const hay = `${m.skuCode ?? ''} ${m.skuName ?? ''}`.toUpperCase();
-    if (m.role === 'feedstock') {
-      feedstockTons += qty;
-    } else if (m.role === 'product' || m.role === 'byproduct') {
-      if (
-        hay.includes('SAND') ||
-        hay.includes('砂') ||
-        hay.includes('骨料') ||
-        hay.includes('砖') ||
-        m.role === 'byproduct'
-      ) {
-        sandTons += qty;
-      } else {
-        metalTons += qty;
-      }
-    }
-  }
-  return {
-    feedstockTons,
-    metalTons,
-    sandTons,
-    recoveryPct: feedstockTons > 0 ? (metalTons / feedstockTons) * 100 : null,
-    sandPct: feedstockTons > 0 ? (sandTons / feedstockTons) * 100 : null,
-  };
-};
-
 const materialSummary = (row: ShiftReport) => {
   const lines = (row.materials ?? [])
     .filter((material) => Number(material.quantity) > 0)
@@ -457,6 +425,8 @@ export default function ProductionShiftReportsPage() {
                     });
                   }
                 }
+                const docLabel = (id:string) => ' · ' + ((row.materials ?? []).filter(m=>m.stockDocumentId===id)
+                  .map(m=>[m.skuName || m.skuCode,m.quantity,m.unit].filter(Boolean).join(' ')).join(' / ') || id.slice(-6));
                 const linkedInbounds = [...inboundMap.values()];
                 const linkedOutbounds = [...outboundMap.values()];
                 const hasConsumedMaterials = (row.materials ?? []).some(
@@ -495,12 +465,14 @@ export default function ProductionShiftReportsPage() {
                       >
                         {materialSummary(row)}
                       </span>
+                      {row.notes && <p className='text-xs whitespace-normal'>{row.notes}</p>}
                       {(() => {
                         const y = computeShiftYieldMetrics(row);
                         if (y.recoveryPct === null && y.sandPct === null)
                           return null;
                         return (
                           <div className='mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground tabular-nums'>
+                            {y.gap !== 0 && <span>{t('handoff.gap',{tons:y.gap.toFixed(2)})}</span>}
                             {y.recoveryPct !== null ? (
                               <span className='rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary'>
                                 {t('production.yieldMetricRecovery')}{' '}
@@ -566,11 +538,11 @@ export default function ProductionShiftReportsPage() {
                           </Button>
                         ) : null}
                         {row.status === 'confirmed' && linkedInbounds.length > 0
-                          ? linkedInbounds.map((doc, idx) =>
+                          ? linkedInbounds.map((doc) =>
                               canViewInbounds ? (
                                 <Link
                                   key={doc.stockDocumentId}
-                                  className='whitespace-nowrap text-sm text-primary hover:underline'
+                                  className='max-w-72 text-sm whitespace-normal text-primary hover:underline'
                                   to={`/functions/warehouse/inbounds/${doc.stockDocumentId}${companySuffix}`}
                                 >
                                   {t(
@@ -578,14 +550,14 @@ export default function ProductionShiftReportsPage() {
                                       ? 'production.viewPostedInbound'
                                       : 'production.viewInboundDraft',
                                   )}
-                                  {linkedInbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                  {docLabel(doc.stockDocumentId)}
                                 </Link>
                               ) : (
                                 <button
                                   key={doc.stockDocumentId}
                                   type='button'
                                   onClick={() => setDetailRow(row)}
-                                  className='cursor-pointer'
+                                  className='max-w-72 cursor-pointer text-left whitespace-normal'
                                 >
                                   <StatusBadge
                                     tone={
@@ -599,10 +571,8 @@ export default function ProductionShiftReportsPage() {
                                         ? 'production.inboundPostedBadge'
                                         : 'production.inboundDraftBadge',
                                     )}
-                                    {linkedInbounds.length > 1
-                                      ? ` #${idx + 1}`
-                                      : ''}
                                   </StatusBadge>
+                                  <span className='text-xs text-muted-foreground'>{docLabel(doc.stockDocumentId)}</span>
                                 </button>
                               ),
                             )
@@ -621,11 +591,11 @@ export default function ProductionShiftReportsPage() {
                           </Button>
                         ) : null}
                         {row.status === 'confirmed' && linkedOutbounds.length > 0
-                          ? linkedOutbounds.map((doc, idx) =>
+                          ? linkedOutbounds.map((doc) =>
                               canViewOutbounds ? (
                                 <Link
                                   key={doc.stockDocumentId}
-                                  className='whitespace-nowrap text-sm text-primary hover:underline'
+                                  className='max-w-72 text-sm whitespace-normal text-primary hover:underline'
                                   to={`/functions/warehouse/outbounds/${doc.stockDocumentId}${companySuffix}`}
                                 >
                                   {t(
@@ -633,14 +603,14 @@ export default function ProductionShiftReportsPage() {
                                       ? 'production.viewPostedOutbound'
                                       : 'production.viewOutboundDraft',
                                   )}
-                                  {linkedOutbounds.length > 1 ? ` #${idx + 1}` : ''}
+                                  {docLabel(doc.stockDocumentId)}
                                 </Link>
                               ) : (
                                 <button
                                   key={doc.stockDocumentId}
                                   type='button'
                                   onClick={() => setDetailRow(row)}
-                                  className='cursor-pointer'
+                                  className='max-w-72 cursor-pointer text-left whitespace-normal'
                                 >
                                   <StatusBadge
                                     tone={
@@ -654,10 +624,8 @@ export default function ProductionShiftReportsPage() {
                                         ? 'production.outboundPostedBadge'
                                         : 'production.outboundDraftBadge',
                                     )}
-                                    {linkedOutbounds.length > 1
-                                      ? ` #${idx + 1}`
-                                      : ''}
                                   </StatusBadge>
+                                  <span className='text-xs text-muted-foreground'>{docLabel(doc.stockDocumentId)}</span>
                                 </button>
                               ),
                             )

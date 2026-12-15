@@ -3,6 +3,7 @@ import type { DatabaseManager } from '@nocobase/db';
 import {
   assertVoucherBalanced,
   computeMovingWeightedCostReport,
+  carryoverDraft,
   formatVouchersForExternalErp,
   runMovingWeightedAverage,
 } from '../../server/providers/cost-voucher-service.js';
@@ -86,6 +87,8 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         { id: 'pol-rogue', subjectId: 'co-2', skuId: 'sku-chem', unitPrice: '999999.00' },
       ],
       salesPriceLists: [
+        {id:'future',subjectId:'co-1',skuId:'sku-iron',status:'active',unitPrice:'8000',effectiveFrom:'2027-01-01'},
+        {id:'past',subjectId:'co-1',skuId:'sku-al',status:'active',unitPrice:'10',effectiveTo:'2026-11-30'},
         {
           id: 'pl-iron',
           subjectId: 'co-1',
@@ -226,6 +229,14 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
       'co-1',
       '2026-12',
     );
+    expect(report.allocation[0]).toMatchObject({basis:'market',missing:[]});
+    expect(report.totals.periodSalesCost).toBeGreaterThan(0);
+    expect(report.totals.periodIssueCost).toBe(5000);
+    const draft=carryoverDraft('2026-12',report.totals)!;
+    expect(draft.lines.find(l=>l.accountCode==='6602')?.debitCents).toBe(500000n);
+    expect(draft.lines.find(l=>l.accountCode==='1403.02')?.creditCents).toBe(500000n);
+    expect(Number(draft.lines.find(l=>l.accountCode==='6401')?.debitCents)/100).toBe(report.totals.periodSalesCost);
+    expect(Number(assertVoucherBalanced(draft).totalDebitCents)/100).toBe(report.totals.periodOutboundCost);
     const byCode = new Map(report.items.map((r) => [r.skuCode, r]));
 
     // Maintenance spare issue ('issue' kind) recognized: 2 of 4 liners issued = 5000.00

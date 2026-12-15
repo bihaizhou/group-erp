@@ -23,6 +23,23 @@ import {
 
 type Row = Record<string, unknown>;
 
+export function voucherMonthEnd(period: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+    throw new ApiError({status:'INVALID_ARGUMENT', domain:'finance', reason:'INVALID_PERIOD', message:'会计期间无效。'});
+  }
+  const date = new Date(period + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth()+1,0);
+  return date.toISOString().slice(0,10);
+}
+
+export function jointCostWeights(lines: {sku:string; unit:string; quantity:bigint; price?:string}[]) {
+  const missing = lines.filter(l => !l.price || toCents(l.price) <= 0n).map(l=>l.sku);
+  if (missing.length && new Set(lines.map(l=>l.unit)).size > 1) {
+    throw new ApiError({status:'ABORTED', domain:'finance', reason:'MIXED_COST_UNITS', message:'产出单位不同，需补齐参考价后再分摊。'});
+  }
+  return { missing, weights: lines.map(l => missing.length ? l.quantity : l.quantity * toCents(l.price)) };
+}
+
 const text = (v: unknown) =>
   typeof v === 'string'
     ? v
@@ -48,7 +65,10 @@ export interface MovingAverageCostReport {
   subjectId: string;
   period: string | null;
   items: MovingAverageSkuCost[];
+  allocation: { date: string; basis: 'quantity' | 'market'; missing: string[] }[];
   totals: {
+    periodSalesCost: number;
+    periodIssueCost: number;
     inboundCost: number;
     wipTransferCost?: number;
     outboundCost: number;
@@ -194,14 +214,13 @@ export async function computeMovingWeightedCostReport(
   period?: string | null,
 ): Promise<MovingAverageCostReport> {
   const startDate = period ? `${period}-01` : null;
-  const endDate = period ? `${period}-31` : null;
+  const endDate = period ? voucherMonthEnd(period) : null;
 
   const [
     docs,
     docLines,
     movements,
     poLines,
-    soLines,
     priceLists,
     weighbills,
     skus,
@@ -216,7 +235,6 @@ export async function computeMovingWeightedCostReport(
     findAllChunked(database, 'stockDocumentLines', { subjectId }, 500),
     findAllChunked(database, 'stockMovements', { subjectId }, 500),
     findAllChunked(database, 'purchaseOrderLines', { subjectId }, 500),
-    findAllChunked(database, 'salesOrderLines', { subjectId }, 500),
     findAllChunked(database, 'salesPriceLists', { subjectId }, 500),
     findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
     findAllChunked(database, 'materialSkus', undefined, 500),
@@ -232,6 +250,7 @@ export async function computeMovingWeightedCostReport(
       {
         code: text(s.code),
         name: text(s.name),
+        baseUnitId:text(s.baseUnitId),
         unitName: unitMap.get(text(s.baseUnitId)) || '吨',
       },
     ]),
@@ -262,22 +281,23 @@ export async function computeMovingWeightedCostReport(
     }
   }
 
-  // Build market reference price lookup strictly scoped to this company for finished-goods joint-cost allocation
-  const skuMarketRefPrice = new Map<string, string>();
-  for (const pl of priceLists) {
-    if (pl.subjectId && text(pl.subjectId) !== subjectId) continue;
-    if (text(pl.status) === 'inactive') continue;
-    const up = text(pl.unitPrice);
-    if (text(pl.skuId) && up && toCents(up) > 0n) {
-      skuMarketRefPrice.set(text(pl.skuId), up);
-    }
+  // A later sales order must not revalue earlier inventory. Only use active
+  // base-currency price lists valid on the day of the production receipt.
+  const marketPrices = new Map<string,Row[]>();
+  for(const pl of priceLists) {
+    if(text(pl.subjectId)!==subjectId || text(pl.status)!=='active' ||
+      (pl.currency && pl.currency!=='CNY') || !pl.skuId || toCents(pl.unitPrice)<=0n) continue;
+    const sku=text(pl.skuId);
+    const ranges=marketPrices.get(sku)??[];
+    ranges.push(pl);
+    marketPrices.set(sku,ranges);
   }
-  for (const sl of soLines) {
-    if (sl.subjectId && text(sl.subjectId) !== subjectId) continue;
-    const up = text(sl.unitPrice);
-    if (text(sl.skuId) && up && toCents(up) > 0n) {
-      skuMarketRefPrice.set(text(sl.skuId), up);
-    }
+  function referencePrice(sku:string,date:string) {
+    const valid=(marketPrices.get(sku)??[]).filter(p=>
+      text(p.effectiveFrom).slice(0,10)<=date && (!p.effectiveTo || text(p.effectiveTo).slice(0,10)>=date));
+    // Conflicting customer quotes are not a unique standard price.
+    const values=new Set(valid.map(p=>toCents(p.unitPrice)));
+    return values.size===1 ? text(valid[0].unitPrice) : undefined;
   }
 
   const docById = new Map<string, Row>();
@@ -303,6 +323,7 @@ export async function computeMovingWeightedCostReport(
   type StagedLine = {
     skuId: string;
     occurredOn: string;
+    kind: string;
     stage: 'ext_in' | 'prod_out' | 'prod_in' | 'ext_out';
     quantityMilli: bigint;
     explicitCostCents?: bigint;
@@ -410,6 +431,7 @@ export async function computeMovingWeightedCostReport(
     if (!stage) continue;
     const bucket = byDate.get(occurredOn) ?? [];
     bucket.push({
+      kind,
       skuId,
       occurredOn,
       stage,
@@ -489,6 +511,9 @@ export async function computeMovingWeightedCostReport(
   let externalInboundTotal = 0n;
   let wipTransferTotal = 0n;
   let externalOutboundTotal = 0n;
+  const allocation: MovingAverageCostReport['allocation'] = [];
+  let periodSalesCost = 0n;
+  let periodIssueCost = 0n;
   let periodOutboundTotal = 0n;
   let unabsorbedWipPoolCents = 0n;
 
@@ -526,18 +551,15 @@ export async function computeMovingWeightedCostReport(
         unabsorbedWipPoolCents = 0n;
         wipTransferTotal += poolToAllocate;
 
-        // Weight by relative market value (`qty * marketPrice`), falling back to tonnage
-        const weights = needAlloc.map((e) => {
-          const refPrice = skuMarketRefPrice.get(e.skuId);
-          if (refPrice && toCents(refPrice) > 0n) {
-            const val = multiplyQtyPriceToCents(
-              formatTons(e.quantityMilli),
-              refPrice,
-            );
-            if (val > 0n) return val;
-          }
-          return e.quantityMilli;
-        });
+        // A cost pool must use one unit of measure. Never mix cents with milli-tonnes.
+        needAlloc.sort((a, b) => (skuMap.get(a.skuId)?.code || a.skuId).localeCompare(skuMap.get(b.skuId)?.code || b.skuId));
+        const { weights, missing } = jointCostWeights(needAlloc.map(e => ({
+          sku: skuMap.get(e.skuId)?.code || e.skuId,
+          unit: skuMap.get(e.skuId)?.baseUnitId || e.skuId,
+          quantity: e.quantityMilli,
+          price: referencePrice(e.skuId,date),
+        })));
+        allocation.push({ date, basis: missing.length ? 'quantity' : 'market', missing });
         const totalWeight = weights.reduce((acc, w) => acc + w, 0n);
         let allocatedSoFar = 0n;
         for (let i = 0; i < needAlloc.length; i++) {
@@ -562,6 +584,8 @@ export async function computeMovingWeightedCostReport(
       const outCost = applyOut(e.skuId, e.quantityMilli);
       externalOutboundTotal += outCost;
       if (!startDate || date >= startDate) {
+        if (e.kind === 'salesShipment') periodSalesCost += outCost;
+        if (e.kind === 'issue') periodIssueCost += outCost;
         periodOutboundTotal += outCost;
       }
     }
@@ -598,7 +622,10 @@ export async function computeMovingWeightedCostReport(
     subjectId,
     period: period ?? null,
     items,
+    allocation,
     totals: {
+      periodSalesCost: moneyNumber(periodSalesCost),
+      periodIssueCost: moneyNumber(periodIssueCost),
       inboundCost: moneyNumber(externalInboundTotal),
       wipTransferCost: moneyNumber(wipTransferTotal),
       outboundCost: moneyNumber(externalOutboundTotal),
@@ -621,6 +648,23 @@ export interface VoucherDraft {
   sourceType: string;
   summary: string;
   lines: DoubleEntryLineDraft[];
+}
+
+export function carryoverDraft(period:string, totals:MovingAverageCostReport['totals']): VoucherDraft|null {
+  const sales=toCents(totals.periodSalesCost);
+  const issues=toCents(totals.periodIssueCost);
+  const other=toCents(totals.periodOutboundCost ?? totals.outboundCost)-sales-issues;
+  const lines:DoubleEntryLineDraft[]=[];
+  const pair=(amount:bigint,dr:string,drName:string,cr:string,crName:string,memo:string)=>{
+    if(amount<=0n) return;
+    const summary=period+' '+memo;
+    lines.push({accountCode:dr,accountName:drName,summary,debitCents:amount,creditCents:0n},
+      {accountCode:cr,accountName:crName,summary,debitCents:0n,creditCents:amount});
+  };
+  pair(sales,'6401','主营业务成本','1405','库存商品','资源化产品发货成本');
+  pair(issues,'6602','管理费用-日常及外协费用','1403.02','原材料-备件及生产辅料','一般领用，导出前复核用途及费用科目');
+  pair(other,'6401','主营业务成本','1405','库存商品','其他非销售出库，导出前复核业务及科目');
+  return lines.length ? {sourceType:'cost_carryover',summary:period+' 月末出库成本分项结转',lines}:null;
 }
 
 /**
@@ -668,7 +712,7 @@ export async function generatePeriodVouchers(
   actorId: string,
 ) {
   const dateFrom = `${period}-01`;
-  const dateTo = `${period}-31`;
+  const dateTo = voucherMonthEnd(period);
 
   const [summary, costReport] = await Promise.all([
     computeFinanceSummarySql(database, { subjectId, dateFrom, dateTo }),
@@ -886,32 +930,10 @@ export async function generatePeriodVouchers(
     });
   }
 
-  // 6. Monthly inventory cost carryover (strictly current-period Moving Weighted Average COGS)
-  const carryoverCents = toCents(
-    costReport.totals.periodOutboundCost ?? costReport.totals.outboundCost,
-  );
-  if (carryoverCents > 0n) {
-    drafts.push({
-      sourceType: 'cost_carryover',
-      summary: `${period} 月末移动加权平均成本结转`,
-      lines: [
-        {
-          accountCode: '6401',
-          accountName: '主营业务成本',
-          summary: `${period} 结转炉渣分选与发货成本`,
-          debitCents: carryoverCents,
-          creditCents: 0n,
-        },
-        {
-          accountCode: '1405',
-          accountName: '库存商品',
-          summary: `${period} 移动加权平均出库成本结转`,
-          debitCents: 0n,
-          creditCents: carryoverCents,
-        },
-      ],
-    });
-  }
+  // Keep ordinary issues out of shipment COGS and credit the same materials
+  // account used at receipt. Other stock movements retain a separate memo.
+  const carryover = carryoverDraft(period,costReport.totals);
+  if (carryover) drafts.push(carryover);
 
   // Validate all drafts before opening transaction
   const validatedDrafts = drafts.map((draft) => ({
@@ -920,7 +942,7 @@ export async function generatePeriodVouchers(
   }));
 
   const now = new Date().toISOString();
-  const voucherDate = `${period}-28`;
+  const voucherDate = dateTo;
   const voucherPrefix = `PZ-${period.replace('-', '')}-`;
 
   const createdVouchers = await database.transaction(async (tx) => {

@@ -192,7 +192,7 @@ export default function InventoryPage() {
             ? '0'
             : null;
       return (
-        <span className='whitespace-nowrap tabular-nums'>
+        <span className={field==='available'?'font-semibold whitespace-nowrap text-primary tabular-nums':'whitespace-nowrap tabular-nums'}>
           {normalized !== null
             ? formatStockQuantity(normalized, i18n.language)
             : '—'}{' '}
@@ -304,6 +304,17 @@ export default function InventoryPage() {
               },
             ]
           : [
+              ...(balanceVisible('available')
+                ? [
+                    {
+                      accessorKey: 'available',
+                      header: t(ui('available')),
+                      enableSorting: true,
+                      cell: ({ row }: { row: { original: InventoryRow } }) =>
+                        quantity('available', row.original),
+                    },
+                  ]
+                : []),
               ...(balanceVisible('quantity')
                 ? [
                     {
@@ -323,17 +334,6 @@ export default function InventoryPage() {
                       enableSorting: true,
                       cell: ({ row }: { row: { original: InventoryRow } }) =>
                         quantity('reservedQuantity', row.original),
-                    },
-                  ]
-                : []),
-              ...(balanceVisible('available')
-                ? [
-                    {
-                      accessorKey: 'available',
-                      header: t(ui('available')),
-                      enableSorting: true,
-                      cell: ({ row }: { row: { original: InventoryRow } }) =>
-                        quantity('available', row.original),
                     },
                   ]
                 : []),

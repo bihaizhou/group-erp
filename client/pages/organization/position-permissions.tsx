@@ -450,6 +450,11 @@ function PositionEditor({
                 {t('org.positionMembers', { count: position.memberCount })}
               </span>
             </CardDescription>
+            {dirty && <div className='mt-2 space-y-1 rounded-md bg-muted p-2 text-sm' aria-live='polite'>
+              <strong>{t('handoff.impact',{num:position.memberCount})}</strong>
+              {diff.added.length>0 && <p>{t('handoff.added')} + {diff.added.map(key=>titles.get(key)||key).join(' / ')}</p>}
+              {diff.removed.length>0 && <p className='text-destructive'>{t('handoff.removed')} − {diff.removed.map(key=>titles.get(key)||key).join(' / ')}</p>}
+            </div>}
           </div>
           {dirty ? (
             <Badge variant='secondary'>{t('org.positionUnsaved')}</Badge>
@@ -1048,7 +1053,11 @@ export default function PositionPermissionsPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
+  const focusPosition = () => {
+    if(window.matchMedia('(max-width: 767px)').matches) requestAnimationFrame(()=>document.getElementById('position-editor')?.focus());
+  };
   const requestSelect = (id: string) => {
+    if (!dirty) focusPosition();
     if (id === selected?.id) return;
     if (dirty) {
       setPendingId(id);
@@ -1059,7 +1068,7 @@ export default function PositionPermissionsPage() {
   };
 
   const confirmDiscard = () => {
-    if (pendingId) setSelectedId(pendingId);
+    if (pendingId) {setSelectedId(pendingId);focusPosition();}
     setPendingId('');
     setDirty(false);
   };
@@ -1239,7 +1248,7 @@ export default function PositionPermissionsPage() {
           </CardContent>
         </Card>
 
-        <Card className='min-w-0 overflow-visible'>
+        <Card id='position-editor' tabIndex={-1} className='min-w-0 scroll-mt-16 overflow-visible'>
           {!selected ? (
             <CardContent className='py-12 text-center text-sm text-muted-foreground'>
               {t('org.selectPosition')}

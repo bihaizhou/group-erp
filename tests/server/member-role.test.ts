@@ -19,7 +19,11 @@ const test = createAppTest({
   createServer: createStandaloneServer,
   config: {
     app: { publicOrigin: 'http://localhost' },
-    auth: { secret: 'test-auth-secret-at-least-32-characters' },
+    auth: {
+      secret: 'test-auth-secret-at-least-32-characters',
+      // This suite explicitly exercises opt-in registration. Keep the app default closed.
+      emailAndPassword: { disableSignUp: false },
+    },
   },
 });
 const json = (body: unknown, method = 'POST') => ({

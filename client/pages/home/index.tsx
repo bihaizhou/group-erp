@@ -88,6 +88,7 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: ChartNoAxesCombined,
     check: page('operations-overview'),
   },
+  {id:'issues',labelKey:'handoff.issues',to:'/functions/operations/issues',icon:ShieldAlert,check:page('operations-issues')},
   {
     id: 'financeOverview',
     labelKey: 'erp.shortcut.financeOverview',
@@ -144,6 +145,7 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: Boxes,
     check: page('warehouse-inventory'),
   },
+  { id: 'counts',labelKey:'handoff.counts',to:'/functions/warehouse/counts',icon:Boxes,check:page('warehouse-counts') },
   {
     id: 'purchaseRequests',
     labelKey: 'erp.shortcut.purchaseRequests',
@@ -186,6 +188,9 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: ShieldAlert,
     check: page('hse-hazards'),
   },
+  { id: 'inspections',labelKey:'handoff.inspections',to:'/functions/hse/inspections',icon:ShieldAlert,check:page('hse-inspections') },
+  { id: 'permits',labelKey:'handoff.permits',to:'/functions/hse/work-permits',icon:ShieldAlert,check:page('hse-work-permits') },
+  { id: 'certificates',labelKey:'handoff.certificates',to:'/functions/hse/certificates',icon:ShieldAlert,check:page('hse-certificates') },
   {
     id: 'equipment',
     labelKey: 'erp.shortcut.equipment',
@@ -207,6 +212,10 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: UsersRound,
     check: page('people-changes'),
   },
+  {id:'evaluate',labelKey:'handoff.evaluate',to:'/human-resources/evaluations',icon:UsersRound,check:page('people-evaluations')},
+  {id:'plan',labelKey:'handoff.plan',to:'/human-resources/workforcePlans',icon:UsersRound,check:page('people-workforcePlans')},
+  { id: 'people',labelKey:'handoff.people',to:'/functions/personnel/employees',icon:UsersRound,check:page('people-employees') },
+  { id: 'requests',labelKey:'handoff.requests',to:'/functions/warehouse/materials/requests',icon:PackageSearch,check:page('warehouse-material-requests') },
   {
     id: 'materials',
     labelKey: 'erp.shortcut.materials',
@@ -214,6 +223,7 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: PackageSearch,
     check: page('warehouse-materials'),
   },
+  { id: 'history',labelKey:'handoff.history',to:'/organization/history',icon:Settings,check:page('organization-history') },
   {
     id: 'positionPermissions',
     labelKey: 'erp.shortcut.positionPermissions',
@@ -594,7 +604,7 @@ export default function HomePage() {
     submitEssHazard.mutate();
   };
 
-  // Show all authorized shortcuts (executives no longer lose finance/operations shortcuts to a fixed slice cap)
+  const [expanded,setExpanded]=useState(false);
   const shortcuts = dailyShortcuts.filter((item) =>
     allowed.has(accessKey(item.check)),
   );
@@ -917,6 +927,9 @@ export default function HomePage() {
             <DialogTitle>{t('enterprise.ess.quickHazard')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleEssHazard} className='space-y-3'>
+            {essProfile?.employee?.unitName && <Button type='button' variant='outline' size='sm' onClick={()=>setEssHazardLoc(essProfile.employee?.unitName??'')}>
+              {t('handoff.selfLocation')} · {essProfile.employee.unitName}
+            </Button>}
             <div className='grid gap-3 sm:grid-cols-2'>
               <label className='grid gap-1 text-sm'>
                 <span className='text-muted-foreground'>
@@ -1009,7 +1022,7 @@ export default function HomePage() {
           </CardHeader>
           {approvalLinks.length > 0 ? (
             <CardContent className='flex flex-wrap gap-2'>
-              {approvalLinks.map((item) => {
+              {[...approvalLinks].sort((a,b)=>(pendingByDomain[b.domain]??0)-(pendingByDomain[a.domain]??0)).map((item) => {
                 const count = pendingByDomain[item.domain];
                 return (
                   <Button
@@ -1043,13 +1056,14 @@ export default function HomePage() {
           <CardHeader className='pb-3'>
             <CardTitle className='text-base'>
               {t('erp.quickActionsTitle')}
+              {shortcuts.length>6 && <Button size='sm' variant='ghost' className='ml-2' aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?t('handoff.less'):t('handoff.more',{num:shortcuts.length})}</Button>}
             </CardTitle>
             <CardDescription>
               {t('erp.quickActionsDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent className='grid gap-2 sm:grid-cols-2 lg:grid-cols-4'>
-            {shortcuts.map((item) => {
+            {(expanded ? shortcuts : shortcuts.slice(0,6)).map((item) => {
               const Icon = item.icon;
               return (
                 <Button

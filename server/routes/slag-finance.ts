@@ -1,3 +1,4 @@
+import { saveWeighbill, ensurePriced, lockSlagPeriod, repriceWeighbill } from '../providers/slag-pricing.js';
 import {
   authenticationToken,
   type AuthEnv,
@@ -116,6 +117,7 @@ const weighbillListQuery = z.object({
   dateFrom: z.iso.date().optional(),
   dateTo: z.iso.date().optional(),
   status: z.enum(['recorded', 'void']).optional(),
+  pricingState: z.literal('pending').optional(),
   q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(2000).default(200),
@@ -606,76 +608,6 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       );
     };
 
-    const lookupSlagContractPrice = async (
-      subjectId: string,
-      sourceName: string,
-      settlementMode: 'disposal_fee' | 'purchase_cost',
-      bizDate: string,
-    ): Promise<{ unitPrice: number; matched: boolean }> => {
-      const normalized = sourceName.trim().toLowerCase();
-      if (!normalized) return { unitPrice: 0, matched: false };
-      try {
-        const contractRows = (await database
-          .repository('prdSlagSourcePrices')
-          .findMany({
-            filter: { subjectId, status: 'active' } as never,
-            limit: 500,
-          })) as unknown as Row[];
-        const candidates = contractRows
-          .filter((r) => {
-            if (text(r.sourceName).trim().toLowerCase() !== normalized) {
-              return false;
-            }
-            if (text(r.settlementMode) !== settlementMode) return false;
-            const from = text(r.effectiveFrom);
-            const to = text(r.effectiveTo);
-            if (from && bizDate && from > bizDate) return false;
-            if (to && bizDate && to < bizDate) return false;
-            return true;
-          })
-          .sort((a, b) => {
-            const fd = text(b.effectiveFrom).localeCompare(text(a.effectiveFrom));
-            return fd !== 0
-              ? fd
-              : text(b.updatedAt).localeCompare(text(a.updatedAt));
-          });
-        if (candidates[0]) {
-          const price = Number(candidates[0].unitPrice);
-          if (Number.isFinite(price) && price >= 0) {
-            return { unitPrice: price, matched: true };
-          }
-        }
-      } catch {
-        // Fallback cleanly if collection not yet created in an isolated mock DB
-      }
-      // Fallback to latest non-void weighbill for the same plant + settlement mode
-      const prevRows = (
-        await findAllChunked(
-          database,
-          'prdSlagWeighbills',
-          { subjectId },
-          500,
-        )
-      )
-        .filter(
-          (r) =>
-            text(r.status) !== 'void' &&
-            text(r.sourceName).trim().toLowerCase() === normalized &&
-            text(r.settlementMode) === settlementMode &&
-            Number(r.unitPrice) > 0,
-        )
-        .sort((a, b) => {
-          const d = text(b.businessDate).localeCompare(text(a.businessDate));
-          return d !== 0
-            ? d
-            : text(b.createdAt).localeCompare(text(a.createdAt));
-        });
-      if (prevRows[0]) {
-        return { unitPrice: Number(prevRows[0].unitPrice) || 0, matched: true };
-      }
-      return { unitPrice: 0, matched: false };
-    };
-
     const redactWeighbillCommercialFields = (row: Record<string, unknown>) => ({
       ...row,
       unitPrice: null,
@@ -694,6 +626,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       '/weighbills/plate-defaults',
       '/weighbills/import',
       '/weighbills/:id/inbound',
+      '/weighbills/:id/reprice',
       '/weighbills/:id/void',
       '/shift-reports/:id/consume-outbound',
       '/trends',
@@ -1104,6 +1037,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         if (scopedSubjectId) filter.subjectId = scopedSubjectId;
         if (query.status) filter.status = query.status;
 
+        if(query.pricingState) {
+          filter.pricingState = query.pricingState;
+          filter.status = 'recorded';
+        }
         const allRows = (
           await findAllChunked(database, 'prdSlagWeighbills', filter, 500)
         )
@@ -1133,7 +1070,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           disposalFeeAmount: number;
           purchaseCostAmount: number;
         };
-        if (!query.q && !query.status) {
+        if (!query.q && !query.status && !query.pricingState) {
           const sqlSum = await computeFinanceSummarySql(database, {
             subjectId: scopedSubjectId,
             dateFrom: query.dateFrom,
@@ -1175,7 +1112,20 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const canViewPrice = await permits(c, 'settings', 'finance', 'read');
         const total = allRows.length;
         const start = (query.page - 1) * query.pageSize;
-        const pageItems = allRows.slice(start, start + query.pageSize);
+        const slice = allRows.slice(start, start + query.pageSize);
+        const docIds = [...new Set(slice.map(row=>text(row.stockDocumentId)).filter(Boolean))];
+        const statuses = new Map<string,Row>();
+        for(let i=0;i<docIds.length;i+=200){
+          const ids=docIds.slice(i,i+200);
+          const docs=await database.repository('stockDocuments').findMany({
+            filter:f=>f.or(ids.map(id=>f.string('id').eq(id))),limit:200,
+          });
+          for(const doc of docs) statuses.set(text(doc.id),doc);
+        }
+        const pageItems=slice.map(row=>{
+          const doc=statuses.get(text(row.stockDocumentId));
+          return {...row,stockDocumentStatus:doc?.status??null,stockDocumentUpdatedAt:doc?.updatedAt??null};
+        });
         const items = canViewPrice
           ? pageItems
           : pageItems.map((row) => redactWeighbillCommercialFields(row));
@@ -1225,32 +1175,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const dryMilli = calcDryTonsMilli(netTonsStr, input.moisturePct);
         const dryTonsStr = formatTons(dryMilli);
         const canViewPrice = await permits(c, 'settings', 'finance', 'read');
-        let resolvedUnitPrice = input.unitPrice;
-        if (!canViewPrice || resolvedUnitPrice <= 0) {
-          const contract = await lookupSlagContractPrice(
-            input.subjectId,
-            input.sourceName,
-            input.settlementMode,
-            input.businessDate,
-          );
-          resolvedUnitPrice = canViewPrice
-            ? contract.matched
-              ? contract.unitPrice
-              : input.unitPrice
-            : contract.unitPrice;
-        }
-        const amountCents = multiplyQtyPriceToCents(
-          netTonsStr,
-          resolvedUnitPrice,
-        );
-        const amountStr = formatMoney(amountCents);
         const now = new Date().toISOString();
         const id = randomUUID();
         const weighbillNo = `WB-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
         const user = actor(c);
 
-        await database.repository('prdSlagWeighbills').createOne({
-          values: {
+        await saveWeighbill(database,{
             id,
             subjectId: input.subjectId,
             unitId: input.unitId ?? null,
@@ -1266,8 +1196,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             moisturePct: formatScaled(parseScaled(input.moisturePct, 2), 2),
             dryTons: dryTonsStr,
             settlementMode: input.settlementMode,
-            unitPrice: formatMoney(toCents(resolvedUnitPrice)),
-            amount: amountStr,
+
             stockDocumentId: null,
             status: 'recorded',
             sourceChannel: 'manual',
@@ -1275,40 +1204,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             createdBy: user.id,
             createdAt: now,
             updatedAt: now,
-          } as never,
-        });
-
-        // Automatically create finance settlement ledger row when amount > 0
-        if (input.autoSettlement && amountCents > 0n) {
-          const payId = randomUUID();
-          await database.repository('finPayables').createOne({
-            values: {
-              id: payId,
-              subjectId: input.subjectId,
-              payableNo: `FIN-${input.businessDate.replace(/-/g, '')}-${payId.slice(0, 6).toUpperCase()}`,
-              sourceType: 'slag_weighbill',
-              sourceId: id,
-              counterpartyName: input.sourceName,
-              direction:
-                input.settlementMode === 'disposal_fee'
-                  ? 'receivable'
-                  : 'payable',
-              businessDate: input.businessDate,
-              dueDate: null,
-              amount: amountStr,
-              paidAmount: '0.00',
-              taxRate: '0.00',
-              taxAmount: '0.00',
-              invoiceNo: null,
-              status: 'open',
-              notes: `原渣磅单 ${weighbillNo}（${input.plateNo}，净重 ${netTonsStr} 吨，折干 ${dryTonsStr} 吨）`,
-              createdBy: user.id,
-              createdAt: now,
-              updatedAt: now,
-            } as never,
-          });
-        }
-
+          }, canViewPrice ? input.unitPrice : 0, input.autoSettlement);
         let created: Record<string, unknown> | undefined = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
@@ -1336,6 +1232,18 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
     );
 
+    slagRouter.post('/weighbills/:id/reprice',
+      describeRoute({summary:'Apply effective contract price to an unpriced intake and post its settlement once',responses:{'200':dataResponse(object),...errors}}),
+      apiValidator('param',idParams),async c=>{
+        if(!(await permits(c,'settings','finance','manage'))) throw denied('finance');
+        const {id}=c.req.valid('param');
+        const row=await database.repository('prdSlagWeighbills').findOne({filter:{id}});
+        if(!row)throw new ApiError({status:'NOT_FOUND',domain:'slag',reason:'WEIGHBILL_NOT_FOUND',message:'磅单不存在。'});
+        const subjectId=text(row.subjectId);
+        await resolveScopedSubject(c,subjectId,['finance'],true);
+        const updated=await repriceWeighbill(database,id,subjectId,text(row.businessDate),actor(c).id);
+        return c.json({data:updated});
+      });
     // 2b. Void / reverse raw slag weighbill (no physical delete; full audit trail)
     slagRouter.post(
       '/weighbills/:id/void',
@@ -1598,27 +1506,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const netTonsStr = formatTons(netMilli);
         const dryMilli = calcDryTonsMilli(netTonsStr, input.moisturePct);
         const dryTonsStr = formatTons(dryMilli);
-        let resolvedDevicePrice = input.unitPrice;
-        if (resolvedDevicePrice <= 0) {
-          const contract = await lookupSlagContractPrice(
-            input.subjectId,
-            input.sourceName,
-            input.settlementMode,
-            input.businessDate,
-          );
-          resolvedDevicePrice = contract.unitPrice;
-        }
-        const amountCents = multiplyQtyPriceToCents(
-          netTonsStr,
-          resolvedDevicePrice,
-        );
-        const amountStr = formatMoney(amountCents);
         const now = new Date().toISOString();
         const id = randomUUID();
         const weighbillNo = `WBD-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
 
-        await database.repository('prdSlagWeighbills').createOne({
-          values: {
+        await saveWeighbill(database,{
             id,
             subjectId: input.subjectId,
             unitId: null,
@@ -1634,8 +1526,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             moisturePct: formatScaled(parseScaled(input.moisturePct, 2), 2),
             dryTons: dryTonsStr,
             settlementMode: input.settlementMode,
-            unitPrice: formatMoney(toCents(resolvedDevicePrice)),
-            amount: amountStr,
+
             stockDocumentId: null,
             status: 'recorded',
             sourceChannel: 'device',
@@ -1647,39 +1538,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             createdBy: actorId,
             createdAt: now,
             updatedAt: now,
-          } as never,
-        });
-
-        if (input.autoSettlement && amountCents > 0n) {
-          const payId = randomUUID();
-          await database.repository('finPayables').createOne({
-            values: {
-              id: payId,
-              subjectId: input.subjectId,
-              payableNo: `FIN-${input.businessDate.replace(/-/g, '')}-${payId.slice(0, 6).toUpperCase()}`,
-              sourceType: 'slag_weighbill',
-              sourceId: id,
-              counterpartyName: input.sourceName,
-              direction:
-                input.settlementMode === 'disposal_fee'
-                  ? 'receivable'
-                  : 'payable',
-              businessDate: input.businessDate,
-              dueDate: null,
-              amount: amountStr,
-              paidAmount: '0.00',
-              taxRate: '0.00',
-              taxAmount: '0.00',
-              invoiceNo: null,
-              status: 'open',
-              notes: `地磅直采磅单 ${weighbillNo}（设备 ${input.deviceId}，车牌 ${input.plateNo}）`,
-              createdBy: actorId,
-              createdAt: now,
-              updatedAt: now,
-            } as never,
-          });
-        }
-
+          }, deviceTokenOk ? input.unitPrice : 0, input.autoSettlement);
         let created: Record<string, unknown> | undefined = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
@@ -1749,30 +1608,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             const netTonsStr = formatTons(netMilli);
             const dryMilli = calcDryTonsMilli(netTonsStr, r.moisturePct);
             const dryTonsStr = formatTons(dryMilli);
-            let resolvedImportPrice = canViewPrice ? r.unitPrice : 0;
-            if (!canViewPrice || resolvedImportPrice <= 0) {
-              const contract = await lookupSlagContractPrice(
-                input.subjectId,
-                r.sourceName,
-                r.settlementMode,
-                r.businessDate,
-              );
-              resolvedImportPrice = canViewPrice
-                ? contract.matched
-                  ? contract.unitPrice
-                  : r.unitPrice
-                : contract.unitPrice;
-            }
-            const amountCents = multiplyQtyPriceToCents(
-              netTonsStr,
-              resolvedImportPrice,
-            );
-            const amountStr = formatMoney(amountCents);
             const id = randomUUID();
             const weighbillNo = `WB-${r.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
 
-            await database.repository('prdSlagWeighbills').createOne({
-              values: {
+            await saveWeighbill(database,{
                 id,
                 subjectId: input.subjectId,
                 unitId: null,
@@ -1788,8 +1627,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 moisturePct: formatScaled(parseScaled(r.moisturePct, 2), 2),
                 dryTons: dryTonsStr,
                 settlementMode: r.settlementMode,
-                unitPrice: formatMoney(toCents(resolvedImportPrice)),
-                amount: amountStr,
+
                 stockDocumentId: null,
                 status: 'recorded',
                 sourceChannel: 'import',
@@ -1797,39 +1635,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 createdBy: user.id,
                 createdAt: now,
                 updatedAt: now,
-              } as never,
-            });
-
-            if (r.autoSettlement && amountCents > 0n) {
-              const payId = randomUUID();
-              await database.repository('finPayables').createOne({
-                values: {
-                  id: payId,
-                  subjectId: input.subjectId,
-                  payableNo: `FIN-${r.businessDate.replace(/-/g, '')}-${payId.slice(0, 6).toUpperCase()}`,
-                  sourceType: 'slag_weighbill',
-                  sourceId: id,
-                  counterpartyName: r.sourceName,
-                  direction:
-                    r.settlementMode === 'disposal_fee'
-                      ? 'receivable'
-                      : 'payable',
-                  businessDate: r.businessDate,
-                  dueDate: null,
-                  amount: amountStr,
-                  paidAmount: '0.00',
-                  taxRate: '0.00',
-                  taxAmount: '0.00',
-                  invoiceNo: null,
-                  status: 'open',
-                  notes: `批量导入磅单 ${weighbillNo}（${r.plateNo}）`,
-                  createdBy: user.id,
-                  createdAt: now,
-                  updatedAt: now,
-                } as never,
-              });
-            }
-            const createdRow = await database
+              }, canViewPrice ? r.unitPrice : 0, r.autoSettlement);
+        const createdRow = await database
               .repository('prdSlagWeighbills')
               .findOne({ filter: { id } });
             if (createdRow) {
@@ -2157,7 +1964,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           dateFrom: query.dateFrom,
           dateTo: query.dateTo,
         });
-        return c.json({ data: summary });
+        const pendingPricing = await database.repository('prdSlagWeighbills').count({filter:{
+          ...(scopedSubjectId?{subjectId:scopedSubjectId}:{}),status:'recorded',pricingState:'pending',
+        }});
+        return c.json({ data: {...summary,pendingPricing} });
       },
     );
 
@@ -2847,7 +2657,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
         const now = new Date().toISOString();
         const user = actor(c);
-        const existing = (await database
+        const updated=await database.transaction(async tx=>{
+          await lockSlagPeriod(tx,input.subjectId,input.period);
+          await ensurePriced(tx,input.subjectId,input.period);
+        const existing = (await tx
           .repository('finPeriods')
           .findOne({
             filter: { subjectId: input.subjectId, period: input.period },
@@ -2856,7 +2669,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         let id: string;
         if (existing) {
           id = text(existing.id);
-          await database.repository('finPeriods').updateOne({
+          await tx.repository('finPeriods').updateOne({
             filter: { id },
             values: {
               status: 'closed',
@@ -2868,7 +2681,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         } else {
           id = randomUUID();
-          await database.repository('finPeriods').createOne({
+          await tx.repository('finPeriods').createOne({
             values: {
               id,
               subjectId: input.subjectId,
@@ -2884,10 +2697,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             } as never,
           });
         }
-        const updated = await database
+        const updated = await tx
           .repository('finPeriods')
           .findOne({ filter: { id } });
-        await recordFinanceAudit(database, {
+        await recordFinanceAudit(tx, {
           subjectId: input.subjectId,
           entityType: 'period',
           entityId: id,
@@ -2897,6 +2710,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           reason: input.reason ?? '月度结账锁定',
           before: existing,
           after: updated,
+        });
+          return updated;
         });
         void dispatchImNotification(
           {
@@ -3548,6 +3363,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const input = c.req.valid('json');
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
         await assertPeriodOpen(database, input.subjectId, `${input.period}-01`);
+        await ensurePriced(database,input.subjectId,input.period);
         const result = await generatePeriodVouchers(
           database,
           input.subjectId,
