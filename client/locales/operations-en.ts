@@ -3,7 +3,7 @@ export const operations = {
   settings: 'Operations data scope',
   overview: 'Operations overview',
   overviewDescription:
-    'Daily production, stock, sales, procurement, people, equipment and HSE by company.',
+    'Daily operations summary across modules your role can access.',
   refresh: 'Refresh',
   company: 'Company',
   allCompanies: 'All companies',
@@ -153,12 +153,18 @@ export const operations = {
   viewLabel: 'View',
   riskTitle: 'Risks & exceptions',
   riskDescription: 'Open, overdue and expiring items from issues and HSE.',
+  riskDescriptionIssuesOnly: 'Open and overdue operations issues.',
   riskClear: 'Nothing needs attention',
   riskClearDescription: 'No open or overdue issues or HSE items.',
+  riskClearDescriptionIssuesOnly: 'No open or overdue operations issues.',
   hazardsOverdueHint: '{{count}} overdue',
   stockTitle: 'Stock & warehouse',
   tradeTitle: 'Sales & procurement',
+  salesCardTitle: 'Sales',
+  procurementCardTitle: 'Procurement',
   peopleEquipmentTitle: 'People & equipment',
+  peopleCardTitle: 'Active personnel',
+  equipmentCardTitle: 'Production equipment',
   tradeDescription: "Open orders and today's postings.",
   peopleEquipmentDescription: 'Headcount and equipment status.',
   salesShippedToday: 'Shipments today',
@@ -179,7 +185,7 @@ export const operations = {
     'Your role cannot view the corresponding module data; metrics are hidden.',
   maskedHint: 'No permission',
   companiesDescription:
-    'Card view of production, stock and risks across companies; click any company card to open its full summary dashboard.',
+    'Card view of authorized operations metrics across companies; click any company card to open its summary.',
   noCompaniesDescription: 'Companies appear here once they have operations data.',
   companyDetail: 'Open operations summary for {{name}}',
   enterCompanySummary: 'View summary',
@@ -192,6 +198,8 @@ export const operations = {
   companyTypeCompany: 'Project company',
   notes:
     'Production reports, receipt drafts, product stock, sales, procurement, headcount, maintenance/downtime, issues and HSE are connected. Shipments/receipts count posted documents only; headcount is not attendance.',
+  notesScoped:
+    'Only modules your role is permitted to view are shown; unauthorized modules are hidden.',
   notesTruncated: 'Some data was truncated; totals may be incomplete.',
   error: {
     forbidden: 'No permission to view this company',

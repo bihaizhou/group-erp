@@ -1,0 +1,312 @@
+import { apiClientToken } from '@nocobase/app-client';
+import {
+  AuthorizationClient,
+  authorizationClientToken,
+} from '@nocobase/app-plugin-authorization/client';
+import { answerApi } from '@nocobase/app-testing/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import en from '../../client/locales/en-US.js';
+import type { OperationsOverview } from '../../client/pages/operations/model.js';
+import packageMetadata from '../../package.json' with { type: 'json' };
+import { renderSettingsClient } from '../helpers/settings-client.js';
+
+vi.mock('#components/echart-box', () => ({
+  EChartBox: ({ exportFileName }: { exportFileName?: string }) => (
+    <div data-testid={`echart-${exportFileName ?? 'chart'}`} />
+  ),
+}));
+
+const { default: OperationsOverviewPage } = await import(
+  '../../client/pages/operations/overview.js'
+);
+
+function makeOverview(
+  overrides: Partial<OperationsOverview> = {},
+): OperationsOverview {
+  return {
+    date: '2026-12-17',
+    subjectId: 'sub-a',
+    subjectName: 'Company Alpha',
+    subjectCode: 'ALPHA',
+    subjectType: 'company',
+    production: null,
+    warehouse: null,
+    hse: null,
+    sales: null,
+    procurement: null,
+    people: null,
+    issues: { open: 3, overdue: 1 },
+    maintenance: null,
+    downtime: null,
+    units: [],
+    notes: {
+      salesConnected: true,
+      procurementConnected: true,
+      peopleConnected: true,
+      peopleScope: 'active_primary_assignment',
+      maskedSources: [
+        'hse',
+        'production',
+        'warehouse',
+        'sales',
+        'procurement',
+        'people',
+      ],
+      truncated: [],
+    },
+    ...overrides,
+  };
+}
+
+async function renderOverview({
+  summary,
+  companies,
+  pages = ['operations-overview', 'operations-issues', 'operations-targets'],
+}: {
+  summary: OperationsOverview;
+  companies: OperationsOverview[];
+  pages?: string[];
+}) {
+  const requests: string[] = [];
+  await renderSettingsClient(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        })
+      }
+    >
+      <OperationsOverviewPage />
+    </QueryClientProvider>,
+    {
+      route: '/functions/operations/overview',
+      namespace: packageMetadata.name,
+      namespaces: { [packageMetadata.name]: en },
+      services: (app) => {
+        app.container.instance(
+          authorizationClientToken,
+          new AuthorizationClient(app.container.resolve(apiClientToken)),
+        );
+      },
+      fetch: answerApi(({ path }) => {
+        requests.push(path);
+        if (path === 'authorization/permissions') {
+          return {
+            data: {
+              unrestricted: false,
+              permissions: pages.map((id) => ({
+                resource: { type: 'page', id },
+                actions: ['access'],
+              })),
+            },
+          };
+        }
+        if (path === 'page-field-visibility/effective') {
+          return {
+            data: { configured: false, visible: [], writable: [], fields: [] },
+          };
+        }
+        if (path === 'operations/overview') {
+          return { data: summary };
+        }
+        if (path === 'operations/company-overview') {
+          return { data: { date: summary.date, items: companies } };
+        }
+        if (path === 'slag/trends') {
+          return { data: { days: 14, series: [] } };
+        }
+        return new Response(null, { status: 404 });
+      }),
+    },
+  );
+  return { requests, user: userEvent.setup() };
+}
+
+describe('OperationsOverviewPage permission-scoped visibility', () => {
+  it('hides all unauthorized source modules instead of rendering masked placeholders', async () => {
+    const summary = makeOverview();
+    const companies = [
+      makeOverview({
+        subjectId: 'sub-a',
+        subjectName: 'Company Alpha',
+        issues: { open: 3, overdue: 1 },
+      }),
+      makeOverview({
+        subjectId: 'sub-b',
+        subjectName: 'Company Beta',
+        issues: { open: 1, overdue: 0 },
+      }),
+    ];
+    const { requests, user } = await renderOverview({ summary, companies });
+
+    expect(await screen.findByText(en.operations.riskTitle)).toBeVisible();
+    expect(screen.getByText(en.operations.issueOpen)).toBeVisible();
+    expect(
+      screen.getByText(en.operations.riskDescriptionIssuesOnly),
+    ).toBeVisible();
+    expect(screen.getByText(en.operations.notesScoped)).toBeVisible();
+
+    // Unauthorized modules must not appear at all, and no "No permission" placeholders.
+    expect(screen.queryByText(en.operations.maskedHint)).toBeNull();
+    expect(screen.queryByText(en.operations.maskedTitle)).toBeNull();
+    expect(screen.queryByText(en.operations.processed)).toBeNull();
+    expect(screen.queryByText(en.operations.unitRanking)).toBeNull();
+    expect(screen.queryByText(en.operations.stockTitle)).toBeNull();
+    expect(screen.queryByText(en.operations.tradeTitle)).toBeNull();
+    expect(screen.queryByText(en.operations.peopleEquipmentTitle)).toBeNull();
+    expect(requests).not.toContain('slag/trends');
+
+    // Switch to the company comparison tab.
+    await user.click(
+      screen.getByRole('tab', { name: en.operations.viewCompanies }),
+    );
+    expect(await screen.findByText('Company Alpha')).toBeVisible();
+    expect(screen.getByText('Company Beta')).toBeVisible();
+    expect(
+      screen.getByText(
+        `${en.operations.companiesTotal} · ${en.operations.issueOpen}`,
+      ),
+    ).toBeVisible();
+
+    expect(screen.queryByText(en.operations.maskedHint)).toBeNull();
+    expect(
+      screen.queryByText(
+        `${en.operations.companiesTotal} · ${en.operations.processed}`,
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId('echart-company-output-comparison'),
+    ).toBeNull();
+    expect(screen.queryByText(en.operations.stockMetal)).toBeNull();
+    expect(screen.queryByText(en.operations.salesOpen)).toBeNull();
+    expect(screen.queryByText(en.operations.procurementOpen)).toBeNull();
+    expect(screen.queryByText(en.operations.hazardsOpen)).toBeNull();
+  });
+
+  it('shows only authorized cards and sub-sections for partial module grants', async () => {
+    const partial = makeOverview({
+      production: {
+        reports: 2,
+        processed: '120',
+        metal: '15',
+        sand: '80',
+        metalRate: '12.5',
+      },
+      hse: {
+        incidentsOpen: 0,
+        hazardsOpen: 2,
+        hazardsOverdue: 1,
+        certificatesExpiring90: 0,
+      },
+      maintenance: { openOrders: 4 },
+      downtime: { open: 1, minutesToday: 45 },
+      units: [
+        {
+          unitId: 'u-1',
+          unitName: 'Line 1',
+          reports: 2,
+          processed: '120',
+          metal: '15',
+          sand: '80',
+          metalRate: '12.5',
+        },
+      ],
+      notes: {
+        salesConnected: true,
+        procurementConnected: true,
+        peopleConnected: true,
+        peopleScope: 'active_primary_assignment',
+        maskedSources: ['warehouse', 'sales', 'procurement', 'people'],
+        truncated: [],
+      },
+    });
+    const { requests } = await renderOverview({
+      summary: partial,
+      companies: [partial],
+      pages: [
+        'operations-overview',
+        'operations-issues',
+        'operations-targets',
+        'production-shift-reports',
+        'production-equipment',
+        'hse-hazards',
+      ],
+    });
+
+    expect(await screen.findByText('Line 1')).toBeVisible();
+    await waitFor(() => expect(requests).toContain('slag/trends'));
+    expect(screen.getByText(en.operations.equipmentCardTitle)).toBeVisible();
+    expect(screen.getByText(en.operations.maintenanceOpen)).toBeVisible();
+    expect(screen.getByText(en.operations.hazardsOpen)).toBeVisible();
+
+    // Unauthorized warehouse/sales/procurement/people sections stay hidden.
+    expect(screen.queryByText(en.operations.maskedHint)).toBeNull();
+    expect(screen.queryByText(en.operations.stockTitle)).toBeNull();
+    expect(screen.queryByText(en.operations.tradeTitle)).toBeNull();
+    expect(screen.queryByText(en.operations.peopleActive)).toBeNull();
+    expect(screen.queryByText(en.operations.peopleEquipmentTitle)).toBeNull();
+  });
+
+  it('renders all cross-module cards when every source is authorized', async () => {
+    const full = makeOverview({
+      production: {
+        reports: 1,
+        processed: '100',
+        metal: '10',
+        sand: '70',
+        metalRate: '10.0',
+      },
+      warehouse: {
+        receiptDraft: 1,
+        receiptPending: 0,
+        receiptPosted: 2,
+        stockMetal: '50',
+        stockSand: '200',
+        stockConfigured: true,
+      },
+      hse: {
+        incidentsOpen: 1,
+        hazardsOpen: 0,
+        hazardsOverdue: 0,
+        certificatesExpiring90: 0,
+      },
+      sales: { openOrders: 5, shippedToday: 2 },
+      procurement: { openOrders: 3, receivedToday: 1 },
+      people: { active: 42, production: 28 },
+      maintenance: { openOrders: 1 },
+      downtime: { open: 0, minutesToday: 0 },
+      notes: {
+        salesConnected: true,
+        procurementConnected: true,
+        peopleConnected: true,
+        peopleScope: 'active_primary_assignment',
+        maskedSources: [],
+        truncated: [],
+      },
+    });
+    await renderOverview({
+      summary: full,
+      companies: [full],
+      pages: [
+        'operations-overview',
+        'operations-issues',
+        'operations-targets',
+        'warehouse-overview',
+        'sales-overview',
+        'procurement-overview',
+        'people-personnel-overview',
+        'production-equipment',
+        'production-shift-reports',
+      ],
+    });
+
+    expect(await screen.findByText(en.operations.stockTitle)).toBeVisible();
+    expect(screen.getByText(en.operations.tradeTitle)).toBeVisible();
+    expect(screen.getByText(en.operations.peopleEquipmentTitle)).toBeVisible();
+    expect(screen.getByText(en.operations.notes)).toBeVisible();
+    expect(screen.queryByText(en.operations.maskedHint)).toBeNull();
+  });
+});
