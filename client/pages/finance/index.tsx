@@ -8,7 +8,7 @@ import {
   type ReactElement,
 } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useApiClient, useToaster } from '@nocobase/app-client';
+import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +40,7 @@ import {
 } from './phase2-dialogs.js';
 import { SlagSourcePricesDialog } from '../production/slag-source-prices-dialog.js';
 import { FinanceExecutiveAnalytics } from './analytics-charts.js';
+import { PurchaseReturnDialog } from './purchase-returns.js';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -118,6 +119,9 @@ type FinanceSummary = {
 };
 
 type PayableRow = {
+  grossAmount?: string;
+  returnCredit?: string;
+  hasReturn?: boolean;
   id: string;
   subjectId: string;
   payableNo: string;
@@ -229,7 +233,7 @@ function printFinanceStatement(
         )}</td>
         <td>${escapeHtml(r.counterpartyName)}</td>
         <td>${escapeHtml(r.businessDate)}</td>
-        <td class="num">¥${escapeHtml(r.amount)}</td>
+        <td class="num">¥${escapeHtml(r.amount)}${r.returnCredit ? '<br/>' + escapeHtml(t('finance.returns.applied', { gross: r.grossAmount, credit: r.returnCredit })) : ''}</td>
         <td class="num">¥${escapeHtml(r.paidAmount)}</td>
         <td>${escapeHtml(t(`finance.center.status.${r.status}`))}</td>
       </tr>`,
@@ -392,6 +396,7 @@ export function FinanceOverviewPage(): ReactElement {
   const [auditOpen, setAuditOpen] = useState(false);
   const [costingOpen, setCostingOpen] = useState(false);
   const [voucherOpen, setVoucherOpen] = useState(false);
+  const [returnsOpen, setReturnsOpen] = useState(false);
   const [contractPricesOpen, setContractPricesOpen] = useState(false);
   const auditQuery = useQuery({
     retry: false,
@@ -591,9 +596,11 @@ export function FinanceOverviewPage(): ReactElement {
       toaster.show({
         type: 'error',
         title:
-          err instanceof Error
-            ? err.message
-            : t('finance.center.settleFailedToast'),
+          err instanceof ApiClientError && err.reason === 'RETURN_REVIEW_REQUIRED'
+            ? t('finance.returns.reduceFirst')
+            : err instanceof Error
+              ? err.message
+              : t('finance.center.settleFailedToast'),
       });
     },
   });
@@ -659,9 +666,11 @@ export function FinanceOverviewPage(): ReactElement {
       toaster.show({
         type: 'error',
         title:
-          err instanceof Error
-            ? err.message
-            : t('finance.center.periodCloseFailed'),
+          err instanceof ApiClientError && err.reason === 'PRODUCTION_POSTING_PENDING'
+            ? t('finance.center.productionPostingPending')
+            : err instanceof Error
+              ? err.message
+              : t('finance.center.periodCloseFailed'),
       });
     },
   });
@@ -764,7 +773,8 @@ export function FinanceOverviewPage(): ReactElement {
 
   const handleSettle = (e: FormEvent) => {
     e.preventDefault();
-    if (!(Number(settleForm.amount) > 0)) {
+    if (!(Number(settleForm.amount) > 0) ||
+        !/^\d{1,13}(?:\.\d{1,2})?$/.test(settleForm.amount.trim())) {
       toaster.show({
         type: 'warning',
         title: t('finance.center.settleValidationWarn'),
@@ -830,8 +840,9 @@ export function FinanceOverviewPage(): ReactElement {
   }, [items, partnerSuggestionsQuery.data]);
   const todayYmd = businessDate();
   const closedPeriods = (periodsQuery.data?.data.items ?? []).filter(
-    (p) => p.status === 'closed',
+    (p) => p.status === 'closed' || p.status === 'reopen_pending',
   );
+  const selectedLock = closedPeriods.find((p) => p.period === targetPeriod);
   const companyQuery = subjectId
     ? `?subjectId=${encodeURIComponent(subjectId)}`
     : '';
@@ -892,6 +903,8 @@ export function FinanceOverviewPage(): ReactElement {
         },
         { key: 'counterpartyName', label: t('finance.center.colCounterparty') },
         { key: 'businessDate', label: t('finance.center.colBusinessDate') },
+        { key: 'grossAmount', label: t('finance.returns.original'), value: (r) => r.grossAmount ?? r.amount },
+        { key: 'returnCredit', label: t('finance.returns.credit'), value: (r) => r.returnCredit ?? '0.00' },
         { key: 'amount', label: t('finance.center.colAmount') },
         { key: 'taxRate', label: t('finance.center.colTaxRate') },
         { key: 'taxAmount', label: t('finance.center.colTaxAmount') },
@@ -1079,6 +1092,11 @@ export function FinanceOverviewPage(): ReactElement {
                 {t('finance.center.syncPo')}
               </Button>
             ) : null}
+            {subjectId && (
+              <Button variant='outline' size='sm' onClick={() => setReturnsOpen(true)}>
+                {t('finance.returns.title')}
+              </Button>
+            )}
             {canManageFinance ? (
               <Button
                 size='sm'
@@ -1569,6 +1587,11 @@ export function FinanceOverviewPage(): ReactElement {
                             <div className='font-medium'>
                               ¥{amountNum.toLocaleString()}
                             </div>
+                            {row.returnCredit && (
+                              <div className='text-xs text-muted-foreground'>
+                                {t('finance.returns.applied', { gross: row.grossAmount, credit: row.returnCredit })}
+                              </div>
+                            )}
                             <div className='text-[11px] text-muted-foreground'>
                               {t('finance.center.netShort', {
                                 net: netNum.toLocaleString(),
@@ -1627,6 +1650,7 @@ export function FinanceOverviewPage(): ReactElement {
                               ) : null}
                               {canManageFinance &&
                               !isClosed &&
+                              !row.hasReturn &&
                               !isReversalVoucher ? (
                                 <Button
                                   size='sm'
@@ -2075,11 +2099,20 @@ export function FinanceOverviewPage(): ReactElement {
                 <div className='sm:col-span-2'>
                   <Button
                     size='sm'
-                    disabled={closePeriod.isPending || !targetPeriod}
+                    disabled={
+                      closePeriod.isPending ||
+                      !targetPeriod ||
+                      !!selectedLock ||
+                      periodsQuery.isFetching
+                    }
                     onClick={() => closePeriod.mutate()}
                   >
                     <Lock className='size-3.5' />
-                    {t('finance.center.lockPeriodBtn', { period: targetPeriod })}
+                    {selectedLock
+                      ? selectedLock.status === 'reopen_pending'
+                        ? t('finance.center.periodReopenPending')
+                        : t('finance.center.periodClosed')
+                      : t('finance.center.lockPeriodBtn', { period: targetPeriod })}
                   </Button>
                 </div>
               </div>
@@ -2445,6 +2478,11 @@ export function FinanceOverviewPage(): ReactElement {
                     <div className='font-medium tabular-nums'>
                       ¥{amountNum.toLocaleString()}
                     </div>
+                    {detailRow.returnCredit && (
+                      <p className='text-xs text-muted-foreground'>
+                        {t('finance.returns.applied', { gross: detailRow.grossAmount, credit: detailRow.returnCredit })}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <div className='text-xs text-muted-foreground'>
@@ -2601,6 +2639,16 @@ export function FinanceOverviewPage(): ReactElement {
           </form>
         </DialogContent>
       </Dialog>
+
+      {returnsOpen && subjectId && (
+        <PurchaseReturnDialog
+          key={subjectId}
+          subjectId={subjectId}
+          canManage={canManageFinance}
+          close={() => setReturnsOpen(false)}
+          refresh={refreshAll}
+        />
+      )}
 
       <MovingAverageCostDialog
         open={costingOpen}

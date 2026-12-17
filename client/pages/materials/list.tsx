@@ -67,6 +67,7 @@ export default function MaterialList() {
     pageFields.visible(`materials.${resourceFor(kind)}`, field);
   const read = useMaterialCan(kind, 'read'),
     write = useMaterialCan(kind),
+    review = useMaterialCan(kind, 'review'),
     requestMaterial = useMaterialCan('requests'),
     catalog = kind === 'skus' && !read.can;
   const search = useUrlSearch({ resetParams: ['page'] }),
@@ -234,18 +235,18 @@ export default function MaterialList() {
               <Button
                 variant='outline'
                 size='sm'
-                disabled={!rows.length}
+                disabled={!rows.length || data.isFetching || data.isError}
                 onClick={() => {
                   const csv = buildExcelCsv(rows, [
-                    { key: 'code', label: t('enterprise.print.colCode') },
-                    { key: 'name', label: t('enterprise.print.colName') },
-                    { key: 'status', label: t('enterprise.print.status') },
-                  ]);
+                    { key: 'code', label: t('materials.fields.code') },
+                    { key: 'name', label: t('materials.fields.name') },
+                    { key: 'status', label: t('materials.fields.status'), value: (row: Row) => t(`materials.states.${row.status}`) },
+                  ].filter(({ key }) => key === 'name' || show(key)));
                   downloadCsvFile(`materials-${kind}-${businessDate()}.csv`, csv);
                 }}
               >
                 <Download className='size-4' />
-                {t('enterprise.print.exportExcel')}
+                {t('enterprise.print.exportPage')}
               </Button>
             ) : null}
             {!retiredFilter ? (
@@ -260,7 +261,16 @@ export default function MaterialList() {
           </>
         }
       />
-      <ReadOnlyNotice canManage={write.can} />
+      <ReadOnlyNotice
+        canManage={write.can}
+        hint={
+          review.can
+            ? t('materials.reviewHint')
+            : kind === 'skus' && requestMaterial.can
+              ? t('materials.requestHint')
+              : undefined
+        }
+      />
       {options.isError && !retiredFilter ? (
         <ErrorNotice
           error={options.error}

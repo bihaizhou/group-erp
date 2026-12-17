@@ -89,7 +89,7 @@ export function SalesOverviewCharts({
       api
         .request<{ data?: GenericOrderRow[] }>({
           path: 'sales/orders',
-          query: { subjectId, page: 1, pageSize: 100 },
+          query: { subjectId, projection: 'list', page: 1, pageSize: 100 },
           signal,
         })
         .catch(() => ({ data: [] as GenericOrderRow[] })),
@@ -158,7 +158,8 @@ export function SalesOverviewCharts({
       grid: { top: 12, left: 12, right: 20, bottom: 20, containLabel: true },
       xAxis: {
         type: 'value',
-        axisLabel: { color: tokens.mutedColor, fontSize: 11 },
+        splitNumber: 3,
+        axisLabel: { color: tokens.mutedColor, fontSize: 11, hideOverlap: true },
         splitLine: { lineStyle: { color: tokens.borderColor, opacity: 0.35 } },
       },
       yAxis: {
@@ -257,7 +258,7 @@ export function ProcurementOverviewCharts({
       api
         .request<{ data?: GenericOrderRow[] }>({
           path: 'procurement/orders',
-          query: { subjectId, page: 1, pageSize: 100 },
+          query: { subjectId, projection: 'list', page: 1, pageSize: 100 },
           signal,
         })
         .catch(() => ({ data: [] as GenericOrderRow[] })),
@@ -353,7 +354,8 @@ export function ProcurementOverviewCharts({
       grid: { top: 12, left: 12, right: 20, bottom: 20, containLabel: true },
       xAxis: {
         type: 'value',
-        axisLabel: { color: tokens.mutedColor, fontSize: 11 },
+        splitNumber: 3,
+        axisLabel: { color: tokens.mutedColor, fontSize: 11, hideOverlap: true },
         splitLine: { lineStyle: { color: tokens.borderColor, opacity: 0.35 } },
       },
       yAxis: {
@@ -441,14 +443,26 @@ export function WarehouseOverviewCharts({
         api
           .request<{ data?: GenericDocRow[] }>({
             path: 'warehouse/documents',
-            query: { subjectId, direction: 'inbound', page: 1, pageSize: 100 },
+            query: {
+              subjectId,
+              direction: 'inbound',
+              projection: 'list',
+              page: 1,
+              pageSize: 100,
+            },
             signal,
           })
           .catch(() => ({ data: [] as GenericDocRow[] })),
         api
           .request<{ data?: GenericDocRow[] }>({
             path: 'warehouse/documents',
-            query: { subjectId, direction: 'outbound', page: 1, pageSize: 100 },
+            query: {
+              subjectId,
+              direction: 'outbound',
+              projection: 'list',
+              page: 1,
+              pageSize: 100,
+            },
             signal,
           })
           .catch(() => ({ data: [] as GenericDocRow[] })),

@@ -3,6 +3,7 @@ import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calculator, Download, FileSpreadsheet, Sparkles } from 'lucide-react';
+import { observeMobileRecords } from '#components/mobile-records';
 import { StatusBadge } from '#components/status-badge';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
@@ -26,6 +27,13 @@ import {
 import { businessDate } from '#lib/business-date';
 import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
 
+// Dialog portals sit outside the page container's table observer.
+function observeDialogTables(root: HTMLDivElement | null) {
+  if (root && typeof window.matchMedia === 'function') {
+    return observeMobileRecords(root);
+  }
+}
+
 type SkuCostRow = {
   skuId: string;
   skuCode: string;
@@ -45,9 +53,11 @@ type CostReport = {
   subjectId: string;
   period: string | null;
   items: SkuCostRow[];
+  purchaseReturnCount?: number;
   totals: {
     periodSalesCost:number;
     periodIssueCost:number;
+    periodPurchaseReturnCost?:number;
     inboundCost: number;
     outboundCost: number;
     endingValue: number;
@@ -143,7 +153,7 @@ export function MovingAverageCostDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-5xl'>
+      <DialogContent className='grid-cols-1 max-sm:gap-3 max-sm:p-4 sm:max-w-5xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <Calculator className='size-4 text-primary' />
@@ -153,9 +163,15 @@ export function MovingAverageCostDialog({
             {t('finance.costing.description')}
           </DialogDescription>
         </DialogHeader>
-        {report && <div className='max-h-32 space-y-1 overflow-y-auto rounded-lg bg-muted p-3 text-sm'>
+        {report?.purchaseReturnCount ? (
+          <p className='rounded-lg border border-(--status-warning)/30 bg-(--status-warning)/10 p-3 text-sm'>
+            {t('handoff.reviewReturns', { count: report.purchaseReturnCount })}
+            {' '}{t('finance.returns.cost',{ amount:formatMoney(report.totals.periodPurchaseReturnCost ?? 0) })}
+          </p>
+        ) : null}
+        {report && <div className='space-y-1 rounded-lg bg-muted p-3 text-sm md:max-h-32 md:overflow-y-auto'>
           <strong>{t('handoff.soldCost',{amount:formatMoney(report.totals.periodSalesCost)})}</strong> · {t('handoff.basis')}
-          {report.totals.periodIssueCost>0 && <p>{t('handoff.issueCost',{amount:formatMoney(report.totals.periodIssueCost)})}</p>}
+          {report.totals.periodIssueCost !== 0 && <p>{t('handoff.issueCost',{amount:formatMoney(report.totals.periodIssueCost)})}</p>}
           {report.allocation.filter(a=>!report.period || a.date.startsWith(report.period)).map(a=><p key={a.date}>{a.date} · {a.missing.length ? t('handoff.missing',{skus:a.missing.join(', ')}) : t('handoff.market')}</p>)}
         </div>}
         <div className='flex flex-wrap items-end justify-between gap-2'>
@@ -224,7 +240,10 @@ export function MovingAverageCostDialog({
             <Spinner />
           </div>
         ) : (
-          <div className='max-h-[420px] overflow-auto rounded-md border'>
+          <div
+            ref={observeDialogTables}
+            className='rounded-md border md:max-h-[420px] md:overflow-auto'
+          >
             <Table>
               <TableHeader>
                 <TableRow>
@@ -274,7 +293,7 @@ export function MovingAverageCostDialog({
                         {r.skuCode}
                       </TableCell>
                       <TableCell
-                        className='max-w-44 truncate px-2.5 text-xs'
+                        className='px-2.5 text-xs md:max-w-44 md:truncate'
                         title={r.skuName}
                       >
                         {r.skuName}
@@ -335,7 +354,7 @@ export function VoucherWorkbenchDialog({
     enabled: open && Boolean(subjectId),
     queryKey: ['finance-vouchers', subjectId, period],
     queryFn: ({ signal }) =>
-      api.request<{ data: { items: VoucherRow[] } }>({
+      api.request<{ data: { items: VoucherRow[]; returnReviewCount?: number } }>({
         path: 'finance/vouchers',
         query: { subjectId, ...(period ? { period } : {}) },
         signal,
@@ -418,7 +437,7 @@ export function VoucherWorkbenchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-5xl'>
+      <DialogContent className='grid-cols-1 max-sm:gap-3 max-sm:p-4 sm:max-w-5xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <FileSpreadsheet className='size-4 text-primary' />
@@ -474,6 +493,11 @@ export function VoucherWorkbenchDialog({
           </div>
         </div>
 
+        {!!listQuery.data?.data.returnReviewCount && (
+          <p className='rounded-md border bg-muted p-3 text-sm'>
+            {t('finance.returns.voucherNotice', { count:listQuery.data.data.returnReviewCount })}
+          </p>
+        )}
         {listQuery.error ? (
           <Alert variant='destructive'>
             <AlertDescription className='flex items-center justify-between gap-3'>
@@ -496,7 +520,10 @@ export function VoucherWorkbenchDialog({
             <Spinner />
           </div>
         ) : (
-          <div className='max-h-[420px] space-y-3 overflow-y-auto'>
+          <div
+            ref={observeDialogTables}
+            className='space-y-3 md:max-h-[420px] md:overflow-y-auto'
+          >
             {vouchers.length === 0 ? (
               <div className='rounded-md border py-8 text-center text-xs text-muted-foreground'>
                 {canManage
@@ -507,7 +534,7 @@ export function VoucherWorkbenchDialog({
               vouchers.map((v) => (
                 <div key={v.id} className='rounded-md border'>
                   <div className='flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 text-xs'>
-                    <div className='flex items-center gap-2'>
+                    <div className='flex flex-wrap items-center gap-2'>
                       <span className='font-mono font-semibold'>
                         {v.voucherWord}-{v.voucherNo}
                       </span>
@@ -516,7 +543,7 @@ export function VoucherWorkbenchDialog({
                       </span>
                       <span>{v.summary}</span>
                     </div>
-                    <div className='flex items-center gap-2'>
+                    <div className='flex flex-wrap items-center gap-2'>
                       <StatusBadge tone='neutral' size='sm'>
                         {t('finance.vouchers.balanceBadge', {
                           debit: v.totalDebit,

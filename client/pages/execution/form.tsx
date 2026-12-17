@@ -50,17 +50,22 @@ import { LineEditor } from './line-editor.js';
 import { compareDraft, applyDraftMerge } from './merge.js';
 import {
   pageFor,
+  canCopyExecution,
+  sourceIsExhausted,
   executionPages,
   isOrder,
   isWarehouse,
   blankDraft,
   recordDraft,
+  copiedLines,
+  unchangedCopyQuantity,
   requestContent,
   validateDraft,
   same,
   exactSourceQuantity,
   buildSourceInputLine,
   inboundKinds,
+  canStartDocument,
   outboundKinds,
   sourceField,
   type Draft,
@@ -194,7 +199,7 @@ export default function ExecutionForm() {
     clock = useExecutionQuery<Page<Choice>>(
       `${config.api}/companies`,
       { page: 1, pageSize: 1 },
-      create.can || !!id,
+      create.can || (mode !== 'new' && !!id),
     ),
     { t } = useTranslation(),
     [opened, setOpened] = useState<{
@@ -241,7 +246,19 @@ export default function ExecutionForm() {
   return (
     <RouteChildPage>
       <PageContainer>
-        {opened?.identity === identity && allowed ? (
+        {mode === 'copy' && sourceRecord.data &&
+        !canCopyExecution(parent, sourceRecord.data.data.status) ? (
+          <>
+            <BackButton />
+            <p role='status'>{t(ui('copyCancelledOnly'))}</p>
+          </>
+        ) : nested && sourceRecord.data &&
+        !canStartDocument(parent, nested, sourceRecord.data.data) ? (
+          <>
+            <BackButton />
+            <EmptyState type='inapplicable' />
+          </>
+        ) : opened?.identity === identity && allowed ? (
           <FormBody
             key={identity}
             config={config}
@@ -339,10 +356,7 @@ function FormBody({
       if (mode === 'edit' && initial) return recordDraft(initial);
       if (mode === 'copy' && initial) {
         const copy = recordDraft(initial);
-        copy.lines =
-          config.kind === 'stockCounts'
-            ? []
-            : copy.lines.map((line) => ({ ...line, id: randomUuid() }));
+        copy.lines = copiedLines(config, copy.lines);
         return copy;
       }
       const value = blankDraft(
@@ -391,7 +405,13 @@ function FormBody({
     [draft, setDraft] = useState<Draft>(initialDraft),
     [baseline, setBaseline] = useState(() => structuredClone(draft)),
     [version, setVersion] = useState(initial),
-    [changeReason, setChangeReason] = useState(''),
+    [reasonOverride, setReasonOverride] = useState<string>(),
+    // A newly entered reason can describe the copy as well. Never silently
+    // reuse the original reason or replace the operator's own audit note.
+    reasonFor = (value: Draft) =>
+      reasonOverride ??
+      (mode === 'copy' && value.reason !== baseline.reason ? value.reason : ''),
+    changeReason = reasonFor(draft),
     [attempted, setAttempted] = useState(false),
     [errors, setErrors] = useState<Record<string, string>>({}),
     [error, setError] = useState<unknown>(),
@@ -692,7 +712,7 @@ function FormBody({
           validateDraft(
             config,
             next,
-            mode === 'new' ? undefined : changeReason,
+            mode === 'new' ? undefined : reasonFor(next),
           ),
         );
     },
@@ -791,12 +811,24 @@ function FormBody({
       : { pathname: `${config.base}/${saved.id}`, search: location.search };
     void navigate(target, { replace: true, relative: 'route' });
   };
+  const saveDisabled =
+    busy ||
+    conflicted ||
+    !!merge ||
+    (!!draft.sourceId &&
+      (source.isFetching ||
+        !!source.error ||
+        !selectedSource ||
+        selectedSource.available === false ||
+        (draft.kind !== 'reversal' &&
+          !draft.lines.length &&
+          sourceIsExhausted(selectedSource.lines))));
   const save = async (
     event: FormEvent,
     followUp?: 'submit' | 'post' | 'start',
   ) => {
     event.preventDefault();
-    if (lockRef.current || committed || conflicted || merge) return;
+    if (lockRef.current || committed || saveDisabled) return;
     setAttempted(true);
     const validation = validateDraft(
       config,
@@ -1477,7 +1509,9 @@ function FormBody({
               </CardHeader>
               <CardContent className='grid gap-4'>
                 <p className='text-sm text-muted-foreground'>
-                  {t(ui('demandSourceHint'))}
+                  {t(ui(mode === 'copy' && initial?.demandMode === 'request'
+                    ? 'copyDemandHint'
+                    : 'demandSourceHint'))}
                 </p>
                 <RadioGroup
                   value={draft.demandMode || ''}
@@ -1588,10 +1622,14 @@ function FormBody({
                         if (existing && existing.selection) {
                           existing.selection = {
                             ...existing.selection,
-                            quantity: sumDecimalStrings(
-                              existing.selection.quantity || '0',
-                              qty,
-                            ),
+                            quantity:
+                              mode === 'copy' &&
+                              unchangedCopyQuantity(existing, baseline.lines)
+                                ? qty
+                                : sumDecimalStrings(
+                                    existing.selection.quantity || '0',
+                                    qty,
+                                  ),
                           };
                           existing.allocations = [
                             ...(existing.allocations ?? []),
@@ -1786,7 +1824,7 @@ function FormBody({
                 maxLength={3000}
                 aria-invalid={!!errors.changeReason}
                 onChange={(event) => {
-                  setChangeReason(event.target.value);
+                  setReasonOverride(event.target.value);
                   if (attempted)
                     setErrors(validateDraft(config, draft, event.target.value));
                 }}
@@ -1810,17 +1848,7 @@ function FormBody({
             <Button
               type='submit'
               variant={chainAction ? 'outline' : 'default'}
-              disabled={
-                busy ||
-                conflicted ||
-                (!!draft.sourceId &&
-                  (source.isFetching ||
-                    !!source.error ||
-                    !selectedSource ||
-                    selectedSource.available === false)) ||
-                !!merge ||
-                (source.isFetching && !!draft.sourceId)
-              }
+              disabled={saveDisabled}
             >
               {busy && <Spinner />}
               {t(ui('save'))}
@@ -1828,17 +1856,7 @@ function FormBody({
             {chainAction && (
               <Button
                 type='button'
-                disabled={
-                  busy ||
-                  conflicted ||
-                  (!!draft.sourceId &&
-                    (source.isFetching ||
-                      !!source.error ||
-                      !selectedSource ||
-                      selectedSource.available === false)) ||
-                  !!merge ||
-                  (source.isFetching && !!draft.sourceId)
-                }
+                disabled={saveDisabled}
                 onClick={(event) => void save(event, chainAction)}
               >
                 {busy && <Spinner />}

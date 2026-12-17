@@ -99,6 +99,7 @@ export default function RequestFormPage() {
   const [loaded, setLoaded] = useState<{
     identity: string;
     record: PurchaseRequest;
+    canOpen: boolean;
   }>();
   const identity = `${mode}-${requestId}`;
   if (loaded && loaded.identity !== identity) setLoaded(undefined);
@@ -110,7 +111,11 @@ export default function RequestFormPage() {
     !record.isFetching &&
     !cap.isFetching
   )
-    setLoaded({ identity, record: record.data.data });
+    setLoaded({
+      identity,
+      record: record.data.data,
+      canOpen: !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
+    });
   const ready = loaded?.identity === identity ? loaded.record : undefined;
   const allowed =
     mode === 'new'
@@ -176,6 +181,15 @@ export default function RequestFormPage() {
               showPageField={showPageField}
             />
           )
+        ) : ready && !loaded?.canOpen ? (
+          <>
+            <BackButton />
+            <Alert>
+              <AlertDescription>
+                {t(ui(allowed ? 'notDraft' : 'forbidden'))}
+              </AlertDescription>
+            </Alert>
+          </>
         ) : ready ? (
           <FormBody
             key={identity}
@@ -458,7 +472,7 @@ function FormBody({
             },
             headers: { 'x-page-key': pageKey },
           });
-          void refresh(submitted.data, mode === 'new' || mode === 'copy');
+          void refresh();
           toaster.show({
             type: 'success',
             title: t(ui('submitted'), {
@@ -469,7 +483,7 @@ function FormBody({
           exit();
           return;
         } catch (submitError) {
-          void refresh(result.data, mode === 'new' || mode === 'copy');
+          void refresh();
           toaster.show({
             type: 'warning',
             title: t(ui('savedSubmitFailed'), {
@@ -496,7 +510,7 @@ function FormBody({
           return;
         }
       }
-      void refresh(result.data, mode === 'new' || mode === 'copy');
+      void refresh();
       toaster.show({
         type: 'success',
         title: t(

@@ -23,6 +23,7 @@ export const executionPage = z.strictObject({
 export const executionQuery = executionPage
   .extend({
     subjectId: id,
+    projection: z.enum(['list', 'links']).optional(),
     warehouseId: id.optional(),
     direction: z.enum(['inbound', 'outbound']).optional(),
     kind: z

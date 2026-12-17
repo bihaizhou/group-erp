@@ -55,19 +55,20 @@ export default function WarehouseOverviewPage() {
     action: 'read',
   });
   const enabled = Boolean(subjectId);
+  const draftCountsEnabled = enabled && documents.can && documentsCreate.can;
 
   const inboundCount = useDashboardCount(
     'warehouse',
     'inboundDocuments',
     'warehouse/documents',
-    { subjectId, direction: 'inbound' },
+    { subjectId, direction: 'inbound', projection: 'links' },
     enabled && documents.can,
   );
   const outboundCount = useDashboardCount(
     'warehouse',
     'outboundDocuments',
     'warehouse/documents',
-    { subjectId, direction: 'outbound' },
+    { subjectId, direction: 'outbound', projection: 'links' },
     enabled && documents.can,
   );
   const inventoryCount = useDashboardCount(
@@ -81,35 +82,35 @@ export default function WarehouseOverviewPage() {
     'warehouse',
     'pendingTransfers',
     'warehouse/transfers',
-    { subjectId, status: 'pending' },
+    { subjectId, status: 'pending', projection: 'links' },
     enabled && transfers.can,
   );
   const draftInbounds = useDashboardCount(
     'warehouse',
     'draftInbounds',
     'warehouse/documents',
-    { subjectId, direction: 'inbound', status: 'draft' },
-    enabled && documents.can,
+    { subjectId, direction: 'inbound', status: 'draft', projection: 'links' },
+    draftCountsEnabled,
   );
   const draftOutbounds = useDashboardCount(
     'warehouse',
     'draftOutbounds',
     'warehouse/documents',
-    { subjectId, direction: 'outbound', status: 'draft' },
-    enabled && documents.can,
+    { subjectId, direction: 'outbound', status: 'draft', projection: 'links' },
+    draftCountsEnabled,
   );
   const recentInbounds = useDashboardList<DocumentRow>(
     'warehouse',
     'recentInbounds',
     'warehouse/documents',
-    { subjectId, direction: 'inbound' },
+    { subjectId, direction: 'inbound', projection: 'list' },
     enabled && documents.can,
   );
   const recentOutbounds = useDashboardList<DocumentRow>(
     'warehouse',
     'recentOutbounds',
     'warehouse/documents',
-    { subjectId, direction: 'outbound' },
+    { subjectId, direction: 'outbound', projection: 'list' },
     enabled && documents.can,
   );
 

@@ -6,6 +6,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
+import { applyPlate, newTicket, nextTruck, ticketWeights, type PlateDefaults } from './weighbill-entry.js';
 import { Link, useSearchParams } from 'react-router';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
@@ -321,12 +322,10 @@ export default function ProductionWeighbillsPage() {
         w.name.includes('原料')
       );
     })?.id ??
-    companyWarehouses[0]?.id ??
-    '';
+    (companyWarehouses.length === 1 ? companyWarehouses[0].id : '');
   const slagSkuDefault =
     skus.find((s) => s.code.toUpperCase().includes('SLAG'))?.id ??
-    skus[0]?.id ??
-    '';
+    (skus.length === 1 ? skus[0].id : '');
 
   const [page, setPage] = useState(1);
   const pageSize = 50;
@@ -423,36 +422,22 @@ export default function ProductionWeighbillsPage() {
   const [importCsvText, setImportCsvText] = useState('');
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
-  const [form, setForm] = useState<{
-    businessDate: string;
-    plateNo: string;
-    sourceName: string;
-    grossTons: string;
-    tareTons: string;
-    moisturePct: string;
-    settlementMode: 'disposal_fee' | 'purchase_cost';
-    unitPrice: string;
-    warehouseId: string;
-    skuId: string;
-    autoSettlement: boolean;
-    notes: string;
-  }>(() => ({
-    businessDate: businessDate(),
-    plateNo: '',
-    sourceName: '',
-    grossTons: '',
-    tareTons: '',
-    moisturePct: '18',
-    settlementMode: 'disposal_fee',
-    unitPrice: '0',
-    warehouseId: '',
-    skuId: '',
-    autoSettlement: true,
-    notes: '',
-  }));
-
-  const gross = Number(form.grossTons) || 0;
-  const tare = Number(form.tareTons) || 0;
+  const [form, setForm] = useState(() => newTicket(businessDate()));
+  const editsRef = useRef(new Set<string>());
+  const initialTicketRef = useRef(form);
+  const lookupRef = useRef({ id: 0 });
+  const plateLookupRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetTicket = (ticket: typeof form) => {
+    lookupRef.current.id++;
+    if (plateLookupRef.current) clearTimeout(plateLookupRef.current);
+    initialTicketRef.current = ticket;
+    setForm(ticket);
+    setFormSubmitted(false);
+    editsRef.current.clear();
+    setTouchedFields(new Set());
+    setAutoFillHint('');
+  };
+  const {gross, tare, grossValid, tareValid, weightsValid} = ticketWeights(form.grossTons, form.tareTons);
   const moisture = Number(form.moisturePct);
   const moistureValid =
     form.moisturePct.trim() === '' ||
@@ -497,8 +482,10 @@ export default function ProductionWeighbillsPage() {
     },
     onError:(error)=>toaster.show({type:'error',title:error instanceof Error?error.message:t('handoff.retryPrice')}),
   });
-  const resetOverride=()=>setTouchedFields(prev=>{const next=new Set(prev);next.delete('unitPrice');return next;});
-  const weightsValid = gross > 0 && tare >= 0 && gross > tare;
+  const resetOverride = () => {
+    editsRef.current.delete('unitPrice');
+    setTouchedFields(new Set(editsRef.current));
+  };
   const previewNet = weightsValid
     ? Math.max(0, Math.round((gross - tare) * 1000) / 1000)
     : 0;
@@ -532,20 +519,8 @@ export default function ProductionWeighbillsPage() {
       }),
     onSuccess: (res) => {
       playSuccessFeedback();
-      setFormSubmitted(false);
-      setTouchedFields(new Set());
-      setAutoFillHint('');
-      if (keepOpenAfterSave) {
-        setForm((old) => ({
-          ...old,
-          plateNo: '',
-          grossTons: '',
-          tareTons: '',
-          notes: '',
-        }));
-      } else {
-        setOpen(false);
-      }
+      if (keepOpenAfterSave) resetTicket(nextTruck(form));
+      else setOpen(false);
       setKeepOpenAfterSave(false);
       void queryClient.invalidateQueries({ queryKey: ['slag-weighbills'] });
       void queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
@@ -681,18 +656,21 @@ export default function ProductionWeighbillsPage() {
 
   const handleCreate = (e: FormEvent, saveAndNext = false) => {
     e.preventDefault();
+    if (create.isPending) return;
     setFormSubmitted(true);
     setKeepOpenAfterSave(saveAndNext);
     if (
       !subjectId ||
+      !form.businessDate ||
       !form.plateNo.trim() ||
       !form.sourceName.trim() ||
       !weightsValid
     ) {
-      toaster.show({
-        type: 'error',
-        title: t('production.weighbillUi.validationWeightsError'),
-      });
+      const formElement = (e.target as HTMLElement).closest('form');
+      requestAnimationFrame(() => formElement?.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus());
+      if (!subjectId || !form.businessDate) {
+        toaster.show({type: 'error', title: t('production.weighbillUi.validationWeightsError')});
+      }
       return;
     }
     if (!moistureValid || price < 0) {
@@ -728,18 +706,8 @@ export default function ProductionWeighbillsPage() {
         ),
       );
       playSuccessFeedback();
-      if (saveAndNext) {
-        setForm((old) => ({
-          ...old,
-          plateNo: '',
-          grossTons: '',
-          tareTons: '',
-          notes: '',
-        }));
-      } else {
-        setOpen(false);
-      }
-      setFormSubmitted(false);
+      if (saveAndNext) resetTicket(nextTruck(form));
+      else setOpen(false);
       toaster.show({
         type: 'info',
         title: t('enterprise.frontline.queuedOffline'),
@@ -810,13 +778,10 @@ export default function ProductionWeighbillsPage() {
       ).slice(0, 40),
     [contractPrices, items],
   );
-  const markTouched = (field: string) =>
-    setTouchedFields((prev) => {
-      if (prev.has(field)) return prev;
-      const next = new Set(prev);
-      next.add(field);
-      return next;
-    });
+  const markTouched = (field: string) => {
+    editsRef.current.add(field);
+    setTouchedFields(new Set(editsRef.current));
+  };
   const plantDefaultsQuery = useQuery({
     retry: false,
     enabled: Boolean(subjectId),
@@ -840,98 +805,39 @@ export default function ProductionWeighbillsPage() {
       }),
   });
 
-  const plateLookupRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    const lookup = lookupRef.current;
     return () => {
+      lookup.id++;
       if (plateLookupRef.current) clearTimeout(plateLookupRef.current);
     };
   }, []);
 
   const handlePlateChange = (value: string) => {
     const normalized = value.trim().toUpperCase();
-    const matched = lastByPlate.get(normalized);
-    if (matched) {
-      setForm((cur) => ({
-        ...cur,
-        plateNo: value,
-        tareTons: touchedFields.has('tareTons')
-          ? cur.tareTons
-          : String(matched.tareTons ?? cur.tareTons),
-        sourceName: touchedFields.has('sourceName')
-          ? cur.sourceName
-          : matched.sourceName || cur.sourceName,
-        moisturePct: touchedFields.has('moisturePct')
-          ? cur.moisturePct
-          : String(matched.moisturePct ?? cur.moisturePct),
-        settlementMode: touchedFields.has('settlementMode')
-          ? cur.settlementMode
-          : matched.settlementMode,
-        unitPrice: '0',
-        warehouseId:
-          !touchedFields.has('warehouseId') &&
-          matched.warehouseId &&
-          companyWarehouses.some((w) => w.id === matched.warehouseId)
-            ? matched.warehouseId
-            : cur.warehouseId,
-      }));
-      setAutoFillHint('plate');
-      return;
-    }
-    setForm((cur) => ({ ...cur, plateNo: value }));
+    const id = ++lookupRef.current.id;
     if (plateLookupRef.current) clearTimeout(plateLookupRef.current);
-    if (subjectId && normalized.length >= 4) {
-      plateLookupRef.current = setTimeout(() => {
-        void api
-          .request<{
-            data?: {
-              plateMatch?: {
-                tareTons: number;
-                sourceName: string;
-                moisturePct: number;
-                settlementMode: 'disposal_fee' | 'purchase_cost';
-                unitPrice: number | null;
-                warehouseId: string | null;
-              } | null;
-            };
-          }>({
-            path: 'slag/weighbills/plate-defaults',
-            query: { subjectId, plateNo: normalized },
-          })
-          .then((res) => {
-            const pm = res.data?.plateMatch;
-            if (!pm) return;
-            setForm((cur) => {
-              if (cur.plateNo.trim().toUpperCase() !== normalized) return cur;
-              return {
-                ...cur,
-                tareTons: touchedFields.has('tareTons')
-                  ? cur.tareTons
-                  : String(pm.tareTons),
-                sourceName: touchedFields.has('sourceName')
-                  ? cur.sourceName
-                  : pm.sourceName || cur.sourceName,
-                moisturePct: touchedFields.has('moisturePct')
-                  ? cur.moisturePct
-                  : String(pm.moisturePct),
-                settlementMode: touchedFields.has('settlementMode')
-                  ? cur.settlementMode
-                  : pm.settlementMode,
-                unitPrice: '0',
-                warehouseId:
-                  !touchedFields.has('warehouseId') &&
-                  pm.warehouseId &&
-                  companyWarehouses.some((w) => w.id === pm.warehouseId)
-                    ? pm.warehouseId
-                    : cur.warehouseId,
-              };
-            });
-            setAutoFillHint('plate');
-          })
-          .catch(() => undefined);
-      }, 280);
-    }
+    const matched = lastByPlate.get(normalized);
+    if (!touchedFields.has('sourceName')) resetOverride();
+    const initial = initialTicketRef.current;
+    setForm(cur => applyPlate(cur, initial, touchedFields, value, matched, companyWarehouses));
+    setAutoFillHint(matched ? 'plate' : '');
+    if (matched || !subjectId || normalized.length < 4) return;
+    plateLookupRef.current = setTimeout(() => {
+      void api.request<{data?: {plateMatch?: PlateDefaults | null}}>({
+        path: 'slag/weighbills/plate-defaults',
+        query: {subjectId, plateNo: normalized},
+      }).then(res => {
+        const pm = res.data?.plateMatch;
+        if (!pm || lookupRef.current.id !== id) return;
+        const fields = new Set(editsRef.current);
+        setForm(cur => applyPlate(cur, initial, fields, value, pm, companyWarehouses));
+        setAutoFillHint('plate');
+      }).catch(() => undefined);
+    }, 280);
   };
   const handleSourceChange = (value: string) => {
+    const initial = initialTicketRef.current;
     markTouched('sourceName');
     resetOverride();
     const matched = lastBySource.get(value.trim());
@@ -939,7 +845,12 @@ export default function ProductionWeighbillsPage() {
       (p) => p.sourceName.trim().toLowerCase() === value.trim().toLowerCase(),
     );
     if (!matched && !contractMatch) {
-      setForm((cur) => ({ ...cur, sourceName: value }));
+      setAutoFillHint('');
+      setForm(cur => ({
+        ...cur, sourceName: value, unitPrice: '0',
+        moisturePct: touchedFields.has('moisturePct') ? cur.moisturePct : initial.moisturePct,
+        settlementMode: touchedFields.has('settlementMode') ? cur.settlementMode : initial.settlementMode,
+      }));
       return;
     }
     setForm((cur) => {
@@ -947,13 +858,13 @@ export default function ProductionWeighbillsPage() {
         ? cur.settlementMode
         : (contractMatch?.settlementMode ??
           matched?.settlementMode ??
-          cur.settlementMode);
+          initial.settlementMode);
       return {
         ...cur,
         sourceName: value,
         moisturePct:
-          !touchedFields.has('moisturePct') && matched
-            ? String(matched.moisturePct ?? cur.moisturePct)
+          !touchedFields.has('moisturePct')
+            ? String(matched?.moisturePct ?? initial.moisturePct)
             : cur.moisturePct,
         settlementMode: nextMode,
         unitPrice:'0',
@@ -1155,32 +1066,15 @@ export default function ProductionWeighbillsPage() {
               <Button
                 disabled={!subjectId}
                 onClick={() => {
-                  setFormSubmitted(false);
-                  setTouchedFields(new Set());
-                  setAutoFillHint('');
-                  const plantDef = plantDefaultsQuery.data?.data?.plantDefaults;
-                  setForm((old) => ({
-                    ...old,
-                    ...(plantDef
-                      ? {
-                          moisturePct: String(plantDef.moisturePct),
-                          settlementMode: plantDef.settlementMode,
-                          unitPrice:'0',
-                        }
-                      : priceMasked
-                        ? { unitPrice: '0' }
-                        : {}),
-                    warehouseId:
-                      companyWarehouses.some((w) => w.id === old.warehouseId)
-                        ? old.warehouseId
-                        : plantDef?.warehouseId &&
-                            companyWarehouses.some(
-                              (w) => w.id === plantDef.warehouseId,
-                            )
-                          ? plantDef.warehouseId
-                          : rawSlagWarehouseDefault,
-                    skuId: old.skuId || plantDef?.skuId || slagSkuDefault,
-                  }));
+                  const defaults = plantDefaultsQuery.data?.data?.plantDefaults;
+                  const ticket = newTicket(businessDate());
+                  resetTicket({
+                    ...ticket,
+                    moisturePct: String(defaults?.moisturePct ?? ticket.moisturePct),
+                    settlementMode: defaults?.settlementMode ?? ticket.settlementMode,
+                    warehouseId: companyWarehouses.find(w => w.id === defaults?.warehouseId)?.id ?? rawSlagWarehouseDefault,
+                    skuId: skus.find(s => s.id === defaults?.skuId)?.id ?? slagSkuDefault,
+                  });
                   setOpen(true);
                 }}
               >
@@ -1621,7 +1515,7 @@ export default function ProductionWeighbillsPage() {
             onSubmit={(e) => handleCreate(e, false)}
             className='flex min-h-0 flex-col gap-3'
           >
-            <div className='grid min-h-0 gap-3 overflow-y-auto px-1 py-1 sm:grid-cols-2'>
+            <div className='grid min-h-0 gap-3 overflow-y-auto px-1 py-1 sm:grid-cols-2 max-sm:[&_input:not([type=checkbox])]:min-h-10 max-sm:[&_select]:min-h-10'>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>
                 {t('production.weighbillUi.fieldBusinessDate')}
@@ -1629,6 +1523,7 @@ export default function ProductionWeighbillsPage() {
               <Input
                 type='date'
                 value={form.businessDate}
+                aria-invalid={formSubmitted && !form.businessDate}
                 onChange={(e) =>
                   {resetOverride();setForm({ ...form, businessDate: e.target.value,unitPrice:'0' });}
                 }
@@ -1694,12 +1589,13 @@ export default function ProductionWeighbillsPage() {
               </span>
               <Input
                 type='number'
+                inputMode='decimal'
                 step='0.001'
                 min='0'
                 value={form.grossTons}
                 aria-invalid={
                   (formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
-                  !weightsValid
+                  !grossValid
                 }
                 onChange={(e) =>
                   setForm({ ...form, grossTons: e.target.value })
@@ -1707,7 +1603,7 @@ export default function ProductionWeighbillsPage() {
                 required
               />
               {(formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
-              !weightsValid ? (
+              !grossValid ? (
                 <span className='text-xs text-destructive'>
                   {t('production.weighbillUi.grossRequiredError')}
                 </span>
@@ -1719,12 +1615,13 @@ export default function ProductionWeighbillsPage() {
               </span>
               <Input
                 type='number'
+                inputMode='decimal'
                 step='0.001'
                 min='0'
                 value={form.tareTons}
                 aria-invalid={
                   (formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
-                  (tare < 0 || (gross > 0 && tare >= gross))
+                  !tareValid
                 }
                 onChange={(e) => {
                   markTouched('tareTons');
@@ -1733,7 +1630,7 @@ export default function ProductionWeighbillsPage() {
                 required
               />
               {(formSubmitted || Boolean(form.grossTons && form.tareTons)) &&
-              (tare < 0 || (gross > 0 && tare >= gross)) ? (
+              !tareValid ? (
                 <span className='text-xs text-destructive'>
                   {t('production.weighbillUi.tareRequiredError')}
                 </span>

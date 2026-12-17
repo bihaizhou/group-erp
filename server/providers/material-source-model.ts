@@ -11,6 +11,27 @@ export const sourceKinds = [
   'materialIssueRequestLine',
 ] as const;
 export type SourceKind = (typeof sourceKinds)[number];
+
+// Returning a review invalidates the material source in the same transaction.
+// That automatic reset is not a line edit performed by the reviewer. Keep any
+// other changes in the write set for the normal replay checks.
+export function isReviewSourceReset(
+  input: { requestKey: string },
+  previous: RepositoryRecord,
+  changes: RepositoryRecord,
+) {
+  return (
+    'transition' in input &&
+    input.transition === 'return' &&
+    Boolean(previous.activeSourceLinkId) &&
+    changes.revision === Number(previous.revision) + 1 &&
+    (changes.identificationStatus ?? previous.identificationStatus) ===
+      (previous.skuId ? 'identified' : 'unidentified') &&
+    Object.keys(changes).every(
+      (key) => key === 'revision' || key === 'identificationStatus',
+    )
+  );
+}
 export const sourceParams = z.object({ id, lineId: id });
 export const sourceMutation = z.strictObject({
   version,
@@ -61,6 +82,11 @@ export const sourceColumns = [
 export interface SourceAccess {
   policies: MaterialPolicies;
   delegate: MaterialPolicies | null;
+}
+export function canReadSourceHistory(
+  policy: MaterialPolicies['materialRequestSources'],
+): policy is NonNullable<typeof policy> {
+  return !!policy && policy.read !== false;
 }
 // These ports accept a transaction already locked by the source coordinator.
 // They expose neither arbitrary collection names nor public lifecycle transitions.

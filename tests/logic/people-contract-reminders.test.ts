@@ -96,7 +96,7 @@ test('also delivers a copy to the current supervisor position', async () => {
     ],
     personnelEmployees: [
       { id: 'emp-1', data: { accountId: 'account-1' } },
-      { id: 'boss', data: { accountId: 'account-boss' } },
+      { id: 'boss', accountId: 'account-boss' },
     ],
     personnelAssignments: [
       {
@@ -135,9 +135,7 @@ test('also delivers a copy to the current supervisor position', async () => {
   expect(result).toEqual({ delivered: 2, skipped: false });
   const ids = deliveries.map((item) => item.userId).sort();
   expect(ids).toEqual(['account-1', 'account-boss']);
-  expect(
-    deliveries.some((item) =>
-      String(item.deliveryId).includes(':manager:account-boss'),
-    ),
-  ).toBe(true);
+  const managerCopy = deliveries.find((item) => item.userId === 'account-boss');
+  expect(managerCopy.deliveryId).toMatch(/^erp:[a-f0-9]{32}$/);
+  expect(new Set(deliveries.map((item) => item.deliveryId)).size).toBe(2);
 });

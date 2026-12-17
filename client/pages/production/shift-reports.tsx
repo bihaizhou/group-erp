@@ -1,4 +1,5 @@
 import { computeShiftYieldMetrics } from './yield.js';
+import { ShiftBalance } from './shift-balance.js';
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient, useToaster } from '@nocobase/app-client';
@@ -94,6 +95,12 @@ export default function ProductionShiftReportsPage() {
   const pageFields = usePageFieldVisibility('production-shift-reports');
   const showField = (field: string) =>
     pageFields.visible('production.shiftReport', field);
+  const showBalance = [
+    'processedQuantity',
+    'metalQuantity',
+    'sandQuantity',
+    'notes',
+  ].every(showField);
   const columnCount =
     2 + ['reportDate', 'shift', 'status'].filter(showField).length;
   const [unitId, setUnitId] = useState('');
@@ -465,14 +472,42 @@ export default function ProductionShiftReportsPage() {
                       >
                         {materialSummary(row)}
                       </span>
-                      {row.notes && <p className='text-xs whitespace-normal'>{row.notes}</p>}
+                      {showField('notes') && row.notes && (
+                        <p className='text-xs whitespace-normal'>{row.notes}</p>
+                      )}
+                      {showBalance &&
+                        row.status === 'confirmed' &&
+                        row.balance && (
+                          <p className='mt-1 text-xs font-medium text-primary'>
+                            {t('production.massBalance.title')} ·{' '}
+                            {t(
+                              `production.massBalance.status.${row.balance.status}`,
+                            )}
+                            {row.balance.unexplained !== null && (
+                              <>
+                                {' '}
+                                ·{' '}
+                                {t('production.massBalance.remaining', {
+                                  tons: row.balance.unexplained,
+                                })}
+                              </>
+                            )}
+                          </p>
+                        )}
                       {(() => {
+                        if (!showBalance) return null;
                         const y = computeShiftYieldMetrics(row);
                         if (y.recoveryPct === null && y.sandPct === null)
                           return null;
                         return (
                           <div className='mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground tabular-nums'>
-                            {y.gap !== 0 && <span>{t('handoff.gap',{tons:y.gap.toFixed(2)})}</span>}
+                            {y.gap !== 0 && (
+                              <span>
+                                {t('production.massBalance.gap', {
+                                  tons: String(y.gap),
+                                })}
+                              </span>
+                            )}
                             {y.recoveryPct !== null ? (
                               <span className='rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary'>
                                 {t('production.yieldMetricRecovery')}{' '}
@@ -729,6 +764,8 @@ export default function ProductionShiftReportsPage() {
       {detailRow ? (
         <ShiftReportDetailDialog
           row={detailRow}
+          showBalance={showBalance}
+          showNotes={showField('notes')}
           canApprove={access.canApprove}
           canViewInbounds={canViewInbounds}
           canViewOutbounds={canViewOutbounds}
@@ -824,6 +861,8 @@ function stockDiff(stock: string | null | undefined, book: string | null | undef
 
 function ShiftReportDetailDialog({
   row,
+  showBalance,
+  showNotes,
   canApprove,
   canViewInbounds,
   canViewOutbounds,
@@ -833,6 +872,8 @@ function ShiftReportDetailDialog({
   onClose,
 }: {
   row: ShiftReport;
+  showBalance: boolean;
+  showNotes: boolean;
   canApprove: boolean;
   canViewInbounds: boolean;
   canViewOutbounds: boolean;
@@ -880,11 +921,12 @@ function ShiftReportDetailDialog({
         </DialogHeader>
         <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-sm'>
           {(() => {
+            if (!showBalance) return null;
             const y = computeShiftYieldMetrics(current);
             if (y.feedstockTons <= 0 && y.metalTons <= 0 && y.sandTons <= 0)
               return null;
             return (
-              <div className='grid gap-3 rounded-md border bg-primary/5 p-3 sm:grid-cols-4'>
+              <div className='grid grid-cols-2 gap-3 rounded-md border bg-primary/5 p-3 sm:grid-cols-4'>
                 <div>
                   <div className='text-xs text-muted-foreground'>
                     {t('production.yieldMetricFeedstock')}
@@ -926,7 +968,7 @@ function ShiftReportDetailDialog({
               </div>
             );
           })()}
-          <div className='grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-3 rounded-md border bg-muted/30 p-3'>
             <div>
               <div className='text-xs text-muted-foreground'>
                 {t('production.runtimeMinutes')}
@@ -943,22 +985,26 @@ function ShiftReportDetailDialog({
                 {current.downtimeMinutes} {t('production.minuteUnit')}
               </div>
             </div>
-            <div>
-              <div className='text-xs text-muted-foreground'>
-                {t('production.processedQuantity')}
-              </div>
-              <div className='font-medium'>{current.processedQuantity}</div>
-            </div>
-            <div>
-              <div className='text-xs text-muted-foreground'>
-                {t('production.metalQuantity')} / {t('production.sandQuantity')}
-              </div>
-              <div className='font-medium'>
-                {current.metalQuantity} / {current.sandQuantity}
-              </div>
-            </div>
           </div>
-          {current.notes ? (
+          {showBalance && current.balanceAttendance && (
+            <>
+              {current.balanceAttendance.unrecorded > 0 && (
+                <p>
+                  {t('production.massBalance.missing', {
+                    count: current.balanceAttendance.unrecorded,
+                  })}
+                </p>
+              )}
+              {current.balanceAttendance.absent > 0 && (
+                <p>
+                  {t('production.massBalance.absent', {
+                    count: current.balanceAttendance.absent,
+                  })}
+                </p>
+              )}
+            </>
+          )}
+          {showNotes && current.notes ? (
             <div className='rounded-md border p-3'>
               <div className='mb-1 text-xs text-muted-foreground'>
                 {t('production.notes')}
@@ -966,6 +1012,18 @@ function ShiftReportDetailDialog({
               <div>{current.notes}</div>
             </div>
           ) : null}
+          {showBalance && detail.data && (
+            <ShiftBalance
+              key={`${current.id}:${current.version}`}
+              row={current}
+              mode={canApprove ? 'review' : 'read'}
+            />
+          )}
+          {detail.error && (
+            <p role='alert' className='text-destructive'>
+              {detail.error.message}
+            </p>
+          )}
           {groups.map((group) => (
             <div key={group.role} className='space-y-1.5'>
               <div className='font-medium'>

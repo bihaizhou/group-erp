@@ -80,6 +80,7 @@ export const fieldLabel = {
   reopenedBy: '重开人',
   reopenedAt: '重开时间',
   correctionHistory: '更正记录',
+  balanceHistory: '物料平衡核对记录',
   enteredBy: '录入人',
   enteredByPositionId: '录入岗位',
   equipmentId: '设备',

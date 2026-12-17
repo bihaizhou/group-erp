@@ -189,6 +189,27 @@ export type ShiftReportCorrection = {
   outputs: ShiftReportCorrectionOutput[];
 };
 
+export type BalanceMeasurements = {
+  feedWater: string;
+  outputWater: string;
+  wipChange: string;
+  other: string;
+  evidence: string;
+};
+
+export type BalanceEvent = {
+  version: number;
+  recordedAt: string;
+  actorName: string;
+  wetGap: string;
+  dryFeed: string;
+  dryOutput: string;
+  unexplained: string;
+} & (
+  | ({ action: 'submit' } & BalanceMeasurements)
+  | { action: 'approve' | 'return'; comment: string }
+);
+
 export type ShiftReport = {
   id: string;
   subjectId: string;
@@ -213,6 +234,20 @@ export type ShiftReport = {
   reopenedBy: string | null;
   reopenedAt: string | null;
   correctionHistory: ShiftReportCorrection[];
+  balance?: {
+    status: 'open' | 'pending' | 'approved' | 'returned';
+    unexplained: string | null;
+  };
+  balanceHistory?: BalanceEvent[];
+  canReviewBalance?: boolean;
+  balanceAttendance?: AttendanceSummary | null;
+  attendanceBackfills?: {
+    id: string;
+    actorName: string;
+    recordedAt: string;
+    evidence: string;
+    personIds: string[];
+  }[];
   version: number;
   updatedAt: string;
   inputs?: ShiftReportInputLine[];

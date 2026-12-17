@@ -103,11 +103,12 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
                   <HeaderActions />
                 </LayoutHeader>
                 <IdentityPreviewBanner />
-                <main className='app-brand-surface relative isolate min-w-0 flex-1 overflow-hidden'>
+                {/* Keep the fixed mobile bar outside the containing block of every nested page. */}
+                <main className='app-brand-surface relative isolate mb-[calc(3.5rem+1px+env(safe-area-inset-bottom))] min-w-0 flex-1 overflow-hidden sm:mb-0'>
                   <BrandWatermark className='-z-10' />
                   {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
               moved by the page's scrolling nor stretched by its height. */}
-                  <div className='h-full overflow-y-auto pb-16 sm:pb-0'>
+                  <div className='h-full overflow-y-auto'>
                     <Outlet />
                   </div>
                 </main>

@@ -93,12 +93,19 @@ export default function RequestFormPage() {
     : path.endsWith('/copy')
       ? 'copy'
       : 'edit';
-  const record = useRequest(mode === 'new' ? undefined : requestId),
+  const pageKey =
+    mode === 'new' || mode === 'copy'
+      ? 'requisitions-requests-new'
+      : path.endsWith('/edit')
+        ? 'requisitions-requests-edit'
+        : 'requisitions-requests-list-edit';
+  const record = useRequest(mode === 'new' ? undefined : requestId, pageKey),
     cap = useCapabilities(mode === 'new' ? undefined : requestId),
     create = useIssueCan('create');
   const [loaded, setLoaded] = useState<{
     identity: string;
     record: IssueRequest;
+    canOpen: boolean;
   }>();
   const [newOpened, setNewOpened] = useState(false);
   if (mode === 'new' && create.can && !create.isPending && !newOpened)
@@ -113,7 +120,11 @@ export default function RequestFormPage() {
     !record.isFetching &&
     !cap.isFetching
   )
-    setLoaded({ identity, record: record.data.data });
+    setLoaded({
+      identity,
+      record: record.data.data,
+      canOpen: !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
+    });
   const ready = loaded?.identity === identity ? loaded.record : undefined;
   const allowed =
     mode === 'new'
@@ -136,7 +147,7 @@ export default function RequestFormPage() {
             <FormBody
               mode={mode}
               path={path}
-              pageKey={mode === 'new' ? 'requisitions-requests-new' : undefined}
+              pageKey={pageKey}
             />
           ) : create.isPending ? (
             <Loading kind='form' />
@@ -146,15 +157,24 @@ export default function RequestFormPage() {
               <AccessDenied title={t(ui('forbidden'))} />
             </>
           ) : (
-            <FormBody mode={mode} path={path} pageKey={undefined} />
+            <FormBody mode={mode} path={path} pageKey={pageKey} />
           )
+        ) : ready && !loaded?.canOpen ? (
+          <>
+            <BackButton />
+            <Alert>
+              <AlertDescription>
+                {t(ui(allowed ? 'notDraft' : 'forbidden'))}
+              </AlertDescription>
+            </Alert>
+          </>
         ) : ready ? (
           <FormBody
             key={identity}
             mode={mode}
             path={path}
             initial={ready}
-            pageKey={undefined}
+            pageKey={pageKey}
           />
         ) : record.error || cap.error ? (
           <>
@@ -186,16 +206,9 @@ function FormBody({
   mode: Mode;
   path: string;
   initial?: IssueRequest;
-  pageKey?: string;
+  pageKey: string;
 }) {
-  const effectivePageKey =
-    pageKey ??
-    (mode === 'new' || mode === 'copy'
-      ? 'requisitions-requests-new'
-      : path.endsWith('/edit')
-        ? 'requisitions-requests-edit'
-        : 'requisitions-requests-list-edit');
-  const pageFields = usePageFieldVisibility(effectivePageKey);
+  const pageFields = usePageFieldVisibility(pageKey);
   const { t } = useTranslation(),
     api = useApiClient(),
     toaster = useToaster(),
@@ -511,7 +524,7 @@ function FormBody({
               : `requisitions/requests/${row!.id}`,
         method: mode === 'edit' ? 'PATCH' : 'POST',
         json: { ...body, requestKey: key.for(body) },
-        headers: { 'x-page-key': effectivePageKey },
+        headers: { 'x-page-key': pageKey },
       });
       guard.complete();
       if (alsoSubmit) {
@@ -528,9 +541,9 @@ function FormBody({
                 version: result.data.revision,
               }),
             },
-            headers: { 'x-page-key': effectivePageKey },
+            headers: { 'x-page-key': pageKey },
           });
-          void refresh(submitted.data, mode === 'new' || mode === 'copy');
+          void refresh();
           toaster.show({
             type: 'success',
             title: t(ui('submitted'), {
@@ -541,7 +554,7 @@ function FormBody({
           exit();
           return;
         } catch (submitError) {
-          void refresh(result.data, mode === 'new' || mode === 'copy');
+          void refresh();
           toaster.show({
             type: 'warning',
             title: t(ui('savedSubmitFailed'), {
@@ -568,7 +581,7 @@ function FormBody({
           return;
         }
       }
-      void refresh(result.data, mode === 'new' || mode === 'copy');
+      void refresh();
       toaster.show({
         type: 'success',
         title: t(
@@ -638,7 +651,7 @@ function FormBody({
     try {
       const response = await api.request<{ data: IssueRequest }>({
         path: `requisitions/requests/${row.id}`,
-        headers: { 'x-page-key': effectivePageKey },
+        headers: { 'x-page-key': pageKey },
       });
       setLatest(response.data);
       setChoices({});

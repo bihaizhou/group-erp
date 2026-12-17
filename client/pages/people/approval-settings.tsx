@@ -467,7 +467,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
         <div className='grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] lg:items-start'>
           <nav
             aria-label={t('people.approvalTypes')}
-            className='flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0'
+            className='grid grid-cols-2 gap-2 pb-1 sm:grid-cols-3 lg:flex lg:flex-col lg:pb-0'
           >
             {changeTypes.map((type) => {
               const count =
@@ -481,7 +481,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                   aria-current={active === type ? 'true' : undefined}
                   onClick={() => setActive(type)}
                   className={cn(
-                    'flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors lg:w-full',
+                    'flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors lg:w-full',
                     active === type
                       ? 'border-border bg-muted font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',

@@ -315,6 +315,10 @@ export const workflows: Kind[] = [
   'workforcePlans',
 ];
 export const readOnly: Kind[] = ['employments', 'assignments'];
+export function canEditPeopleRecord(kind: Kind, status: string) {
+  return !readOnly.includes(kind) &&
+    (!workflows.includes(kind) || status === 'draft');
+}
 export const smallForms: Kind[] = ['models'];
 export function kindFromPath(path: string): Kind {
   const matches = path.split('/').filter((v) => kinds.includes(v as Kind));

@@ -701,8 +701,12 @@ export class TradeOrderService {
               ? text(head.onBehalfOf) || null
               : content.onBehalfOf,
             period: text(content.period) || null,
-            demandMode: content.demandMode ?? null,
-            temporaryReason: content.temporaryReason ?? null,
+            ...(kind === 'purchaseOrders'
+              ? {
+                  demandMode: content.demandMode ?? null,
+                  temporaryReason: content.temporaryReason ?? null,
+                }
+              : {}),
             partnerSnapshot: resolved.partner,
             totalAmount: resolved.totalAmount,
             supersedesId: copyFrom ? copySupersedesId : (head?.supersedesId ?? null),

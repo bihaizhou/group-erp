@@ -73,6 +73,8 @@ import {
   productionScheduleId,
   productionScheduleParams,
   productionScheduleSave,
+  shiftBalanceInput,
+  shiftAttendanceBackfill,
   shiftReportInput,
   shiftReportInputCreate,
   shiftReportInputDelete,
@@ -159,6 +161,8 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       '/shift-reports',
       '/shift-reports/:id',
       '/shift-reports/:id/confirm',
+      '/shift-reports/:id/balance',
+      '/shift-reports/:id/attendance',
       '/shift-reports/:id/void',
       '/shift-reports/:id/reopen',
       '/shift-reports/:id/inbound',
@@ -199,6 +203,24 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           );
         await next();
       });
+    const shiftReportPolicyAccess = async (c: Context<Env>) => {
+      const policies = await pageFieldPoliciesFor(
+        database,
+        actor(c),
+        'production-shift-reports',
+      );
+      const hideNotes =
+        accessFor(policies, 'production.shiftReport', 'notes') === 'hidden';
+      const canViewBalance =
+        !hideNotes &&
+        ['processedQuantity', 'metalQuantity', 'sandQuantity'].every(
+          (key) =>
+            accessFor(policies, 'production.shiftReport', key) !== 'hidden',
+        );
+      return { canViewBalance, hideNotes };
+    };
+    const canViewShiftBalance = async (c: Context<Env>) =>
+      (await shiftReportPolicyAccess(c)).canViewBalance;
     const describe = (
       operationId: string,
       summary: string,
@@ -274,6 +296,24 @@ export const productionRoutes: AppApiRouteContribution<Application> =
             row[field] = field === 'quantity' ? '0' : null;
           }
         }
+        if (
+          data.report &&
+          (hiddenFields.has('quantity') ||
+            accessFor(policies, 'production.report.shift', 'notes') ===
+              'hidden')
+        ) {
+          data.report.balanceHistory = [];
+          data.report.balance.unexplained = null;
+        }
+        if (
+          data.report &&
+          ['status', 'absenceReason'].some(
+            (key) =>
+              accessFor(policies, 'production.report.attendance', key) ===
+              'hidden',
+          )
+        )
+          data.report.attendanceBackfills = [];
         return c.json({ data });
       },
     );
@@ -565,14 +605,21 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         dataResponse(object),
       ),
       apiValidator('query', shiftReportQuery),
-      async (c) =>
-        c.json({
-          data: await service.listShiftReports(
-            actor(c),
-            c.req.valid('query'),
-            await scoped(c),
-          ),
-        }),
+      async (c) => {
+        const data = await service.listShiftReports(
+          actor(c),
+          c.req.valid('query'),
+          await scoped(c),
+        );
+        const { canViewBalance, hideNotes } = await shiftReportPolicyAccess(c);
+        if (!canViewBalance || hideNotes) {
+          for (const row of data.data) {
+            if (!canViewBalance) row.balance.unexplained = null;
+            if (hideNotes) row.notes = null;
+          }
+        }
+        return c.json({ data });
+      },
     );
 
     router.get(
@@ -584,14 +631,103 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         dataResponse(object),
       ),
       apiValidator('param', shiftReportParams),
-      async (c) =>
-        c.json({
-          data: await service.getShiftReport(
-            actor(c),
-            c.req.valid('param').id,
-            await scoped(c),
-          ),
-        }),
+      async (c) => {
+        const scope = await scoped(c);
+        const { canViewBalance, hideNotes } = await shiftReportPolicyAccess(c);
+        const data = await service.getShiftReport(
+          actor(c),
+          c.req.valid('param').id,
+          scope,
+          canViewBalance,
+        );
+        if (hideNotes) data.notes = null;
+        return c.json({ data });
+      },
+    );
+
+    router.post(
+      '/shift-reports/:id/attendance',
+      allowed('manage'),
+      describe(
+        'productionShiftAttendanceBackfill',
+        'Add missing attendance to a confirmed shift without replacing existing entries',
+        dataResponse(object),
+      ),
+      apiValidator('param', shiftReportParams),
+      apiValidator('json', shiftAttendanceBackfill),
+      async (c) => {
+        const user = actor(c);
+        const policies = await pageFieldPoliciesFor(
+          database,
+          user,
+          'production-report',
+        );
+        if (
+          ['status', 'absenceReason'].some(
+            (key) =>
+              accessFor(policies, 'production.report.attendance', key) !==
+              'write',
+          )
+        )
+          throw new ProductionError(
+            'PRODUCTION_FORBIDDEN',
+            'PERMISSION_DENIED',
+          );
+        const data = await service.backfillAttendance(
+          user,
+          c.get('auth')!.user.name || user.id,
+          c.req.valid('param').id,
+          c.req.valid('json'),
+          await scoped(c),
+        );
+        return c.json({ data });
+      },
+    );
+
+    router.post(
+      '/shift-reports/:id/balance',
+      allowed('read'),
+      describe(
+        'productionShiftBalance',
+        'Record or review the dry mass reconciliation of a confirmed shift',
+        dataResponse(object),
+      ),
+      apiValidator('param', shiftReportParams),
+      apiValidator('json', shiftBalanceInput),
+      async (c) => {
+        const input = c.req.valid('json');
+        const scope = await scoped(c);
+        const user = actor(c);
+        if (input.action === 'submit') {
+          const policies = await pageFieldPoliciesFor(
+            database,
+            user,
+            'production-report',
+          );
+          if (
+            !scope.manage ||
+            accessFor(policies, materialResource, 'quantity') !== 'write' ||
+            accessFor(policies, 'production.report.shift', 'notes') !== 'write'
+          )
+            throw new ProductionError(
+              'PRODUCTION_FORBIDDEN',
+              'PERMISSION_DENIED',
+            );
+        } else if (!scope.approve || !(await canViewShiftBalance(c))) {
+          throw new ProductionError(
+            'PRODUCTION_FORBIDDEN',
+            'PERMISSION_DENIED',
+          );
+        }
+        const data = await service.recordBalance(
+          user,
+          c.get('auth')!.user.name || user.id,
+          c.req.valid('param').id,
+          input,
+          scope,
+        );
+        return c.json({ data });
+      },
     );
 
     router.get(

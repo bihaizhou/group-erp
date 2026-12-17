@@ -222,7 +222,12 @@ export default function IdentityPreviewPage(): ReactElement {
                     <div className='mt-1 flex flex-wrap gap-1'>
                       {(employee.permissionSets ?? []).length > 0 ? (
                         (employee.permissionSets ?? []).map((ps) => (
-                          <StatusBadge key={ps} tone='neutral' size='sm'>
+                          <StatusBadge
+                            key={ps}
+                            tone='neutral'
+                            size='sm'
+                            className='h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]'
+                          >
                             {ps}
                           </StatusBadge>
                         ))
@@ -260,8 +265,8 @@ export default function IdentityPreviewPage(): ReactElement {
               {t('enterprise.rolePreview.description')}
             </CardDescription>
           </CardHeader>
-          <CardContent className='space-y-4'>
-            <label className='grid gap-1 text-sm sm:max-w-md'>
+          <CardContent className='min-w-0 space-y-4'>
+            <label className='grid grid-cols-1 gap-1 text-sm sm:max-w-md'>
               <span className='text-muted-foreground'>
                 {t('enterprise.rolePreview.selectRole')}
               </span>
@@ -279,8 +284,8 @@ export default function IdentityPreviewPage(): ReactElement {
             </label>
 
             {activeRole ? (
-              <div className='grid gap-4 md:grid-cols-2'>
-                <div className='space-y-2 rounded-lg border p-3.5'>
+              <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+                <div className='min-w-0 space-y-2 rounded-lg border p-3.5'>
                   <div className='flex items-center gap-1.5 text-sm font-medium'>
                     <Eye className='size-4 text-primary' />
                     {t('enterprise.rolePreview.allPages', {
@@ -289,19 +294,29 @@ export default function IdentityPreviewPage(): ReactElement {
                   </div>
                   <div className='flex max-h-56 flex-wrap gap-1.5 overflow-y-auto'>
                     {activeRole.pageIds.map((pid) => (
-                      <StatusBadge key={pid} tone='info' size='sm'>
+                      <StatusBadge
+                        key={pid}
+                        tone='info'
+                        size='sm'
+                        className='h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]'
+                      >
                         {pid}
                       </StatusBadge>
                     ))}
                   </div>
                 </div>
 
-                <div className='space-y-2 rounded-lg border p-3.5'>
+                <div className='min-w-0 space-y-2 rounded-lg border p-3.5'>
                   <div className='text-sm font-medium'>
                     {t('enterprise.rolePreview.hiddenFields', {
                       count: activeRole.hiddenFields.length,
                     })}
                   </div>
+                  {activeRole.denyByDefault ? (
+                    <p className='text-xs text-muted-foreground'>
+                      {t('enterprise.rolePreview.denyByDefault')}
+                    </p>
+                  ) : null}
                   {activeRole.hiddenFields.length === 0 ? (
                     <p className='text-xs text-muted-foreground'>
                       {t('enterprise.rolePreview.noHiddenFields')}
@@ -313,7 +328,7 @@ export default function IdentityPreviewPage(): ReactElement {
                           key={`${hf.resource}.${hf.field}`}
                           className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2.5 py-1.5'
                         >
-                          <span className='font-mono'>
+                          <span className='min-w-0 font-mono [overflow-wrap:anywhere]'>
                             {hf.resource}.{hf.field}
                           </span>
                           <StatusBadge

@@ -147,17 +147,18 @@ export default function PeopleList({ kind }: { kind: Kind }) {
               <Button
                 variant='outline'
                 size='sm'
+                disabled={data.isFetching || data.isError}
                 onClick={() => {
                   const csv = buildExcelCsv(rows, [
-                    { key: 'code', label: t('enterprise.print.code') },
-                    { key: 'name', label: t('enterprise.print.colName') },
-                    { key: 'status', label: t('enterprise.print.status') },
-                  ]);
+                    { key: 'code', label: t('people.fields.code') },
+                    { key: 'name', label: t('people.fields.name') },
+                    { key: 'status', label: t('people.fields.status'), value: (row: Row) => t(`people.states.${row.status}`) },
+                  ].filter(({ key }) => key === 'name' || showColumn(key)));
                   downloadCsvFile(`people-${kind}-${businessDate()}.csv`, csv);
                 }}
               >
                 <Download className='size-4' />
-                {t('enterprise.print.exportExcel')}
+                {t('enterprise.print.exportPage')}
               </Button>
             ) : null}
             <PeopleRefresh

@@ -16,6 +16,7 @@ import type { SupplyChainMaterialService } from './supply-chain-material-service
 import type { MaterialLifecycleTypes } from './material-workflows.js';
 import {
   sourceError as fail,
+  canReadSourceHistory,
   sourceColumns,
   type SourceKind,
   type SourceAccess,
@@ -117,7 +118,7 @@ export class MaterialSourceService implements DemandSourceHooks {
     return port;
   }
   private repo(c: DatabaseConnection, p: MaterialPolicies) {
-    if (!p.materialRequestSources || p.materialRequestSources.read === false)
+    if (!canReadSourceHistory(p.materialRequestSources))
       return fail('SUPPLY_FORBIDDEN', 'PERMISSION_DENIED');
     return c
       .repository('materialRequestSources')

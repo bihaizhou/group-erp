@@ -9,6 +9,8 @@ import { businessDate, businessShiftContext } from './business-date.js';
 import { currentCompanyForUser } from './company-identity.js';
 import { resolveProductionIdentity } from './production-identity.js';
 import { isSuperAdmin } from './super-admin.js';
+import { assertPeriodOpen, recordFinanceAudit } from './finance-governance.js';
+import { lockSlagPeriod } from './slag-pricing.js';
 import type {
   AttendanceSave,
   AttendanceStatus,
@@ -28,6 +30,8 @@ import type {
   ProductionReportQuery,
   ProductionReportSave,
   ProductionShift,
+  ShiftBalanceInput,
+  ShiftAttendanceBackfill,
   ShiftReportInput,
   ShiftReportLineInput,
   ShiftReportLineUpdate,
@@ -37,7 +41,12 @@ import type {
   UnitMaterialInput,
 } from './production-model.js';
 import { normalizeDecimal } from './material-model.js';
-import { stockMicros, stockQuantity } from './inventory-quantity.js';
+import {
+  stockDelta,
+  stockDeltaMicros,
+  stockMicros,
+  stockQuantity,
+} from './inventory-quantity.js';
 
 export const productionServiceToken = createServiceToken<ProductionService>(
   'group-erp/production',
@@ -67,6 +76,64 @@ export type ProductionScope = {
 };
 
 type Row = RepositoryRecord;
+type BalanceEvent = ShiftBalanceInput & {
+  actorId: string;
+  actorName: string;
+  recordedAt: string;
+  wetGap: string;
+  dryFeed: string;
+  dryOutput: string;
+  unexplained: string;
+};
+
+function balanceHistory(row: Row): BalanceEvent[] {
+  return Array.isArray(row.balanceHistory)
+    ? (row.balanceHistory as BalanceEvent[])
+    : [];
+}
+
+function balanceSummary(row: Row) {
+  const latest = balanceHistory(row).at(-1);
+  return {
+    status:
+      latest?.action === 'approve'
+        ? 'approved'
+        : latest?.action === 'return'
+          ? 'returned'
+          : latest
+            ? 'pending'
+            : 'open',
+    unexplained: latest?.unexplained ?? null,
+  };
+}
+
+// Only confirmed shift quantities participate. Incoming truck weights and
+// separately issued reagents have different boundaries and are never added.
+function calculateBalance(
+  row: Row,
+  data: Extract<ShiftBalanceInput, { action: 'submit' }>,
+) {
+  const feed = stockMicros(text(row.processedQuantity));
+  const output =
+    stockMicros(text(row.metalQuantity)) + stockMicros(text(row.sandQuantity));
+  const feedWater = stockMicros(data.feedWater);
+  const outputWater = stockMicros(data.outputWater);
+  if (feedWater > feed || outputWater > output)
+    throw new ProductionError('PRODUCTION_INVALID', 'BALANCE_WATER_INVALID');
+  const dryFeed = feed - feedWater;
+  const dryOutput = output - outputWater;
+  const unexplained =
+    dryFeed -
+    dryOutput -
+    stockDeltaMicros(data.wipChange) -
+    stockMicros(data.other);
+  return {
+    wetGap: stockDelta(feed - output),
+    dryFeed: stockQuantity(dryFeed),
+    dryOutput: stockQuantity(dryOutput),
+    unexplained: stockDelta(unexplained),
+  };
+}
 type AttendanceRow = {
   id: string;
   personId: string;
@@ -853,6 +920,7 @@ export class ProductionService {
     principal: ProductionPrincipal,
     subjectId: string,
     input: Pick<AttendanceSave, 'unitId' | 'workDate' | 'shift' | 'records'>,
+    missingOnly = false,
   ) {
     const positions = await connection.repository('orgPositions').findMany({
       filter: {
@@ -925,6 +993,11 @@ export class ProductionService {
         overtimeContent: record.overtimeContent ?? null,
       };
       if (existing) {
+        if (missingOnly)
+          throw new ProductionError(
+            'PRODUCTION_CONFLICT',
+            'ATTENDANCE_ALREADY_RECORDED',
+          );
         await connection.repository('prdAttendanceRecords').updateOne({
           filter: { id: text(existing.id) },
           values: {
@@ -948,6 +1021,7 @@ export class ProductionService {
         });
       }
     }
+    if (missingOnly) return;
     const submitted = new Set(input.records.map((record) => record.personId));
     const current = await connection
       .repository('prdAttendanceRecords')
@@ -965,6 +1039,125 @@ export class ProductionService {
         await connection
           .repository('prdAttendanceRecords')
           .deleteOne({ filter: { id: text(row.id) } });
+  }
+
+  async backfillAttendance(
+    principal: ProductionPrincipal,
+    actorName: string,
+    id: string,
+    input: ShiftAttendanceBackfill,
+    scope: ProductionScope,
+  ) {
+    if (!scope.manage)
+      throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
+    const report = await this.database
+      .repository('prdShiftReports')
+      .findOne({ filter: { id } });
+    if (!report) throw new ProductionError('PRODUCTION_NOT_FOUND');
+    const subjectId = text(report.subjectId);
+    const unitId = text(report.unitId);
+    const workDate = text(report.reportDate);
+    const shift = text(report.shift) as ProductionShift;
+    await this.resolveSubject(principal, subjectId, scope, true);
+    await this.assertUnit(subjectId, unitId);
+    if (!scope.readAll) {
+      const identity = await resolveProductionIdentity(
+        this.database,
+        this.timeZone,
+        principal,
+      );
+      if (!identity.units.some((unit) => unit.id === unitId))
+        throw new ProductionError('PRODUCTION_FORBIDDEN', 'UNIT_NOT_ASSIGNED');
+    }
+    const roster = await this.roster(
+      principal,
+      { unitId, workDate, shift },
+      scope,
+    );
+    const missing = new Map(
+      roster.rows
+        .filter((row) => row.status === 'unrecorded')
+        .map((row) => [row.personId, row.positionId]),
+    );
+    for (const record of input.records) {
+      if (missing.get(record.personId) !== record.positionId)
+        throw new ProductionError(
+          'PRODUCTION_CONFLICT',
+          'ATTENDANCE_ALREADY_RECORDED',
+        );
+      missing.delete(record.personId);
+    }
+    await this.database.transaction(async (connection) => {
+      await assertPeriodOpen(connection, subjectId, workDate);
+      const current = await connection.repository('prdShiftReports').findOne({
+        filter: {
+          id,
+          subjectId,
+          unitId,
+          status: 'confirmed',
+          version: number(report.version),
+        },
+      });
+      if (!current)
+        throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+      await this.writeAttendance(
+        connection,
+        principal,
+        subjectId,
+        {
+          unitId,
+          workDate,
+          shift,
+          records: input.records.map((row) => ({ ...row, overtimeMinutes: 0 })),
+        },
+        true,
+      );
+      await recordFinanceAudit(
+        connection,
+        {
+          subjectId,
+          entityId: id,
+          entityType: 'shift_report',
+          action: 'attendance_backfill',
+          actorId: principal.id,
+          reason: input.evidence,
+          after: {
+            actorName,
+            workDate,
+            shift,
+            personIds: input.records.map((row) => row.personId),
+          },
+        },
+        true,
+      );
+    });
+    return { count: input.records.length };
+  }
+
+  private async attendanceBackfills(reportId: string, subjectId: string) {
+    const logs = await this.database.repository('finAuditLogs').findMany({
+      filter: {
+        subjectId,
+        entityType: 'shift_report',
+        entityId: reportId,
+        action: 'attendance_backfill',
+      },
+      limit: 500,
+      sort: (sort) => [sort.field('createdAt').desc()],
+    });
+    return logs.map((log) => {
+      const metadata = JSON.parse(text(log.afterSnapshot) || '{}') as {
+        actorName: string;
+        personIds: string[];
+      };
+      return {
+        id: text(log.id),
+        recordedAt: text(log.createdAt),
+        actorName: metadata.actorName,
+        evidence: text(log.reason),
+        personIds: metadata.personIds,
+      };
+    });
   }
 
   /** Identity and defaults for the single production reporting page. */
@@ -1001,7 +1194,16 @@ export class ProductionService {
           f.string('shift').eq(query.shift),
         ]),
     });
-    const report = row ? await this.shiftReportDetail(row) : null;
+    const report = row
+      ? {
+          ...(await this.shiftReportDetail(row)),
+          balanceHistory: balanceHistory(row),
+          attendanceBackfills: await this.attendanceBackfills(
+            text(row.id),
+            subjectId,
+          ),
+        }
+      : null;
     const [attendance, downtime, overtime, equipment, weighbillRows] =
       await Promise.all([
         this.roster(
@@ -2693,6 +2895,7 @@ export class ProductionService {
       downtimeMinutes: number(row.downtimeMinutes),
       notes: text(row.notes) || null,
       confirmedBy: text(row.confirmedBy) || null,
+      balance: balanceSummary(row),
       confirmedAt: text(row.confirmedAt) || null,
       voidedBy: text(row.voidedBy) || null,
       voidedAt: text(row.voidedAt) || null,
@@ -2864,13 +3067,146 @@ export class ProductionService {
     principal: ProductionPrincipal,
     id: string,
     scope: ProductionScope,
+    includeBalance = false,
   ) {
     const row = await this.database
       .repository('prdShiftReports')
       .findOne({ filter: { id } });
     if (!row) throw new ProductionError('PRODUCTION_NOT_FOUND');
     await this.resolveSubject(principal, text(row.subjectId), scope);
-    return this.shiftReportDetail(row);
+    const report = await this.shiftReportDetail(row);
+    const history = includeBalance ? balanceHistory(row) : [];
+    if (!includeBalance) report.balance.unexplained = null;
+    const attendance = includeBalance
+      ? (
+          await this.roster(
+            principal,
+            {
+              unitId: report.unitId,
+              workDate: report.reportDate,
+              shift: report.shift as ProductionShift,
+            },
+            scope,
+          )
+        ).summary
+      : null;
+    const lastSubmission = [...history]
+      .reverse()
+      .find((item) => item.action === 'submit');
+    return {
+      ...report,
+      balanceHistory: history,
+      balanceAttendance: attendance,
+      canReviewBalance:
+        includeBalance &&
+        scope.approve &&
+        text(row.enteredBy) !== principal.id &&
+        lastSubmission?.actorId !== principal.id,
+    };
+  }
+
+  async recordBalance(
+    principal: ProductionPrincipal,
+    actorName: string,
+    id: string,
+    input: ShiftBalanceInput,
+    scope: ProductionScope,
+  ) {
+    if (input.action === 'submit' ? !scope.manage : !scope.approve)
+      throw new ProductionError('PRODUCTION_FORBIDDEN', 'PERMISSION_DENIED');
+    const row = await this.database
+      .repository('prdShiftReports')
+      .findOne({ filter: { id } });
+    if (!row) throw new ProductionError('PRODUCTION_NOT_FOUND');
+    const subjectId = text(row.subjectId);
+    const unitId = text(row.unitId);
+    await this.resolveSubject(principal, subjectId, scope, true);
+    await this.assertUnit(subjectId, unitId);
+    if (input.action === 'submit' && !scope.readAll) {
+      const identity = await resolveProductionIdentity(
+        this.database,
+        this.timeZone,
+        principal,
+      );
+      if (!identity.units.some((unit) => unit.id === unitId))
+        throw new ProductionError('PRODUCTION_FORBIDDEN', 'UNIT_NOT_ASSIGNED');
+    }
+    if (text(row.status) !== 'confirmed')
+      throw new ProductionError(
+        'PRODUCTION_CONFLICT',
+        'BALANCE_CONFIRMED_ONLY',
+      );
+    const history = balanceHistory(row);
+    const latest = history.at(-1);
+    if (number(row.version) !== input.version) {
+      // A lost response may be retried, but never replay another actor's decision.
+      if (
+        latest?.version === input.version &&
+        latest.actorId === principal.id &&
+        Object.entries(input).every(
+          ([key, value]) => Reflect.get(latest, key) === value,
+        )
+      )
+        return { version: number(row.version), balance: balanceSummary(row) };
+      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+    }
+    const submission = [...history]
+      .reverse()
+      .find((event) => event.action === 'submit');
+    const data = input.action === 'submit' ? input : submission;
+    if (!data || data.action !== 'submit')
+      throw new ProductionError('PRODUCTION_CONFLICT', 'BALANCE_STATE_CHANGED');
+    if (input.action === 'submit') {
+      if (latest && latest.action !== 'return')
+        throw new ProductionError(
+          'PRODUCTION_CONFLICT',
+          'BALANCE_STATE_CHANGED',
+        );
+    } else {
+      if (
+        submission?.actorId === principal.id ||
+        text(row.enteredBy) === principal.id
+      )
+        throw new ProductionError('PRODUCTION_FORBIDDEN', 'SELF_APPROVAL');
+      // An approved reconciliation can only be returned with a recorded reason.
+      if (
+        latest?.action !== 'submit' &&
+        !(latest?.action === 'approve' && input.action === 'return')
+      )
+        throw new ProductionError(
+          'PRODUCTION_CONFLICT',
+          'BALANCE_STATE_CHANGED',
+        );
+    }
+    const amounts = calculateBalance(row, data);
+    if (input.action === 'approve' && amounts.unexplained !== '0')
+      throw new ProductionError('PRODUCTION_INVALID', 'BALANCE_UNEXPLAINED');
+    const now = new Date().toISOString();
+    const event: BalanceEvent = {
+      ...input,
+      ...amounts,
+      actorId: principal.id,
+      actorName,
+      recordedAt: now,
+    };
+    const updated = await this.database.transaction(async (tx) => {
+      await lockSlagPeriod(tx, subjectId, text(row.reportDate));
+      return tx.repository('prdShiftReports').updateOne({
+        filter: { id, status: 'confirmed', version: input.version },
+        values: {
+          balanceHistory: [...history, event],
+          version: input.version + 1,
+          updatedBy: principal.id,
+          updatedAt: now,
+        } as never,
+      });
+    });
+    if (!updated.record)
+      throw new ProductionError('PRODUCTION_CONFLICT', 'VERSION_CONFLICT');
+    return {
+      version: input.version + 1,
+      balance: balanceSummary(updated.record),
+    };
   }
 
   async createShiftReport(
@@ -3704,6 +4040,7 @@ export class ProductionService {
           version: input.version + 1,
           updatedBy: principal.id,
           updatedAt: now,
+          balanceHistory: null,
           correctionHistory: [
             ...history,
             {
@@ -3713,6 +4050,7 @@ export class ProductionService {
               reason: input.reason,
               confirmedBy: text(row.confirmedBy) || null,
               confirmedAt: text(row.confirmedAt) || null,
+              balanceHistory: balanceHistory(row),
               values: {
                 processedQuantity: text(row.processedQuantity),
                 metalQuantity: text(row.metalQuantity),

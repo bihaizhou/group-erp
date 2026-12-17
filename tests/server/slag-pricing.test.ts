@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
 import { createAppTest } from '@nocobase/app-testing/server';
 import { createStandaloneServer } from '../../server/standalone.js';
@@ -91,6 +91,50 @@ test('pending intake blocks close until exactly one settlement, zero contract is
     pricingState: 'priced',
     amount: '0.00',
   });
+  const generate = () =>
+    post('/finance/vouchers/generate', { subjectId, period });
+  const created = await generate();
+  expect(created.status).toBe(200);
+  const drafts = (await created.json()).data.items;
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]).toMatchObject({
+    sourceType: 'disposal_fee',
+    status: 'draft',
+  });
+  const draftId = drafts[0].id;
+  const vouchers = database.repository('finVouchers');
+  const lines = database.repository('finVoucherLines');
+  expect(await lines.count({ filter: { voucherId: draftId } })).toBe(2);
+  const preserved = [];
+  for (const [status, sourceType] of [
+    ['draft', 'manual'],
+    ['exported', 'raw_slag_purchase'],
+    ['posted', 'sales_receivable'],
+  ]) {
+    const id = randomUUID();
+    await vouchers.createOne({
+      values: {
+        ...drafts[0],
+        id,
+        status,
+        sourceType,
+        voucherNo: 'PZ-202612-000' + (preserved.length + 2),
+      },
+    });
+    preserved.push(id);
+  }
+  const voided = await post('/slag/weighbills/' + first.id + '/void', {
+    reason: '取消入厂记录',
+  });
+  expect(voided.status).toBe(200);
+  const regenerated = await generate();
+  expect(regenerated.status).toBe(200);
+  expect((await regenerated.json()).data.generated).toBe(0);
+  expect(await vouchers.exists({ filter: { id: draftId } })).toBe(false);
+  expect(await lines.count({ filter: { voucherId: draftId } })).toBe(0);
+  for (const id of preserved) {
+    expect(await vouchers.exists({ filter: { id } })).toBe(true);
+  }
   expect((await record('2026-12-18')).pricingState).toBe('pending');
   expect(
     ['2024-02', '2025-02', '2026-04', '2026-12'].map(voucherMonthEnd),

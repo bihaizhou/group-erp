@@ -549,6 +549,34 @@ test('issue reassign uses the frozen position selectors only after all current r
   expect(row.status).toBe('approved');
 });
 
+test('a reviewer retry after losing the issue decision response confirms the single saved outcome', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database);
+  await f.rules();
+  for (const decision of ['return', 'approve']) {
+    const row = await f.fire(await f.draft(), 'submit');
+    const url = `/requisitions/requests/${row.id}/${decision}`;
+    const body = mutation(row);
+    const request = () => send(f.reviewer.session, url, body);
+    const first = await request();
+    expect(first.status).toBe(200);
+    const result = (await first.json()).data;
+    const retry = await request();
+    const replay = await retry.json();
+    expect(retry.status, decision).toBe(200);
+    expect(replay.data).toMatchObject({
+      id: result.id,
+      revision: result.revision,
+      status: decision === 'approve' ? 'approved' : 'draft',
+    });
+    expect(await database.repository('supplyChainAudit').count({
+      filter: { recordId: row.id, operation: decision },
+    })).toBe(1);
+  }
+});
+
 test('PostgreSQL: competing issue review decisions overlap on two connections and commit once', async ({
   testApp,
   database,

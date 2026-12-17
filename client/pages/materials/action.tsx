@@ -41,11 +41,14 @@ export default function MaterialAction() {
     params = useParams(),
     kind = params.linkedSkuId ? 'skus' : kindFromPath(location.pathname),
     transition = params.transition ?? '',
+    permission = useMaterialCan(kind, actionPermission(kind, transition)),
     record = useMaterialRecord(
       kind,
-      params.linkedSkuId ?? params.sourceRequestId ?? params.recordId,
-    ),
-    permission = useMaterialCan(kind, actionPermission(kind, transition));
+      permission.can
+        ? (params.linkedSkuId ?? params.sourceRequestId ?? params.recordId)
+        : undefined,
+    );
+  if (permission.isPending) return <Loading />;
   return (
     <Action
       key={`${kind}-${params.linkedSkuId ?? params.recordId ?? params.sourceRequestId}-${transition}`}
@@ -105,7 +108,7 @@ function Action({
     kind,
     q,
     sku ? [sku] : [],
-    transition === 'resolve',
+    permitted && transition === 'resolve',
   );
   const catalog = useMaterialRecord('skus', sku || undefined, true);
   const material = catalog.data?.data as
@@ -201,7 +204,11 @@ function Action({
       setBusy(false);
     }
   };
-  const buttons = (
+  const buttons = !allowed ? (
+    <Button variant='outline' onClick={exit}>
+      {t('materials.cancel')}
+    </Button>
+  ) : (
     <>
       <Button variant='outline' disabled={busy} onClick={exit}>
         {t('materials.cancel')}
@@ -225,7 +232,9 @@ function Action({
       </Button>
     </>
   );
-  const content = loadError ? (
+  const content = !permitted ? (
+    <p>{t('materials.actionUnavailable')}</p>
+  ) : loadError ? (
     <ErrorNotice error={loadError} />
   ) : !row ? (
     <Loading />
@@ -343,12 +352,14 @@ function Action({
           ) : null}
         </>
       ) : null}
-      <PurchaseReferenceNotice
-        domain='materials'
-        kind={kind}
-        id={row?.id}
-        busy={busy}
-      />
+      {!error && (
+        <PurchaseReferenceNotice
+          domain='materials'
+          kind={kind}
+          id={row?.id}
+          busy={busy}
+        />
+      )}
       <Field data-invalid={invalid && !reason.trim()}>
         <FieldLabel htmlFor='material-action-reason'>
           {t('materials.fields.reason')} *
@@ -368,7 +379,13 @@ function Action({
       </Field>
     </form>
   );
-  return ['deactivate', 'withdraw'].includes(transition) ? (
+  const title = row?.name && permitted
+    ? t('materials.actionTitle', {
+        action: t(`materials.transitions.${transition}`),
+        name: row.name,
+      })
+    : t('materials.detail');
+  return allowed && ['deactivate', 'withdraw'].includes(transition) ? (
     <AlertDialog
       open
       onOpenChange={(open) => {
@@ -377,12 +394,7 @@ function Action({
     >
       <AlertDialogContent className='flex flex-col overflow-y-hidden'>
         <AlertDialogHeader className='shrink-0'>
-          <AlertDialogTitle>
-            {t('materials.actionTitle', {
-              action: t(`materials.transitions.${transition}`),
-              name: row?.name ?? '',
-            })}
-          </AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
             {t('materials.actionConsequence')}
           </AlertDialogDescription>
@@ -393,10 +405,7 @@ function Action({
     </AlertDialog>
   ) : (
     <RouteDialog
-      title={t('materials.actionTitle', {
-        action: t(`materials.transitions.${transition}`),
-        name: row?.name ?? '',
-      })}
+      title={title}
       beforeClose={() => !busy}
       footer={buttons}
     >

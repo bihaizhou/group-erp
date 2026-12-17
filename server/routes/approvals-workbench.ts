@@ -29,11 +29,11 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { currentCompanyForUser } from '../providers/company-identity.js';
 import { executionResourceIds } from '../providers/execution-resources.js';
-import {
-  recordFinanceAudit,
-  recordSystemAudit,
-} from '../providers/finance-governance.js';
+import { recordSystemAudit } from '../providers/finance-governance.js';
+import { inAppDeliveryId } from '../providers/in-app-delivery-id.js';
+import { decidePeriodReopen } from '../providers/period-reopen-service.js';
 import { isSuperAdmin } from '../providers/super-admin.js';
+import { businessDate } from '../providers/business-date.js';
 import {
   addSignerToApprovalTask,
   checkIntermediateStageGate,
@@ -146,6 +146,7 @@ export interface PendingApprovalItem {
     | 'none';
   workflow?: {
     instanceId: string;
+    supportsPeriodStageCheck?: boolean;
     currentStageIndex: number;
     totalStages: number;
     currentStageName: string;
@@ -184,6 +185,7 @@ const proxyDecisionBody = z.strictObject({
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
   decision: z.enum(['approve', 'reject']),
+  expectedStageIndex: z.number().int().nonnegative().optional(),
   reason: z.string().trim().min(1).max(1000),
 });
 
@@ -1276,9 +1278,22 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           if (evalRes.enforceStageAssignment && !evalRes.isAssigned) {
             continue;
           }
+          if (item.domain === 'period_reopen') {
+            const signer = currentApprovers.includes(userId)
+              ? userId
+              : evalRes.matchedDelegatorId ?? userId;
+            if (!evalRes.isAssigned ||
+                (!callerIsRoot && text(inst.initiatorUserId) === userId) ||
+                stages[currentIdx]?.decisions.some(
+                  (decision) => (decision.onBehalfOfUserId || decision.userId) === signer,
+                )) {
+              continue;
+            }
+          }
           const slaDueAt = text(inst.slaDueAt) || null;
           item.workflow = {
             instanceId: text(inst.id),
+            ...(item.domain === 'period_reopen' ? { supportsPeriodStageCheck: true } : {}),
             currentStageIndex: currentIdx,
             totalStages,
             currentStageName: evalRes.stageName,
@@ -1561,6 +1576,13 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', stageAdvanceBody),
       async (c) => {
         const input = c.req.valid('json');
+        // Legacy inbox clients call the document endpoint when this preflight
+        // returns false. Finance records the vote there, including countersigns.
+        if (input.domain === 'period_reopen') {
+          return c.json({
+            data: { stageAdvanced: false, readyForFinalApprove: true },
+          });
+        }
         const user = c.get('auth')!.user;
         const gate = await checkIntermediateStageGate(
           database,
@@ -1694,6 +1716,39 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         const detailUrl = text(inst.detailUrl) || '/inbox?tab=approvals';
         const initiatorUserId = text(inst.initiatorUserId) || null;
 
+        if (input.domain === 'period_reopen') {
+          const existing = await database.repository('finPeriods').findOne({
+            filter: { id: input.entityId },
+          });
+          if (!existing) {
+            throw new ApiError({
+              status: 'NOT_FOUND',
+              domain: 'approvals',
+              reason: 'PERIOD_NOT_FOUND',
+              message: '目标会计期间记录不存在。',
+            });
+          }
+          const data = await decidePeriodReopen(database, {
+            existing,
+            userId,
+            actorName,
+            userIsRoot: callerIsRoot,
+            input: {
+              ...input,
+              expectedStageIndex: input.expectedStageIndex ?? currentIdx,
+            },
+            inAppStore,
+            proxy: true,
+          });
+          return c.json({
+            data: {
+              ...data,
+              nextStageName: data.nextStageName ?? null,
+              completed: data.status !== 'reopen_pending',
+            },
+          });
+        }
+
         await recordSystemAudit(database, {
           subjectId,
           module: 'approvals',
@@ -1776,51 +1831,6 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               voidedAt: now.toISOString(),
               updatedAt: now.toISOString(),
             } as never,
-          });
-        } else if (input.domain === 'period_reopen') {
-          const periodRow = (await database
-            .repository('finPeriods')
-            .findOne({ filter: { id: input.entityId } })
-            .catch(() => null)) as Row | null;
-          if (!periodRow) {
-            throw new ApiError({
-              status: 'NOT_FOUND',
-              domain: 'approvals',
-              reason: 'PERIOD_NOT_FOUND',
-              message: '目标会计期间记录不存在。',
-            });
-          }
-          const nextStatus = input.decision === 'approve' ? 'open' : 'closed';
-          await database.repository('finPeriods').updateOne({
-            filter: { id: input.entityId },
-            values: {
-              status: nextStatus,
-              ...(input.decision === 'approve'
-                ? {
-                    reopenedBy: userId,
-                    reopenedAt: now.toISOString(),
-                  }
-                : {
-                    reason: input.reason ? `反结账驳回：${input.reason}` : null,
-                  }),
-              updatedAt: now.toISOString(),
-            } as never,
-          });
-          const updatedPeriod = await database
-            .repository('finPeriods')
-            .findOne({ filter: { id: input.entityId } })
-            .catch(() => null);
-          await recordFinanceAudit(database, {
-            subjectId: text(periodRow.subjectId) || subjectId || '',
-            entityType: 'period',
-            entityId: input.entityId,
-            entityNo: text(periodRow.period) || code,
-            action:
-              input.decision === 'approve' ? 'reopen_period' : 'reject_reopen',
-            actorId: userId,
-            reason: input.reason,
-            before: periodRow,
-            after: updatedPeriod,
           });
         } else {
           throw new ApiError({
@@ -2468,7 +2478,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               mentioned.map((recipientId) =>
                 store
                   .deliver({
-                    deliveryId: `comment-mention:${id}:${recipientId}`,
+                    deliveryId: inAppDeliveryId(
+                      `comment-mention:${id}:${recipientId}`,
+                    ),
                     notificationId: randomUUID(),
                     userId: recipientId,
                     createdAt: now,
@@ -3036,13 +3048,13 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             id,
             subjectId,
             unitId: null,
-            source: 'self_report',
+            source: 'report',
             level: input.level,
             description: input.description,
             location: input.location,
-            discoveredAt: nowIso.slice(0, 10),
+            discoveredAt: businessDate(timeZone, new Date(nowIso)),
             ownerId: null,
-            ownerName: actorName,
+            ownerName: '',
             dueAt: null,
             sourceRef: null,
             inspectorId: null,

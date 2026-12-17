@@ -691,6 +691,28 @@ test('serializes competing decisions to one committed task outcome (SQLite, not 
   ).toBe(3);
 });
 
+test('a reviewer retry after returning a purchase request confirms the original source reset', async ({
+  testApp,
+  database,
+}) => {
+  const f = await fixture(testApp, database);
+  await f.saveRules();
+  const row = await f.fire(await f.draft(), 'submit');
+  const url = `/procurement/requests/${row.id}/return`;
+  const body = mutation(row);
+  const first = await send(f.reviewer.session, url, body);
+  expect(first.status).toBe(200);
+  const result = (await first.json()).data;
+  const retry = await send(f.reviewer.session, url, body);
+  expect(retry.status).toBe(200);
+  expect((await retry.json()).data).toEqual(result);
+  expect(
+    await database.repository('supplyChainAudit').count({
+      filter: { recordId: row.id, operation: 'return' },
+    }),
+  ).toBe(1);
+});
+
 test('PostgreSQL: competing decisions overlap on distinct backend connections and commit one complete outcome', async ({
   testApp,
   database,

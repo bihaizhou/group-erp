@@ -1,4 +1,5 @@
 export const hse = {
+  pendingAssignment: 'Unassigned',
   settings: 'HSE settings',
   title: 'HSE',
   overview: 'HSE overview',
@@ -274,6 +275,7 @@ export const hse = {
     fatality: 'Fatality',
   },
   hazardSource: {
+    self_report: 'Employee report',
     inspection: 'Inspection',
     walkthrough: 'Walkthrough',
     report: 'Employee report',

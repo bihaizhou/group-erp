@@ -36,6 +36,7 @@ interface SourceContext {
   request: Demand;
   sources: Source[];
   readonly: boolean;
+  canReadHistory: boolean;
   current: boolean;
   capabilities?: SourceCapabilities;
 }
@@ -71,6 +72,8 @@ export function DemandGovernance({
         domain,
         request,
         readonly,
+        canReadHistory:
+          !sources.error && sources.data?.meta?.canReadHistory === true,
         current,
         sources: sources.data?.data ?? [],
         capabilities: caps.data?.data,
@@ -116,7 +119,7 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
     { t } = useTranslation(),
     location = useLocation(),
     { session } = useAuthentication();
-  if (!ctx) return null;
+  if (!ctx || (ctx.readonly && !ctx.canReadHistory)) return null;
   const source = ctx.readonly
     ? undefined
     : ctx.sources.find((s) => s.id === line.activeSourceLinkId);
@@ -240,11 +243,13 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
             })}
         </div>
       )}
-      <SourceHistory
-        domain={ctx.domain}
-        requestId={ctx.request.id}
-        lineId={line.id}
-      />
+      {ctx.canReadHistory && (
+        <SourceHistory
+          domain={ctx.domain}
+          requestId={ctx.request.id}
+          lineId={line.id}
+        />
+      )}
     </div>
   );
 }

@@ -44,6 +44,19 @@ export const executionPages = [
   },
 ] as const;
 export type ExecutionPage = (typeof executionPages)[number];
+// A child form loads its own source document. Its parent should not fetch
+// history and versions until it is visible again. Dialogs keep the detail.
+export function executionDetailCovered(pathname: string, detailPath: string) {
+  const parent = detailPath.replace(/\/$/u, '');
+  if (!pathname.startsWith(`${parent}/`)) return false;
+  const child = pathname.slice(parent.length + 1).replace(/\/$/u, '');
+  return (
+    /^(?:documents|versions|related)\//u.test(child) ||
+    /^(?:copy|edit)$/u.test(child) ||
+    /^(?:receipts|shipments|dispatch|receive|discrepancy|reversal|returns)\/new$/u.test(child)
+  );
+}
+
 export const pageFor = (pathname: string) => {
   const child = /\/(receipts|shipments|documents)\/(?!new(?:\/|$))[^/]+/u.exec(
     pathname,
@@ -51,7 +64,11 @@ export const pageFor = (pathname: string) => {
   if (child)
     return executionPages.find(
       (page) =>
-        page.kind === (child[1] === 'shipments' ? 'outbounds' : 'inbounds'),
+        page.kind ===
+        (child[1] === 'shipments' ||
+        (child[1] === 'documents' && pathname.startsWith('/functions/sales/orders/'))
+          ? 'outbounds'
+          : 'inbounds'),
     )!;
   return executionPages.find(
     (page) => pathname === page.base || pathname.startsWith(`${page.base}/`),
@@ -61,6 +78,37 @@ export const isOrder = (page: ExecutionPage) =>
   page.kind === 'purchaseOrders' || page.kind === 'salesOrders';
 export const isWarehouse = (page: ExecutionPage) =>
   page.kind === 'inbounds' || page.kind === 'outbounds';
+
+export const canCopyExecution = (page: ExecutionPage, status?: string) =>
+  (page.kind !== 'stockCounts' && page.kind !== 'stockTransfers') ||
+  status === 'cancelled';
+
+export const sourceIsExhausted = (
+  lines: ReadonlyArray<Pick<SourceLine, 'remainingQuantity'>>,
+) => lines.length > 0 && lines.every((item) => /^0(?:\.0+)?$/.test(item.remainingQuantity));
+
+// The router shares child paths across lists. A stale link must follow the
+// same rules as the actions on the actual source document.
+export function canStartDocument(
+  parent: ExecutionPage,
+  operation: string,
+  source: { status: string; kind?: string | null },
+) {
+  if (isOrder(parent)) {
+    return source.status === 'approved' &&
+      operation === (parent.kind === 'purchaseOrders' ? 'receipts' : 'shipments');
+  }
+  if (parent.kind === 'stockTransfers') {
+    return source.status === 'approved' &&
+      ['dispatch', 'receive', 'discrepancy'].includes(operation);
+  }
+  if (!isWarehouse(parent) || source.status !== 'posted' || !source.kind)
+    return false;
+  return operation === 'reversal'
+    ? source.kind !== 'reversal'
+    : operation === 'returns' &&
+        ['purchaseReceipt', 'salesShipment', 'issue'].includes(source.kind);
+}
 export const inboundKinds = [
   'purchaseReceipt',
   'productionReceipt',
@@ -123,6 +171,17 @@ export interface Page<T> {
     total: number;
     businessDate?: string;
   };
+}
+// A link may point beyond the first page. Only a complete version list
+// proves that a version is absent, including on exempt warehouse receipts.
+export function missingExecutionVersion(
+  versions: Page<{ id: string }> | undefined,
+  versionId: string | undefined,
+) {
+  return !!versionId && !!versions &&
+    versions.meta.page === 1 &&
+    versions.data.length === versions.meta.total &&
+    !versions.data.some((version) => version.id === versionId);
 }
 export interface Selection {
   kind: 'known';
@@ -358,6 +417,12 @@ export function lineFacts(line: StoredLine) {
         : undefined,
   };
 }
+export function exceedsReleaseBalance(quantity: string, remaining?: string) {
+  const entered = amount(quantity);
+  const balance = amount(remaining);
+  return entered !== undefined && balance !== undefined && entered > balance;
+}
+
 export function quantityDifference(
   actual: string | null | undefined,
   baseline: string | undefined,
@@ -587,6 +652,22 @@ export function recordDraft(row: ExecutionRecord): Draft {
   }
   return value;
 }
+export function copiedLines(page: ExecutionPage, lines: InputLine[]): InputLine[] {
+  if (page.kind === 'stockCounts') return [];
+  return lines.map((line) => ({
+    ...line,
+    id: randomUuid(),
+    // The old order still owns its demand. A copy must claim a new allocation.
+    ...(page.kind === 'purchaseOrders' ? { allocations: [] } : {}),
+  }));
+}
+
+export function unchangedCopyQuantity(line: InputLine, baseline: InputLine[]) {
+  if (!line.selection || line.allocations?.length) return false;
+  const original = baseline.find((entry) => entry.id === line.id);
+  return !!original && same(original.selection, line.selection);
+}
+
 export function requestContent(page: ExecutionPage, draft: Draft) {
   const common = {
     subjectId: draft.subjectId,

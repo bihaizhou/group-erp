@@ -21,10 +21,15 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import type { ComponentType, ReactElement } from 'react';
+import type { ComponentType, ReactElement, ReactNode } from 'react';
 import { Outlet, MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  createAppSidebarPreferenceStore,
+  SidebarPreferenceProvider,
+} from '../../client/layouts/use-sidebar-preference.js';
+import enUS from '../../client/locales/en-US.js';
 import { AppRouter } from '../../client/routing/app-router.tsx';
 import { AppThemeProvider } from '../../client/theme/index.ts';
 
@@ -35,6 +40,13 @@ const sidebar = (): HTMLElement =>
   document.querySelector<HTMLElement>('[data-slot=sidebar]') ?? document.body;
 const findSidebarLink = (name: string): Promise<HTMLElement> =>
   waitFor(() => within(sidebar()).getByRole('link', { name }));
+
+vi.mock('@nocobase/app-plugin-agents/client/chat', () => ({
+  ChatProvider: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('../../client/agents/floating-chat.js', () => ({
+  FloatingChat: () => null,
+}));
 
 describe('application shell', () => {
   beforeEach(() => {
@@ -83,14 +95,9 @@ describe('application shell', () => {
     expect(
       screen.queryByRole('link', { name: 'Settings' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText('AI builds freely.')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'NocoBase' })).toHaveAttribute(
-      'href',
-      'https://www.nocobase.com',
-    );
-    expect(
-      screen.getByText('NocoBase', { selector: 'a' }).parentElement,
-    ).toHaveTextContent('NocoBase keeps it reliable.');
+    expect(screen.getByText(enUS.shell.buildFreely)).toBeVisible();
+    expect(screen.getByText(enUS.shell.reliability)).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'NocoBase' })).toBeNull();
     expect(screen.getByText('Default Template')).toHaveClass('truncate');
     expect(screen.getByText('v0.0.0')).toHaveClass('truncate');
     // shadcn's edge rail, with a translated label in place of its built-in one.
@@ -197,7 +204,7 @@ describe('application shell', () => {
     ).toHaveAttribute('aria-pressed', 'true');
     // The footer keeps only its shield; focusing it shows the slogan, name and version.
     const footerIcon = screen.getByRole('img', {
-      name: 'AI builds freely. NocoBase keeps it reliable. Default Template v0.0.0',
+      name: `${enUS.shell.buildFreely} ${enUS.shell.reliability} Default Template v0.0.0`,
     });
     act(() => footerIcon.focus());
     expect(
@@ -305,7 +312,11 @@ function renderApplication(
       <AuthenticationProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
           <AppThemeProvider>
-            <AppRouter clientRoutes={clientRoutes} />
+            <SidebarPreferenceProvider
+              value={createAppSidebarPreferenceStore('/main')}
+            >
+              <AppRouter clientRoutes={clientRoutes} />
+            </SidebarPreferenceProvider>
           </AppThemeProvider>
         </MemoryRouter>
       </AuthenticationProvider>
@@ -318,7 +329,7 @@ function createTestAuthClient(authenticated: boolean) {
     getSession: vi.fn().mockResolvedValue({
       data: authenticated
         ? {
-            session: null,
+            session: { id: 'session-1' },
             user: {
               email: 'alice@example.com',
               id: '1',

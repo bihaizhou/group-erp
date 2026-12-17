@@ -1,4 +1,10 @@
 export const execution = {
+  missingVersion: '无法查看此审核版本',
+  missingVersionHint: '请返回详情，从审核版本列表重新选择。免审单据可能没有审核版本。',
+  inapplicable: '当前单据无法办理这项业务',
+  inapplicableHint: '单据类型或当前状态不符合要求。请返回详情，查看当前可用的操作。',
+  noSourceRecord: '没有可显示的来源明细',
+  noSourceRecordHint: '请返回单据详情，检查关联记录和来源行。',
   customerActions: {
     read: '查看客户',
     create: '新建客户',
@@ -142,6 +148,8 @@ export const execution = {
   noCount: '尚未开始盘库',
   noCountHint: '开始后会冻结整仓并载入账面物料，随后逐项填写实盘数量。',
   noSelection: '尚未选择本次明细',
+  noRemaining: '来源单据已无可办理余量',
+  noRemainingHint: '请返回来源单据，查看已办理的明细和关联仓单。',
   noSelectionHint: '勾选上方可办理的物料，或添加已确认物料。',
   noHistory: '暂无历史记录',
   noHistoryHint: '新建、提交、审核与过账等操作会记录在这里。',
@@ -193,6 +201,8 @@ export const execution = {
   precision: '数量的小数位必须符合所选单位精度。',
   overflow: '数量超出支持范围。',
   quantityInvalid: '请输入符合精度的有效数量。',
+  releaseOverBalance: '释放数量不能超过剩余预留量，请核对上方数量。',
+  copyCancelledOnly: '只可复制已取消的盘点单或调拨单。请返回列表，选择已取消的单据或直接新建。',
   referenceQuantityRequired:
     '此单位按参考换算，请填写实收或应收的基准单位数量。',
   varianceExceeded: '基准数量与理论值偏差超过允差，请复核地磅和清点结果。',
@@ -248,6 +258,8 @@ export const execution = {
   sourceChannel_device: '设备采集',
   allocations: '批准需求分配',
   demandSource: '需求来源',
+  copyDemandHint:
+    '已带入原单物料和价格。请重新选择仍有余量的采购申请。首次引入相同物料和单位时，未修改的数量会按新申请更新。',
   demandSourceHint:
     '订单必须说明需求从哪里来：分配已批准的采购申请，或标记为临时采购并写明原因。',
   demandFromRequest: '来自采购申请',
@@ -473,7 +485,15 @@ export const execution = {
     paymentAmount: '回款金额',
     paidAt: '回款日期',
     method: '回款方式',
-    reference: '参考号',
+    reference: '银行流水号或收据号',
+    referenceHint:
+      '请按凭据填写。重试或换设备时沿用原编号，另一笔回款请填写对应的新编号。',
+    receipt: '回执号 {{id}}',
+    alreadyRegistered:
+      '此编号已登记，{{date}} 收款 {{amount}} {{currency}}。请核对回执号 {{id}}。',
+    referenceConflict:
+      '该编号与已有回款不符，请核对金额、日期、收款方式及原始凭据。',
+    recovered: '已核对原回执，未重复入账。',
     note: '备注',
     saved: '回款已登记。',
     pricedMissing: '该订单行在过账时没有单价，应收金额暂为 0.00。',

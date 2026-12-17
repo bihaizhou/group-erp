@@ -259,7 +259,7 @@ export default function ProductionDowntimePage() {
         </p>
       ) : null}
 
-      <div className='grid gap-3 sm:grid-cols-3'>
+      <div className='grid grid-cols-3 gap-2 sm:gap-3 max-sm:[&_[data-slot=card-header]]:px-2 max-sm:[&_[data-slot=card-header]]:py-0'>
         <Card>
           <CardHeader>
             <CardDescription>{t('production.downtimeOpen')}</CardDescription>
@@ -292,8 +292,8 @@ export default function ProductionDowntimePage() {
           </CardTitle>
           <CardDescription>{t('production.downtimeListHint')}</CardDescription>
         </CardHeader>
-        <div className='overflow-x-auto px-6 pb-6'>
-          <table className='w-full text-sm'>
+        <div className='overflow-x-auto pb-4 sm:px-6 sm:pb-6'>
+          <table data-mobile-ledger className='w-full text-sm'>
             <thead>
               <tr className='border-b text-left'>
                 {showField('startedAt') ? (

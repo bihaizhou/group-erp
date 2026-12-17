@@ -19,7 +19,8 @@ import {
 } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { randomUuid } from '#lib/random-id';
-import type { Capabilities, Page, IssueRequest } from './model.js';
+import { demandQueryKey, invalidateDemandQueries } from '#lib/demand-route-queries';
+import type { Capabilities, IssueRequest } from './model.js';
 export const ui = (key: string) => `requisitions.requestUi.${key}`;
 export function useIssueCan(action: string, settings = false) {
   return useCan({
@@ -35,22 +36,31 @@ export function useIssueQuery<T>(
   query: Record<string, string | number> = {},
   enabled = true,
   previous = false,
+  pageKey?: string,
 ) {
   const api = useApiClient(),
     cache = useQueryClient();
   const result = useQuery({
-    queryKey: ['issue', path, query],
+    queryKey: demandQueryKey('issue', path, query, pageKey),
     enabled,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnMount: 'always',
     queryFn: ({ signal }) =>
-      api.request<T>({ path: `requisitions/${path}`, query, signal }),
+      api.request<T>({
+        path: `requisitions/${path}`,
+        query,
+        headers: pageKey ? { 'x-page-key': pageKey } : undefined,
+        signal,
+      }),
     placeholderData: previous
       ? (old, previousQuery) => {
           const prior = previousQuery?.queryKey[2] as
             Record<string, string | number> | undefined;
-          return prior?.subjectId === query.subjectId ? old : undefined;
+          return prior?.subjectId === query.subjectId &&
+            previousQuery?.queryKey[3] === pageKey
+            ? old
+            : undefined;
         }
       : undefined,
   });
@@ -66,7 +76,7 @@ export function useIssueQuery<T>(
       });
   }, [cache, path, result.error, result.errorUpdatedAt]);
   const retained = useRetainedQueryData(
-    JSON.stringify([path, query.subjectId, query.kind]),
+    JSON.stringify([path, query.subjectId, query.kind, pageKey]),
     result,
     previous && enabled,
   );
@@ -77,8 +87,8 @@ export function useIssueQuery<T>(
     isPlaceholderData: result.isPlaceholderData || retained.isStaleFallback,
   };
 }
-export const useRequest = (id?: string) =>
-  useIssueQuery<{ data: IssueRequest }>(`requests/${id}`, {}, !!id);
+export const useRequest = (id?: string, pageKey?: string) =>
+  useIssueQuery<{ data: IssueRequest }>(`requests/${id}`, {}, !!id, false, pageKey);
 export const useCapabilities = (id?: string) =>
   useIssueQuery<{ data: Capabilities }>(
     `requests/${id}/capabilities`,
@@ -87,71 +97,7 @@ export const useCapabilities = (id?: string) =>
   );
 export function useIssueRefresh() {
   const cache = useQueryClient();
-  return (saved?: IssueRequest, created = false) => {
-    if (saved) {
-      const detailKey = ['issue', `requests/${saved.id}`, {}];
-      const previous = cache.getQueryData<{ data: IssueRequest }>(
-        detailKey,
-      )?.data;
-      cache.setQueryData(detailKey, { data: saved });
-      for (const query of cache
-        .getQueryCache()
-        .findAll({ queryKey: ['issue', 'requests'] })) {
-        const old = query.state.data as Page<IssueRequest> | undefined;
-        if (!old) continue;
-        const params = query.queryKey[2] as Record<string, string | number>;
-        const exists = old.data.some((row) => row.id === saved.id);
-        // When the previous page has no evidence of ownership, let the server
-        // resolve a mine-only filter rather than inserting someone else's request.
-        if (params.mine === 'true' && !exists && !created) continue;
-        const term = String(params.q ?? '')
-          .normalize('NFKC')
-          .toLowerCase();
-        const matches = (row: IssueRequest) =>
-          params.subjectId === row.subjectId &&
-          (!params.status || params.status === row.status) &&
-          (!params.identification ||
-            params.identification === row.identificationStatus) &&
-          (!term ||
-            [row.code, row.usage, row.notes].some((v) =>
-              v.normalize('NFKC').toLowerCase().includes(term),
-            )) &&
-          (!params.neededFrom ||
-            (!!row.neededOn && row.neededOn >= String(params.neededFrom))) &&
-          (!params.neededTo ||
-            (!!row.neededOn && row.neededOn <= String(params.neededTo)));
-        const nextMatches = matches(saved),
-          beforeMatches = created
-            ? false
-            : previous
-              ? matches(previous)
-              : exists || nextMatches;
-        let data = old.data.flatMap((row) =>
-          row.id === saved.id ? (nextMatches ? [saved] : []) : [row],
-        );
-        const total = Math.max(
-          0,
-          old.meta.total + Number(nextMatches) - Number(beforeMatches),
-        );
-        if (
-          !exists &&
-          nextMatches &&
-          old.meta.page === 1 &&
-          (!params.orderBy || params.orderBy === '-updatedAt')
-        )
-          data = [saved, ...data].slice(0, old.meta.pageSize);
-        cache.setQueryData(query.queryKey, {
-          ...old,
-          data,
-          meta: { ...old.meta, total },
-        });
-      }
-    }
-    return cache.invalidateQueries({
-      queryKey: ['issue'],
-      refetchType: 'active',
-    });
-  };
+  return () => invalidateDemandQueries(cache, 'issue');
 }
 export function useIssueError() {
   const { t } = useTranslation();

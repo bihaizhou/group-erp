@@ -133,7 +133,10 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
                 label={t('hse.fields.location')}
                 value={hazard.location}
               />
-              <Field label={t('hse.fields.owner')} value={hazard.ownerName} />
+              <Field
+                label={t('hse.fields.owner')}
+                value={hazard.ownerId ? hazard.ownerName : t('hse.pendingAssignment')}
+              />
               {hazard.dueAt ? (
                 <Field
                   label={t('hse.fields.dueAt')}

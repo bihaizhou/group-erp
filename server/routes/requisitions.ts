@@ -569,7 +569,17 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', issueParams),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests-detail');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          pageKeyForRequest(
+            c,
+            'requisitions-requests-detail',
+            'requisitions-requests-list-edit',
+            'requisitions-requests-edit',
+            'requisitions-requests-new',
+          ),
+        );
         const data = await service.detail(
           c.req.valid('param').id,
           access(c).policies,

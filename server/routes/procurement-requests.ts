@@ -564,7 +564,17 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', purchaseParams),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), pageKeyForRequest(c, 'procurement-requests-detail', 'procurement-requests-list-edit', 'procurement-requests-edit'));
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          pageKeyForRequest(
+            c,
+            'procurement-requests-detail',
+            'procurement-requests-list-edit',
+            'procurement-requests-edit',
+            'procurement-requests-new',
+          ),
+        );
         const data = await service.detail(
           c.req.valid('param').id,
           access(c).policies,

@@ -1,7 +1,13 @@
-import { useState } from 'react';
+import {
+  matchesReceipt,
+  paymentIdentity,
+  paymentIssue,
+  receiptReference,
+} from './payment-entry.js';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
+import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { Download, Printer } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
@@ -50,6 +56,7 @@ import {
   ui,
   useExecutionQuery,
   useExecutionRefresh,
+  useRequestKey,
 } from './hooks.js';
 
 type Choice = { id: string; code: string; name: string };
@@ -81,6 +88,7 @@ type Payment = {
 };
 type Page = { data: Receivable[]; meta: { total: number } };
 type Detail = { data: Receivable & { payments: Payment[] } };
+type CollectionResponse = { data: { payment: Payment; replayed: boolean } };
 
 const tone = (status: string) =>
   status === 'paid'
@@ -124,6 +132,7 @@ export default function ReceivablesPage() {
     [pending, setPending] = useState(false),
     [exporting, setExporting] = useState(false),
     [formError, setFormError] = useState<unknown>(),
+    [paymentError, setPaymentError] = useState(''),
     api = useApiClient(),
     toast = useToaster(),
     refresh = useExecutionRefresh(),
@@ -189,32 +198,116 @@ export default function ReceivablesPage() {
     setMethod('bank_transfer');
     setReference('');
     setNote('');
-    setFormError(undefined);
+    setPaymentError('');
     setPaymentOpen(true);
   };
+  const paymentKey = useRequestKey();
+  const submittingPaymentRef = useRef(false);
+  const row = detail.data?.data;
+  const issue = paymentIssue(amount, row?.outstanding ?? '');
+  const referenceKey = receiptReference(reference);
+  const registered = referenceKey
+    ? row?.payments.find(
+        (item) => receiptReference(item.reference) === referenceKey,
+      )
+    : undefined;
+  const canSubmitPayment =
+    canWrite &&
+    !pending &&
+    !issue &&
+    Boolean(paidAt && referenceKey) &&
+    !registered;
   const submitPayment = async () => {
-    if (!amount.trim()) return;
+    if (
+      !row ||
+      row.id !== detailId ||
+      submittingPaymentRef.current ||
+      !canSubmitPayment
+    )
+      return;
+    submittingPaymentRef.current = true;
     setPending(true);
-    setFormError(undefined);
+    setPaymentError('');
     try {
-      await api.request({
-        path: `sales/receivables/${detailId}/payments`,
-        method: 'POST',
-        json: {
-          amount: amount.trim(),
-          paidAt,
-          method,
-          reference: reference.trim() || null,
-          note: note.trim() || null,
-          requestKey: createUuid(),
-        },
-      });
+      const input = {
+        amount: amount.trim(),
+        paidAt,
+        method,
+        reference: reference.trim(),
+        note: note.trim() || null,
+      };
+      const requestKey = paymentKey.for(paymentIdentity(detailId, input));
+      const path = `sales/receivables/${detailId}`;
+      let receipt: Payment;
+      let replayed = false;
+      try {
+        const result = await api.request<CollectionResponse>({
+          path: `${path}/payments`,
+          method: 'POST',
+          json: { ...input, requestKey },
+        });
+        receipt = result.data.payment;
+        replayed = result.data.replayed;
+      } catch (error) {
+        if (
+          error instanceof ApiClientError &&
+          error.status >= 400 &&
+          error.status < 500
+        ) {
+          if (
+            error.reason === 'SALES_PAYMENT_REFERENCE_CONFLICT' ||
+            error.reason === 'SALES_PAYMENT_KEY_REUSED'
+          ) {
+            setPaymentError(ui('receivables.referenceConflict'));
+            void detail.refetch();
+          } else if (error.reason === 'PERIOD_CLOSED') {
+            setPaymentError(ui('periodClosed'));
+          } else if (error.reason === 'SALES_PAYMENT_EXCEEDS') {
+            setPaymentError(ui('paymentExceeds'));
+            void detail.refetch();
+          } else {
+            setPaymentError(
+              ui(
+                error.status === 403
+                  ? 'restricted'
+                  : error.status === 401
+                    ? 'sessionEnded'
+                    : 'failed',
+              ),
+            );
+          }
+          return;
+        }
+        // A lost response is not a failed posting. Read back once without
+        // resubmitting, and only confirm a single, exact business match.
+        const check = await api.request<Detail>({ path }).catch(() => null);
+        const matches =
+          check?.data.id === detailId
+            ? check.data.payments.filter(
+                (item) => receiptReference(item.reference) === referenceKey,
+              )
+            : [];
+        if (matches.length !== 1 || !matchesReceipt(matches[0], input)) {
+          setPaymentError(
+            matches.length
+              ? ui('receivables.referenceConflict')
+              : 'handoff.retryPayment',
+          );
+          return;
+        }
+        receipt = matches[0];
+        replayed = true;
+      }
+      paymentKey.reset();
       setPaymentOpen(false);
+      toast.show({
+        type: 'success',
+        title: t(ui(replayed ? 'receivables.recovered' : 'receivables.saved')),
+        description: t(ui('receivables.receipt'), { id: receipt.id }),
+      });
       void refresh();
-      toast.show({ type: 'success', title: t(ui('receivables.saved')) });
-    } catch (error) {
-      setFormError(error);
     } finally {
+      submittingPaymentRef.current = false;
       setPending(false);
     }
   };
@@ -600,7 +693,7 @@ export default function ReceivablesPage() {
           if (!open) setDetailId('');
         }}
       >
-        <DialogContent className='sm:max-w-2xl'>
+        <DialogContent className='grid-cols-1 gap-4 sm:max-w-2xl max-sm:p-4'>
           <DialogHeader>
             <DialogTitle>{t(ui('receivables.detailTitle'))}</DialogTitle>
             <DialogDescription>
@@ -615,8 +708,18 @@ export default function ReceivablesPage() {
           ) : detail.isLoading || !detail.data ? (
             <Loading />
           ) : (
-            <div className='flex flex-col gap-5'>
-              <div className='grid grid-cols-2 gap-3 text-sm sm:grid-cols-3'>
+            <div className='flex min-w-0 flex-col gap-4'>
+              {showField('customerId') && row?.customer && (
+                <div className='rounded-lg bg-muted/50 p-3'>
+                  <div className='font-medium break-words'>{row.customer.name}</div>
+                  {showField('outstanding') && row.shipmentOutstanding != null && (
+                    <div className='mt-1 text-xs text-muted-foreground tabular-nums'>
+                      {t('handoff.shipment', {amount: formatAmount(row.shipmentOutstanding, i18n.language), currency: row.currency})}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className='grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere] sm:grid-cols-3'>
                 <div>
                   <div className='text-muted-foreground'>
                     {t(ui('receivables.document'))}
@@ -716,11 +819,11 @@ export default function ReceivablesPage() {
                 </p>
               ) : null}
               <div className='flex flex-col gap-2'>
-                <div className='flex items-center justify-between'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
                   <h3 className='text-sm font-medium'>
                     {t(ui('receivables.payments'))}
                   </h3>
-                  <div className='flex items-center gap-2'>
+                  <div className='flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:min-h-10 max-sm:[&>button]:flex-1'>
                     {canWrite && detail.data.data.status !== 'void' ? (
                       <Button size='sm' variant='outline' onClick={openEdit}>
                         {detail.data.data.priced
@@ -730,8 +833,8 @@ export default function ReceivablesPage() {
                     ) : null}
                     {canWrite &&
                     detail.data.data.status !== 'void' &&
-                    detail.data.data.outstanding !== '0' ? (
-                      <Button size='sm' onClick={openPayment}>
+                    detail.data.data.priced && Number(detail.data.data.outstanding) > 0 ? (
+                      <Button size='sm' disabled={pending || detail.isFetching} onClick={openPayment}>
                         {t(ui('receivables.registerPayment'))}
                       </Button>
                     ) : null}
@@ -742,6 +845,26 @@ export default function ReceivablesPage() {
                     {t(ui('receivables.noPayments'))}
                   </p>
                 ) : (
+                  <>
+                  <ul className='grid gap-2 sm:hidden'>
+                    {detail.data.data.payments.map(payment => (
+                      <li key={payment.id} className='rounded-lg border p-3 text-sm'>
+                        <div className='flex flex-wrap justify-between gap-1 tabular-nums'>
+                          <span>{payment.paidAt}</span>
+                          <strong>{formatAmount(payment.amount, i18n.language)} {row?.currency}</strong>
+                        </div>
+                        <div className='mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]'>
+                          {['bank_transfer', 'cash', 'other'].includes(payment.method)
+                            ? t(ui(`receivables.methods.${payment.method}`)) : payment.method}
+                          {payment.reference && ` · ${payment.reference}`}
+                        </div>
+                        <div className='mt-1 select-text text-xs text-muted-foreground [overflow-wrap:anywhere]'>
+                          {t(ui('receivables.receipt'), { id: payment.id })}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className='hidden sm:block'>
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -768,11 +891,18 @@ export default function ReceivablesPage() {
                             {formatAmount(payment.amount, i18n.language)}{' '}
                             {detail.data?.data.currency}
                           </TableCell>
-                          <TableCell>{payment.reference ?? '—'}</TableCell>
+                          <TableCell className='max-w-60 select-text whitespace-normal [overflow-wrap:anywhere]'>
+                            {payment.reference ?? '—'}
+                            <div className='text-xs text-muted-foreground'>
+                              {t(ui('receivables.receipt'), { id: payment.id })}
+                            </div>
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
+                  </div>
+                  </>
                 )}
               </div>
             </div>
@@ -848,15 +978,17 @@ export default function ReceivablesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
-        <DialogContent className='sm:max-w-md'>
+      <Dialog open={paymentOpen} onOpenChange={open => { if (!pending) setPaymentOpen(open); }}>
+        <DialogContent className='flex flex-col gap-3 overflow-hidden sm:max-w-lg max-sm:p-4'>
           <DialogHeader>
             <DialogTitle>{t(ui('receivables.registerPayment'))}</DialogTitle>
             <DialogDescription>
-              {t(ui('receivables.paymentDescription'))}
+              {showField('customerId') && row?.customer?.name}
+              {row?.sku && <span className='block text-xs'>{row.sku.name}</span>}
+              {showField('documentId') && row?.document && <span className='block break-all text-xs'>{row.document.code}</span>}
             </DialogDescription>
           </DialogHeader>
-          <div className='flex flex-col gap-4'>
+          <div className='flex min-h-0 flex-col gap-3 overflow-y-auto px-1 py-1'>
             <div className='flex flex-col gap-2'>
               <Label htmlFor='payment-amount'>
                 {t(ui('receivables.paymentAmount'))}
@@ -864,11 +996,15 @@ export default function ReceivablesPage() {
               <Input
                 id='payment-amount'
                 inputMode='decimal'
+                disabled={pending}
                 value={amount}
+                aria-invalid={Boolean(amount && issue)}
+                aria-describedby='payment-balance'
                 onChange={(event) => setAmount(event.target.value)}
               />
+              {amount && issue && <p role='alert' className='text-xs text-destructive'>{t(`handoff.${issue}`)}</p>}
               {detail.data?.data.outstanding ? (
-                <p className='text-xs text-muted-foreground tabular-nums'>
+                <p id='payment-balance' className='text-xs text-muted-foreground tabular-nums'>
                   {t(ui('receivables.outstandingHint'), {
                     amount: formatAmount(
                       detail.data.data.outstanding,
@@ -885,6 +1021,7 @@ export default function ReceivablesPage() {
               </Label>
               <DatePicker
                 id='payment-date'
+                disabled={pending}
                 label={t(ui('receivables.paidAt'))}
                 value={paidAt}
                 onChange={setPaidAt}
@@ -896,6 +1033,7 @@ export default function ReceivablesPage() {
               </Label>
               <StaticSelect
                 id='payment-method'
+                disabled={pending}
                 label={t(ui('receivables.method'))}
                 value={method}
                 onChange={setMethod}
@@ -908,32 +1046,72 @@ export default function ReceivablesPage() {
             <div className='flex flex-col gap-2'>
               <Label htmlFor='payment-reference'>
                 {t(ui('receivables.reference'))}
+                <span className='text-destructive' aria-hidden='true'>
+                  *
+                </span>
               </Label>
               <Input
                 id='payment-reference'
+                required
+                disabled={pending}
+                aria-invalid={Boolean(registered)}
+                aria-describedby='payment-reference-hint'
                 maxLength={200}
                 value={reference}
-                onChange={(event) => setReference(event.target.value)}
+                onChange={(event) => {
+                  setPaymentError('');
+                  setReference(event.target.value);
+                }}
               />
+              {registered ? (
+                <p
+                  id='payment-reference-hint'
+                  role='alert'
+                  className='text-xs text-destructive [overflow-wrap:anywhere]'
+                >
+                  {t(ui('receivables.alreadyRegistered'), {
+                    date: registered.paidAt,
+                    amount: formatAmount(registered.amount, i18n.language),
+                    currency: row?.currency,
+                    id: registered.id,
+                  })}
+                </p>
+              ) : (
+                <p
+                  id='payment-reference-hint'
+                  className='text-xs text-muted-foreground'
+                >
+                  {t(ui('receivables.referenceHint'))}
+                </p>
+              )}
             </div>
             <div className='flex flex-col gap-2'>
               <Label htmlFor='payment-note'>{t(ui('receivables.note'))}</Label>
               <Textarea
                 id='payment-note'
+                disabled={pending}
                 rows={2}
                 maxLength={500}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
-            {formError ? <ErrorNotice error={formError} /> : null}
           </div>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setPaymentOpen(false)}>
+          {paymentError && !registered ? (
+            <p role='alert' className='text-xs text-destructive'>
+              {t(paymentError)}
+            </p>
+          ) : null}
+          <DialogFooter className='shrink-0 max-sm:grid max-sm:grid-cols-2 max-sm:[&>button]:min-h-11'>
+            <Button
+              disabled={pending}
+              variant='outline'
+              onClick={() => setPaymentOpen(false)}
+            >
               {t(ui('cancel'))}
             </Button>
             <Button
-              disabled={pending || !amount.trim()}
+              disabled={!canSubmitPayment}
               onClick={() => void submitPayment()}
             >
               {t(ui('save'))}

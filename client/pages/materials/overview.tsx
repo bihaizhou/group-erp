@@ -47,9 +47,13 @@ export default function MaterialsOverviewPage() {
     resource: { type: 'composite', id: 'materials.skus' },
     action: 'read',
   });
-  const skusCreate = useCan({
+  const catalogRead = useCan({
+    resource: { type: 'composite', id: 'materials.catalog' },
+    action: 'read',
+  });
+  const skusWrite = useCan({
     resource: { type: 'composite', id: 'materials.skus' },
-    action: 'create',
+    action: 'update',
   });
   const namesRead = useCan({
     resource: { type: 'composite', id: 'materials.names' },
@@ -68,12 +72,16 @@ export default function MaterialsOverviewPage() {
     action: 'read',
   });
 
+  // Match the list's catalog fallback. The public catalog already filters out inactive SKUs.
+  const catalogOnly = !skusRead.isPending && !skusRead.can && catalogRead.can;
+  const materialPath = catalogOnly ? 'materials/catalog' : 'materials/skus';
+  const canListMaterials = skusRead.can || catalogOnly;
   const skuCount = useDashboardCount(
     'materials',
     'activeSkus',
-    'materials/skus',
-    { status: 'active' },
-    skusRead.can,
+    materialPath,
+    catalogOnly ? {} : { status: 'active' },
+    canListMaterials,
   );
   const nameCount = useDashboardCount(
     'materials',
@@ -99,9 +107,9 @@ export default function MaterialsOverviewPage() {
   const recentSkus = useDashboardList<MaterialRow>(
     'materials',
     'recentSkus',
-    'materials/skus',
+    materialPath,
     {},
-    skusRead.can,
+    canListMaterials,
   );
   const recentRequests = useDashboardList<RequestRow>(
     'materials',
@@ -115,17 +123,25 @@ export default function MaterialsOverviewPage() {
     <PageContainer>
       <PageHeader
         title={t('dashboard.materials.title')}
-        description={t('dashboard.materials.description')}
+        description={t(
+          catalogOnly && !requests.can
+            ? 'dashboard.materials.catalogOverview'
+            : 'dashboard.materials.description',
+        )}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       <DashboardMetricGrid>
-        {skusRead.can ? (
+        {canListMaterials ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.activeSkus')}
             value={skuCount.data}
             isLoading={skuCount.isPending}
             icon={PackageOpen}
-            to='/functions/warehouse/materials?status=active'
+            to={
+              catalogOnly
+                ? '/functions/warehouse/materials'
+                : '/functions/warehouse/materials?status=active'
+            }
           />
         ) : null}
         {namesRead.can ? (
@@ -157,7 +173,7 @@ export default function MaterialsOverviewPage() {
         ) : null}
       </DashboardMetricGrid>
       <div className='grid gap-4 2xl:grid-cols-2'>
-        {skusRead.can ? (
+        {canListMaterials ? (
           <DashboardTableCard
             title={t('dashboard.materials.recentSkus')}
             description={t('dashboard.materials.recentSkusDescription')}
@@ -228,9 +244,22 @@ export default function MaterialsOverviewPage() {
       </div>
       <DashboardTodoCard
         title={t('dashboard.materials.todos')}
-        description={t('dashboard.materials.todosDescription')}
+        description={t(
+          catalogOnly && !requests.can
+            ? 'materials.catalogDescription'
+            : 'dashboard.materials.todosDescription',
+        )}
         items={[
-          ...(skusCreate.can
+          ...(catalogOnly
+            ? [
+                {
+                  label: t('materials.catalog'),
+                  to: '/functions/warehouse/materials',
+                  icon: BookOpen,
+                },
+              ]
+            : []),
+          ...(skusWrite.can
             ? [
                 {
                   label: t('dashboard.materials.todo.newSku'),

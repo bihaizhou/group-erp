@@ -32,6 +32,7 @@ import {
   EmptyState,
 } from './controls.js';
 import type { Choice, ExecutionRecord, Source, Page } from './model.js';
+import { exceedsReleaseBalance, exactSourceQuantity } from './model.js';
 import type { InventoryRow } from './inventory.js';
 const base = 'warehouse/inventory';
 export default function InventoryReservation() {
@@ -57,7 +58,7 @@ export default function InventoryReservation() {
     reservation = useExecutionQuery<{ data: InventoryRow }>(
       `${base}/reservations/${reservationId}`,
       {},
-      release,
+      release && can.can,
     ),
     params = new URLSearchParams(location.search);
   const [companyId, setCompanyId] = useState(params.get('subjectId') ?? ''),
@@ -65,7 +66,7 @@ export default function InventoryReservation() {
     [kind, setKind] = useState('issue'),
     [selected, setSelected] = useState<Source>(),
     [lineId, setLineId] = useState(''),
-    [quantity, setQuantity] = useState(''),
+    [enteredQuantity, setEnteredQuantity] = useState<string>(),
     [reason, setReason] = useState(''),
     [attempted, setAttempted] = useState(false),
     [busy, setBusy] = useState(false),
@@ -101,7 +102,8 @@ export default function InventoryReservation() {
     line = current?.lines.find((value) => value.id === lineId),
     available = release
       ? reservation.data?.data.remainingQuantity
-      : line?.remainingQuantity;
+      : line?.remainingQuantity,
+    quantity = enteredQuantity ?? (release && available ? exactSourceQuantity(available) ?? '' : '');
   const company = useExecutionQuery<{ data: Choice }>(
       `${base}/companies/${subject}`,
       {},
@@ -113,7 +115,7 @@ export default function InventoryReservation() {
       !!subject && !!warehouse && can.can,
     );
   const guard = useLeaveGuard(
-      !committed && !!(selected || lineId || quantity || reason),
+      !committed && !!(selected || lineId || enteredQuantity || reason),
       busy,
       ownPath,
     ),
@@ -192,9 +194,10 @@ export default function InventoryReservation() {
       setBusy(false);
     }
   };
-  const valid =
+  const overBalance = release && exceedsReleaseBalance(quantity, available),
+    valid =
       /^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(quantity) &&
-      /[1-9]/u.test(quantity),
+      /[1-9]/u.test(quantity) && !overBalance,
     ready = release
       ? !!reservation.data
       : !!current && current.available !== false && !!line;
@@ -228,7 +231,7 @@ export default function InventoryReservation() {
         closeTo={back}
         beforeClose={() => !lockRef.current && guard.leave()}
         footer={
-          !committed && (
+          !committed && can.can && (
             <>
               <Button
                 variant='outline'
@@ -261,7 +264,7 @@ export default function InventoryReservation() {
       >
         {can.isPending ||
         (order.isPending && !!id) ||
-        (release && reservation.isPending) ? (
+        (release && can.can && reservation.isPending) ? (
           <Loading kind='form' />
         ) : !can.can ? (
           <EmptyState type='restricted' />
@@ -366,7 +369,7 @@ export default function InventoryReservation() {
                         setWarehouseId('');
                         setSelected(undefined);
                         setLineId('');
-                        setQuantity('');
+                        setEnteredQuantity('');
                       }}
                     />
                     <ReferencePicker<Choice>
@@ -380,7 +383,7 @@ export default function InventoryReservation() {
                         setWarehouseId(value);
                         setSelected(undefined);
                         setLineId('');
-                        setQuantity('');
+                        setEnteredQuantity('');
                       }}
                     />
                     <Field>
@@ -397,7 +400,7 @@ export default function InventoryReservation() {
                           setKind(value);
                           setSelected(undefined);
                           setLineId('');
-                          setQuantity('');
+                          setEnteredQuantity('');
                         }}
                       />
                     </Field>
@@ -418,7 +421,7 @@ export default function InventoryReservation() {
                       onChange={(_value, item) => {
                         setSelected(item);
                         setLineId('');
-                        setQuantity('');
+                        setEnteredQuantity('');
                       }}
                     />
                   </>
@@ -439,7 +442,7 @@ export default function InventoryReservation() {
                         const picked = (current?.lines ?? []).find(
                           (item) => item.id === value,
                         );
-                        setQuantity(
+                        setEnteredQuantity(
                           picked?.remainingQuantity &&
                             picked.remainingQuantity !== '0'
                             ? picked.remainingQuantity
@@ -474,10 +477,12 @@ export default function InventoryReservation() {
                     value={quantity}
                     disabled={busy}
                     aria-invalid={attempted && !valid}
-                    onChange={(event) => setQuantity(event.target.value)}
+                    onChange={(event) => setEnteredQuantity(event.target.value)}
                   />
                   {attempted && !valid && (
-                    <FieldError>{t(ui('quantityInvalid'))}</FieldError>
+                    <FieldError>
+                      {t(ui(overBalance ? 'releaseOverBalance' : 'quantityInvalid'))}
+                    </FieldError>
                   )}
                 </Field>
                 <Field data-invalid={attempted && !reason.trim()}>

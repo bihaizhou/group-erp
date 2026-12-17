@@ -82,6 +82,7 @@ export const fieldLabel = {
   reopenedBy: 'Reopened by',
   reopenedAt: 'Reopened at',
   correctionHistory: 'Correction history',
+  balanceHistory: 'Material balance reconciliation history',
   enteredBy: 'Entered by',
   enteredByPositionId: 'Entering position',
   equipmentId: 'Equipment',

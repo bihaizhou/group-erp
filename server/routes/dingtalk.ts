@@ -364,8 +364,16 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         const returnTo = c.req.query('returnTo') || '/';
         const safeReturn =
           returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/';
+        const nowMs = Date.now();
+        for (const [k, v] of oauthStates) {
+          if (v.expiresAt <= nowMs) oauthStates.delete(k);
+        }
+        if (oauthStates.size >= 1000) {
+          const oldest = oauthStates.keys().next().value;
+          if (oldest) oauthStates.delete(oldest);
+        }
         oauthStates.set(state, {
-          expiresAt: Date.now() + 10 * 60_000,
+          expiresAt: nowMs + 10 * 60_000,
           returnTo: safeReturn,
         });
         const origin =
@@ -1074,7 +1082,20 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       }),
       apiValidator('json', pushApprovalBody),
       async (c) => {
+        if (!(await canAdmin(c, 'assign'))) {
+          throw new ApiError({
+            status: 'PERMISSION_DENIED',
+            domain: 'dingtalk',
+            reason: 'FORBIDDEN',
+            message: '缺少手动推送钉钉审批提醒的权限。',
+          });
+        }
         const input = c.req.valid('json');
+        const safeActionPath =
+          input.actionPath.startsWith('/') &&
+          !input.actionPath.startsWith('//')
+            ? input.actionPath
+            : '/inbox?tab=approvals';
         const selfUserId = String(c.get('auth')!.user.id);
         const recipientUserIds = [
           ...new Set(
@@ -1085,6 +1106,7 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         ];
         const result = await pushApprovalReminderToDingtalk(database, {
           ...input,
+          actionPath: safeActionPath,
           recipientUserIds,
           fallbackWebhook: true,
         });

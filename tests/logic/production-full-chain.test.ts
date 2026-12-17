@@ -720,6 +720,16 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   const consumeDocumentId = feedstockMaterial?.stockDocumentId ?? undefined;
   expect(consumeDocumentId).toBeTruthy();
 
+  const checkClose = async () => {
+    const response = await send(f.admin, '/finance/periods/close', {
+      subjectId: f.a.id,
+      period: workDate.slice(0, 7),
+    });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.reason).toBe('PRODUCTION_POSTING_PENDING');
+  };
+  await checkClose();
+
   // Calling the fallback /inbound or /consume-outbound endpoints afterwards
   // must stay idempotent and return the exact same auto-generated documents.
   const inbound = await call(
@@ -789,6 +799,7 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   );
   expect(consumeCaps.actions.post?.enabled).toBe(true);
   expect(consumeCaps.actions.submit?.enabled).toBe(false);
+  await checkClose();
 
   // Security guard: manually created productionReceipt without a confirmed
   // shift-report link must still require warehouse review before posting.

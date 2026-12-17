@@ -331,7 +331,8 @@ function ActionBody({
                   {t('procurement.latest')}
                 </Button>
               )}
-            {partnerRole === 'supplier' && (
+            {partnerRole === 'supplier' &&
+              !(error instanceof ApiClientError && error.reason === 'SUPPLIER_IN_USE') && (
               <PurchaseReferenceNotice
                 domain='suppliers'
                 kind={global ? 'applicability' : 'company'}

@@ -174,13 +174,13 @@ function ActionBody({
       reason: reason.trim(),
     };
     try {
-      const response = await api.request<{ data: IssueRequest }>({
+      await api.request<{ data: IssueRequest }>({
         path: `requisitions/requests/${row.id}/${transition}`,
         method: 'POST',
         json: { ...values, requestKey: key.for(values) },
       });
       guard.complete();
-      void refresh(response.data);
+      void refresh();
       toaster.show({
         type: 'success',
         title: t(

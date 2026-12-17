@@ -5,8 +5,10 @@ import {
   maskSecret,
   verifyDingtalkCallbackSignature,
 } from '../../server/providers/dingtalk-service.js';
+import type { DatabaseManager } from '@nocobase/db';
 import {
   evaluateStageAccess,
+  expandApproversWithDelegations,
   matchesAmountTier,
 } from '../../server/providers/approval-orchestrator.js';
 import { validateSafeWebhookUrl } from '../../server/providers/im-webhook.js';
@@ -226,5 +228,57 @@ describe('Enterprise UX & DingTalk integration utilities', () => {
     });
     expect(secondCountersign.isAssigned).toBe(true);
     expect(secondCountersign.needsIntermediateAdvance).toBe(false);
+  });
+
+  it('prevents transitive delegation chaining and empty-approver delegation fallback', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const grants = [
+      {
+        id: 'd1',
+        delegatorUserId: 'mgr-a',
+        delegateUserId: 'mgr-b',
+        domains: JSON.stringify(['period_reopen']),
+        startDate: today,
+        endDate: today,
+        status: 'active',
+      },
+      {
+        id: 'd2',
+        delegatorUserId: 'mgr-b',
+        delegateUserId: 'mgr-c',
+        domains: JSON.stringify(['period_reopen']),
+        startDate: today,
+        endDate: today,
+        status: 'active',
+      },
+    ];
+    const users = [
+      { id: 'mgr-a', name: 'A' },
+      { id: 'mgr-b', name: 'B' },
+      { id: 'mgr-c', name: 'C' },
+    ];
+    const db = {
+      repository(name: string) {
+        return {
+          findMany: async () =>
+            name === 'erpApprovalDelegations'
+              ? grants
+              : name === 'user'
+                ? users
+                : [],
+        };
+      },
+    } as unknown as DatabaseManager;
+
+    const expanded = await expandApproversWithDelegations(db, 'period_reopen', [
+      'mgr-a',
+    ]);
+    expect(expanded.recipientIds).toEqual(['mgr-a', 'mgr-b']);
+    expect(expanded.delegateToDelegator.get('mgr-b')?.userId).toBe('mgr-a');
+    expect(expanded.delegateToDelegator.has('mgr-c')).toBe(false);
+
+    const empty = await expandApproversWithDelegations(db, 'period_reopen', []);
+    expect(empty.recipientIds).toEqual([]);
+    expect(empty.delegateToDelegator.size).toBe(0);
   });
 });

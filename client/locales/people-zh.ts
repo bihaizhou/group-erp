@@ -1,4 +1,5 @@
 export const people = {
+  actionUnavailable: '这条记录当前没有此操作。请关闭窗口，回到详情查看可办理事项。',
   businessDateHint:
     '集团业务日期：{{date}}（{{zone}}）。人事生效和人数统计使用此日期。',
   ownCompanyScope: '本人有效用工所属公司',

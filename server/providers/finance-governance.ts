@@ -10,6 +10,7 @@ export type FinanceAuditEntityType =
   | 'shift_report';
 
 export type FinanceAuditAction =
+  | 'attendance_backfill'
   | 'create'
   | 'settle'
   | 'reverse'
@@ -20,14 +21,17 @@ export type FinanceAuditAction =
   | 'reject_reopen'
   | 'import'
   | 'sync_po'
+  | 'purchase_return'
   | 'create_price'
   | 'update_price'
   | 'deactivate_price';
 
+export const accountingPeriodPattern = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
 export function periodOfDate(isoDate: string): string {
   const trimmed = isoDate.trim();
-  const match = /^(\d{4}-\d{2})/.exec(trimmed);
-  if (!match?.[1]) {
+  const period = trimmed.slice(0, 7);
+  if (!accountingPeriodPattern.test(period) || (trimmed.length > 7 && trimmed[7] !== '-')) {
     throw new ApiError({
       status: 'INVALID_ARGUMENT',
       domain: 'finance',
@@ -35,7 +39,7 @@ export function periodOfDate(isoDate: string): string {
       message: `无法解析业务日期对应的会计期间：${isoDate}`,
     });
   }
-  return match[1];
+  return period;
 }
 
 /**
@@ -133,19 +137,20 @@ export async function recordSystemAudit(
     before?: unknown;
     after?: unknown;
   },
+  strict = false,
 ): Promise<void> {
   try {
     await database.repository('erpSystemAuditLogs').createOne({
       values: {
         id: randomUUID(),
         subjectId: entry.subjectId ?? null,
-        module: entry.module,
-        entityType: entry.entityType,
-        entityId: entry.entityId ?? null,
-        action: entry.action,
-        actorId: entry.actorId,
-        actorName: entry.actorName ?? null,
-        summary: entry.summary ?? null,
+        module: entry.module.slice(0, 64),
+        entityType: entry.entityType.slice(0, 64),
+        entityId: entry.entityId ? entry.entityId.slice(0, 64) : null,
+        action: entry.action.slice(0, 64),
+        actorId: entry.actorId.slice(0, 64),
+        actorName: entry.actorName ? entry.actorName.slice(0, 128) : null,
+        summary: entry.summary ? entry.summary.slice(0, 512) : null,
         beforeSnapshot:
           entry.before === undefined ? null : JSON.stringify(entry.before),
         afterSnapshot:
@@ -154,6 +159,7 @@ export async function recordSystemAudit(
       } as never,
     });
   } catch (err) {
+    if (strict || 'dialect' in database) throw err;
     const message = err instanceof Error ? err.message : String(err);
     if (
       !message.includes('erpSystemAuditLogs') &&

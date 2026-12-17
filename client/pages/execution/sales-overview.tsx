@@ -56,21 +56,21 @@ export default function SalesOverviewPage() {
     'sales',
     'orders',
     'sales/orders',
-    { subjectId },
+    { subjectId, projection: 'links' },
     enabled && orders.can,
   );
   const pendingOrders = useDashboardCount(
     'sales',
     'pendingOrders',
     'sales/orders',
-    { subjectId, status: 'pending' },
+    { subjectId, status: 'pending', projection: 'links' },
     enabled && orders.can,
   );
   const approvedOrders = useDashboardCount(
     'sales',
     'approvedOrders',
     'sales/orders',
-    { subjectId, status: 'approved' },
+    { subjectId, status: 'approved', projection: 'links' },
     enabled && orders.can,
   );
   const customerCount = useDashboardCount(
@@ -84,7 +84,7 @@ export default function SalesOverviewPage() {
     'sales',
     'recentOrders',
     'sales/orders',
-    { subjectId },
+    { subjectId, projection: 'list' },
     enabled && orders.can,
   );
 

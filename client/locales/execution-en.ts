@@ -1,4 +1,10 @@
 export const execution = {
+  missingVersion: 'This review version is unavailable',
+  missingVersionHint: 'Return to the document and select an available version. A document exempt from review may have no versions.',
+  inapplicable: 'This operation is unavailable for the document',
+  inapplicableHint: 'Check the document type and status. Return to the details to see available actions.',
+  noSourceRecord: 'No source details to display',
+  noSourceRecordHint: 'Return to the document and check its linked records and source lines.',
   customerActions: {
     read: 'Read customers',
     create: 'Create customer',
@@ -148,6 +154,8 @@ export const execution = {
   noCountHint:
     'Starting freezes the whole warehouse and loads its book quantities so you can record actual counts.',
   noSelection: 'No lines selected yet',
+  noRemaining: 'No quantity remains on this source',
+  noRemainingHint: 'Return to the source and check completed lines and linked warehouse documents.',
   noSelectionHint:
     'Tick the available materials above, or add a confirmed material.',
   noHistory: 'No history yet',
@@ -219,6 +227,8 @@ export const execution = {
   precision: 'Use the decimal precision allowed by the selected unit.',
   overflow: 'This quantity exceeds the supported range.',
   quantityInvalid: 'Enter a valid exact quantity.',
+  releaseOverBalance: 'The release quantity cannot exceed the remaining reservation shown above.',
+  copyCancelledOnly: 'Only cancelled stock counts and transfers can be copied. Return to the list and select a cancelled record or create a new one.',
   referenceQuantityRequired:
     'This unit uses a reference conversion. Enter the counted quantity in the base unit.',
   varianceExceeded:
@@ -281,6 +291,8 @@ export const execution = {
   sourceChannel_device: 'Device',
   allocations: 'Approved demand allocations',
   demandSource: 'Demand source',
+  copyDemandHint:
+    'Materials and prices were copied. Select a purchase request with remaining demand. The first import replaces an unchanged quantity for the same material and unit.',
   demandSourceHint:
     'An order must state where the demand comes from: allocate approved purchase requests, or mark it as a temporary purchase with a reason.',
   demandFromRequest: 'From purchase requests',
@@ -530,7 +542,16 @@ export const execution = {
     paymentAmount: 'Amount',
     paidAt: 'Collected on',
     method: 'Method',
-    reference: 'Reference',
+    reference: 'Bank transaction or receipt number',
+    referenceHint:
+      'Use the original number when retrying or switching devices. Use a different receipt for a separate collection.',
+    receipt: 'Receipt ID {{id}}',
+    alreadyRegistered:
+      'Already registered for {{amount}} {{currency}} on {{date}}. Check receipt ID {{id}}.',
+    referenceConflict:
+      'This reference conflicts with an existing collection. Check the amount, date, method and original receipt.',
+    recovered:
+      'Original receipt confirmed. No additional collection was posted.',
     note: 'Notes',
     saved: 'The collection was registered.',
     pricedMissing:

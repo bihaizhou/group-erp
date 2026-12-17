@@ -57,6 +57,8 @@ import {
 } from './controls.js';
 import {
   pageFor,
+  executionDetailCovered,
+  canCopyExecution,
   lineFacts,
   isOrder,
   type ExecutionRecord,
@@ -104,15 +106,21 @@ export default function ExecutionDetail() {
     documentRoute = /\/documents\/[^/]+$/u.test(ownPath),
     id = documentRoute ? documentId : routeId,
     config = pageFor(ownPath),
+    documentRead = useExecutionCan('warehouse.documents', 'read'),
+    canOpen = !!id && (!documentRoute || documentRead.can),
+    // A full-page child covers this record. Keep existing UI state mounted,
+    // but defer background detail, history and action reads until returning.
+    covered = executionDetailCovered(location.pathname, ownPath),
+    loadRecord = canOpen && !covered,
     record = useExecutionQuery<{ data: ExecutionRecord }>(
       `${config.api}/${id}`,
       {},
-      !!id,
+      loadRecord,
     ),
     caps = useExecutionQuery<{ data: Capabilities }>(
       `${config.api}/${id}/capabilities`,
       {},
-      !!id,
+      loadRecord,
     ),
     [linePage, setLinePage] = useState(1),
     [historyPage, setHistoryPage] = useState(1),
@@ -131,12 +139,12 @@ export default function ExecutionDetail() {
     history = useExecutionQuery<Page<Audit>>(
       `${config.api}/${id}/history`,
       { page: historyPage, pageSize: 20 },
-      !!id,
+      loadRecord,
     ),
     versions = useExecutionQuery<Page<Version>>(
       `${config.api}/${id}/versions`,
       { page: versionPage, pageSize: 20 },
-      !!id,
+      loadRecord,
     ),
     reserve = useExecutionCan('warehouse.inventory', 'reserve'),
     reverse = useExecutionCan('warehouse.documents', 'reverse'),
@@ -146,7 +154,9 @@ export default function ExecutionDetail() {
       [401, 403, 404].includes(record.error.status);
   useReturnFocus(ownPath, `${config.page}-detail-refresh`);
   const link = (path: string) => ({ pathname: path, search: location.search }),
-    enabled = (action: string) => caps.data?.data.actions[action]?.visible,
+    enabled = (action: string) =>
+      caps.data?.data.actions[action]?.visible &&
+      (action !== 'copy' || canCopyExecution(config, row?.status)),
     primaryAction = ['submit', 'start', 'post', 'approve'].find(
       (action) => enabled(action) && caps.data?.data.actions[action]?.enabled,
     ),
@@ -209,7 +219,9 @@ export default function ExecutionDetail() {
       <RouteChildPage>
         <PageContainer>
           <BackButton />
-          {record.isPending ? (
+          {documentRoute && !documentRead.isPending && !documentRead.can ? (
+            <EmptyState type='restricted' />
+          ) : record.isPending ? (
             <Loading kind='detail' />
           ) : record.error && (!row || terminal) ? (
             <ErrorNotice
@@ -1233,7 +1245,7 @@ export default function ExecutionDetail() {
           ) : null}
         </PageContainer>
       </RouteChildPage>
-      <Outlet />
+      {canOpen && <Outlet />}
     </>
   );
 }
@@ -1261,7 +1273,7 @@ function RelatedDocuments({
               : 'originalDocumentId',
     result = useExecutionQuery<Page<ExecutionRecord>>(
       'warehouse/documents',
-      { subjectId: row.subjectId, [field]: row.id, page, pageSize: 10 },
+      { subjectId: row.subjectId, [field]: row.id, page, pageSize: 10, projection: 'links' },
       read.can,
     );
   if (!read.can) return null;

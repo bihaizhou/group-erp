@@ -519,7 +519,9 @@ export default function HseHazardsPage() {
                     <TableCell>{row.location}</TableCell>
                   )}
                   {showField('ownerName') && (
-                    <TableCell>{row.ownerName}</TableCell>
+                    <TableCell>
+                      {row.ownerId ? row.ownerName : t('hse.pendingAssignment')}
+                    </TableCell>
                   )}
                   {showField('dueAt') && (
                     <TableCell>

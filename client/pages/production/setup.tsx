@@ -31,6 +31,7 @@ import type {
 type SetupResult = { data: ProductionSetup };
 type MaterialDraft = {
   key: string;
+  warehouseAuto: boolean;
   skuId: string;
   role: ProductionMaterialRole;
   outputType: 'metal' | 'sand' | null;
@@ -47,6 +48,7 @@ const materialRoles: ProductionMaterialRole[] = [
 
 const emptyMaterial = (defaultWarehouseId = ''): MaterialDraft => ({
   key: randomUuid(),
+  warehouseAuto: true,
   skuId: '',
   role: 'product',
   outputType: 'metal',
@@ -95,6 +97,7 @@ function UnitEditor({
   const [rows, setRows] = useState<MaterialDraft[]>(() =>
     materials.map((material) => ({
       key: randomUuid(),
+      warehouseAuto: !material.defaultWarehouseId,
       skuId: material.skuId,
       role: material.role,
       outputType:
@@ -128,7 +131,7 @@ function UnitEditor({
     if (role === 'auxiliary') {
       return matchBy(['AUX', 'SPARE', '辅料', '备件']);
     }
-    if (outputType === 'sand' || role === 'byproduct') {
+    if (outputType === 'sand' || (!outputType && role === 'byproduct')) {
       return matchBy(['SAND', 'TAIL', '尾砂', '砂']);
     }
     return matchBy(['METAL', 'FINISHED', '金属', '成品']);
@@ -349,7 +352,7 @@ function UnitEditor({
           </Button>
         </div>
         <div className='overflow-x-auto rounded-xl border'>
-          <table className='w-full text-sm'>
+          <table data-mobile-ledger className='w-full text-sm max-md:[&_select]:w-full max-md:[&_input]:w-full'>
             <thead className='bg-muted/50 text-left'>
               <tr>
                 <th className='px-3 py-2'>{t('production.setupFields.sku')}</th>
@@ -391,7 +394,8 @@ function UnitEditor({
                 <tr key={row.key} className='border-t'>
                   <td className='px-3 py-2'>
                     <select
-                      className={`${nativeSelectClass} min-w-[220px] max-w-[260px]`}
+                      className={`${nativeSelectClass} min-w-0 md:min-w-[220px] md:max-w-[260px]`}
+                      aria-label={t('production.setupFields.sku')}
                       value={row.skuId}
                       onChange={(event) =>
                         updateRow(index, { skuId: event.target.value })
@@ -411,7 +415,8 @@ function UnitEditor({
                   {showMaterialField('role') ? (
                     <td className='whitespace-nowrap px-3 py-2'>
                       <select
-                        className={`${nativeSelectClass} min-w-28`}
+                        className={`${nativeSelectClass} min-w-0 md:min-w-28`}
+                        aria-label={t('production.setupFields.role')}
                         value={row.role}
                         onChange={(event) => {
                           const role = event.target
@@ -425,7 +430,7 @@ function UnitEditor({
                           updateRow(index, {
                             role,
                             outputType: nextOutputType,
-                            ...(row.defaultWarehouseId
+                            ...(!row.warehouseAuto
                               ? {}
                               : {
                                   defaultWarehouseId: pickWarehouse(
@@ -447,7 +452,8 @@ function UnitEditor({
                   <td className='whitespace-nowrap px-3 py-2'>
                     {row.role === 'product' || row.role === 'byproduct' ? (
                       <select
-                        className={`${nativeSelectClass} min-w-36`}
+                        className={`${nativeSelectClass} min-w-0 md:min-w-36`}
+                        aria-label={t('production.setupFields.outputType')}
                         value={row.outputType ?? 'metal'}
                         onChange={(event) => {
                           const nextOutputType = event.target.value as
@@ -455,7 +461,7 @@ function UnitEditor({
                             | 'sand';
                           updateRow(index, {
                             outputType: nextOutputType,
-                            ...(row.defaultWarehouseId
+                            ...(!row.warehouseAuto
                               ? {}
                               : {
                                   defaultWarehouseId: pickWarehouse(
@@ -480,11 +486,13 @@ function UnitEditor({
                   {showMaterialField('defaultWarehouseId') ? (
                     <td className='px-3 py-2'>
                       <select
-                        className={`${nativeSelectClass} min-w-40`}
+                        className={`${nativeSelectClass} min-w-0 md:min-w-40`}
+                        aria-label={t('production.setupFields.defaultWarehouse')}
                         value={row.defaultWarehouseId}
                         onChange={(event) =>
                           updateRow(index, {
                             defaultWarehouseId: event.target.value,
+                            warehouseAuto: false,
                           })
                         }
                       >
@@ -502,7 +510,8 @@ function UnitEditor({
                   {showMaterialField('notes') ? (
                     <td className='px-3 py-2'>
                       <Input
-                        className='min-w-40'
+                        className='min-w-0 md:min-w-40'
+                        aria-label={t('production.setupFields.notes')}
                         value={row.notes}
                         onChange={(event) =>
                           updateRow(index, { notes: event.target.value })

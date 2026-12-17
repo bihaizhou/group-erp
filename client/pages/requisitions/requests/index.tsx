@@ -61,12 +61,15 @@ import {
 import { OverflowText } from '../../materials/controls.js';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ServerTable } from './server-table.js';
+import { demandListVisible } from '#lib/demand-route-queries';
 import type { Choice, Page, IssueRequest } from './model.js';
 
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 export default function RequestsPage() {
   const { t, i18n } = useTranslation(),
     location = useLocation(),
+    listPath = useResolvedPath('.').pathname,
+    listVisible = demandListVisible(location.pathname, listPath),
     read = useIssueCan('read'),
     create = useIssueCan('create'),
     edit = useIssueCan('update'),
@@ -85,7 +88,7 @@ export default function RequestsPage() {
       selection.key === location.search ? selection.ids : EMPTY_SELECTION,
     setSelected = (ids: ReadonlySet<string>) =>
       setSelection({ key: location.search, ids });
-  useIssueReturnFocus(useResolvedPath('.').pathname, 'issue-search');
+  useIssueReturnFocus(listPath, 'issue-search');
   const {
     searchParams: params,
     search,
@@ -129,13 +132,13 @@ export default function RequestsPage() {
   const result = useIssueQuery<Page<IssueRequest>>(
       'requests',
       query,
-      !!subjectId && read.can,
+      listVisible && !!subjectId && read.can,
       true,
     ),
     companies = useIssueQuery<Page<Choice>>(
       'requestCompanies',
       { page: 1, pageSize: 1 },
-      read.can,
+      listVisible && read.can,
     );
   const change = (name: string, value: string) =>
     updateParams((p) => {
@@ -169,11 +172,16 @@ export default function RequestsPage() {
   const total = result.data?.meta.total ?? 0,
     rows = unavailable ? undefined : result.data?.data;
   useEffect(() => {
-    if (result.data && page > Math.max(1, Math.ceil(total / pageSize)))
+    if (
+      listVisible &&
+      result.data &&
+      !result.isPlaceholderData &&
+      page > Math.max(1, Math.ceil(total / pageSize))
+    )
       updateParams((p) =>
         p.set('page', String(Math.max(1, Math.ceil(total / pageSize)))),
       );
-  }, [result.data, total, page, pageSize, updateParams]);
+  }, [listVisible, result.data, result.isPlaceholderData, total, page, pageSize, updateParams]);
   const newButton = (
     <Button
       nativeButton={false}

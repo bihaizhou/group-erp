@@ -15,6 +15,9 @@ import {
 } from './material-model.js';
 import { amountCents, amountText, orderAmount } from './order-amount.js';
 import { stockMicros } from './inventory-quantity.js';
+import { recordFinanceAudit } from './finance-governance.js';
+import { lockSlagPeriod } from './slag-pricing.js';
+import type { RawSqlClient } from './sql-helpers.js';
 
 const id = z.string().uuid();
 const currency = z
@@ -96,11 +99,8 @@ export const receivableQuery = z.strictObject({
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 export const paymentCreate = z.strictObject({
-  amount: money.refine(
-    (value) => BigInt(value.replace('.', '')) > 0n,
-    'The payment amount must be greater than zero.',
-  ),
-  paidAt: dateText,
+  amount: money.refine((value) => /[1-9]/.test(value)),
+  paidAt: z.string().trim().pipe(z.iso.date()),
   method: z.string().trim().min(1).max(32),
   reference: z.string().trim().max(200).nullable().optional(),
   note: z.string().trim().max(500).nullable().optional(),
@@ -121,6 +121,9 @@ function ledgerError(reason: string, field?: string): never {
       ? 'PERMISSION_DENIED'
       : reason === 'SALES_PRICE_LIST_CONFLICT' ||
           reason === 'SALES_PRICE_LIST_OVERLAP' ||
+          reason === 'SALES_PAYMENT_KEY_REUSED' ||
+          reason === 'SALES_PAYMENT_REFERENCE_CONFLICT' ||
+          reason === 'SALES_PAYMENT_REFERENCE_REQUIRED' ||
           reason === 'SALES_RECEIVABLE_CONFLICT'
         ? 'ABORTED'
         : reason === 'SALES_PRICE_LIST_NOT_FOUND' ||
@@ -160,6 +163,77 @@ const nullable = (value: unknown): string | null => {
   const result = text(value);
   return result ? result : null;
 };
+
+// Keep the original spelling on the receipt. Match bank/receipt numbers even
+// when another device inserts grouping spaces or uses a full-width keyboard.
+const receiptReference = (value: unknown) =>
+  text(value)
+    .normalize('NFKC')
+    .replace(/[\s\p{Cf}]/gu, '')
+    .toUpperCase();
+
+function sameCollection(
+  payment: Record<string, unknown>,
+  input: PaymentCreate,
+) {
+  return (
+    amountCents(text(payment.amount)) === amountCents(input.amount) &&
+    day(payment.paidAt) === input.paidAt &&
+    text(payment.method) === input.method
+  );
+}
+
+async function priorCollection(
+  c: DatabaseConnection,
+  receivableId: string,
+  input: PaymentCreate,
+) {
+  const payments = c.repository('salesPayments');
+  const reference = receiptReference(input.reference);
+  const keyed = await payments.findOne({
+    filter: { requestKey: input.requestKey },
+  });
+  if (keyed) {
+    if (
+      text(keyed.receivableId) !== receivableId ||
+      !sameCollection(keyed, input) ||
+      receiptReference(keyed.reference) !== reference ||
+      nullable(keyed.note) !== nullable(input.note)
+    ) {
+      ledgerError('SALES_PAYMENT_KEY_REUSED', 'requestKey');
+    }
+    return keyed;
+  }
+
+  // Receipts can be allocated across shipment lines. Within this line a
+  // reference identifies one allocation, including records predating requestKey.
+  const rows = await c.query
+    .selectFrom('salesPayments')
+    .select(['id', 'amount', 'paidAt', 'method', 'reference'])
+    .where('receivableId', '=', receivableId)
+    .execute();
+  const matches = rows.filter((row) =>
+    reference
+      ? receiptReference(row.reference) === reference
+      : sameCollection(row, input),
+  );
+  if (!matches.length) return null;
+  // Legacy callers without a receipt can recover one unambiguous unnumbered
+  // collection. Require evidence for another installment with the same details.
+  if (
+    !reference &&
+    (matches.length > 1 || receiptReference(matches[0].reference))
+  )
+    ledgerError('SALES_PAYMENT_REFERENCE_REQUIRED', 'reference');
+  if (matches.length > 1 || !sameCollection(matches[0], input))
+    ledgerError('SALES_PAYMENT_REFERENCE_CONFLICT', 'reference');
+  const original = await payments.findOne({
+    filter: { id: text(matches[0].id) },
+  });
+  if (!original) ledgerError('SALES_RECEIVABLE_CONFLICT', 'id');
+  return original;
+}
+
 const sumPayments = async (
   c: DatabaseConnection,
   receivableIds: string[],
@@ -573,21 +647,59 @@ export class SalesLedgerService {
       offset: (query.page - 1) * query.pageSize,
     });
     const total = await c.repository('salesReceivables').count({ filter });
+    const views = await this.receivableViews(c, rows);
+    return [
+      await this.attachShipmentOutstanding(c, query.subjectId, views),
+      total,
+    ];
+  }
+
+  private async attachShipmentOutstanding(
+    c: DatabaseConnection,
+    subjectId: string,
+    views: Record<string, unknown>[],
+  ): Promise<Record<string, unknown>[]> {
     // Include sibling lines outside the current page and status filter.
-    const documents = [...new Set(rows.map(row=>text(row.documentId)).filter(Boolean))];
-    const lines = documents.length ? await c.query.selectFrom('salesReceivables')
-      .select(['id','documentId','customerId','currency','amount','status'])
-      .where('subjectId','=',query.subjectId).where('documentId','in',documents).execute() : [];
-    const paid = await sumPayments(c,lines.map(line=>text(line.id)));
-    const key = (line:Record<string,unknown>) => JSON.stringify([line.documentId,line.customerId,line.currency]);
-    const balances = new Map<string,bigint>();
+    const documents = [
+      ...new Set(views.map((row) => text(row.documentId)).filter(Boolean)),
+    ];
+    const lines = documents.length
+      ? await c.query
+          .selectFrom('salesReceivables')
+          .select([
+            'id',
+            'documentId',
+            'customerId',
+            'currency',
+            'amount',
+            'status',
+          ])
+          .where('subjectId', '=', subjectId)
+          .where('documentId', 'in', documents)
+          .execute()
+      : [];
+    const paid = await sumPayments(
+      c,
+      lines.map((line) => text(line.id)),
+    );
+    const key = (line: Record<string, unknown>) =>
+      JSON.stringify([line.documentId, line.customerId, line.currency]);
+    const balances = new Map<string, bigint>();
     for (const line of lines) {
-      if(line.status === 'void') continue;
-      const balance = amountCents(text(line.amount)) - (paid.get(text(line.id)) ?? 0n);
-      balances.set(key(line),(balances.get(key(line)) ?? 0n) + (balance > 0n ? balance : 0n));
+      if (line.status === 'void') continue;
+      const balance =
+        amountCents(text(line.amount)) - (paid.get(text(line.id)) ?? 0n);
+      balances.set(
+        key(line),
+        (balances.get(key(line)) ?? 0n) + (balance > 0n ? balance : 0n),
+      );
     }
-    const views = await this.receivableViews(c,rows);
-    return [views.map(view=>({...view,shipmentOutstanding:view.documentId ? amountText(balances.get(key(view)) ?? 0n) : null})),total];
+    return views.map((view) => ({
+      ...view,
+      shipmentOutstanding: view.documentId
+        ? amountText(balances.get(key(view)) ?? 0n)
+        : null,
+    }));
   }
 
   async receivable(
@@ -596,8 +708,10 @@ export class SalesLedgerService {
   ): Promise<Record<string, unknown>> {
     const c = this.database.connection();
     const row = await this.receivableRow(c, receivableId);
-    await this.company(c, text(row.subjectId), policies);
-    const view = (await this.receivableViews(c, [row]))[0];
+    const subjectId = text(row.subjectId);
+    await this.company(c, subjectId, policies);
+    const views = await this.receivableViews(c, [row]);
+    const [view] = await this.attachShipmentOutstanding(c, subjectId, views);
     const payments = await c.repository('salesPayments').findMany({
       filter: { receivableId },
       sort: (sort) => [
@@ -669,24 +783,35 @@ export class SalesLedgerService {
     actor: SalesLedgerActor,
   ) {
     return this.database.transaction(async (c) => {
-      const row = await this.receivableRow(c, receivableId);
-      await this.company(c, text(row.subjectId), policies);
-      const added = amountCents(input.amount);
-      const existingPayment = await c
-        .repository('salesPayments')
-        .findOne({ filter: { requestKey: input.requestKey } });
-      if (existingPayment) {
-        const samePayload =
-          text(existingPayment.receivableId) === receivableId &&
-          text(existingPayment.amount) === amountText(added) &&
-          text(existingPayment.paidAt) === input.paidAt &&
-          text(existingPayment.method) === input.method;
-        if (!samePayload) {
-          ledgerError('SALES_PAYMENT_KEY_REUSED', 'requestKey');
+      // Serialize the lookup and append across application instances. SQLite
+      // serializes writers; PostgreSQL needs both the global request key and
+      // the receivable, since a second device supplies a fresh request key.
+      if (c.dialect === 'postgres') {
+        const client = await c.client<RawSqlClient>();
+        for (const key of [
+          'request:' + input.requestKey,
+          'line:' + receivableId,
+        ]) {
+          await client.raw(
+            "SELECT pg_advisory_xact_lock(hashtext('salesPayments'), hashtext(?))",
+            [key],
+          );
         }
-        const view = (await this.receivableViews(c, [row]))[0];
-        return { ...view, payment: paymentView(existingPayment) };
       }
+      const row = await this.receivableRow(c, receivableId);
+      const subjectId = text(row.subjectId);
+      await this.company(c, subjectId, policies);
+      const added = amountCents(input.amount);
+      const existingPayment = await priorCollection(c, receivableId, input);
+      if (existingPayment) {
+        const view = (await this.receivableViews(c, [row]))[0];
+        return {
+          ...view,
+          payment: paymentView(existingPayment),
+          replayed: true,
+        };
+      }
+      await lockSlagPeriod(c, subjectId, input.paidAt);
       if (text(row.status) === 'void')
         ledgerError('SALES_RECEIVABLE_VOID', 'status');
       const amount = amountCents(text(row.amount)),
@@ -703,8 +828,8 @@ export class SalesLedgerService {
             amount: amountText(added),
             paidAt: input.paidAt,
             method: input.method,
-            reference: input.reference ?? null,
-            note: input.note ?? null,
+            reference: nullable(input.reference),
+            note: nullable(input.note),
             version: 1,
             createdBy: actor.id,
             updatedBy: actor.id,
@@ -724,8 +849,28 @@ export class SalesLedgerService {
           },
         });
       if (!result.record) ledgerError('SALES_RECEIVABLE_CONFLICT', 'version');
+      await recordFinanceAudit(
+        c,
+        {
+          subjectId,
+          entityType: 'sales_payment',
+          entityId: receivableId,
+          entityNo: text(payment.record.id),
+          action: 'settle',
+          actorId: actor.id,
+          reason: nullable(input.note),
+          after: {
+            paymentId: payment.record.id,
+            amount: amountText(added),
+            paidAt: input.paidAt,
+            method: input.method,
+            reference: nullable(input.reference),
+          },
+        },
+        true,
+      );
       const view = (await this.receivableViews(c, [result.record]))[0];
-      return { ...view, payment: paymentView(payment.record) };
+      return { ...view, payment: paymentView(payment.record), replayed: false };
     });
   }
 

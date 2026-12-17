@@ -249,6 +249,14 @@ export async function warehousePosting(
     };
   if (head.kind === 'reversal') {
     if (!original) return fail('STOCK_REVERSE_SOURCE_UNAVAILABLE');
+    // Source header locked above, also used by finance when applying a return.
+    if (
+      original.kind === 'purchaseReturn' &&
+      (await c.repository('finPurchaseReturns').exists({
+        filter: { subjectId: text(head.subjectId), returnId: text(original.id) },
+      }))
+    )
+      return fail('STOCK_REVERSE_DEPENDENCIES');
     const movements = await c.repository('stockMovements').findMany({
       filter: {
         postingId: text(head.originalPostingId),

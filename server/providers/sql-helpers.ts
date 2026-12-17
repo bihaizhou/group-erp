@@ -58,10 +58,11 @@ export function numericCastExpr(dialect: string, colSql: string): string {
  * truncate at an arbitrary `limit`.
  */
 export async function findAllChunked(
-  database: DatabaseManager,
+  database: DatabaseManager | DatabaseConnection,
   collection: string,
   filter?: Record<string, unknown>,
   chunkSize = 500,
+  stable = false,
 ): Promise<SqlRow[]> {
   const results: SqlRow[] = [];
   let offset = 0;
@@ -72,6 +73,7 @@ export async function findAllChunked(
         : {}),
       limit: chunkSize,
       offset,
+      sort: stable ? (s) => [s.field('id').asc()] : undefined,
     })) as unknown as SqlRow[];
     results.push(...batch);
     if (batch.length < chunkSize) break;

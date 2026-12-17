@@ -583,6 +583,7 @@ export default function HomePage() {
       setEssHazardOpen(false);
       setEssHazardLoc('');
       setEssHazardDesc('');
+      setEssHazardLevel('general');
     },
     onError: (err) => {
       toast.show({
@@ -594,13 +595,13 @@ export default function HomePage() {
 
   const handleEssOvertime = (e: FormEvent) => {
     e.preventDefault();
-    if (!essOtReason.trim()) return;
+    if (submitEssOvertime.isPending || essOtReason.trim().length < 2) return;
     submitEssOvertime.mutate();
   };
 
   const handleEssHazard = (e: FormEvent) => {
     e.preventDefault();
-    if (!essHazardLoc.trim() || !essHazardDesc.trim()) return;
+    if (submitEssHazard.isPending || essHazardLoc.trim().length < 2 || essHazardDesc.trim().length < 4) return;
     submitEssHazard.mutate();
   };
 
@@ -681,7 +682,10 @@ export default function HomePage() {
                     type='button'
                     size='sm'
                     variant='outline'
-                    onClick={() => setEssHazardOpen(true)}
+                    onClick={() => {
+                      if (!essHazardLoc.trim()) setEssHazardLoc(essProfile.employee?.unitName ?? '');
+                      setEssHazardOpen(true);
+                    }}
                   >
                     <ShieldAlert className='size-3.5' />
                     {t('enterprise.ess.quickHazard')}
@@ -898,6 +902,7 @@ export default function HomePage() {
               </span>
               <textarea
                 rows={3}
+                minLength={2} maxLength={500}
                 value={essOtReason}
                 onChange={(e) => setEssOtReason(e.target.value)}
                 required
@@ -912,7 +917,7 @@ export default function HomePage() {
               >
                 {t('enterprise.inbox.cancelAction')}
               </Button>
-              <Button type='submit' disabled={submitEssOvertime.isPending}>
+              <Button type='submit' disabled={submitEssOvertime.isPending || essOtReason.trim().length < 2}>
                 {t('enterprise.inbox.confirmAction')}
               </Button>
             </DialogFooter>
@@ -927,7 +932,7 @@ export default function HomePage() {
             <DialogTitle>{t('enterprise.ess.quickHazard')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleEssHazard} className='space-y-3'>
-            {essProfile?.employee?.unitName && <Button type='button' variant='outline' size='sm' onClick={()=>setEssHazardLoc(essProfile.employee?.unitName??'')}>
+            {essProfile?.employee?.unitName && !essHazardLoc.trim() && <Button type='button' variant='outline' size='sm' onClick={()=>setEssHazardLoc(essProfile.employee?.unitName??'')}>
               {t('handoff.selfLocation')} · {essProfile.employee.unitName}
             </Button>}
             <div className='grid gap-3 sm:grid-cols-2'>
@@ -936,6 +941,7 @@ export default function HomePage() {
                   {t('enterprise.ess.hazardLocation')}
                 </span>
                 <Input
+                  minLength={2} maxLength={200}
                   value={essHazardLoc}
                   onChange={(e) => setEssHazardLoc(e.target.value)}
                   required
@@ -967,6 +973,7 @@ export default function HomePage() {
               </span>
               <textarea
                 rows={3}
+                minLength={4} maxLength={1000}
                 value={essHazardDesc}
                 onChange={(e) => setEssHazardDesc(e.target.value)}
                 required
@@ -981,7 +988,7 @@ export default function HomePage() {
               >
                 {t('enterprise.inbox.cancelAction')}
               </Button>
-              <Button type='submit' disabled={submitEssHazard.isPending}>
+              <Button type='submit' disabled={submitEssHazard.isPending || essHazardLoc.trim().length < 2 || essHazardDesc.trim().length < 4}>
                 {t('enterprise.inbox.confirmAction')}
               </Button>
             </DialogFooter>

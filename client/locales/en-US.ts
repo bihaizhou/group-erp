@@ -30,9 +30,13 @@ import { org, erp } from './organization-en.js';
 
 const enUS = {
   handoff: {
+    reviewReturns: 'Posted purchase returns this period · {{count}}. Check original orders, payable balances and refund or credit records. Returning stock does not record a refund.',
+    invalidPayment: 'Enter a positive amount with up to two decimal places.',
+    excessPayment: 'Payment exceeds the balance on this line.',
+    retryPayment: 'Check payment history. Retry unchanged details if the receipt was interrupted.',
     noPending: 'No tickets awaiting pricing in this scope.',
     weights: 'Net {{net}} t · Dry {{dry}} t',
-    issueCost: 'Issues ¥{{amount}} provisionally assigned to expenses. Review usage and accounts before export.',
+    issueCost: 'Net issues ¥{{amount}} provisionally assigned to expenses. Review usage and accounts before export.',
     plan: 'Workforce plans',
     evaluate: 'Talent evaluations',
     issues: 'Issues',
@@ -75,7 +79,7 @@ const enUS = {
     goPrice: 'Review tickets',
     formula: 'Tax inclusive, including inventory purchases. Base {{tons}} t, greater of intake and processing.',
     noBase: 'No tonnage',
-    soldCost: 'Sales shipment cost ¥{{amount}}',
+    soldCost: 'Net cost of sales shipments ¥{{amount}}',
     missing: 'Quantity basis. Missing prices for {{skus}}',
     market: 'Allocated by market value',
     trend: 'Revenue and expenditure trends',
@@ -89,7 +93,7 @@ const enUS = {
     counts: 'Stock counts',
     people: 'Personnel',
     draft: 'Receipt pending posting',
-    basis: 'Voucher date is the last day of the month',
+    basis: 'Returns offset original line costs in the return month. Vouchers use month end.',
     matched: 'Active contract matched',
     priced: 'Priced',
     unknown: 'Unmarked',

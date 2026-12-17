@@ -93,7 +93,7 @@ export function printExecutionDocument(doc: PrintableDocumentInput): void {
         )
         .join('')}
     </div>
-    <table>
+    <table class="voucher-lines">
       <thead>
         <tr>
           <th style="width:42px">${escapeHtml(L.colNo)}</th>
@@ -110,17 +110,17 @@ export function printExecutionDocument(doc: PrintableDocumentInput): void {
           .map(
             (line, i) => `
           <tr>
-            <td>${escapeHtml(line.lineNo ?? i + 1)}</td>
-            <td>${escapeHtml(line.skuCode ?? '—')}</td>
-            <td>${escapeHtml(line.skuName ?? '—')}${line.spec ? ` <small>(${escapeHtml(line.spec)})</small>` : ''}</td>
-            <td>${escapeHtml(line.unitName ?? '—')}</td>
-            <td class="num">${escapeHtml(line.quantity ?? '—')}</td>
+            <td data-label="${escapeHtml(L.colNo)}">${escapeHtml(line.lineNo ?? i + 1)}</td>
+            <td data-label="${escapeHtml(L.colCode)}">${escapeHtml(line.skuCode ?? '—')}</td>
+            <td data-label="${escapeHtml(L.colName)}"><span>${escapeHtml(line.skuName ?? '—')}${line.spec ? ` <small>(${escapeHtml(line.spec)})</small>` : ''}</span></td>
+            <td data-label="${escapeHtml(L.colUnit)}">${escapeHtml(line.unitName ?? '—')}</td>
+            <td class="num" data-label="${escapeHtml(L.colQty)}">${escapeHtml(line.quantity ?? '—')}</td>
             ${
               showMoney
-                ? `<td class="num">${escapeHtml(line.unitPrice ?? '—')}</td><td class="num">${escapeHtml(line.amount ?? '—')}</td>`
+                ? `<td class="num" data-label="${escapeHtml(L.colPrice)}">${escapeHtml(line.unitPrice ?? '—')}</td><td class="num" data-label="${escapeHtml(L.colAmount)}">${escapeHtml(line.amount ?? '—')}</td>`
                 : ''
             }
-            <td>${escapeHtml(line.notes ?? '')}</td>
+            <td data-label="${escapeHtml(L.colNotes)}">${escapeHtml(line.notes ?? '')}</td>
           </tr>`,
           )
           .join('')}

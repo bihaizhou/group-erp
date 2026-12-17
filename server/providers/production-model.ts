@@ -1,5 +1,26 @@
 import { z } from 'zod';
-import { positiveDecimal } from './material-model.js';
+import { decimalText, positiveDecimal } from './material-model.js';
+
+export const shiftBalanceInput = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('submit'),
+    version: z.number().int().positive(),
+    feedWater: decimalText,
+    outputWater: decimalText,
+    wipChange: z
+      .string()
+      .trim()
+      .regex(/^-?(?:0|[1-9]\d{0,17})(?:\.\d{1,6})?$/),
+    other: decimalText,
+    evidence: z.string().trim().min(1).max(1000),
+  }),
+  z.strictObject({
+    action: z.enum(['approve', 'return']),
+    version: z.number().int().positive(),
+    comment: z.string().trim().min(1).max(500),
+  }),
+]);
+export type ShiftBalanceInput = z.infer<typeof shiftBalanceInput>;
 
 export const attendanceStatuses = [
   'present',
@@ -8,6 +29,28 @@ export const attendanceStatuses = [
   'rest',
 ] as const;
 export type AttendanceStatus = (typeof attendanceStatuses)[number];
+
+export const shiftAttendanceBackfill = z.strictObject({
+  evidence: z.string().trim().min(1).max(500),
+  records: z
+    .array(
+      z
+        .strictObject({
+          personId: z.string().uuid(),
+          positionId: z.string().uuid(),
+          status: z.enum(attendanceStatuses),
+          absenceReason: z.string().trim().min(1).max(200).optional(),
+        })
+        .refine(
+          (record) =>
+            !['absent', 'leave'].includes(record.status) ||
+            !!record.absenceReason,
+        ),
+    )
+    .min(1)
+    .max(500),
+});
+export type ShiftAttendanceBackfill = z.infer<typeof shiftAttendanceBackfill>;
 
 export const productionShifts = ['day', 'night'] as const;
 export type ProductionShift = (typeof productionShifts)[number];

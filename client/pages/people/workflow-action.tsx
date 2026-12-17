@@ -21,7 +21,7 @@ import {
 import { Card, CardHeader, CardTitle, CardContent } from '#components/ui/card';
 import { PeopleSelect, PeopleLoading, PeopleErrorNotice } from './controls.js';
 import {
-  usePeopleCan,
+  usePeopleCanState,
   usePeopleRecord,
   usePeopleRefresh,
   usePeopleError,
@@ -29,26 +29,33 @@ import {
 } from './hooks.js';
 import { kindFromPath, type Kind, type Row, type Data } from './model.js';
 
-export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
-  const { t } = useTranslation(),
-    location = useLocation();
-  const canCompanyConfirm = usePeopleCan('workforcePlans', 'companyConfirm');
-  const canUpdate = usePeopleCan(kind),
-    canReview = usePeopleCan(kind, 'review');
+function useAvailableActions(kind: Kind, row?: Row) {
+  const companyConfirm = usePeopleCanState('workforcePlans', 'companyConfirm');
+  const update = usePeopleCanState(kind),
+    review = usePeopleCanState(kind, 'review');
   // A personnel change is approved by the candidates of its current stage, not
   // by everyone holding the review permission, so the server decides there.
   const byCandidate = kind === 'changes';
-  const actions = (row.workflow?.available ?? []).filter(
+  const actions = (row?.workflow?.available ?? []).filter(
     (a) =>
       a.allowed &&
       (a.name === 'companyConfirm'
-        ? canCompanyConfirm
+        ? companyConfirm.can
         : ['approve', 'confirm', 'return'].includes(a.name)
-          ? byCandidate || canReview
+          ? byCandidate || review.can
           : a.name === 'withdraw'
             ? byCandidate
-            : canUpdate),
+            : update.can),
   );
+  const isPending =
+    companyConfirm.isPending || update.isPending || review.isPending;
+  return { actions, isPending };
+}
+
+export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
+  const { t } = useTranslation(),
+    location = useLocation();
+  const { actions } = useAvailableActions(kind, row);
   if (!actions.length) return null;
   return (
     <Card>
@@ -79,10 +86,15 @@ function requestId() {
   return Array.from(bytes, (v) => v.toString(16).padStart(2, '0')).join('');
 }
 export default function WorkflowActionPage() {
+  const { t } = useTranslation();
   const location = useLocation(),
     params = useParams(),
     kind = kindFromPath(location.pathname);
   const record = usePeopleRecord(kind, params.relatedId ?? params.recordId);
+  const { actions, isPending: permissionsPending } = useAvailableActions(
+    kind,
+    record.data?.data,
+  );
   return record.isError ? (
     <RouteDialog title=''>
       <PeopleErrorNotice
@@ -90,9 +102,15 @@ export default function WorkflowActionPage() {
         retry={() => void record.refetch()}
       />
     </RouteDialog>
-  ) : !record.data ? (
+  ) : !record.data || permissionsPending ? (
     <RouteDialog title=''>
       <PeopleLoading />
+    </RouteDialog>
+  ) : !actions.some((action) => action.name === params.transition) ? (
+    <RouteDialog title={record.data.data.name}>
+      <p className='text-sm text-muted-foreground'>
+        {t('people.actionUnavailable')}
+      </p>
     </RouteDialog>
   ) : (
     <ActionForm

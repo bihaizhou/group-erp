@@ -93,6 +93,71 @@ const setup = async (...args: Parameters<typeof executionFixture>) => {
     });
   return { ...f, requestFire: f.fire, header, doc, fire, initial, balance };
 };
+test('list and related-document views preserve the scoped order, quantities and pagination', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database);
+  await f.initial('17');
+  await f.initial('3');
+  const path = `/warehouse/documents?subjectId=${f.a.id}&direction=inbound&page=1&pageSize=20`;
+  const read = async (projection = '') => {
+    const response = await f.admin.fetch(path + projection);
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const full = await read();
+  const list = await read('&projection=list');
+  const links = await read('&projection=links');
+  expect(list.meta).toEqual(full.meta);
+  expect(links.meta).toEqual(full.meta);
+  expect(list.data).toHaveLength(2);
+  for (const i of [0, 1]) {
+    const { id, kind, code, status, lines, display } = full.data[i];
+    expect(links.data[i]).toEqual({ id, kind, code, status });
+    expect(list.data[i]).toMatchObject({
+      id, kind, code, status,
+      display: { company: display.company, warehouse: display.warehouse },
+      lines: [{ id: lines[0].id, baseQuantity: lines[0].baseQuantity }],
+    });
+    expect(list.data[i]).not.toHaveProperty('review');
+    expect(list.data[i].lines[0]).not.toHaveProperty('selectionInput');
+    expect(full.data[i]).toHaveProperty('review');
+  }
+});
+test('cancelling a count draft does not release a different count in the same warehouse', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database);
+  await f.initial();
+  await f.orderRules('stockCounts');
+  const path = '/warehouse/counts';
+  const draft = () =>
+    f.create(path, { content: f.header, requestKey: randomUUID() });
+  const gate = () =>
+    database.repository('warehouseStockGates').findOne({
+      filter: { id: f.warehouse.id },
+    });
+  expect((await f.fire(path, await draft(), 'cancel')).status).toBe('cancelled');
+  const active = await f.fire(path, await draft(), 'start');
+  expect((await gate())?.countId).toBe(active.id);
+  const other = await draft();
+  const blocked = await send(f.admin, `${path}/${other.id}/cancel`, mutation(other));
+  expect(blocked.status).toBe(400);
+  expect((await blocked.json()).error.reason).toBe('STOCK_COUNT_FROZEN');
+  expect((await gate())?.countId).toBe(active.id);
+  await f.fire(path, active, 'cancel');
+  expect((await gate())?.countId).toBeNull();
+  const cancelled = await f.fire(path, other, 'cancel');
+  expect(cancelled.status).toBe('cancelled');
+  const copy = await f.create(`${path}/${cancelled.id}/copy`, {
+    ...mutation(cancelled),
+    content: f.header,
+  });
+  expect(copy.status).toBe('draft');
+  expect(copy.id).not.toBe(cancelled.id);
+});
 test('warehouse and inventory APIs authenticate before validation, deny unrelated roles, and declare every HTTP/schema contract', async ({
   testApp,
   database,

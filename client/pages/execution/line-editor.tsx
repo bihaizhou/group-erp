@@ -34,6 +34,7 @@ import {
   buildSourceInputLine,
   newLine,
   sourceLineField,
+  sourceIsExhausted,
   type Draft,
   type InputLine,
   type ExecutionPage,
@@ -451,7 +452,7 @@ export function LineEditor({
                     <Checkbox
                       checked={!!selected}
                       disabled={
-                        busy || (item.remainingQuantity === '0' && !selected)
+                        busy || (sourceIsExhausted([item]) && !selected)
                       }
                       onCheckedChange={(checked) => {
                         if (checked && !selected) addSource(item);
@@ -480,7 +481,10 @@ export function LineEditor({
           )}
           {!draft.lines.length && (
             <EmptyState
-              type={count ? 'noCount' : source ? 'noSelection' : 'noLines'}
+              type={
+                count ? 'noCount' : !source ? 'noLines'
+                  : sourceIsExhausted(source.lines) ? 'noRemaining' : 'noSelection'
+              }
             />
           )}
           {count && draft.lines.length > 0 && (

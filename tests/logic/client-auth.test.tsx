@@ -97,10 +97,10 @@ describe('application authentication pages', () => {
       name: 'About this application',
     });
     expect(panel).toHaveClass('hidden', 'xl:block');
-    expect(panel).toHaveTextContent('AI-native application platform');
-    expect(panel).toHaveTextContent('AI-native frontend');
-    expect(panel).toHaveTextContent('NocoBase foundation');
-    expect(panel).toHaveTextContent('Freedom above. Confidence below.');
+    expect(panel).toHaveTextContent(enUS['auth.platform']);
+    expect(panel).toHaveTextContent(enUS['auth.frontend']);
+    expect(panel).toHaveTextContent(enUS['auth.foundation']);
+    expect(panel).toHaveTextContent(enUS['auth.marketingFooter']);
   });
 
   it('shows the action error', () => {

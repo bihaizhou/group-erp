@@ -88,9 +88,13 @@ export function EmptyState({
     | 'noMatches'
     | 'noLines'
     | 'noSelection'
+    | 'noRemaining'
     | 'noCount'
     | 'noHistory'
     | 'noVersions'
+      | 'inapplicable'
+      | 'noSourceRecord'
+      | 'missingVersion'
     | 'restricted';
   children?: ReactNode;
 }) {

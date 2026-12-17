@@ -78,6 +78,7 @@ export const dashboard = {
   },
   materials: {
     title: '物料看板',
+    catalogOverview: '查看目录中在用的物料及近期更新。',
     description: '集团物料主数据、模板与物料需求的整体情况。',
     metrics: {
       activeSkus: '在用物料',

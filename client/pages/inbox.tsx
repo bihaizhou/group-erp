@@ -49,6 +49,7 @@ import { randomUuid } from '#lib/random-id';
 
 interface WorkflowMeta {
   instanceId: string;
+  supportsPeriodStageCheck?: boolean;
   currentStageIndex: number;
   totalStages: number;
   currentStageName: string;
@@ -257,6 +258,9 @@ function buildDecisionPayload(
       return {
         decision: mode === 'approve' ? 'approve' : 'reject',
         reason: reason || undefined,
+        ...(item.workflow?.supportsPeriodStageCheck
+          ? { expectedStageIndex: item.workflow.currentStageIndex }
+          : {}),
       };
     case 'people_change':
       return {
@@ -518,7 +522,7 @@ export default function InboxPage(): ReactElement {
     mode: 'approve' | 'reject',
     explicitReason?: string,
   ) => {
-    if (targets.length === 0) return;
+    if (targets.length === 0 || batchRunning) return;
     setBatchRunning(true);
     const reasonText =
       explicitReason?.trim() ||
@@ -531,6 +535,7 @@ export default function InboxPage(): ReactElement {
     let ok = 0;
     let fail = 0;
     let advancedStageName: string | null = null;
+    let awaitingCountersign = false;
     let lastErrorMessage = '';
 
     for (const item of targets) {
@@ -554,15 +559,22 @@ export default function InboxPage(): ReactElement {
               entityId: item.id,
               decision: mode,
               reason: reasonText,
+              ...(item.domain === 'period_reopen' && item.workflow?.supportsPeriodStageCheck
+                ? { expectedStageIndex: item.workflow.currentStageIndex }
+                : {}),
             },
           });
           ok += 1;
           if (proxyRes.data.stageAdvanced) {
             advancedStageName = proxyRes.data.nextStageName ?? '';
+          } else if (item.domain === 'period_reopen' && !proxyRes.data.completed) {
+            awaitingCountersign = true;
           }
           continue;
         }
-        if (mode === 'approve' && item.workflow?.hasNextStage) {
+        // The finance decision records one vote and advances or closes the
+        // stage atomically. A separate advance would record a co-signer twice.
+        if (mode === 'approve' && item.domain !== 'period_reopen' && item.workflow?.hasNextStage) {
           const adv = await api.request<{
             data: {
               stageAdvanced: boolean;
@@ -599,6 +611,8 @@ export default function InboxPage(): ReactElement {
         });
         if (directRes?.data?.stageAdvanced) {
           advancedStageName = directRes.data.nextStageName ?? '';
+        } else if (directRes?.data?.status === 'reopen_pending') {
+          awaitingCountersign = true;
         }
         ok += 1;
       } catch (err) {
@@ -619,6 +633,11 @@ export default function InboxPage(): ReactElement {
           title: t('enterprise.inbox.stageAdvanced', {
             stage: advancedStageName,
           }),
+        });
+      } else if (targets.length === 1 && awaitingCountersign) {
+        toast.show({
+          type: 'success',
+          title: t('enterprise.inbox.reopenCountersigned'),
         });
       } else if (targets.length === 1 && mode === 'approve') {
         toast.show({

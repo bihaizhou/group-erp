@@ -56,6 +56,8 @@ import {
   kindFromPath,
   emptyData,
   smallForms,
+  canEditPeopleRecord,
+  readOnly,
   type Data,
   type FieldSpec,
   type Options,
@@ -121,6 +123,12 @@ export default function PeopleFormPage() {
     />
   ) : !options.data || (id && !record.data) ? (
     <PeopleLoading />
+  ) : record.data && !canEditPeopleRecord(kind, record.data.data.status) ? (
+    <p role='status'>
+      {t(readOnly.includes(kind)
+        ? 'people.errors.PEOPLE_USE_CHANGE'
+        : 'people.errors.PEOPLE_IMMUTABLE')}
+    </p>
   ) : (
     <RecordForm
       key={`${kind}-${id ?? 'new'}-${record.data?.data.version ?? 0}`}

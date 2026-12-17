@@ -1,4 +1,5 @@
 import { useParams, useResolvedPath } from 'react-router';
+import { ApiClientError } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { RouteChildPage } from '#components/route-child-page';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -19,6 +20,7 @@ import { useExecutionQuery, ui } from './hooks.js';
 import { Loading, ErrorNotice, EmptyState } from './controls.js';
 import {
   pageFor,
+  missingExecutionVersion,
   type ExecutionRecord,
   type StoredLine,
   type Page,
@@ -48,6 +50,14 @@ export default function ExecutionReadonly() {
           ? `${config.page}-version`
           : `${config.page}-related`,
     );
+  // Share the parent detail's version list and avoid a second request for
+  // an unavailable snapshot on a draft, an exempt posting or an old link.
+  const versions = useExecutionQuery<Page<{ id: string }>>(
+    `${config.api}/${id}/versions`,
+    { page: 1, pageSize: 20 },
+    !!id && !!versionId,
+  );
+  const absent = missingExecutionVersion(versions.data, versionId);
   const version = useExecutionQuery<
     Page<{
       id: string;
@@ -55,7 +65,11 @@ export default function ExecutionReadonly() {
       payload?: { head?: Partial<ExecutionRecord>; lines?: StoredLine[] };
       review?: ReviewContext;
     }>
-  >(`${config.api}/${id}/versions/${versionId}`, {}, !!id && !!versionId);
+  >(
+    `${config.api}/${id}/versions/${versionId}`,
+    {},
+    !!id && !!versionId && !versions.isPending && !versions.error && !absent,
+  );
   const record = useExecutionQuery<{ data: ExecutionRecord }>(
     `${config.api}/${id}`,
     {},
@@ -87,19 +101,28 @@ export default function ExecutionReadonly() {
   const heading = versionId
     ? t(ui('versionNumber'), { version: stored?.contentVersion ?? '—' })
     : (allocation?.source.code ?? source?.code ?? t(ui('sourceBasis')));
-  const error = versionId ? version.error : record.error,
-    pending = versionId ? version.isPending : record.isPending;
+  const error = versionId ? (versions.error ?? version.error) : record.error,
+    pending = versionId
+      ? versions.isPending || (!absent && !versions.error && version.isPending)
+      : record.isPending;
   return (
     <RouteChildPage>
       <PageContainer>
         <BackButton />
-        <PageHeader title={heading} description={t(ui('readOnly'))} />
-        {error ? (
+        <PageHeader
+          title={<span className='wrap-anywhere'>{heading}</span>}
+          description={t(ui('readOnly'))}
+        />
+        {absent || (versionId && error instanceof ApiClientError && error.status === 404) ? (
+          <EmptyState type='missingVersion' />
+        ) : error ? (
           <ErrorNotice
             error={error}
             retry={() => {
-              if (versionId) void version.refetch();
-              else void record.refetch();
+              if (versionId) {
+                if (versions.error) void versions.refetch();
+                else void version.refetch();
+              } else void record.refetch();
             }}
           />
         ) : pending ? (
@@ -143,7 +166,7 @@ export default function ExecutionReadonly() {
             </>
           )
         ) : !source && !allocation ? (
-          <EmptyState type='restricted' />
+          <EmptyState type='noSourceRecord' />
         ) : (
           <>
             <Card>
@@ -215,15 +238,13 @@ function ReadOnlyLines({
                     </TableCell>
                     <TableCell className='tabular-nums'>
                       {line.quantity
-                        ? formatStockQuantity(line.quantity, locale)
-                        : '—'}{' '}
-                      {line.materialSnapshot?.unitName ?? ''}
+                        ? [formatStockQuantity(line.quantity, locale), line.materialSnapshot?.unitName].join(' ')
+                        : '—'}
                     </TableCell>
                     <TableCell className='tabular-nums'>
                       {line.baseQuantity
-                        ? formatStockQuantity(line.baseQuantity, locale)
-                        : '—'}{' '}
-                      {line.materialSnapshot?.baseUnitName ?? ''}
+                        ? [formatStockQuantity(line.baseQuantity, locale), line.materialSnapshot?.baseUnitName].join(' ')
+                        : '—'}
                     </TableCell>
                   </TableRow>
                 ))}

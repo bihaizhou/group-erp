@@ -10,6 +10,7 @@ import type {
   FileDemandPort,
 } from './supply-chain-file-model.js';
 import { SupplyChainError } from './supply-chain-model.js';
+import { isReviewSourceReset } from './material-source-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   DemandSourceHooks,
@@ -846,6 +847,7 @@ export class IssueRequestService {
               ? previousLines.find((item) => item.id === line.id)
               : undefined;
           const values = old ? this.changes(old, line) : line;
+          if (old && isReviewSourceReset(input, old, values)) return [];
           return Object.keys(values).length
             ? [
                 {
@@ -1327,7 +1329,7 @@ export class IssueRequestService {
     const next: Row = {
       ...values,
       id,
-      code: `IR-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
+      code: `IR-${businessDate(this.timeZone, now).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
       revision: 1,
       contentVersion: 1,
       governanceEpoch: 1,

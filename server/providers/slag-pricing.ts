@@ -109,6 +109,44 @@ export async function ensurePriced(
     );
 }
 
+// A confirmed shift posts its inputs and outputs separately. Closing between
+// the two would freeze an incomplete cost report. Ignore unlinked work drafts.
+export async function ensureProductionPosted(
+  tx: DatabaseConnection,
+  subjectId: string,
+  monthEnd: string,
+) {
+  const start = monthEnd.slice(0, 7) + '-01';
+  for (let offset = 0; ; offset += 100) {
+    const pending = await tx.repository('stockDocuments').findMany({
+      filter: (f) =>
+        f.and([
+          f.string('subjectId').eq(subjectId),
+          f.date('occurredOn').notBefore(start),
+          f.date('occurredOn').notAfter(monthEnd),
+          f.or(['productionIssue', 'productionReceipt'].map((kind) => f.string('kind').eq(kind))),
+          f.or(['draft', 'pending', 'approved'].map((status) => f.string('status').eq(status))),
+        ]),
+      sort: (s) => [s.field('id').asc()],
+      offset,
+      limit: 100,
+    });
+    if (!pending.length) break;
+    for (const table of ['prdShiftReportMaterials', 'prdShiftReportOutputs'] as const) {
+      const linked = await tx.repository(table).exists({
+        filter: (f) =>
+          f.or(pending.map((doc) => f.string('stockDocumentId').eq(text(doc.id)))),
+      });
+      if (linked)
+        conflict(
+          'PRODUCTION_POSTING_PENDING',
+          '本月班报仍有关联仓单未过账。请仓库核对生产入库和消耗出库，再办理结账。',
+        );
+    }
+    if (pending.length < 100) break;
+  }
+}
+
 export async function createSlagSettlement(
   tx: DatabaseConnection,
   row: Row,

@@ -50,7 +50,9 @@ import {
 export default function ExecutionList() {
   const { t, i18n } = useTranslation(),
     location = useLocation(),
-    config = pageFor(useResolvedPath('.').pathname),
+    listPath = useResolvedPath('.').pathname,
+    config = pageFor(listPath),
+    listVisible = location.pathname.replace(/\/$/u, '') === listPath.replace(/\/$/u, ''),
     read = useExecutionCan(config.resource, 'read'),
     create = useExecutionCan(config.resource, 'create'),
     edit = useExecutionCan(config.resource, 'update'),
@@ -101,6 +103,7 @@ export default function ExecutionList() {
         : '',
     query = {
       subjectId,
+      projection: 'list',
       q: search,
       page,
       pageSize,
@@ -114,13 +117,13 @@ export default function ExecutionList() {
   const result = useExecutionQuery<Page<ExecutionRecord>>(
       config.api,
       query,
-      read.can && !!subjectId,
+      listVisible && read.can && !!subjectId,
       true,
     ),
     selectedWarehouse = useExecutionQuery<{ data: Choice }>(
       `${config.api}/warehouses/${warehouseId}`,
       { subjectId },
-      read.can && !!subjectId && !!warehouseId,
+      listVisible && read.can && !!subjectId && !!warehouseId,
     ),
     terminal =
       result.error instanceof ApiClientError &&
@@ -135,6 +138,7 @@ export default function ExecutionList() {
     });
   useEffect(() => {
     if (
+      listVisible &&
       result.data &&
       !result.isPlaceholderData &&
       page > Math.max(1, Math.ceil(total / pageSize))
@@ -143,6 +147,7 @@ export default function ExecutionList() {
         next.set('page', String(Math.max(1, Math.ceil(total / pageSize)))),
       );
   }, [
+    listVisible,
     result.data,
     result.isPlaceholderData,
     page,
@@ -376,12 +381,7 @@ export default function ExecutionList() {
         const res = await api.request<Page<ExecutionRecord>>({
           path: config.api,
           query: {
-            subjectId,
-            ...(config.kind === 'inbounds' ? { direction: 'inbound' } : {}),
-            ...(config.kind === 'outbounds' ? { direction: 'outbound' } : {}),
-            ...(warehouseId ? { warehouseId } : {}),
-            ...(status ? { status } : {}),
-            ...(search.trim() ? { q: search.trim() } : {}),
+            ...query,
             page: currentPage,
             pageSize: chunkSize,
           },
@@ -416,7 +416,9 @@ export default function ExecutionList() {
             r.display?.partner?.name ?? r.display?.company?.name ?? '',
         },
         { key: 'occurredOn', label: t('enterprise.print.date') },
-        { key: 'totalAmount', label: t('enterprise.print.total') },
+        ...(isOrder(config)
+          ? [{ key: 'totalAmount', label: t('enterprise.print.total') }]
+          : []),
         { key: 'notes', label: t('enterprise.print.notes') },
       ]);
       downloadCsvFile(
@@ -477,7 +479,7 @@ export default function ExecutionList() {
         ) : (
           <>
             <div className='flex flex-wrap items-end gap-3'>
-              {subjectId && (
+              {subjectId && listVisible && (
                 <>
                   <div className='min-w-48 flex-1'>
                     <ReferencePicker<Choice>

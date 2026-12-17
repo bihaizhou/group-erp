@@ -115,11 +115,11 @@ test('unknown line requests one governance task, offers a candidate without chan
     skuId: null,
     identificationStatus: 'awaitingConfirmation',
   });
-  const offered = (
-    await (
-      await f.applicant.session.fetch(`/procurement/requests/${row.id}/sources`)
-    ).json()
-  ).data[0];
+  const sources = await (
+    await f.applicant.session.fetch(`/procurement/requests/${row.id}/sources`)
+  ).json();
+  expect(sources.meta.canReadHistory).toBe(true);
+  const offered = sources.data[0];
   const caps = await (
     await f.applicant.session.fetch(
       `/procurement/requests/${row.id}/capabilities`,

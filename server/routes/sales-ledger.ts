@@ -29,11 +29,7 @@ import { executionResourceIds } from '../providers/execution-resources.js';
 import { currentCompanyForUser } from '../providers/company-identity.js';
 import { isSuperAdmin } from '../providers/super-admin.js';
 import { companyScopedExecutionPolicies } from '../providers/company-scoped-policies.js';
-import {
-  assertPeriodOpen,
-  recordFinanceAudit,
-  recordSystemAudit,
-} from '../providers/finance-governance.js';
+import { recordSystemAudit } from '../providers/finance-governance.js';
 import {
   accessFor,
   assertFieldsWritable,
@@ -69,10 +65,8 @@ type Env = AuthEnv &
 
 /**
  * Sales ledger endpoints: customer material prices, shipment receivables and
- * payment registration. The reads use the sales-order read grant (anyone who
- * may see orders may see the balance they produced); every write uses the
- * sales-order update grant together with the company scope carried in the
- * authorization decision.
+ * payment registration. Receivable writes require Finance management and
+ * company scope. Read access alone never authorizes a collection.
  */
 export const salesLedgerRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
@@ -256,54 +250,60 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         ]);
 
         const conn = database.connection();
-        const [allActiveCompanies, scopedCompanies] = await Promise.all([
-          database
-            .repository('orgSubjects')
-            .findMany({
-              filter: { type: 'company', status: 'active' },
-              limit: 500,
-            })
-            .catch(() => [] as Record<string, unknown>[]),
-          executionRepo(conn, 'orgSubjects', policies(c))
-            .findMany({
-              filter: { type: 'company', status: 'active' },
-              limit: 500,
-            })
-            .catch(() => [] as Record<string, unknown>[]),
-        ]);
-
+        const readAll = superAdmin || opsReadAll || finReadAll;
+        const analyticsRepo = (collection: string) =>
+          readAll
+            ? conn.repository(collection)
+            : executionRepo(conn, collection, policies(c));
+        // Every benchmark, filter and total must start with the same authorized
+        // rows. A grant for several companies still restricts the comparison.
+        const findAll = async (
+          collection: string,
+          filter?: Record<string, unknown>,
+        ): Promise<Record<string, unknown>[]> => {
+          const repo = analyticsRepo(collection);
+          const rows: Record<string, unknown>[] = [];
+          const chunk = 500;
+          for (let offset = 0; offset < 20_000; offset += chunk) {
+            const batch = await repo.findMany({
+              ...(filter ? { filter: filter as never } : {}),
+              limit: chunk,
+              offset,
+            });
+            rows.push(...batch);
+            if (batch.length < chunk) break;
+          }
+          return rows;
+        };
+        const scopedCompanies = await findAll('orgSubjects', { status: 'active' });
         const textOf = (v: unknown) => (typeof v === 'string' ? v : '');
         const companyNameById = new Map<string, string>();
-        for (const co of allActiveCompanies) {
+        for (const co of scopedCompanies) {
           const cid = textOf(co.id);
           if (cid) companyNameById.set(cid, textOf(co.name) || textOf(co.code) || cid.slice(0, 8));
         }
 
-        const accessibleCompanyIds = new Set<string>(
-          (superAdmin || opsReadAll || finReadAll
-            ? allActiveCompanies
-            : scopedCompanies
-          )
-            .map((co) => textOf(co.id))
-            .filter(Boolean),
-        );
+        const accessibleCompanyIds = new Set(companyNameById.keys());
+        if (
+          !accessibleCompanyIds.size ||
+          (query.subjectId && !accessibleCompanyIds.has(query.subjectId))
+        ) {
+          return fail('STOCK_FORBIDDEN');
+        }
         const ownCompany = await currentCompanyForUser(
           database,
           timeZone,
           userPrincipal,
         );
-        if (ownCompany) accessibleCompanyIds.add(ownCompany);
-
-        const canCompareAllCompanies =
-          superAdmin || opsReadAll || finReadAll || accessibleCompanyIds.size > 1;
-        const requestedSubjectId = query.subjectId ?? ownCompany ?? null;
-        if (
-          requestedSubjectId &&
-          !canCompareAllCompanies &&
-          !accessibleCompanyIds.has(requestedSubjectId)
-        ) {
-          return fail('STOCK_FORBIDDEN');
-        }
+        // Employment can choose a default among existing grants only.
+        const canCompareAllCompanies = readAll || accessibleCompanyIds.size > 1;
+        const requestedSubjectId =
+          query.subjectId ??
+          (ownCompany && accessibleCompanyIds.has(ownCompany)
+            ? ownCompany
+            : accessibleCompanyIds.size === 1
+              ? textOf(scopedCompanies[0].id)
+              : null);
         const effectiveScope: 'company' | 'group' =
           query.scope === 'group' && canCompareAllCompanies
             ? 'group'
@@ -338,24 +338,6 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         const midpointMonth =
           monthKeys[Math.floor(monthKeys.length / 2)] ?? monthKeys[0] ?? '';
 
-        const findAll = async (
-          collection: string,
-          filter?: Record<string, unknown>,
-        ): Promise<Record<string, unknown>[]> => {
-          const rows: Record<string, unknown>[] = [];
-          const chunk = 500;
-          for (let offset = 0; offset < 20_000; offset += chunk) {
-            const batch = (await database.repository(collection).findMany({
-              ...(filter ? { filter: filter as never } : {}),
-              limit: chunk,
-              offset,
-            })) as Record<string, unknown>[];
-            rows.push(...batch);
-            if (batch.length < chunk) break;
-          }
-          return rows;
-        };
-
         const [allOrders, allLines, allPartners] = await Promise.all([
           findAll('salesOrders'),
           findAll('salesOrderLines'),
@@ -385,6 +367,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           if (!month || month < earliestMonth) continue;
           const oid = textOf(o.id);
           const sid = textOf(o.subjectId);
+          if (!accessibleCompanyIds.has(sid)) continue;
           const pid = textOf(o.partnerId);
           let snapName = '';
           if (o.partnerSnapshot && typeof o.partnerSnapshot === 'object') {
@@ -438,7 +421,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         for (const l of allLines) {
           if (textOf(l.status) === 'cancelled') continue;
           const order = orderById.get(textOf(l.orderId));
-          if (!order) continue;
+          if (!order || textOf(l.subjectId) !== order.subjectId) continue;
           const rawQty = Number(l.quantity) || 0;
           const baseQty = Number(l.baseQuantity) || rawQty;
           const shippedBase = Math.max(
@@ -658,8 +641,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
               companyName: cb.companyName,
               isCurrentCompany:
                 Boolean(effectiveSubjectId) && cb.subjectId === effectiveSubjectId,
-              canDrillDown:
-                canCompareAllCompanies || accessibleCompanyIds.has(cb.subjectId),
+              canDrillDown: accessibleCompanyIds.has(cb.subjectId),
               orderCount: cb.orderIds.size,
               quantity: round2(cb.qty),
               amount: priceMasked ? null : round2(cb.amount),
@@ -1281,13 +1263,32 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           principal(c),
           'sales-receivables',
         );
-        return c.json({
-          data: redactRecord(
-            await service.receivable(c.req.valid('param').id, policies(c)),
-            fp,
-            'sales.receivable',
-          ),
-        });
+        const data = redactRecord(
+          await service.receivable(c.req.valid('param').id, policies(c)),
+          fp,
+          'sales.receivable',
+        );
+        if (
+          fp.some(
+            (p) =>
+              p.resource === 'sales.receivable' &&
+              p.access === 'hidden' &&
+              [
+                'customerId',
+                'customer',
+                'documentId',
+                'document',
+                'currency',
+                'amount',
+                'paid',
+                'paidAmount',
+                'outstanding',
+              ].includes(p.field),
+          )
+        ) {
+          delete data.shipmentOutstanding;
+        }
+        return c.json({ data });
       },
     );
     router.patch(
@@ -1349,7 +1350,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       limit,
       describe(
         'salesReceivablePaymentCreate',
-        'Register a collection against a receivable',
+        'Register a collection or recover its original receipt (replayed) by request key or line and receipt reference',
         dataResponse(executionProjection),
         true,
       ),
@@ -1358,13 +1359,6 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const { id } = c.req.valid('param');
         const payload = c.req.valid('json');
-        const recvRow = (await database
-          .repository('salesReceivables')
-          .findOne({ filter: { id } })) as Record<string, unknown> | null;
-        if (recvRow && typeof recvRow.subjectId === 'string') {
-          const checkDate = payload.paidAt || new Date().toISOString().slice(0, 10);
-          await assertPeriodOpen(database, recvRow.subjectId, checkDate);
-        }
         const user = actor(c);
         const result = await service.registerPayment(
           id,
@@ -1372,25 +1366,15 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           policies(c),
           user,
         );
-        if (recvRow && typeof recvRow.subjectId === 'string') {
-          await recordFinanceAudit(database, {
-            subjectId: recvRow.subjectId,
-            entityType: 'sales_payment',
-            entityId: id,
-            entityNo:
-              typeof recvRow.code === 'string' ? recvRow.code : undefined,
-            action: 'settle',
-            actorId: user.id,
-            reason: payload.note ?? undefined,
-            after: {
-              amount: payload.amount,
-              paidAt: payload.paidAt,
-              method: payload.method,
-              reference: payload.reference ?? null,
-            },
-          });
-        }
-        return c.json({ data: result }, 201);
+        const fp = await pageFieldPoliciesFor(
+          database,
+          principal(c),
+          'sales-receivables',
+        );
+        return c.json(
+          { data: redactRecord(result, fp, 'sales.receivable') },
+          201,
+        );
       },
     );
 

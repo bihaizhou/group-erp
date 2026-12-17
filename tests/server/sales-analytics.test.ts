@@ -34,10 +34,10 @@ function monthDate(monthsAgo: number, day = 10): string {
   return d.toISOString().slice(0, 10);
 }
 
-test('GET /sales/analytics computes longitudinal price/volume trends, cross-company benchmarks, and respects price masking', async ({
-  testApp,
-  database,
-}) => {
+async function seedSalesAnalytics(
+  testApp: Parameters<typeof executionFixture>[0],
+  database: Parameters<typeof executionFixture>[1],
+) {
   const f = await executionFixture(testApp, database);
   const now = new Date();
   const skuId = String(f.m.sku.id);
@@ -197,6 +197,14 @@ test('GET /sales/analytics computes longitudinal price/volume trends, cross-comp
     qty: '250',
     unitPrice: '600',
   });
+  return { f, skuId, partnerIds: [customerA.partnerId, customerB.partnerId] };
+}
+
+test('GET /sales/analytics computes longitudinal price/volume trends, cross-company benchmarks, and respects price masking', async ({
+  testApp,
+  database,
+}) => {
+  const { f, skuId } = await seedSalesAnalytics(testApp, database);
 
   // 1. Admin query for Company A, 3-month window, filtered by SKU
   const res = await f.admin.fetch(
@@ -308,3 +316,74 @@ test('GET /sales/analytics computes longitudinal price/volume trends, cross-comp
     expect(co.vsGroupPriceDiff).toBeNull();
   }
 });
+
+test('GET /sales/analytics limits comparisons, filters and group totals to authorized sales companies', async ({
+  testApp,
+  database,
+}) => {
+  const { f, skuId, partnerIds } = await seedSalesAnalytics(testApp, database);
+  const other = await f.create('/organization/subjects', {
+    code: randomUUID(),
+    name: 'Other company',
+    type: 'group',
+  });
+  await f.grant(f.reviewer.user.id, 'sales.orders', ['read'], [f.a.id]);
+  await f.grant(f.agent.user.id, 'sales.orders', ['read'], [f.a.id, f.b.id]);
+  await f.grant(f.applicant.user.id, 'sales.orders', ['read'], [f.b.id]);
+  const query = `/sales/analytics?months=3&skuId=${skuId}`;
+  const company = async (session: typeof f.reviewer.session, id: string) => {
+    const response = await session.fetch(`${query}&subjectId=${id}`);
+    expect(response.status).toBe(200);
+    return (await response.json()).data;
+  };
+  const restricted = await company(f.reviewer.session, f.a.id);
+  expect(restricted.canCompareAllCompanies).toBe(false);
+  expect(restricted.companyComparison).toHaveLength(1);
+  expect(restricted.companyComparison[0]).toMatchObject({
+    subjectId: f.a.id,
+    quantity: 250,
+    shareOfGroupQtyPct: 100,
+    canDrillDown: true,
+  });
+  expect(restricted.skuOptions[0]).toMatchObject({ totalQty: 250, orderCount: 2 });
+  expect(restricted.summary.groupAvgUnitPrice).toBe(536);
+  expect(restricted.monthlyTrend[2].groupAvgUnitPrice).toBe(560);
+  expect(restricted.skuBreakdown[0].groupAvgUnitPrice).toBe(536);
+  expect(JSON.stringify(restricted)).not.toContain(f.b.id);
+  expect(JSON.stringify(restricted)).not.toContain('Beta Foundry');
+
+  const override = await f.reviewer.session.fetch(`${query}&scope=group`);
+  expect(override.status).toBe(200);
+  expect((await override.json()).data.summary.totalAmount).toBe(134000);
+  for (const [session, subjectId] of [
+    [f.reviewer.session, f.b.id],
+    [f.agent.session, other.id],
+    [f.applicant.session, f.a.id],
+  ] as const) {
+    const denied = await session.fetch(`${query}&subjectId=${subjectId}`);
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).error.reason).toBe('STOCK_FORBIDDEN');
+  }
+  const delegated = await company(f.applicant.session, f.b.id);
+  expect(delegated.summary.totalAmount).toBe(150000);
+  expect(delegated.companyComparison).toHaveLength(1);
+  const delegatedDefault = await f.applicant.session.fetch(query);
+  expect(delegatedDefault.status).toBe(200);
+  expect((await delegatedDefault.json()).data.subjectId).toBe(f.b.id);
+  for (const session of [f.agent.session, f.admin]) {
+    const group = await session.fetch(`${query}&scope=group`);
+    expect(group.status).toBe(200);
+    const body = (await group.json()).data;
+    expect(body.scope).toBe('group');
+    expect(body.summary).toMatchObject({
+      totalQty: 500,
+      totalAmount: 284000,
+      groupAvgUnitPrice: 568,
+    });
+    expect(body.companyComparison).toHaveLength(2);
+    // The administrator also sees customers for other SKUs in the window.
+    const customers = body.customerOptions.map(({ id }: { id: string }) => id);
+    expect(customers).toEqual(expect.arrayContaining(partnerIds));
+    if (session === f.agent.session) expect(customers).toHaveLength(2);
+  }
+}, 180_000);

@@ -13,6 +13,7 @@ import { expect, it, vi } from 'vitest';
 
 import packageMetadata from '../../package.json' with { type: 'json' };
 import locales from '../../client/locales/index.js';
+import { enterprise } from '../../client/locales/enterprise-en.js';
 import { TooltipProvider } from '../../client/components/ui/tooltip';
 import InboxPage from '../../client/pages/inbox.tsx';
 
@@ -46,7 +47,7 @@ const api = vi.fn(({ path }: ApiCall) => {
   return new Response(null, { status: 404 });
 });
 
-function renderInbox() {
+function renderInbox(route = '/inbox', respond?: (request: ApiCall) => unknown) {
   return renderWithApp(
     <AuthenticationProvider>
       <TooltipProvider>
@@ -54,10 +55,10 @@ function renderInbox() {
       </TooltipProvider>
     </AuthenticationProvider>,
     {
-      route: '/inbox',
+      route,
       namespace: packageMetadata.name,
       namespaces: { [packageMetadata.name]: locales },
-      fetch: answerApi(api),
+      fetch: answerApi((request) => respond?.(request) ?? api(request)),
       services: (app) => {
         app.container.instance(authenticationClientToken, {
           getSession: async () => ({
@@ -92,3 +93,79 @@ it("lists the plugin's messages as notifications and marks one read when it is o
     }),
   );
 });
+
+it.each(['countersign', 'advance', 'approve', 'reject', 'proxy', 'legacy'] as const)(
+  'sends one decision for a period reopen from the inbox (%s)',
+  async (step) => {
+    const endpoint = 'finance/periods/period-1/reopen-decision';
+    const calls: ApiCall[] = [];
+    const task = {
+      id: 'period-1',
+      domain: 'period_reopen',
+      code: '2026-10',
+      title: 'October adjustment',
+      companyName: 'Plant A',
+      detailUrl: '/functions/finance?subjectId=company',
+      approveEndpoint: endpoint,
+      rejectEndpoint: endpoint,
+      approveBodyKind: 'period_reopen',
+      workflow: {
+        instanceId: 'instance-1',
+        ...(step === 'legacy' ? {} : { supportsPeriodStageCheck: true }),
+        totalStages: step === 'legacy' ? 1 : 2,
+        currentStageIndex: step === 'approve' ? 1 : 0,
+        currentStageName: 'Finance',
+        hasNextStage: step !== 'approve' && step !== 'legacy',
+        needsProxyDecision: step === 'proxy',
+      },
+    };
+    const view = await renderInbox('/inbox?tab=approvals&domain=period_reopen', (request) => {
+      if (request.path === 'approvals/pending') {
+        const items = calls.length ? [] : [task];
+        return { data: { total: items.length, items, countsByDomain: { period_reopen: items.length } } };
+      }
+      if (request.method === 'POST' && (request.path.startsWith('approvals/') || request.path === endpoint)) {
+        calls.push(request);
+        return {
+          data: {
+            completed: step === 'approve' || step === 'reject' || step === 'legacy',
+            stageAdvanced: step === 'advance',
+            nextStageName: step === 'advance' ? 'Director' : null,
+            status: step === 'reject' ? 'closed' : step === 'approve' || step === 'legacy' ? 'open' : 'reopen_pending',
+          },
+        };
+      }
+    });
+    const copy = enterprise.inbox;
+    const reject = step === 'reject';
+    const label = reject ? copy.rejectOne : copy.approveOne;
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    if (reject) {
+      fireEvent.change(await screen.findByPlaceholderText(copy.rejectReasonPlaceholder), {
+        target: { value: 'Required document missing' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: copy.confirmReject }));
+    }
+    await waitFor(() => expect(view.toasts()).toHaveLength(1));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      path: step === 'proxy' ? 'approvals/proxy-decision' : endpoint,
+      method: 'POST',
+      json: {
+        decision: reject ? 'reject' : 'approve',
+        ...(step === 'legacy' ? {} : { expectedStageIndex: task.workflow.currentStageIndex }),
+      },
+    });
+    if (step === 'legacy') expect(calls[0]?.json).not.toHaveProperty('expectedStageIndex');
+    const title = {
+      countersign: copy.reopenCountersigned,
+      proxy: copy.reopenCountersigned,
+      advance: copy.stageAdvanced.replace('{{stage}}', 'Director'),
+      approve: copy.approvedDone,
+      legacy: copy.approvedDone,
+      reject: copy.rejectedDone,
+    }[step];
+    expect(view.toasts()[0]).toMatchObject({ type: 'success', title });
+    await waitFor(() => expect(screen.queryByText(task.title)).not.toBeInTheDocument());
+  },
+);

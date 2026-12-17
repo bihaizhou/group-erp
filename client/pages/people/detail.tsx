@@ -27,7 +27,7 @@ import {
   kindFromPath,
   recordValue,
   workflows,
-  readOnly,
+  canEditPeopleRecord,
   type Data,
   type Value,
   type Kind,
@@ -105,8 +105,7 @@ export default function PeopleDetailPage({
       canWrite &&
       !record.isError &&
       !options.isError &&
-      !readOnly.includes(kind) &&
-      (!workflows.includes(kind) || row.status === 'draft') ? (
+      canEditPeopleRecord(kind, row.status) ? (
         <Button
           nativeButton={false}
           render={<Link to={{ pathname: 'edit', search: location.search }} />}

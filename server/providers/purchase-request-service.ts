@@ -5,6 +5,7 @@ import type {
   FileDemandPort,
 } from './supply-chain-file-model.js';
 import { SupplyChainError } from './supply-chain-model.js';
+import { isReviewSourceReset } from './material-source-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   DemandSourceHooks,
@@ -941,6 +942,7 @@ export class PurchaseRequestService {
               ? previousLines.find((item) => item.id === line.id)
               : undefined;
           const values = old ? this.changes(old, line) : line;
+          if (old && isReviewSourceReset(input, old, values)) return [];
           return Object.keys(values).length
             ? [
                 {
@@ -1420,7 +1422,7 @@ export class PurchaseRequestService {
       id,
       businessDate: content.businessDate ?? businessDate(this.timeZone),
       sourceChannel: content.sourceChannel,
-      code: `PR-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
+      code: `PR-${businessDate(this.timeZone, now).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
       revision: 1,
       contentVersion: 1,
       governanceEpoch: 1,

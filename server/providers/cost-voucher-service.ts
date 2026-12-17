@@ -7,12 +7,14 @@ import {
   formatTons,
   moneyNumber,
   multiplyQtyPriceToCents,
+  parseScaled,
   toCents,
   toMilliTons,
   tonsNumber,
 } from './decimal.js';
 import { computeFinanceSummarySql } from './finance-analytics.js';
-import { recordFinanceAudit } from './finance-governance.js';
+import { accountingPeriodPattern, recordFinanceAudit } from './finance-governance.js';
+import { lockSlagPeriod } from './slag-pricing.js';
 import {
   extractSqlRows,
   findAllChunked,
@@ -24,7 +26,7 @@ import {
 type Row = Record<string, unknown>;
 
 export function voucherMonthEnd(period: string) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+  if (!accountingPeriodPattern.test(period)) {
     throw new ApiError({status:'INVALID_ARGUMENT', domain:'finance', reason:'INVALID_PERIOD', message:'会计期间无效。'});
   }
   const date = new Date(period + '-01T00:00:00Z');
@@ -65,10 +67,12 @@ export interface MovingAverageCostReport {
   subjectId: string;
   period: string | null;
   items: MovingAverageSkuCost[];
+  purchaseReturnCount: number;
   allocation: { date: string; basis: 'quantity' | 'market'; missing: string[] }[];
   totals: {
     periodSalesCost: number;
     periodIssueCost: number;
+    periodPurchaseReturnCost?: number;
     inboundCost: number;
     wipTransferCost?: number;
     outboundCost: number;
@@ -181,8 +185,6 @@ export function runMovingWeightedAverage(
 const EXTERNAL_INBOUND_KINDS = new Set([
   'purchaseReceipt',
   'initial',
-  'salesReturn',
-  'issueReturn',
   'initialization',
   'otherReceipt',
   'returnReceipt',
@@ -231,14 +233,15 @@ export async function computeMovingWeightedCostReport(
       'stockDocuments',
       { subjectId, status: 'posted' },
       500,
+      true,
     ),
-    findAllChunked(database, 'stockDocumentLines', { subjectId }, 500),
-    findAllChunked(database, 'stockMovements', { subjectId }, 500),
-    findAllChunked(database, 'purchaseOrderLines', { subjectId }, 500),
-    findAllChunked(database, 'salesPriceLists', { subjectId }, 500),
-    findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500),
-    findAllChunked(database, 'materialSkus', undefined, 500),
-    findAllChunked(database, 'measureUnits', undefined, 500),
+    findAllChunked(database, 'stockDocumentLines', { subjectId }, 500, true),
+    findAllChunked(database, 'stockMovements', { subjectId }, 500, true),
+    findAllChunked(database, 'purchaseOrderLines', { subjectId }, 500, true),
+    findAllChunked(database, 'salesPriceLists', { subjectId }, 500, true),
+    findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500, true),
+    findAllChunked(database, 'materialSkus', undefined, 500, true),
+    findAllChunked(database, 'measureUnits', undefined, 500, true),
   ]);
 
   const unitMap = new Map(
@@ -301,10 +304,32 @@ export async function computeMovingWeightedCostReport(
   }
 
   const docById = new Map<string, Row>();
+  const reversedDocIds = new Set<string>();
   for (const d of docs) {
     const occ = text(d.occurredOn);
     if (endDate && occ > endDate) continue;
     docById.set(text(d.id), d);
+    if (d.kind === 'reversal' && d.originalDocumentId) {
+      reversedDocIds.add(text(d.originalDocumentId));
+    }
+  }
+  for (const line of docLines) {
+    if (text(line.status) === 'cancelled') continue;
+    const doc = docById.get(text(line.documentId));
+    if (doc?.kind === 'reversal' && line.originalDocumentId) {
+      reversedDocIds.add(text(line.originalDocumentId));
+    }
+  }
+  let purchaseReturnCount = 0;
+  for (const d of docById.values()) {
+    const occ = text(d.occurredOn);
+    if (
+      d.kind === 'purchaseReturn' &&
+      !reversedDocIds.has(text(d.id)) &&
+      (!startDate || occ >= startDate)
+    ) {
+      purchaseReturnCount++;
+    }
   }
 
   // Index signed stockMovements by documentLineId so reversals, countAdjustments,
@@ -320,12 +345,18 @@ export async function computeMovingWeightedCostReport(
     netDeltaByLineId.set(lineId, prev + toMilliTons(m.deltaQuantity));
   }
 
+  // A returned item restores the amount removed by its source, even when
+  // inventory has subsequently been received at a different unit price.
   type StagedLine = {
+    lineId: string;
+    originalLineId: string;
+    orderKey: string;
     skuId: string;
     occurredOn: string;
     kind: string;
-    stage: 'ext_in' | 'prod_out' | 'prod_in' | 'ext_out';
+    stage: 'ext_in' | 'prod_out' | 'prod_in' | 'ext_out' | 'linked';
     quantityMilli: bigint;
+    quantityMicro: bigint;
     explicitCostCents?: bigint;
   };
 
@@ -345,15 +376,21 @@ export async function computeMovingWeightedCostReport(
       continue;
     }
     const skuId = text(line.skuId);
-    let qtyMilli = toMilliTons(line.baseQuantity ?? line.quantity);
-    if (!skuId || qtyMilli <= 0n) continue;
+    const rawQty = line.baseQuantity ?? line.quantity;
+    let qtyMilli = toMilliTons(rawQty);
+    const qtyMicro = parseScaled(rawQty, 6);
+    if (!skuId || (qtyMilli <= 0n && qtyMicro <= 0n)) continue;
     const occurredOn = text(doc.occurredOn);
     const dir = text(doc.direction);
 
     let stage: StagedLine['stage'] | null = null;
     let explicitCostCents: bigint | undefined;
 
-    if (kind === 'productionIssue') {
+    const originalKind = text(docById.get(text(line.originalDocumentId ?? doc.originalDocumentId))?.kind);
+    if (kind === 'issueReturn' || kind === 'salesReturn' ||
+      (kind === 'reversal' && ['issue', 'salesShipment', 'issueReturn', 'salesReturn', 'purchaseReturn'].includes(originalKind))) {
+      stage = 'linked';
+    } else if (kind === 'productionIssue') {
       stage = 'prod_out';
     } else if (kind === 'productionReceipt') {
       const wb = wbByDocId.get(docId);
@@ -431,11 +468,15 @@ export async function computeMovingWeightedCostReport(
     if (!stage) continue;
     const bucket = byDate.get(occurredOn) ?? [];
     bucket.push({
+      lineId: text(line.id),
+      originalLineId: text(line.originalLineId),
+      orderKey: `${text(doc.postedAt || doc.createdAt)}|${docId}|${text(line.id)}`,
       kind,
       skuId,
       occurredOn,
       stage,
       quantityMilli: qtyMilli,
+      quantityMicro: qtyMicro,
       explicitCostCents,
     });
     byDate.set(occurredOn, bucket);
@@ -483,16 +524,16 @@ export async function computeMovingWeightedCostReport(
         : 0n;
   };
 
-  const applyOut = (skuId: string, qtyMilli: bigint): bigint => {
+  const applyOut = (skuId: string, qtyMilli: bigint, exactCost?: bigint): bigint => {
     const cur = ensureSku(skuId);
     const unitCostCents = cur.endingAvgUnitCostCents;
-    const outCostCents =
+    const outCostCents = exactCost ?? (
       cur.endingQtyMilli > 0n && qtyMilli >= cur.endingQtyMilli
         ? cur.endingValueCents
         : multiplyQtyPriceToCents(
             formatTons(qtyMilli),
             formatMoney(unitCostCents),
-          );
+          ));
     cur.outboundQtyMilli += qtyMilli;
     cur.outboundCostCents += outCostCents;
     cur.endingQtyMilli =
@@ -514,12 +555,93 @@ export async function computeMovingWeightedCostReport(
   const allocation: MovingAverageCostReport['allocation'] = [];
   let periodSalesCost = 0n;
   let periodIssueCost = 0n;
+  let periodPurchaseReturnCost = 0n;
   let periodOutboundTotal = 0n;
   let unabsorbedWipPoolCents = 0n;
+
+  type SourceCost = {
+    skuId: string;
+    kind: 'salesShipment' | 'issue' | 'purchaseReturn';
+    quantity: bigint;
+    cost: bigint;
+    restored: bigint;
+    restoredCost: bigint;
+    parent?: SourceCost;
+  };
+  const sources = new Map<string, SourceCost>();
+  const invalidReturn = (): never => {
+    throw new ApiError({
+      status: 'ABORTED', domain: 'finance', reason: 'INVALID_COST_RETURN',
+      message: '退回或冲销数量与原出库行不一致，请核对原单、业务日期和基本单位。',
+    });
+  };
+  const applyLinked = (e: StagedLine, source: SourceCost) => {
+    const qty = e.quantityMicro;
+    if (source.skuId !== e.skuId ||
+        (e.kind === 'salesReturn' && source.kind !== 'salesShipment') ||
+        (e.kind === 'issueReturn' && source.kind !== 'issue') ||
+        qty <= 0n ||
+        qty + source.restored > source.quantity) invalidReturn();
+    // Allocate from the remaining cents so the final return takes the exact
+    // balance, even after an earlier partial return has been reversed.
+    const remaining = source.quantity - source.restored;
+    const cost = ((source.cost - source.restoredCost) * qty + remaining / 2n) / remaining;
+    source.restored += qty;
+    source.restoredCost += cost;
+    if (source.parent) {
+      // Reversing a posted return removes those same units and releases the
+      // corresponding allowance on the original line for another return.
+      if (e.kind !== 'reversal' || qty !== source.quantity) invalidReturn();
+      source.parent.restored -= qty;
+      source.parent.restoredCost -= cost;
+      applyOut(e.skuId, e.quantityMilli, cost);
+      externalOutboundTotal += cost;
+    } else {
+      applyIn(e.skuId, e.quantityMilli, cost);
+      externalInboundTotal += cost;
+      sources.set(e.lineId, {
+        skuId: e.skuId, kind: source.kind, quantity: qty, cost,
+        restored: 0n, restoredCost: 0n, parent: source,
+      });
+    }
+    if (!startDate || e.occurredOn >= startDate) {
+      const delta = source.parent ? cost : -cost;
+      if (source.kind === 'salesShipment') periodSalesCost += delta;
+      else if (source.kind === 'purchaseReturn') periodPurchaseReturnCost += delta;
+      else periodIssueCost += delta;
+      periodOutboundTotal += delta;
+    }
+  };
 
   const sortedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
   for (const date of sortedDates) {
     const entries = byDate.get(date)!;
+
+    // Prior-day sources are available before use. Same-day returns wait for
+    // their own outbound cost, independent of the database's row order.
+    const waiting = new Map<string, StagedLine[]>();
+    for (const e of entries) {
+      if (e.stage !== 'linked') continue;
+      const lines = waiting.get(e.originalLineId) ?? [];
+      lines.push(e);
+      waiting.set(e.originalLineId, lines);
+    }
+    const restore = (lineId: string) => {
+      const source = sources.get(lineId);
+      const pending = waiting.get(lineId);
+      if (!source || !pending) return;
+      waiting.delete(lineId);
+      pending.sort((a, b) => {
+        const aRev = waiting.has(a.lineId) ? 0 : 1;
+        const bRev = waiting.has(b.lineId) ? 0 : 1;
+        return aRev - bRev || a.orderKey.localeCompare(b.orderKey);
+      });
+      for (const line of pending) {
+        applyLinked(line, source);
+        restore(line.lineId);
+      }
+    };
+    for (const lineId of waiting.keys()) restore(lineId);
 
     // 1. External inbounds first so raw materials / spares establish unit cost
     for (const e of entries) {
@@ -586,9 +708,18 @@ export async function computeMovingWeightedCostReport(
       if (!startDate || date >= startDate) {
         if (e.kind === 'salesShipment') periodSalesCost += outCost;
         if (e.kind === 'issue') periodIssueCost += outCost;
+        if (e.kind === 'purchaseReturn') periodPurchaseReturnCost += outCost;
         periodOutboundTotal += outCost;
       }
+      if (e.lineId && (e.kind === 'salesShipment' || e.kind === 'issue' || e.kind === 'purchaseReturn')) {
+        sources.set(e.lineId, {
+          skuId: e.skuId, kind: e.kind, quantity: e.quantityMicro, cost: outCost,
+          restored: 0n, restoredCost: 0n,
+        });
+        restore(e.lineId);
+      }
     }
+    if (waiting.size) invalidReturn();
   }
 
   // Any remaining unabsorbed WIP consumption without finished-goods receipt is expensed in cumulative COGS
@@ -622,10 +753,12 @@ export async function computeMovingWeightedCostReport(
     subjectId,
     period: period ?? null,
     items,
+    purchaseReturnCount,
     allocation,
     totals: {
       periodSalesCost: moneyNumber(periodSalesCost),
       periodIssueCost: moneyNumber(periodIssueCost),
+      periodPurchaseReturnCost: moneyNumber(periodPurchaseReturnCost),
       inboundCost: moneyNumber(externalInboundTotal),
       wipTransferCost: moneyNumber(wipTransferTotal),
       outboundCost: moneyNumber(externalOutboundTotal),
@@ -653,10 +786,18 @@ export interface VoucherDraft {
 export function carryoverDraft(period:string, totals:MovingAverageCostReport['totals']): VoucherDraft|null {
   const sales=toCents(totals.periodSalesCost);
   const issues=toCents(totals.periodIssueCost);
-  const other=toCents(totals.periodOutboundCost ?? totals.outboundCost)-sales-issues;
+  // Inventory valuation and purchase terms can differ. Do not generate
+  // sales COGS, a refund or a tax reversal for an unreviewed supplier return.
+  const other=toCents(totals.periodOutboundCost ?? totals.outboundCost)-sales-issues-toCents(totals.periodPurchaseReturnCost);
   const lines:DoubleEntryLineDraft[]=[];
   const pair=(amount:bigint,dr:string,drName:string,cr:string,crName:string,memo:string)=>{
-    if(amount<=0n) return;
+    if (amount === 0n) return;
+    if (amount < 0n) {
+      [dr, cr] = [cr, dr];
+      [drName, crName] = [crName, drName];
+      amount = -amount;
+      memo = '退回冲减 ' + memo;
+    }
     const summary=period+' '+memo;
     lines.push({accountCode:dr,accountName:drName,summary,debitCents:amount,creditCents:0n},
       {accountCode:cr,accountName:crName,summary,debitCents:0n,creditCents:amount});
@@ -946,6 +1087,7 @@ export async function generatePeriodVouchers(
   const voucherPrefix = `PZ-${period.replace('-', '')}-`;
 
   const createdVouchers = await database.transaction(async (tx) => {
+    await lockSlagPeriod(tx, subjectId, period);
     const existingVouchers = (await tx.repository('finVouchers').findMany({
       filter: { subjectId, period },
       limit: 500,
@@ -954,17 +1096,39 @@ export async function generatePeriodVouchers(
       existingVouchers.map((v) => [text(v.sourceType), v]),
     );
 
-    const regeneratingSources = new Set(
-      validatedDrafts.map(({ draft }) => draft.sourceType),
-    );
+    // A void or full return can reduce a source to zero. In that case it is
+    // absent from validatedDrafts but its old automatically generated draft
+    // must still disappear. Manual and imported entries are not ours to rebuild.
+    const regeneratingSources = new Set([
+      'disposal_fee',
+      'raw_slag_purchase',
+      'purchase_payable',
+      'manual_expense_payable',
+      'sales_receivable',
+      'sales_collection',
+      'cost_carryover',
+    ]);
     // Delete all regeneratable draft vouchers first so voucher numbers never collide
     const survivingVouchers: Row[] = [];
     for (const v of existingVouchers) {
       if (
         text(v.status) === 'draft' &&
+        text(v.voucherNo).startsWith(voucherPrefix) &&
         regeneratingSources.has(text(v.sourceType))
       ) {
         const oldId = text(v.id);
+        const claim = await tx.repository('finVouchers').updateOne({
+          filter: { id: oldId, status: 'draft' },
+          values: { updatedAt: now },
+        });
+        if (!claim.record) {
+          throw new ApiError({
+            status: 'ABORTED',
+            domain: 'finance',
+            reason: 'VOUCHER_CHANGED',
+            message: '凭证状态已变化，请刷新后重试。',
+          });
+        }
         await tx
           .repository('finVoucherLines')
           .deleteMany({ filter: { voucherId: oldId } });

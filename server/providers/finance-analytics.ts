@@ -193,6 +193,7 @@ export async function computeFinanceSummarySql(
 
   // 3. Finance payables & receivables SQL aggregation
   const fp = resolveTable(conn, 'finPayables', [
+    'id',
     'subjectId',
     'businessDate',
     'status',
@@ -204,18 +205,27 @@ export async function computeFinanceSummarySql(
   const fpWhere = buildWhere(fp.cols.subjectId, fp.cols.businessDate, [
     `${fp.cols.status} <> 'void'`,
   ]);
+  // AP is a current balance against the original payable. A refund without
+  // a target never reduces another supplier's open amount or creates revenue.
+  const credits = resolveTable(conn, 'finPurchaseReturns', ['subjectId','targetId','amount','businessDate']);
+  const creditSql = `(SELECT COALESCE(SUM(${numExpr(dialect, 'cr.' + credits.cols.amount)}),0)
+    FROM ${credits.tableSql} cr
+    WHERE cr.${credits.cols.targetId} = ap.${fp.cols.id} AND cr.${credits.cols.subjectId} = ap.${fp.cols.subjectId})`;
   const fpSql = `
     SELECT
-      COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS pay_total,
+      COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' THEN ${numExpr(dialect, fp.cols.amount)} - ${creditSql} ELSE 0 END), 0) AS pay_total,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' THEN ${numExpr(dialect, fp.cols.paidAmount)} ELSE 0 END), 0) AS pay_paid,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS rec_total,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' THEN ${numExpr(dialect, fp.cols.paidAmount)} ELSE 0 END), 0) AS rec_paid,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'manual' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_pay,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'purchase_order' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_pay,
       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' AND ${fp.cols.sourceType} = 'manual' THEN ${numExpr(dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_rec
-    FROM ${fp.tableSql}
+    FROM ${fp.tableSql} ap
     ${fpWhere.whereSql}
   `;
+  const returnWhere = buildWhere(credits.cols.subjectId, credits.cols.businessDate);
+  const returnSql = `SELECT COALESCE(SUM(${numExpr(dialect, credits.cols.amount)}),0) AS handled
+    FROM ${credits.tableSql} ${returnWhere.whereSql}`;
 
   // 4. Sales receivables (by shipment date) & sales payments (by actual payment date paidAt)
   const recv = resolveTable(conn, 'salesReceivables', [
@@ -338,7 +348,8 @@ export async function computeFinanceSummarySql(
   );
 
   const manualPayableAmount = toCents(fpRow.manual_pay);
-  const poPayableAmount = toCents(fpRow.po_pay);
+  const returned = extractRows(await client.raw(returnSql, returnWhere.bindings))[0];
+  const poPayableAmount = toCents(fpRow.po_pay) - toCents(returned?.handled);
   const manualReceivableAmount = toCents(fpRow.manual_rec);
 
   const baseTons = maxTons(processedTons, intakeNetTons);
@@ -400,6 +411,7 @@ export async function findAllChunked(
       ...(filter && Object.keys(filter).length > 0
         ? { filter: filter as never }
         : {}),
+      sort: (s) => [s.field('id').asc()],
       limit: chunkSize,
       offset,
     })) as unknown as Row[];

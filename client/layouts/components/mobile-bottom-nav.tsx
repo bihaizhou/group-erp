@@ -51,7 +51,7 @@ export function MobileBottomNav(): ReactElement | null {
   return (
     <nav
       aria-label={t('enterprise.mobileNav.ariaLabel')}
-      className='fixed inset-x-0 bottom-0 z-20 flex items-center border-t bg-background/95 backdrop-blur sm:hidden'
+      className='fixed inset-x-0 bottom-0 z-20 flex items-center border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden'
     >
       <Link
         to='/'

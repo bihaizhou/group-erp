@@ -66,6 +66,7 @@ import {
 } from './controls.js';
 import { OverflowText } from '../../materials/controls.js';
 import { ServerTable } from './server-table.js';
+import { demandListVisible } from '#lib/demand-route-queries';
 import { MergePanel } from './merge-panel.js';
 import type { Choice, Page, PurchaseRequest } from './model.js';
 
@@ -73,12 +74,14 @@ const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 export default function RequestsPage() {
   const { t, i18n } = useTranslation(),
     location = useLocation(),
+    listPath = useResolvedPath('.').pathname,
+    listVisible = demandListVisible(location.pathname, listPath),
     read = usePurchaseCan('read'),
     readAll = usePurchaseCan('readAll'),
     merge = usePurchaseCan('merge'),
     create = usePurchaseCan('create'),
     edit = usePurchaseCan('update'),
-    identity = usePurchaseIdentity(),
+    identity = usePurchaseIdentity(listVisible),
     pageFields = usePageFieldVisibility('procurement-requests'),
     unrestricted = useCan('unrestricted'),
     currentCompany = useCurrentCompany(),
@@ -99,7 +102,7 @@ export default function RequestsPage() {
   const hasPosition =
     !!identity.data?.data.employee &&
     identity.data.data.companies.some((company) => company.units.length > 0);
-  usePurchaseReturnFocus(useResolvedPath('.').pathname, 'purchase-search');
+  usePurchaseReturnFocus(listPath, 'purchase-search');
   const {
     searchParams: params,
     search,
@@ -152,13 +155,13 @@ export default function RequestsPage() {
   const result = usePurchaseQuery<Page<PurchaseRequest>>(
       'requests',
       query,
-      tab === 'list' && (group || !!subjectId) && read.can,
+      listVisible && tab === 'list' && (group || !!subjectId) && read.can,
       true,
     ),
     companies = usePurchaseQuery<Page<Choice>>(
       'requestCompanies',
       { page: 1, pageSize: 100 },
-      read.can,
+      listVisible && read.can,
     );
   const change = (name: string, value: string) =>
     updateParams((p) => {
@@ -203,11 +206,16 @@ export default function RequestsPage() {
   const total = result.data?.meta.total ?? 0,
     rows = unavailable ? undefined : result.data?.data;
   useEffect(() => {
-    if (result.data && page > Math.max(1, Math.ceil(total / pageSize)))
+    if (
+      listVisible &&
+      result.data &&
+      !result.isPlaceholderData &&
+      page > Math.max(1, Math.ceil(total / pageSize))
+    )
       updateParams((p) =>
         p.set('page', String(Math.max(1, Math.ceil(total / pageSize)))),
       );
-  }, [result.data, total, page, pageSize, updateParams]);
+  }, [listVisible, result.data, result.isPlaceholderData, total, page, pageSize, updateParams]);
   const newButton = (
     <Button
       nativeButton={false}
@@ -495,6 +503,7 @@ export default function RequestsPage() {
           </Alert>
         ) : tab === 'merge' ? (
           <MergePanel
+            enabled={listVisible}
             companies={companies.data?.data ?? []}
             businessDate={companies.data?.meta.businessDate}
           />

@@ -484,9 +484,9 @@ export default function SettingsDingtalkPage() {
           <Alert>
             <Info className='size-4' />
             <AlertTitle>{t('enterprise.dingtalk.configGuideTitle')}</AlertTitle>
-            <AlertDescription className='space-y-2 text-xs leading-5'>
+            <AlertDescription className='min-w-0 space-y-2 text-xs leading-5 [overflow-wrap:anywhere]'>
               <p>{t('enterprise.dingtalk.configGuideSteps')}</p>
-              <div className='grid gap-2 pt-1 sm:grid-cols-2'>
+              <div className='grid min-w-0 grid-cols-1 gap-2 pt-1 sm:grid-cols-2'>
                 {(
                   [
                     [
@@ -503,13 +503,13 @@ export default function SettingsDingtalkPage() {
                 ).map(([key, label, url]) => (
                   <div
                     key={key}
-                    className='flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5'
+                    className='flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5'
                   >
                     <div className='min-w-0 flex-1'>
                       <div className='text-[11px] text-muted-foreground'>
                         {label}
                       </div>
-                      <div className='truncate font-mono text-xs text-foreground'>
+                      <div className='break-all font-mono text-xs text-foreground'>
                         {url}
                       </div>
                     </div>

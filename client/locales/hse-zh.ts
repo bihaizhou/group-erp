@@ -1,4 +1,5 @@
 export const hse = {
+  pendingAssignment: '待指派',
   settings: '安全环保设置',
   title: '安环',
   overview: '安环总览',
@@ -258,6 +259,7 @@ export const hse = {
     fatality: '死亡',
   },
   hazardSource: {
+    self_report: '员工上报',
     inspection: '检查发现',
     walkthrough: '巡检发现',
     report: '员工上报',

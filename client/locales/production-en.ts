@@ -1,5 +1,62 @@
 export const production = {
   title: 'Production',
+  supplement: {
+    add: 'Record missing attendance',
+    hint: 'Only add missing entries supported by records. Absences and leave require a reason. Original attendance and output remain unchanged.',
+    evidence: 'Attendance reference',
+    history: 'Attendance additions',
+    saved: 'Added {{count}} attendance entries',
+    closed: 'This accounting period is locked. Check with finance.',
+    failed: 'Could not save attendance. Check people, statuses and reference.',
+    stale:
+      'The shift or attendance has changed. Refresh and check the records.',
+  },
+  massBalance: {
+    title: 'Shift mass balance',
+    status: {
+      open: 'Evidence needed',
+      pending: 'Awaiting review',
+      returned: 'Returned',
+      approved: 'Verified',
+    },
+    action: {
+      submit: 'Submitted',
+      approve: 'Approve reconciliation',
+      return: 'Return for correction',
+    },
+    gap: 'Wet mass difference {{tons}} t',
+    remaining: 'Unexplained {{tons}} t',
+    auxiliary: 'Auxiliaries excluded from the slag balance',
+    guide:
+      'Use measured water mass for this shift. Unexplained mass equals dry feed minus dry output, net work in progress and other destinations. A difference alone does not establish a loss.',
+    hint: 'Enter tonnes with up to six decimals. Enter 0 for none and a negative value for a decrease in work in progress. Verify missing evidence before submitting.',
+    feedWater: 'Water in feed (t)',
+    outputWater: 'Water in metal and sand (t)',
+    wipChange: 'Net change in dry work in progress (t)',
+    other: 'Other dry destinations (t)',
+    dry: 'Dry feed {{feed}} t · Dry output {{output}} t',
+    evidence: 'Supporting records',
+    example:
+      'Cite moisture tests, counts and transfers. Explain other destinations and open questions.',
+    comment: 'Review notes',
+    reviewHint:
+      'Check the supporting records and quantities. Explain any corrections needed.',
+    submit: 'Submit for review',
+    history: 'Reconciliation history ({{count}})',
+    self: 'A different authorized supervisor must review this reconciliation.',
+    pending:
+      'The shift lead can add supporting records on the shift entry page.',
+    check:
+      'Approval requires zero unexplained mass. Verify the evidence or return for correction.',
+    closed: 'Reconciliation leaves production quantities and stock unchanged.',
+    invalid:
+      'Check signs and decimal places. Water mass cannot exceed the corresponding wet mass.',
+    missing: '{{count}} attendance records missing. Verify separately.',
+    absent: '{{count}} absent. Verify the reasons.',
+    stale: 'The report has changed. Refresh before continuing.',
+    denied: 'Check your assigned role and production unit.',
+    failed: 'Could not save the reconciliation. Try again.',
+  },
   actions: 'Actions',
   invalidFieldsError:
     'Submission failed: check numeric values and time format (quantities and durations cannot be negative, times must use HH:mm).',
@@ -513,7 +570,7 @@ export const production = {
   weighbillFilledNotice: 'Filled raw slag feedstock with {{net}} t net weight.',
   yieldMetricFeedstock: 'Raw slag feed',
   yieldMetricMetal: 'Total metal output',
-  yieldMetricRecovery: 'Metal recovery rate',
+  yieldMetricRecovery: 'Metal yield',
   yieldMetricSand: 'Eco-sand / yield rate',
   yieldMetricHint:
     'Live shift mass-balance calculation from feedstock and sorting outputs',
@@ -667,7 +724,7 @@ export const production = {
       'Bulk import finished: {{imported}} succeeded, {{failed}} failed',
     importFailedToast: 'Bulk import failed',
     validationWeightsError:
-      'Enter plate number and source plant; gross weight must exceed 0 and tare weight.',
+      'Enter date, plate, plant and both weights. Gross must exceed tare.',
     validationMoistureError:
       'Moisture must be between 0% and 80%, and unit price cannot be negative.',
     voidReasonWarn: 'Enter a void reason of at least 2 characters.',
@@ -678,7 +735,7 @@ export const production = {
     templateFilename: 'raw-slag-weighbill-template',
     createDialogTitle: 'Register Raw Slag Weighbill',
     createDialogDesc:
-      'Fixed-point decimal calculation on server for net weight, dry weight and settlement; locked periods reject entries.',
+      'Check the plate and source. Verify the suggested tare against the scale.',
     fieldBusinessDate: 'Business date',
     fieldPlate: 'Plate no. *',
     platePlaceholder: 'e.g. 沪A·88612',
@@ -703,7 +760,7 @@ export const production = {
     grossRequiredError:
       'Gross weight must be greater than 0 and greater than tare weight.',
     tareRequiredError:
-      'Tare weight must be 0 or greater and less than gross weight.',
+      'Enter a non-negative tare below gross weight.',
     moistureRangeError: 'Moisture must be between 0% and 80%.',
     voidDialogTitle: 'Void weighbill · {{no}}',
     voidDialogDesc:

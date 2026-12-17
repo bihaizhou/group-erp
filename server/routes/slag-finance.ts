@@ -1,4 +1,15 @@
-import { saveWeighbill, ensurePriced, lockSlagPeriod, repriceWeighbill } from '../providers/slag-pricing.js';
+import { saveWeighbill, ensurePriced, ensureProductionPosted, lockSlagPeriod, repriceWeighbill } from '../providers/slag-pricing.js';
+import {
+  checkReversible,
+  lockPurchasePayables,
+  netPayables,
+  purchaseReturnBody,
+  purchaseReturns,
+  readNetPayables,
+  returnValue,
+  settlePurchaseReturn,
+  targetCredits,
+} from '../providers/purchase-return-service.js';
 import {
   authenticationToken,
   type AuthEnv,
@@ -39,7 +50,6 @@ import {
   formatScaled,
   formatTons,
   moneyNumber,
-  multiplyQtyPriceToCents,
   parseScaled,
   toCents,
   toMilliTons,
@@ -49,19 +59,21 @@ import {
   findAllChunked,
 } from '../providers/finance-analytics.js';
 import {
+  accountingPeriodPattern,
   assertFinanceFourEyes,
   assertPeriodOpen,
   recordFinanceAudit,
 } from '../providers/finance-governance.js';
 import {
-  checkIntermediateStageGate,
-  onApprovalDecided,
+  matchApprovalFlowRule,
   onApprovalSubmitted,
 } from '../providers/approval-orchestrator.js';
+import { decidePeriodReopen } from '../providers/period-reopen-service.js';
 import {
   computeMovingWeightedCostReport,
   formatVouchersForExternalErp,
   generatePeriodVouchers,
+  voucherMonthEnd,
 } from '../providers/cost-voucher-service.js';
 import {
   dispatchImNotification,
@@ -232,7 +244,7 @@ const payableImportBody = z.strictObject({
 });
 
 const payableSettle = z.strictObject({
-  amount: z.number().positive(),
+  amount: z.number().positive().refine((v) => /^\d{1,13}(?:\.\d{1,2})?$/.test(String(v))),
   settledAt: z.iso.date().optional(),
   invoiceNo: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
@@ -247,15 +259,17 @@ const syncPoBody = z.strictObject({
   subjectId: z.string().uuid(),
 });
 
+const accountingPeriod = z.string().regex(accountingPeriodPattern, '会计期间格式须为 YYYY-MM');
 const periodActionBody = z.strictObject({
   subjectId: z.string().uuid(),
-  period: z.string().regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM'),
+  period: accountingPeriod,
   reason: z.string().trim().max(500).optional(),
 });
 
 const periodReopenDecisionBody = z.strictObject({
   decision: z.enum(['approve', 'reject']),
   reason: z.string().trim().max(300).optional(),
+  expectedStageIndex: z.number().int().nonnegative().optional(),
 });
 
 const auditLogQuery = z.object({
@@ -289,28 +303,22 @@ const deviceWeighbillPush = z.strictObject({
 
 const costingQuery = z.object({
   subjectId: z.string().uuid().optional(),
-  period: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM')
-    .optional(),
+  period: accountingPeriod.optional(),
 });
 
 const voucherListQuery = z.object({
   subjectId: z.string().uuid().optional(),
-  period: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/)
-    .optional(),
+  period: accountingPeriod.optional(),
 });
 
 const voucherGenerateBody = z.strictObject({
   subjectId: z.string().uuid(),
-  period: z.string().regex(/^\d{4}-\d{2}$/, '会计期间格式须为 YYYY-MM'),
+  period: accountingPeriod,
 });
 
 const voucherExportQuery = z.object({
   subjectId: z.string().uuid(),
-  period: z.string().regex(/^\d{4}-\d{2}$/),
+  period: accountingPeriod,
   format: z.enum(['kingdee', 'yonyou']).default('kingdee'),
 });
 
@@ -1971,6 +1979,43 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
     );
 
+    finRouter.get(
+      '/purchaseReturns',
+      describeRoute({
+        summary: 'Reconcile posted supplier returns with source receipts and outstanding payables',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      async (c, next) => {
+        if (!(await permits(c, 'settings', 'finance', 'read'))) throw denied('finance');
+        return next();
+      },
+      apiValidator('query', syncPoBody),
+      async (c) => {
+        const { subjectId } = c.req.valid('query');
+        await resolveScopedSubject(c, subjectId, ['finance'], false);
+        return c.json({ data: { items: await purchaseReturns(database, subjectId) } });
+      },
+    );
+
+    finRouter.post(
+      '/purchaseReturns',
+      describeRoute({
+        summary: 'Apply a documented supplier refund, reduction or credit once',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      async (c, next) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage'))) throw denied('finance');
+        return next();
+      },
+      apiValidator('json', purchaseReturnBody),
+      async (c) => {
+        const input = c.req.valid('json');
+        await resolveScopedSubject(c, input.subjectId, ['finance'], true);
+        const data = await settlePurchaseReturn(database, input, actor(c).id, businessDate(timeZone));
+        return c.json({ data });
+      },
+    );
+
     // 6. Payables & Disposal Fee Settlement Ledger (strictly company-scoped, paginated, filterable)
     finRouter.get(
       '/payables',
@@ -1993,12 +2038,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const filter: Record<string, unknown> = {};
         if (scopedSubjectId) filter.subjectId = scopedSubjectId;
         if (query.direction) filter.direction = query.direction;
-        if (query.status) filter.status = query.status;
 
-        const allRows = (
-          await findAllChunked(database, 'finPayables', filter, 500)
-        )
+        const allRows = (await readNetPayables(database, filter))
           .filter((row) => {
+            if (query.status && row.status !== query.status) return false;
             const bDate = text(row.businessDate);
             if (query.dateFrom && bDate < query.dateFrom) return false;
             if (query.dateTo && bDate > query.dateTo) return false;
@@ -2241,28 +2284,26 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             skippedClosedPeriod += 1;
             continue;
           }
-          const lines = (await database
-            .repository('purchaseOrderLines')
-            .findMany({
-              filter: { orderId: poId },
-              limit: 200,
-            })) as Row[];
+          const lines = await findAllChunked(database, 'purchaseOrderLines', {
+            subjectId,
+            orderId: poId,
+            status: 'active',
+          });
           let lineTotalCents = 0n;
           let receivedTotalCents = 0n;
           let hasReceived = false;
           for (const l of lines) {
-            const orderedCents = multiplyQtyPriceToCents(l.quantity, l.unitPrice);
-            lineTotalCents += orderedCents;
-            const fulfilled = Number(l.fulfilledQuantity) || 0;
-            const baseQty = Number(l.baseQuantity) || 0;
-            const qty = Number(l.quantity) || 0;
-            if (fulfilled > 0) {
+            const fulfilled = parseScaled(l.fulfilledQuantity, 6);
+            const baseQty = parseScaled(l.baseQuantity, 6);
+            const qty = parseScaled(l.quantity, 6);
+            const price = parseScaled(l.unitPrice, 6);
+            if (baseQty <= 0n || qty <= 0n) continue;
+            lineTotalCents += returnValue(qty, baseQty, price, baseQty);
+            if (fulfilled > 0n) {
               hasReceived = true;
-              const receivedQty =
-                baseQty > 0 && qty > 0 ? (fulfilled / baseQty) * qty : fulfilled;
-              receivedTotalCents += multiplyQtyPriceToCents(
-                receivedQty.toFixed(6),
-                l.unitPrice,
+              // Replacement receipts must not create another payable.
+              receivedTotalCents += returnValue(
+                qty, baseQty, price, fulfilled > baseQty ? baseQty : fulfilled,
               );
             }
           }
@@ -2294,33 +2335,48 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             partnerNames.get(text(po.partnerId)) ||
             text(snap?.name) ||
             text(po.code);
-          await database.repository('finPayables').createOne({
-            values: {
-              id,
-              subjectId,
-              payableNo: `AP-${bDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`,
-              sourceType: 'purchase_order',
-              sourceId: poId,
-              counterpartyName,
-              direction: 'payable',
-              businessDate: bDate,
-              dueDate: computedDueDate,
-              amount: formatMoney(amountCents),
-              paidAmount: '0.00',
-              taxRate: '0.00',
-              taxAmount: '0.00',
-              invoiceNo: null,
-              status: 'open',
-              notes:
-                hasReceived && receivedTotalCents > 0n
-                  ? `三单匹配同步自采购订单 ${text(po.code)}（按实收入库核算）`
-                  : `同步自采购订单 ${text(po.code)}`,
-              createdBy: user.id,
-              createdAt: now,
-              updatedAt: now,
-            } as never,
+          const inserted = await database.transaction(async (tx) => {
+            await lockPurchasePayables(tx, subjectId);
+            await lockSlagPeriod(tx, subjectId, bDate);
+            const alreadySynced = await tx.repository('finPayables').exists({
+              filter: (f) => f.and([
+                f.string('subjectId').eq(subjectId),
+                f.string('sourceType').eq('purchase_order'),
+                f.string('sourceId').eq(poId),
+                f.string('reversedFromId').eq(null),
+                f.or(['open', 'partial', 'paid'].map((s) => f.string('status').eq(s))),
+              ]),
+            });
+            if (alreadySynced) return false;
+            await tx.repository('finPayables').createOne({
+              values: {
+                id,
+                subjectId,
+                payableNo: `AP-${bDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`,
+                sourceType: 'purchase_order',
+                sourceId: poId,
+                counterpartyName,
+                direction: 'payable',
+                businessDate: bDate,
+                dueDate: computedDueDate,
+                amount: formatMoney(amountCents),
+                paidAmount: '0.00',
+                taxRate: '0.00',
+                taxAmount: '0.00',
+                invoiceNo: null,
+                status: 'open',
+                notes:
+                  hasReceived && receivedTotalCents > 0n
+                    ? `三单匹配同步自采购订单 ${text(po.code)}（按实收入库核算）`
+                    : `同步自采购订单 ${text(po.code)}`,
+                createdBy: user.id,
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+            });
+            return true;
           });
-          created += 1;
+          if (inserted) created += 1;
         }
         if (created > 0) {
           await recordFinanceAudit(database, {
@@ -2370,6 +2426,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const user = actor(c);
 
         const updated = await database.transaction(async (tx) => {
+          await lockPurchasePayables(tx, subjectId);
+          await lockSlagPeriod(tx, subjectId, settledAt);
           const fresh = (await tx
             .repository('finPayables')
             .findOne({ filter: { id } })) as Row | null;
@@ -2390,7 +2448,22 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               message: '该结算记录已结清、已红冲或已作废，不可重复核销。',
             });
           }
-          const totalCents = toCents(fresh.amount);
+          const credits = await targetCredits(tx, subjectId, id);
+          if (
+            fresh.sourceType === 'purchase_order' &&
+            (await purchaseReturns(tx, subjectId)).some(
+              (r) => r.orderId === fresh.sourceId &&
+                (toCents(r.reduce) > 0n || (r.issue && r.issue !== 'replacement')),
+            )
+          ) {
+            throw new ApiError({
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'RETURN_REVIEW_REQUIRED',
+              message: 'Reconcile the supplier return before paying this order.',
+            });
+          }
+          const totalCents = toCents(netPayables([fresh], credits)[0].amount);
           const paidCents = toCents(fresh.paidAmount);
           const deltaCents = toCents(input.amount);
           const remainingCents = totalCents - paidCents;
@@ -2403,7 +2476,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             });
           }
           const nextPaidCents = paidCents + deltaCents;
-          const nextStatus = nextPaidCents >= totalCents ? 'paid' : 'partial';
+          const nextStatus =
+            nextPaidCents >= toCents(fresh.amount) ? 'paid' : 'partial';
           const settleNote = input.notes
             ? `${settledAt} 核销：${input.notes}`
             : input.settledAt
@@ -2421,7 +2495,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               updatedAt: new Date().toISOString(),
             } as never,
           });
-          return tx.repository('finPayables').findOne({ filter: { id } });
+          const saved = await tx.repository('finPayables').findOne({ filter: { id } });
+          return saved && netPayables([saved], credits)[0];
         });
         await recordFinanceAudit(database, {
           subjectId,
@@ -2492,15 +2567,19 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         // Unsettled entry in open period -> mark void directly
         if (paidCents === 0n) {
           await assertPeriodOpen(database, subjectId, text(row.businessDate));
-          await database.repository('finPayables').updateOne({
-            filter: { id },
-            values: {
-              status: 'void',
-              voidReason: reason,
-              voidedBy: user.id,
-              voidedAt: now,
-              updatedAt: now,
-            } as never,
+          await database.transaction(async (tx) => {
+            await checkReversible(tx, row);
+            await lockSlagPeriod(tx, subjectId, text(row.businessDate));
+            await tx.repository('finPayables').updateOne({
+              filter: { id },
+              values: {
+                status: 'void',
+                voidReason: reason,
+                voidedBy: user.id,
+                voidedAt: now,
+                updatedAt: now,
+              } as never,
+            });
           });
           const updated = await database
             .repository('finPayables')
@@ -2539,6 +2618,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
         const { origUpdated, revCreated } = await database.transaction(
           async (tx) => {
+            await checkReversible(tx, row);
+            await lockSlagPeriod(tx, subjectId, revDate);
             await tx.repository('finPayables').updateOne({
               filter: { id },
               values: {
@@ -2660,6 +2741,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const updated=await database.transaction(async tx=>{
           await lockSlagPeriod(tx,input.subjectId,input.period);
           await ensurePriced(tx,input.subjectId,input.period);
+          await ensureProductionPosted(tx, input.subjectId, voucherMonthEnd(input.period));
         const existing = (await tx
           .repository('finPeriods')
           .findOne({
@@ -2784,44 +2866,49 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           text(authUser?.name) || text(authUser?.email) || user.id;
         const id = text(existing.id);
 
-        await database.repository('finPeriods').updateOne({
-          filter: { id },
-          values: {
-            status: 'reopen_pending',
-            reason,
-            updatedAt: now,
-          } as never,
-        });
-
         const inAppStore = app.container.has(inAppNotificationStoreToken)
           ? app.container.resolve(inAppNotificationStoreToken)
           : undefined;
-        const detailUrl = `/functions/finance?subjectId=${encodeURIComponent(input.subjectId)}`;
-        const submitted = await onApprovalSubmitted(database, {
-          domain: 'period_reopen',
-          entityId: id,
-          subjectId: input.subjectId,
-          code: input.period,
-          title: `${input.period} 会计期间反结账：${reason}`,
-          initiatorUserId: user.id,
-          initiatorName: actorName,
-          detailUrl,
-          inAppStore,
-        });
-
-        const updated = await database
-          .repository('finPeriods')
-          .findOne({ filter: { id } });
-        await recordFinanceAudit(database, {
-          subjectId: input.subjectId,
-          entityType: 'period',
-          entityId: id,
-          entityNo: input.period,
-          action: 'request_reopen',
-          actorId: user.id,
-          reason,
-          before: existing,
-          after: updated,
+        const submitted = await database.transaction(async (tx) => {
+          const claimed = await tx.repository('finPeriods').updateOne({
+            filter: { id, status: 'closed' },
+            values: { status: 'reopen_pending', reason, updatedAt: now },
+          });
+          if (!claimed.record) {
+            throw new ApiError({
+              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_ALREADY_PENDING',
+              message: '期间状态已变更，请刷新后核对已有审批。',
+            });
+          }
+          const result = await onApprovalSubmitted(database, {
+            domain: 'period_reopen',
+            entityId: id,
+            subjectId: input.subjectId,
+            code: input.period,
+            title: `${input.period} 会计期间反结账：${reason}`,
+            initiatorUserId: user.id,
+            initiatorName: actorName,
+            detailUrl: `/functions/finance?subjectId=${encodeURIComponent(input.subjectId)}`,
+            inAppStore,
+          }, tx);
+          if (!result.instanceId || !result.approverIds.length) {
+            throw new ApiError({
+              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_SUBMISSION_FAILED',
+              message: '未能创建反结账审批，期间仍已锁账。请核对审批人及审批规则后重试。',
+            });
+          }
+          await recordFinanceAudit(tx, {
+            subjectId: input.subjectId,
+            entityType: 'period',
+            entityId: id,
+            entityNo: input.period,
+            action: 'request_reopen',
+            actorId: user.id,
+            reason,
+            before: existing,
+            after: claimed.record,
+          }, true);
+          return result;
         });
         void dispatchImNotification(
           {
@@ -2906,102 +2993,19 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const actorName =
           text(authUser?.name) || text(authUser?.email) || user.id;
         const period = text(existing.period);
-        const inst = (await database
-          .repository('erpApprovalInstances')
-          .findOne({
-            filter: { domain: 'period_reopen', entityId: id } as never,
-          })
-          .catch(() => null)) as Row | null;
-        const initiatorUserId = inst ? text(inst.initiatorUserId) || null : null;
-        if (!userIsRoot && initiatorUserId && initiatorUserId === user.id) {
-          throw new ApiError({
-            status: 'PERMISSION_DENIED',
-            domain: 'finance',
-            reason: 'SELF_APPROVAL_FORBIDDEN',
-            message: '遵循财务四眼复核原则，反结账申请发起人不可自审自批。',
-          });
-        }
-
         const inAppStore = app.container.has(inAppNotificationStoreToken)
           ? app.container.resolve(inAppNotificationStoreToken)
           : undefined;
-        const detailUrl = `/functions/finance?subjectId=${encodeURIComponent(subjectId)}`;
-        const title = text(existing.reason)
-          ? `${period} 会计期间反结账：${text(existing.reason)}`
-          : `${period} 会计期间反结账`;
         const decisionReason = (input.reason ?? '').trim();
-        const now = new Date().toISOString();
-
-        if (input.decision === 'approve') {
-          const gate = await checkIntermediateStageGate(
-            database,
-            'period_reopen',
-            id,
-          );
-          if (gate.hasPendingIntermediateStage) {
-            const adv = await onApprovalDecided(database, {
-              domain: 'period_reopen',
-              entityId: id,
-              subjectId,
-              code: period,
-              title,
-              action: 'approve',
-              actorUserId: user.id,
-              actorName,
-              comment: decisionReason || null,
-              detailUrl,
-              initiatorUserId,
-              inAppStore,
-            });
-            return c.json({
-              data: {
-                id,
-                subjectId,
-                period,
-                status: 'reopen_pending',
-                stageAdvanced: adv.stageAdvanced,
-                nextStageName: adv.nextStageName ?? null,
-              },
-            });
-          }
-
-          await database.repository('finPeriods').updateOne({
-            filter: { id },
-            values: {
-              status: 'open',
-              reopenedBy: user.id,
-              reopenedAt: now,
-              updatedAt: now,
-            } as never,
-          });
-          await onApprovalDecided(database, {
-            domain: 'period_reopen',
-            entityId: id,
-            subjectId,
-            code: period,
-            title,
-            action: 'approve',
-            actorUserId: user.id,
-            actorName,
-            comment: decisionReason || null,
-            detailUrl,
-            initiatorUserId,
-            inAppStore,
-          });
-          const updated = await database
-            .repository('finPeriods')
-            .findOne({ filter: { id } });
-          await recordFinanceAudit(database, {
-            subjectId,
-            entityType: 'period',
-            entityId: id,
-            entityNo: period,
-            action: 'reopen_period',
-            actorId: user.id,
-            reason: decisionReason || text(existing.reason) || '审批通过反结账',
-            before: existing,
-            after: updated,
-          });
+        const data = await decidePeriodReopen(database, {
+          existing,
+          userId: user.id,
+          actorName,
+          userIsRoot,
+          input,
+          inAppStore,
+        });
+        if (data.status === 'open') {
           void dispatchImNotification(
             {
               subjectId,
@@ -3018,65 +3022,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             undefined,
             database,
           );
-          return c.json({
-            data: {
-              id,
-              subjectId,
-              period,
-              status: 'open',
-              stageAdvanced: false,
-            },
-          });
         }
-
-        const rejectNote = decisionReason
-          ? `反结账驳回：${decisionReason}`
-          : text(existing.reason) || '反结账审批驳回';
-        await database.repository('finPeriods').updateOne({
-          filter: { id },
-          values: {
-            status: 'closed',
-            reason: rejectNote,
-            updatedAt: now,
-          } as never,
-        });
-        await onApprovalDecided(database, {
-          domain: 'period_reopen',
-          entityId: id,
-          subjectId,
-          code: period,
-          title,
-          action: 'reject',
-          actorUserId: user.id,
-          actorName,
-          comment: decisionReason || null,
-          detailUrl,
-          initiatorUserId,
-          inAppStore,
-        });
-        const updated = await database
-          .repository('finPeriods')
-          .findOne({ filter: { id } });
-        await recordFinanceAudit(database, {
-          subjectId,
-          entityType: 'period',
-          entityId: id,
-          entityNo: period,
-          action: 'reject_reopen',
-          actorId: user.id,
-          reason: decisionReason || '驳回反结账申请',
-          before: existing,
-          after: updated,
-        });
-        return c.json({
-          data: {
-            id,
-            subjectId,
-            period,
-            status: 'closed',
-            rejected: true,
-          },
-        });
+        return c.json({ data });
       },
     );
 
@@ -3122,12 +3069,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: `会计期间 ${input.period} 当前未锁账，无需反结账。`,
           });
         }
-        const prevStatus = text(existing.status);
         const now = new Date().toISOString();
         const user = actor(c);
-        const authUser = c.get('auth')?.user;
-        const actorName =
-          text(authUser?.name) || text(authUser?.email) || user.id;
         const [canFinApprove, userIsRoot] = await Promise.all([
           permits(c, 'settings', 'finance', 'approve'),
           isSuperAdmin(database, { type: 'user', id: user.id }),
@@ -3140,47 +3083,43 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           actionLabel: `会计期间 ${input.period} 反结账`,
         });
         const id = text(existing.id);
-        await database.repository('finPeriods').updateOne({
-          filter: { id },
-          values: {
-            status: 'open',
-            reopenedBy: user.id,
-            reopenedAt: now,
-            reason: input.reason,
-            updatedAt: now,
-          } as never,
-        });
-        if (prevStatus === 'reopen_pending') {
-          const inAppStore = app.container.has(inAppNotificationStoreToken)
-            ? app.container.resolve(inAppNotificationStoreToken)
-            : undefined;
-          await onApprovalDecided(database, {
-            domain: 'period_reopen',
-            entityId: id,
-            subjectId: input.subjectId,
-            code: input.period,
-            title: `${input.period} 会计期间反结账：${input.reason}`,
-            action: 'approve',
-            actorUserId: user.id,
-            actorName,
-            comment: input.reason,
-            detailUrl: `/functions/finance?subjectId=${encodeURIComponent(input.subjectId)}`,
-            inAppStore,
+        const updated = await database.transaction(async (tx) => {
+          const flow = await matchApprovalFlowRule(tx, {
+            domain: 'period_reopen', subjectId: input.subjectId,
           });
-        }
-        const updated = await database
-          .repository('finPeriods')
-          .findOne({ filter: { id } });
-        await recordFinanceAudit(database, {
-          subjectId: input.subjectId,
-          entityType: 'period',
-          entityId: id,
-          entityNo: input.period,
-          action: 'reopen_period',
-          actorId: user.id,
-          reason: input.reason,
-          before: existing,
-          after: updated,
+          const active = await tx.repository('erpApprovalInstances').exists({
+            filter: { domain: 'period_reopen', entityId: id, status: 'pending' },
+          });
+          const direct = !flow && !active && existing.status === 'closed'
+            ? await tx.repository('finPeriods').updateOne({
+                filter: { id, status: 'closed' },
+                values: {
+                  status: 'open',
+                  reopenedBy: user.id,
+                  reopenedAt: now,
+                  reason: input.reason,
+                  updatedAt: now,
+                },
+              })
+            : undefined;
+          if (!direct?.record) {
+            throw new ApiError({
+              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_APPROVAL_REQUIRED',
+              message: '此期间须通过反结账申请和审批流程解锁。',
+            });
+          }
+          await recordFinanceAudit(tx, {
+            subjectId: input.subjectId,
+            entityType: 'period',
+            entityId: id,
+            entityNo: input.period,
+            action: 'reopen_period',
+            actorId: user.id,
+            reason: input.reason,
+            before: existing,
+            after: direct.record,
+          }, true);
+          return direct.record;
         });
         void dispatchImNotification(
           {
@@ -3345,7 +3284,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             return { ...v, lines };
           }),
         );
-        return c.json({ data: { items } });
+        const returnReviewCount = scopedSubjectId && query.period
+          ? (await purchaseReturns(database,scopedSubjectId)).filter(item =>
+              item.date.startsWith(query.period!) || item.history.some(r => r.date.startsWith(query.period!))
+            ).length : 0;
+        return c.json({ data: { items, returnReviewCount } });
       },
     );
 
@@ -3587,9 +3530,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           ? { subjectId: scopedSubjectId }
           : undefined;
 
-        const [payables, receivables, weighbills, companies] =
+        const [grossPayables, returns, receivables, weighbills, companies] =
           await Promise.all([
             findAllChunked(database, 'finPayables', filterObj, 500),
+            findAllChunked(database, 'finPurchaseReturns', filterObj, 500),
             findAllChunked(database, 'salesReceivables', filterObj, 500),
             findAllChunked(database, 'prdSlagWeighbills', filterObj, 500),
             findAllChunked(
@@ -3676,7 +3620,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           else bucket.d90_plus += outstandingCents;
         };
 
-        for (const p of payables) {
+        for (const p of netPayables(grossPayables, returns)) {
           const st = text(p.status);
           if (st === 'void') continue;
           const sid = text(p.subjectId);
@@ -3700,15 +3644,27 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             }
           } else {
             if (month >= minMonth && trendMap.has(month)) {
-              trendMap.get(month)!.costCents += amt;
+              trendMap.get(month)!.costCents += toCents(p.grossAmount ?? p.amount);
             }
-            costBySource.set(src, (costBySource.get(src) ?? 0n) + amt);
-            if (co) co.costCents += amt;
+            const original = toCents(p.grossAmount ?? p.amount);
+            costBySource.set(src, (costBySource.get(src) ?? 0n) + original);
+            if (co) co.costCents += original;
             if (st === 'open' || st === 'partial') {
               addAging(aging.payable, text(p.dueDate) || bDate, outstanding);
               if (co) co.outstandingApCents += outstanding;
             }
           }
+        }
+
+        // Credit ageing against the target payable but allocate the cost
+        // adjustment once, in the period in which the evidence was recorded.
+        for (const entry of returns) {
+          const month = text(entry.businessDate).slice(0, 7);
+          const value = toCents(entry.amount);
+          const trend = trendMap.get(month);
+          if (trend) trend.costCents -= value;
+          ensureCompany(text(entry.subjectId)).costCents -= value;
+          costBySource.set('purchase_order', (costBySource.get('purchase_order') ?? 0n) - value);
         }
 
         for (const r of receivables) {

@@ -71,6 +71,7 @@ const messages: Record<string, string> = {
   STOCK_VERSION_CONFLICT: 'conflict',
   CONFIGURATION_CONFLICT: 'conflict',
   STOCK_COUNT_FROZEN: 'frozen',
+  STOCK_COPY_NOT_CANCELLED: 'copyCancelledOnly',
   STOCK_INSUFFICIENT: 'insufficient',
   STOCK_RESERVED_BY_OTHER: 'reservedOther',
   STOCK_SOURCE_REMAINING_EXCEEDED: 'sourceExceeded',
@@ -122,6 +123,7 @@ export function useExecutionError() {
         error.reason?.includes('INACTIVE')
       )
         return t(ui('unavailable'));
+      if (error.reason?.startsWith('STOCK_')) return t(ui('failed'));
     }
     if (error instanceof Error && error.message) {
       return error.message;

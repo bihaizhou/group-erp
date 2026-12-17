@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseManager } from '@nocobase/db';
+import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 import type { InAppStore } from '@nocobase/app-plugin-notification-in-app/server';
 import { businessDate } from './business-date.js';
 import {
@@ -9,9 +9,26 @@ import {
   sendDingtalkWorkNotice,
 } from './dingtalk-service.js';
 import { recordSystemAudit } from './finance-governance.js';
+import { inAppDeliveryId } from './in-app-delivery-id.js';
 import { isSuperAdmin } from './super-admin.js';
 
 type Row = Record<string, unknown>;
+type ApprovalStore = DatabaseManager | DatabaseConnection;
+
+// Transactions own approval history and state. Delivery uses the root services
+// and must only begin once that transaction is durable.
+async function deliverAfterCommit(
+  tx: DatabaseConnection | undefined,
+  deliver: () => Promise<unknown>,
+) {
+  if (!tx) {
+    await deliver();
+    return;
+  }
+  tx.afterCommit(async () => {
+    await deliver().catch(() => undefined);
+  });
+}
 
 const text = (v: unknown): string =>
   typeof v === 'string'
@@ -113,7 +130,7 @@ export function matchesAmountTier(
  * over group-level (`subjectId = null`) rules, ordered by `priority ASC`.
  */
 export async function matchApprovalFlowRule(
-  database: DatabaseManager,
+  database: ApprovalStore,
   params: {
     domain: string;
     subjectId?: string | null;
@@ -200,7 +217,7 @@ export async function matchApprovalFlowRule(
  * Finds all currently active out-of-office approval delegations for a domain.
  */
 export async function findActiveDelegationsForDomain(
-  database: DatabaseManager,
+  database: ApprovalStore,
   domain: string,
   timeZone = 'Asia/Shanghai',
 ): Promise<ActiveDelegationGrant[]> {
@@ -255,22 +272,26 @@ export async function findActiveDelegationsForDomain(
  * an active OOO delegation from those approvers.
  */
 export async function expandApproversWithDelegations(
-  database: DatabaseManager,
+  database: ApprovalStore,
   domain: string,
   approverIds: readonly string[],
 ): Promise<{
   recipientIds: string[];
   delegateToDelegator: Map<string, { userId: string; name: string }>;
 }> {
-  const baseSet = new Set(approverIds.filter(Boolean));
-  const grants = await findActiveDelegationsForDomain(database, domain);
+  const directApprovers = new Set(approverIds.filter(Boolean));
+  const recipientSet = new Set(directApprovers);
   const delegateToDelegator = new Map<
     string,
     { userId: string; name: string }
   >();
+  if (directApprovers.size === 0) {
+    return { recipientIds: [], delegateToDelegator };
+  }
+  const grants = await findActiveDelegationsForDomain(database, domain);
   for (const g of grants) {
-    if (baseSet.size === 0 || baseSet.has(g.delegatorUserId)) {
-      baseSet.add(g.delegateUserId);
+    if (directApprovers.has(g.delegatorUserId)) {
+      recipientSet.add(g.delegateUserId);
       if (!delegateToDelegator.has(g.delegateUserId)) {
         delegateToDelegator.set(g.delegateUserId, {
           userId: g.delegatorUserId,
@@ -279,7 +300,7 @@ export async function expandApproversWithDelegations(
       }
     }
   }
-  return { recipientIds: [...baseSet], delegateToDelegator };
+  return { recipientIds: [...recipientSet], delegateToDelegator };
 }
 
 /**
@@ -287,7 +308,7 @@ export async function expandApproversWithDelegations(
  * grants + company employment membership when no explicit flow rule exists.
  */
 export async function resolveDefaultApproversForDomain(
-  database: DatabaseManager,
+  database: ApprovalStore,
   params: {
     domain: string;
     subjectId?: string | null;
@@ -416,11 +437,13 @@ export async function deliverInAppSafe(
 ): Promise<void> {
   if (!store || userIds.length === 0) return;
   const now = new Date().toISOString();
+  // A new reminder or resubmission is a separate event for the same entity.
+  const eventId = randomUUID();
   await Promise.all(
-    userIds.map((uid) =>
+    [...new Set(userIds)].map((uid) =>
       store
         .deliver({
-          deliveryId: `${prefix}:${uid}:${randomUUID().slice(0, 8)}`,
+          deliveryId: inAppDeliveryId(`${prefix}:${uid}:${eventId}`),
           notificationId: randomUUID(),
           userId: uid,
           createdAt: now,
@@ -432,7 +455,7 @@ export async function deliverInAppSafe(
 }
 
 export async function appendApprovalHistory(
-  database: DatabaseManager,
+  database: ApprovalStore,
   entry: {
     instanceId?: string | null;
     subjectId?: string | null;
@@ -466,22 +489,27 @@ export async function appendApprovalHistory(
         id: randomUUID(),
         instanceId: entry.instanceId ?? null,
         subjectId: entry.subjectId ?? null,
-        domain: entry.domain,
-        entityId: entry.entityId,
-        code: entry.code,
-        title: entry.title ?? null,
+        domain: entry.domain.slice(0, 48),
+        entityId: entry.entityId.slice(0, 64),
+        code: entry.code.slice(0, 128),
+        title: entry.title ? entry.title.slice(0, 300) : null,
         stageIndex: entry.stageIndex ?? 0,
-        stageName: entry.stageName ?? null,
-        action: entry.action,
-        actorUserId: entry.actorUserId,
-        actorName: entry.actorName ?? null,
-        onBehalfOfUserId: entry.onBehalfOfUserId ?? null,
-        onBehalfOfName: entry.onBehalfOfName ?? null,
+        stageName: entry.stageName ? entry.stageName.slice(0, 120) : null,
+        action: entry.action.slice(0, 32),
+        actorUserId: entry.actorUserId.slice(0, 64),
+        actorName: entry.actorName ? entry.actorName.slice(0, 120) : null,
+        onBehalfOfUserId: entry.onBehalfOfUserId
+          ? entry.onBehalfOfUserId.slice(0, 64)
+          : null,
+        onBehalfOfName: entry.onBehalfOfName
+          ? entry.onBehalfOfName.slice(0, 120)
+          : null,
         comment: entry.comment ?? null,
         createdAt: new Date().toISOString(),
       } as never,
     });
-  } catch {
+  } catch (error) {
+    if ('dialect' in database) throw error;
     // Non-blocking when table not yet migrated in isolated tests
   }
 }
@@ -509,13 +537,15 @@ export async function onApprovalSubmitted(
     explicitApproverIds?: readonly string[];
     inAppStore?: InAppStore;
   },
+  tx?: DatabaseConnection,
 ): Promise<{ instanceId: string | null; approverIds: string[] }> {
+  const store = tx ?? database;
   const domainLabel = APPROVAL_DOMAIN_LABELS[params.domain] ?? params.domain;
   const now = new Date();
   const nowIso = now.toISOString();
 
   try {
-    const matched = await matchApprovalFlowRule(database, {
+    const matched = await matchApprovalFlowRule(store, {
       domain: params.domain,
       subjectId: params.subjectId,
       amount: params.amount,
@@ -533,7 +563,7 @@ export async function onApprovalSubmitted(
       const defaultApprovers =
         params.explicitApproverIds && params.explicitApproverIds.length > 0
           ? [...params.explicitApproverIds]
-          : await resolveDefaultApproversForDomain(database, {
+          : await resolveDefaultApproversForDomain(store, {
               domain: params.domain,
               subjectId: params.subjectId,
               excludeUserId: params.initiatorUserId,
@@ -553,7 +583,7 @@ export async function onApprovalSubmitted(
     // Ensure first stage has approvers; fall back to domain approvers if rule stage left empty
     if (stages[0] && stages[0].approverUserIds.length === 0) {
       stages[0].approverUserIds = await resolveDefaultApproversForDomain(
-        database,
+        store,
         {
           domain: params.domain,
           subjectId: params.subjectId,
@@ -563,8 +593,10 @@ export async function onApprovalSubmitted(
     }
 
     const baseApprovers = stages[0]?.approverUserIds ?? [];
+    if (tx && stages.some((stage) => !stage.approverUserIds.length))
+      return { instanceId: null, approverIds: [] };
     const expanded = await expandApproversWithDelegations(
-      database,
+      store,
       params.domain,
       baseApprovers,
     );
@@ -572,7 +604,7 @@ export async function onApprovalSubmitted(
       ? new Date(now.getTime() + slaHours * 3600_000).toISOString()
       : null;
 
-    const existing = (await database
+    const existing = (await store
       .repository('erpApprovalInstances')
       .findOne({
         filter: { domain: params.domain, entityId: params.entityId } as never,
@@ -606,12 +638,12 @@ export async function onApprovalSubmitted(
     };
 
     if (existing) {
-      await database.repository('erpApprovalInstances').updateOne({
+      await store.repository('erpApprovalInstances').updateOne({
         filter: { id: instanceId },
         values: recordValues as never,
       });
     } else {
-      await database.repository('erpApprovalInstances').createOne({
+      await store.repository('erpApprovalInstances').createOne({
         values: {
           id: instanceId,
           ...recordValues,
@@ -620,7 +652,7 @@ export async function onApprovalSubmitted(
       });
     }
 
-    await appendApprovalHistory(database, {
+    await appendApprovalHistory(store, {
       instanceId,
       subjectId: params.subjectId,
       domain: params.domain,
@@ -652,7 +684,7 @@ export async function onApprovalSubmitted(
         `- **发起人**：${params.initiatorName || params.initiatorUserId}${amountLine}${stageLine}`,
       ].join('\n');
 
-      await Promise.all([
+      await deliverAfterCommit(tx, () => Promise.all([
         sendDingtalkWorkNotice(database, {
           recipientUserIds: expanded.recipientIds,
           title: `待审批：${domainLabel} ${params.code}`,
@@ -678,11 +710,11 @@ export async function onApprovalSubmitted(
           `${params.initiatorName || params.initiatorUserId} 提交了 ${params.title}`,
           `approval-submit:${params.domain}:${params.entityId}`,
         ),
-      ]);
+      ]));
     }
 
     if (ccUserIds.length > 0) {
-      await Promise.all([
+      await deliverAfterCommit(tx, () => Promise.all([
         deliverInAppSafe(
           params.inAppStore,
           ccUserIds,
@@ -698,7 +730,7 @@ export async function onApprovalSubmitted(
           category: 'approval_cc',
           subjectId: params.subjectId,
         }).catch(() => undefined),
-      ]);
+      ]));
     }
 
     return { instanceId, approverIds: expanded.recipientIds };
@@ -730,6 +762,7 @@ export async function onApprovalDecided(
     initiatorUserId?: string | null;
     inAppStore?: InAppStore;
   },
+  tx?: DatabaseConnection,
 ): Promise<{
   stageAdvanced: boolean;
   fullyCompleted: boolean;
@@ -739,7 +772,8 @@ export async function onApprovalDecided(
   const nowIso = new Date().toISOString();
 
   try {
-    const instance = (await database
+    const store = tx ?? database;
+    const instance = (await store
       .repository('erpApprovalInstances')
       .findOne({
         filter: { domain: params.domain, entityId: params.entityId } as never,
@@ -751,8 +785,11 @@ export async function onApprovalDecided(
       : [];
     const currentIdx = instance ? Number(instance.currentStageIndex) || 0 : 0;
     const currentStage = stages[currentIdx];
+    if (tx && (!currentStage || instance?.status !== 'pending')) {
+      throw new Error('Missing active approval stage');
+    }
 
-    await appendApprovalHistory(database, {
+    await appendApprovalHistory(store, {
       instanceId: instance ? text(instance.id) : null,
       subjectId: params.subjectId ?? (instance ? text(instance.subjectId) || null : null),
       domain: params.domain,
@@ -770,7 +807,7 @@ export async function onApprovalDecided(
     });
 
     // Always close open DingTalk Todo tasks for the current stage
-    await completeDingtalkTodoTasks(database, {
+    await deliverAfterCommit(tx, () => completeDingtalkTodoTasks(database, {
       domain: params.domain,
       entityId: params.entityId,
       status:
@@ -778,7 +815,7 @@ export async function onApprovalDecided(
           ? 'cancelled'
           : 'done',
       subjectId: params.subjectId,
-    }).catch(() => undefined);
+    }).catch(() => undefined));
 
     const effectiveInitiator =
       params.initiatorUserId || (instance ? text(instance.initiatorUserId) : '');
@@ -812,7 +849,7 @@ export async function onApprovalDecided(
         );
 
       if (!stageDone) {
-        await database.repository('erpApprovalInstances').updateOne({
+        await store.repository('erpApprovalInstances').updateOne({
           filter: { id: text(instance.id) },
           values: {
             stagesSnapshotJson: JSON.stringify(stages),
@@ -827,11 +864,11 @@ export async function onApprovalDecided(
       if (nextStage) {
         nextStage.status = 'pending';
         const expandedNext = await expandApproversWithDelegations(
-          database,
+          store,
           params.domain,
           nextStage.approverUserIds,
         );
-        await database.repository('erpApprovalInstances').updateOne({
+        await store.repository('erpApprovalInstances').updateOne({
           filter: { id: text(instance.id) },
           values: {
             currentStageIndex: currentIdx + 1,
@@ -850,7 +887,7 @@ export async function onApprovalDecided(
             `- **上一节点审批人**：${params.actorName || params.actorUserId}`,
             `- **摘要**：${effectiveTitle}`,
           ].join('\n');
-          await Promise.all([
+          await deliverAfterCommit(tx, () => Promise.all([
             sendDingtalkWorkNotice(database, {
               recipientUserIds: expandedNext.recipientIds,
               title: `待审批(${nextStage.name})：${domainLabel} ${effectiveCode}`,
@@ -875,7 +912,7 @@ export async function onApprovalDecided(
               `${effectiveTitle} 已流转至本节点，请及时处理`,
               `approval-stage:${params.domain}:${params.entityId}:${currentIdx + 1}`,
             ),
-          ]);
+          ]));
         }
 
         return {
@@ -905,7 +942,7 @@ export async function onApprovalDecided(
               ? 'returned'
               : currentStage.status;
       }
-      await database.repository('erpApprovalInstances').updateOne({
+      await store.repository('erpApprovalInstances').updateOne({
         filter: { id: text(instance.id) },
         values: {
           status: finalStatus,
@@ -930,7 +967,7 @@ export async function onApprovalDecided(
           : finalStatus === 'rejected'
             ? '已被驳回'
             : '已被退回修改';
-      await Promise.all([
+      await deliverAfterCommit(tx, () => Promise.all([
         notifyInitiatorDecisionToDingtalk(database, {
           initiatorUserId: effectiveInitiator,
           domainLabel,
@@ -949,11 +986,12 @@ export async function onApprovalDecided(
           `审批人：${params.actorName || params.actorUserId}${params.comment ? `；意见：${params.comment}` : ''}`,
           `approval-receipt:${params.domain}:${params.entityId}:${finalStatus}`,
         ),
-      ]);
+      ]));
     }
 
     return { stageAdvanced: false, fullyCompleted: true };
-  } catch {
+  } catch (error) {
+    if (tx) throw error;
     return { stageAdvanced: false, fullyCompleted: true };
   }
 }
@@ -963,7 +1001,7 @@ export async function onApprovalDecided(
  * BEFORE executing the underlying ERP business entity's final approve action.
  */
 export async function checkIntermediateStageGate(
-  database: DatabaseManager,
+  database: ApprovalStore,
   domain: string,
   entityId: string,
 ): Promise<{

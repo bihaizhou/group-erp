@@ -4,11 +4,14 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Career, Kind, Options, Row } from './model.js';
 
-export function usePeopleCan(kind: Kind, action = 'update') {
+export function usePeopleCanState(kind: Kind, action = 'update') {
   return useCan({
     resource: { type: 'composite', id: `people.${kind}` },
     action,
-  }).can;
+  });
+}
+export function usePeopleCan(kind: Kind, action = 'update') {
+  return usePeopleCanState(kind, action).can;
 }
 export function usePeopleOptions(kind: Kind) {
   const api = useApiClient();

@@ -13,6 +13,7 @@ import {
   apiValidator,
   describeRoute,
   dataResponse,
+  listResponse,
   apiErrorResponses,
   apiErrorHandler,
 } from '@nocobase/app-server/router';
@@ -27,6 +28,7 @@ import {
   sourceConfirm,
   sourceDecision,
   sourceParams,
+  canReadSourceHistory,
   sourceError,
   type SourceAccess,
 } from '../providers/material-source-model.js';
@@ -100,7 +102,7 @@ export const materialSourceRoutes = defineApiRoutes<Application>((app) => {
           'Read material identification sources within the current parent request scope',
         tags: ['Material request sources'],
         responses: {
-          200: dataResponse(z.array(projection)),
+          200: listResponse(projection, z.object({ canReadHistory: z.boolean() })),
           ...apiErrorResponses,
         },
       }),
@@ -113,6 +115,11 @@ export const materialSourceRoutes = defineApiRoutes<Application>((app) => {
             { id: c.get('auth')!.user.id },
             c.get('sourceAccess'),
           ),
+          meta: {
+            canReadHistory: canReadSourceHistory(
+              c.get('sourceAccess').policies.materialRequestSources,
+            ),
+          },
         }),
     );
     router.get(

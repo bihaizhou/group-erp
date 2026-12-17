@@ -82,6 +82,7 @@ export const dashboard = {
   },
   materials: {
     title: 'Material dashboard',
+    catalogOverview: 'Check active materials and recent updates in the catalog.',
     description:
       'The state of material master data, templates and material requests across the group.',
     metrics: {

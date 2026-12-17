@@ -29,9 +29,13 @@ import { org, erp } from './organization-zh.js';
 
 const zhCN: AppResource = {
   handoff: {
+    reviewReturns: '本期已过账 {{count}} 张采购退货单。请核对原采购单、应付余额和退款或抵扣凭据。仓库退货不会自动登记退款。',
+    invalidPayment: '请输入大于零的金额，最多保留两位小数。',
+    excessPayment: '回款金额不能超过本行未收余额。',
+    retryPayment: '请核对回款记录。若未收到确认，保留原内容重试可防止重复入账。',
     noPending: '当前公司范围内没有待定价磅单。',
     weights: '净重 {{net}} 吨 · 折干 {{dry}} 吨',
-    issueCost: '当期一般领用 ¥{{amount}}，凭证草稿暂列日常费用，导出前请复核领用用途和科目。',
+    issueCost: '当期一般领用净成本 ¥{{amount}}，凭证草稿暂列日常费用，导出前请复核领用用途和科目。',
     plan: '人力规划',
     evaluate: '人才评价',
     issues: '异常督办',
@@ -74,7 +78,7 @@ const zhCN: AppResource = {
     goPrice: '处理待定价磅单',
     formula: '含税，含未耗用采购。按进厂净重和处理量中的较大值 {{tons}} 吨估算。',
     noBase: '缺少吨数',
-    soldCost: '当期销售出库成本 ¥{{amount}}',
+    soldCost: '当期销售出库净成本 ¥{{amount}}',
     missing: '整批按数量分摊，缺价物料 {{skus}}',
     market: '按参考产值分摊',
     trend: '查看收支趋势',
@@ -88,7 +92,7 @@ const zhCN: AppResource = {
     counts: '盘点核对',
     people: '人员档案',
     draft: '已入库待过账',
-    basis: '凭证按自然月末记账',
+    basis: '退回按原出库行冲减当期成本，凭证按自然月末记账',
     matched: '已匹配有效合同',
     priced: '已定价',
     unknown: '未标记',

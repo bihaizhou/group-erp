@@ -133,10 +133,38 @@ test('customer price lists enforce the company, unique key and disable lifecycle
   expect((await disabled.json()).data.status).toBe('inactive');
 });
 
-test('a posted shipment creates the receivable and collections move it from open to paid', async ({
+test('sales staff can edit a draft without purchase demand fields', async ({
   testApp,
   database,
 }) => {
+  const f = await setup(testApp, database);
+  await f.orderRules('salesOrders');
+  await f.grant(f.applicant.user.id, 'sales.orders', ['read', 'create', 'update']);
+  const content: Partial<ReturnType<typeof f.orderContent>> = f.orderContent('2');
+  delete content.demandMode;
+  delete content.temporaryReason;
+  const created = await send(f.applicant.session, '/sales/orders', {
+    content,
+    requestKey: randomUUID(),
+  });
+  expect(created.status).toBe(201);
+  const draft = (await created.json()).data;
+  const response = await send(
+    f.applicant.session,
+    `/sales/orders/${draft.id}`,
+    { ...mutation(draft), content: { ...content, notes: 'Second shift pickup' } },
+    'PATCH',
+  );
+  expect(response.status).toBe(200);
+  const saved = await database.repository('salesOrders').findOne({ filter: { id: draft.id } });
+  expect(saved?.notes).toBe('Second shift pickup');
+  expect(saved?.status).toBe('draft');
+});
+
+async function postedReceivable(
+  testApp: Parameters<typeof setup>[0],
+  database: Parameters<typeof setup>[1],
+) {
   const f = await setup(testApp, database);
   await f.initial('10');
   await f.orderRules('salesOrders');
@@ -178,6 +206,17 @@ test('a posted shipment creates the receivable and collections move it from open
   const page = listedBody;
   expect(page.data).toHaveLength(1);
   const receivable = page.data[0];
+  return { f, receivable, shipment, order, line };
+}
+
+test('a posted shipment creates the receivable and collections move it from open to paid', async ({
+  testApp,
+  database,
+}) => {
+  const { f, receivable, shipment, order, line } = await postedReceivable(
+    testApp,
+    database,
+  );
   expect(receivable).toMatchObject({
     orderId: order.id,
     orderLineId: line.id,
@@ -194,18 +233,16 @@ test('a posted shipment creates the receivable and collections move it from open
   const detail = await f.admin.fetch(`/sales/receivables/${receivable.id}`);
   expect(detail.status).toBe(200);
   expect((await detail.json()).data.payments).toEqual([]);
-  const partial = await send(
-    f.admin,
-    `/sales/receivables/${receivable.id}/payments`,
-    {
-      amount: '30.00',
-      paidAt: '2026-11-02',
-      method: 'bank_transfer',
-      reference: 'BANK-1',
-      note: 'First installment',
-      requestKey: randomUUID(),
-    },
-  );
+  const payment = {
+    amount: '30.00',
+    paidAt: '2026-11-02',
+    method: 'bank_transfer',
+    reference: 'BANK-1',
+    note: 'First installment',
+    requestKey: randomUUID(),
+  };
+  const paymentPath = `/sales/receivables/${receivable.id}/payments`;
+  const partial = await send(f.admin, paymentPath, payment);
   expect(partial.status).toBe(201);
   expect((await partial.json()).data).toMatchObject({
     status: 'partially_paid',
@@ -214,6 +251,11 @@ test('a posted shipment creates the receivable and collections move it from open
     outstanding: '49.6',
     payment: { amount: '30', method: 'bank_transfer' },
   });
+  const retry = await send(f.admin, paymentPath, { ...payment, amount: '30' });
+  expect(retry.status).toBe(201);
+  expect((await retry.json()).data).toMatchObject({ paidAmount: '30', outstanding: '49.6' });
+  const reloaded = await f.admin.fetch(`/sales/receivables/${receivable.id}`);
+  expect((await reloaded.json()).data.payments).toHaveLength(1);
   const rest = await send(
     f.admin,
     `/sales/receivables/${receivable.id}/payments`,
@@ -295,6 +337,141 @@ test('a posted shipment creates the receivable and collections move it from open
     .repository('salesReceivables')
     .findOne({ filter: { documentId: shipment.id } });
   expect(firstReceivable?.status).toBe('paid');
+});
+
+test('concurrent devices recover one receipt, audit once, and can record a different same-amount installment', async ({
+  testApp,
+  database,
+}) => {
+  const { f, receivable } = await postedReceivable(testApp, database);
+  const path = `/sales/receivables/${receivable.id}`;
+  const payment = {
+    amount: '30.00',
+    paidAt: '2026-11-02',
+    method: 'bank_transfer',
+    reference: 'BANK-001',
+    note: 'first',
+    requestKey: randomUUID(),
+  };
+  const post = (changes: Record<string, unknown> = {}) =>
+    send(f.admin, path + '/payments', {
+      ...payment,
+      requestKey: randomUUID(),
+      ...changes,
+    });
+  const ledger = async () => (await (await f.admin.fetch(path)).json()).data;
+  const audits = () =>
+    database.repository('finAuditLogs').findMany({
+      filter: { entityType: 'sales_payment', entityId: receivable.id },
+    });
+  expect(
+    (await send(f.reviewer.session, path + '/payments', payment)).status,
+  ).toBe(403);
+  expect((await post({ paidAt: '2026-02-30' })).status).toBe(400);
+  expect((await post({ amount: 'abc' })).status).toBe(400);
+  const stopAudit = database.connection().onRepositoryMutation(
+    { id: 'fail-collection-audit', collections: ['finAuditLogs'] },
+    {
+      inTransaction: () => {
+        throw new Error('Simulated unavailable audit ledger');
+      },
+    },
+  );
+  try {
+    expect((await post(payment)).status).toBe(500);
+  } finally {
+    stopAudit();
+  }
+  expect(await ledger()).toMatchObject({
+    paidAmount: '0',
+    status: 'open',
+    payments: [],
+  });
+  expect(await audits()).toHaveLength(0);
+  const responses = await Promise.all([
+    post(payment),
+    post({ reference: ' ｂａｎｋ-0 01 ', amount: '30' }),
+  ]);
+  expect(responses.map((result) => result.status)).toEqual([201, 201]);
+  const results = await Promise.all(
+    responses.map(async (result) => (await result.json()).data),
+  );
+  expect(results.map((result) => result.replayed).sort()).toEqual([
+    false,
+    true,
+  ]);
+  const receipt = results[0].payment;
+  expect(results[1].payment).toEqual(receipt);
+  expect(await ledger()).toMatchObject({
+    paidAmount: '30',
+    outstanding: '49.6',
+    payments: [receipt],
+  });
+  const journal = await audits();
+  expect(journal).toHaveLength(1);
+  expect(journal[0].entityNo).toBe(receipt.id);
+  expect(JSON.parse(String(journal[0].afterSnapshot))).toMatchObject({
+    paymentId: receipt.id,
+    amount: '30',
+  });
+  for (const change of [
+    { amount: '29' },
+    { paidAt: '2026-11-03' },
+    { method: 'cash' },
+  ]) {
+    const conflict = await post(change);
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error.reason).toBe(
+      'SALES_PAYMENT_REFERENCE_CONFLICT',
+    );
+  }
+  for (const change of [{ note: 'changed' }, { reference: 'BANK-002' }]) {
+    const conflict = await post({ requestKey: receipt.requestKey, ...change });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error.reason).toBe(
+      'SALES_PAYMENT_KEY_REUSED',
+    );
+  }
+  expect((await post({ reference: null })).status).toBe(409);
+  const second = await post({ reference: 'BANK-002' });
+  expect(second.status).toBe(201);
+  expect((await second.json()).data).toMatchObject({
+    replayed: false,
+    paidAmount: '60',
+    outstanding: '19.6',
+  });
+  const cash = { amount: '19.60', method: 'cash', reference: null };
+  const legacy = await post(cash);
+  expect(legacy.status).toBe(201);
+  const cashReceipt = (await legacy.json()).data.payment;
+  await database.repository('finPeriods').createOne({
+    values: {
+      id: randomUUID(),
+      subjectId: f.a.id,
+      period: '2026-11',
+      status: 'closed',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+  const closed = await post({ reference: 'BANK-003' });
+  expect(closed.status).toBe(409);
+  expect((await closed.json()).error.reason).toBe('PERIOD_CLOSED');
+  for (const [input, original] of [
+    [{}, receipt],
+    [cash, cashReceipt],
+  ] as const) {
+    const retry = await post(input);
+    expect(retry.status).toBe(201);
+    expect((await retry.json()).data).toMatchObject({
+      replayed: true,
+      payment: original,
+      paidAmount: '79.6',
+      outstanding: '0',
+    });
+  }
+  expect((await ledger()).payments).toHaveLength(3);
+  expect(await audits()).toHaveLength(3);
 });
 
 test('the ledger obeys the company scope of the sales-order grant', async ({

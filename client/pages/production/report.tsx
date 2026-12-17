@@ -1,4 +1,6 @@
 import { computeShiftYieldMetrics, previewShift } from './yield.js';
+import { ShiftBalance } from './shift-balance.js';
+import { ShiftAttendance } from './shift-attendance.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -212,6 +214,10 @@ export default function ProductionReportPage() {
     resource: { type: 'page', id: 'production-setup' },
     action: 'access',
   });
+  const { can: canViewShiftReports } = useCan({
+    resource: { type: 'page', id: 'production-shift-reports' },
+    action: 'access',
+  });
   const queryClient = useQueryClient();
   const context = useQuery({
     retry: false,
@@ -381,17 +387,29 @@ export default function ProductionReportPage() {
       ? String(Math.max(0, 720 - effectiveDowntimeMinutes))
       : form.runtimeMinutes;
 
-  const metrics = data?.report && data.report.status !== 'draft'
-    ? computeShiftYieldMetrics(data.report)
-    : previewShift(data?.materials ?? [],materialDrafts);
-  const missingPeople = rows.filter(r=>r.status==='unrecorded').length;
-  const needsExplanation = (seeQuantity && metrics.gap!==0) || missingPeople>0;
-  const canExplain = showShiftField('notes') && pageFields.writable('production.report.shift','notes');
+  const metrics =
+    data?.report && data.report.status !== 'draft'
+      ? computeShiftYieldMetrics(data.report)
+      : previewShift(data?.materials ?? [], materialDrafts);
+  const attendanceRows =
+    data?.report?.status === 'confirmed' ? data.attendance.rows : rows;
+  const missingPeople = attendanceRows.filter(
+    (r) => r.status === 'unrecorded',
+  ).length;
+  const absentPeople = attendanceRows.filter(
+    (r) => r.status === 'absent',
+  ).length;
+  const showGap =
+    seeQuantity && metrics.gap !== 0 && data?.report?.status !== 'confirmed';
+  const needsExplanation = showGap || missingPeople > 0;
+  const canExplain =
+    showShiftField('notes') &&
+    pageFields.writable('production.report.shift', 'notes');
   const save = useMutation({
     retry: false,
     mutationFn: () => {
       const locked = data?.report && data.report.status !== 'draft';
-      if(!locked && needsExplanation && canExplain && !form.notes.trim()){
+      if (!locked && needsExplanation && canExplain && !form.notes.trim()) {
         document.getElementById('shift-handoff-notes')?.focus();
         throw new Error(t('handoff.explain'));
       }
@@ -874,6 +892,19 @@ export default function ProductionReportPage() {
                   </div>
                 );
               })()}
+              {data.report?.status === 'confirmed' &&
+                seeQuantity &&
+                showShiftField('notes') && (
+                  <ShiftBalance
+                    key={`${data.report.id}:${data.report.version}`}
+                    row={data.report}
+                    mode={
+                      !readOnly && writeQuantity && canExplain
+                        ? 'entry'
+                        : 'read'
+                    }
+                  />
+                )}
               {materialGroups.map((group) => (
                 <div key={group.role} className='space-y-2'>
                   <p className='text-sm font-medium'>
@@ -1004,11 +1035,36 @@ export default function ProductionReportPage() {
                   </div>
                 ) : null}
               </div>
-              {needsExplanation && <div className='space-y-1 rounded-lg border border-dashed bg-muted/40 p-3 text-sm' role='status'>
-                {seeQuantity && metrics.gap!==0 && <p>{t('handoff.gap',{tons:metrics.gap.toFixed(2)})} · {t('handoff.gapReason')}</p>}
-                {missingPeople>0 && <p>{t('handoff.attendance',{people:missingPeople})}</p>}
-                {!locked && canExplain && <p className='font-medium'>{t('handoff.explain')}</p>}
-              </div>}
+              {(needsExplanation || absentPeople > 0) && (
+                <div
+                  className='space-y-1 rounded-lg border border-dashed bg-muted/40 p-3 text-sm'
+                  role='status'
+                >
+                  {showGap && (
+                    <p>
+                      {t('handoff.gap', { tons: String(metrics.gap) })} ·{' '}
+                      {t('handoff.gapReason')}
+                    </p>
+                  )}
+                  {missingPeople > 0 && (
+                    <p>
+                      {t('production.massBalance.missing', {
+                        count: missingPeople,
+                      })}
+                    </p>
+                  )}
+                  {absentPeople > 0 && (
+                    <p>
+                      {t('production.massBalance.absent', {
+                        count: absentPeople,
+                      })}
+                    </p>
+                  )}
+                  {!locked && needsExplanation && canExplain && (
+                    <p className='font-medium'>{t('handoff.explain')}</p>
+                  )}
+                </div>
+              )}
               {showShiftField('notes') ? (
                 <label className='space-y-1 text-sm'>
                   <span>{t('production.notes')}</span>
@@ -1053,7 +1109,25 @@ export default function ProductionReportPage() {
               ) : null}
             </CardHeader>
             <CardContent className='space-y-3'>
-              {rows.length ? (
+              {data.report?.status === 'confirmed' &&
+              data.attendance.rows.length ? (
+                <ShiftAttendance
+                  key={data.report.id}
+                  report={data.report}
+                  rows={data.attendance.rows}
+                  showStatus={showAttendanceField('status')}
+                  showReason={showAttendanceField('absenceReason')}
+                  canAdd={
+                    !readOnly &&
+                    ['status', 'absenceReason'].every((field) =>
+                      pageFields.writable(
+                        'production.report.attendance',
+                        field,
+                      ),
+                    )
+                  }
+                />
+              ) : rows.length ? (
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -1406,7 +1480,7 @@ export default function ProductionReportPage() {
                 {noticeText}
               </p>
             ) : null}
-            {data.report ? (
+            {data.report && canViewShiftReports ? (
               <Link
                 className='text-sm text-primary underline-offset-4 hover:underline'
                 to='/functions/production/shift-reports'

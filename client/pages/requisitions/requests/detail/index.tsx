@@ -22,6 +22,7 @@ import {
 } from '#components/approval-timeline';
 import { PageContainer } from '#components/page-container';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { demandDetailCovered } from '#lib/demand-route-queries';
 import { PageHeader } from '#components/page-header';
 import { BackButton } from '#components/back-button';
 import { DocumentComments } from '#components/document-comments';
@@ -86,16 +87,17 @@ export default function RequestDetail() {
     ),
     [receiving, setReceiving] = useState(false),
     [receiveError, setReceiveError] = useState<unknown>();
-  const source = useRequest(requestId),
+  const covered = demandDetailCovered(location.pathname, ownPath),
+    source = useRequest(related ? requestId : undefined),
     linked =
       !related ||
-      !!source.data?.data.display.relatedRequests.some(
+      (!source.error && !!source.data?.data.display.relatedRequests.some(
         (r) => r.id === relatedId,
-      ),
+      )),
     id = related ? relatedId : requestId;
   useIssueReturnFocus(ownPath, `issue-detail-title-${id}`);
-  const data = useRequest(linked ? id : undefined),
-    caps = useCapabilities(!related ? id : undefined),
+  const data = useRequest(!covered && linked ? id : undefined),
+    caps = useCapabilities(!covered && !related ? id : undefined),
     row = data.data?.data;
   const terminal =
     data.error instanceof ApiClientError &&
@@ -269,14 +271,15 @@ export default function RequestDetail() {
           <ErrorNotice
             error={error}
             retry={() => {
-              void data.refetch();
-              void source.refetch();
+              if (!covered && linked) void data.refetch();
+              if (related) void source.refetch();
+              if (!covered && !related) void caps.refetch();
             }}
           />
         )}
         {related && !linked && source.data ? (
           <p>{t(ui('relatedUnavailable'))}</p>
-        ) : !row && !error ? (
+        ) : !row && !error && (!covered || !linked) ? (
           <Loading kind='detail' />
         ) : row && !terminal ? (
           <div className='flex flex-col gap-6'>
@@ -466,11 +469,13 @@ export default function RequestDetail() {
           </div>
         ) : null}
       </PageContainer>
-      <Outlet
-        context={
-          { recordId: id ?? '', readonly: related } satisfies DetailContext
-        }
-      />
+      {linked && (
+        <Outlet
+          context={
+            { recordId: id ?? '', readonly: related } satisfies DetailContext
+          }
+        />
+      )}
     </RouteChildPage>
   );
 }

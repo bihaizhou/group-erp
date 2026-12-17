@@ -37,6 +37,7 @@ import { useDiscardConfirm } from '../people/use-discard-confirm.js';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import {
   kindFromPath,
+  canEdit,
   fields,
   pageId,
   large,
@@ -100,12 +101,12 @@ export default function MaterialFormPage({
         : id
           ? `${pageId(kind)}-edit`
           : undefined;
-  const record = useMaterialRecord(kind, id),
+  const canWrite = useMaterialCan(kind),
+    record = useMaterialRecord(kind, canWrite.can ? id : undefined),
     sourceRequest = useMaterialRecord(
       'requests',
-      fromRequest ? params.sourceRequestId : undefined,
+      fromRequest && canWrite.can ? params.sourceRequestId : undefined,
     ),
-    canWrite = useMaterialCan(kind),
     discard = useDiscardConfirm();
   const [busy, setBusy] = useState(false),
     [dirty, setDirty] = useState(false),
@@ -150,10 +151,14 @@ export default function MaterialFormPage({
       : t(id ? 'materials.editRecord' : 'materials.create', {
           kind: t(`materials.kinds.${kind}`),
         });
-  const content = !canWrite.can ? (
+  const content = canWrite.isPending ? (
+    <Loading />
+  ) : !canWrite.can ? (
     <p>{t('materials.http403')}</p>
   ) : record.isError ? (
     <ErrorNotice error={record.error} retry={() => void record.refetch()} />
+  ) : id && record.data && !record.isFetching && !canEdit(kind, record.data.data) ? (
+    <p role='status'>{t('materials.errors.MATERIAL_USE_DRAFT')}</p>
   ) : (id && (!record.data || record.isFetching)) ||
     (fromRequest &&
       params.sourceRequestId &&

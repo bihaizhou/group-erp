@@ -101,7 +101,8 @@ export default function MaterialDetail({
   });
   const pageFields = usePageFieldVisibility(`${pageId(kind)}-detail`);
   const fieldResource = `materials.${resourceFor(kind)}`;
-  const record = useMaterialRecord(kind, id, catalog),
+  const linkedUnavailable = idParam === 'linkedSkuId' && !read.can;
+  const record = useMaterialRecord(kind, read.isPending || linkedUnavailable ? undefined : id, catalog),
     row = record.data?.data,
     options = useMaterialOptions(kind, '', referenceIds(row ?? {}), read.can);
   const publicDetail = useMaterialRecord(
@@ -132,7 +133,9 @@ export default function MaterialDetail({
       </Button>
     ) : null;
   const extra = catalog ? row : publicDetail.data?.data;
-  const content = record.isError ? (
+  const content = linkedUnavailable && !read.isPending ? (
+    <p>{t('materials.http403')}</p>
+  ) : record.isError ? (
     <ErrorNotice error={record.error} retry={() => void record.refetch()} />
   ) : !row ? (
     <Loading variant='detail' />
@@ -437,7 +440,7 @@ export default function MaterialDetail({
           actions={
             <>
               {edit}
-              <Refresh
+              {!linkedUnavailable && <Refresh
                 busy={
                   record.isFetching ||
                   options.isFetching ||
@@ -456,12 +459,12 @@ export default function MaterialDetail({
                       query.queryKey[1] === 'attachment-metadata' &&
                       query.queryKey[3] === id,
                   });
-                  void record.refetch();
-                  void options.refetch();
+                  if (!read.isPending) void record.refetch();
+                  if (read.can) void options.refetch();
                   if (kind === 'skus' && row?.status === 'active' && !catalog)
                     void publicDetail.refetch();
                 }}
-              />
+              />}
             </>
           }
         />

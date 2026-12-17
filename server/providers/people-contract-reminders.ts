@@ -4,6 +4,7 @@ import type { InAppStore } from '@nocobase/app-plugin-notification-in-app/server
 import { businessDate } from './business-date.js';
 import { syncAccountPositionPermissions } from './position-permission-sync.js';
 import { recordSystemAudit } from './finance-governance.js';
+import { inAppDeliveryId } from './in-app-delivery-id.js';
 import { runSlaEscalationSweep } from './approval-orchestrator.js';
 
 /** How many days before the contract end the reminder is delivered. */
@@ -82,14 +83,27 @@ export class ContractReminders {
     );
     const supervisors = await this.supervisorAccounts(employeeIds, today);
     const send = async (
-      deliveryId: string,
+      key: string,
       accountId: string,
       body: string,
     ) => {
       try {
-        await this.store.deliver({
+        const deliveryId = inAppDeliveryId(key);
+        // Earlier SQLite installations accepted long IDs. A daily sweep must
+        // not deliver a second copy of an existing reminder after upgrade.
+        if (
+          deliveryId !== key &&
+          this.database.connection?.().dialect === 'sqlite' &&
+          (await this.database.repository('notificationInAppItems').findOne({
+            filter: { deliveryId: key },
+          }))
+        ) {
+          return false;
+        }
+        const notificationId = randomUUID();
+        const item = await this.store.deliver({
           deliveryId,
-          notificationId: randomUUID(),
+          notificationId,
           userId: accountId,
           createdAt: new Date().toISOString(),
           message: {
@@ -98,7 +112,8 @@ export class ContractReminders {
             body,
           },
         });
-        return true;
+        // On a duplicate key the plugin returns the original notification.
+        return item.notificationId === notificationId;
       } catch {
         // A duplicate delivery for the same contract and end date is expected
         // when the sweep runs again; nothing else is worth failing the job.
@@ -215,7 +230,8 @@ export class ContractReminders {
       const managerAccounts = new Map(
         managers.map((row) => [
           text(row.id),
-          text((row.data as Record<string, unknown> | undefined)?.accountId),
+          text(row.accountId) ||
+            text((row.data as Record<string, unknown> | undefined)?.accountId),
         ]),
       );
       for (const [personId, positionId] of primary) {

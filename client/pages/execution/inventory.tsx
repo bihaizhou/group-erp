@@ -490,18 +490,14 @@ export default function InventoryPage() {
     if (!subjectId) return;
     setExporting(true);
     try {
-      const endpoint = `warehouse/inventory${view === 'balances' ? '' : `/${view}`}`;
       const all: InventoryRow[] = [];
       let currentPage = 1;
       const chunkSize = 100;
       for (;;) {
         const res = await api.request<Page<InventoryRow>>({
-          path: endpoint,
+          path,
           query: {
-            subjectId,
-            ...(warehouseId ? { warehouseId } : {}),
-            ...(search.trim() ? { q: search.trim() } : {}),
-            ...(quality ? { quality } : {}),
+            ...query,
             page: currentPage,
             pageSize: chunkSize,
           },
@@ -515,22 +511,45 @@ export default function InventoryPage() {
         {
           key: 'warehouse',
           label: t('enterprise.print.warehouse'),
-          value: (r) => r.warehouse?.name ?? r.warehouseId ?? '',
+          value: (r) => r.warehouse?.name ?? r.transfer?.name ?? '',
         },
         {
           key: 'skuCode',
           label: t('enterprise.print.colCode'),
-          value: (r) => r.material?.code ?? r.skuId,
+          value: (r) => r.material?.code ?? '',
         },
         {
           key: 'skuName',
           label: t('enterprise.print.colName'),
           value: (r) => r.material?.name ?? '',
         },
-        { key: 'quality', label: t('enterprise.print.status') },
-        { key: 'quantity', label: t('enterprise.print.colQty') },
-        { key: 'reservedQuantity', label: t('execution.reservedQuantity') },
-        { key: 'available', label: t('execution.available') },
+        { key: 'quality', label: t(ui('quality')), value: (r) => t(ui(`qualities.${r.quality}`)) },
+        { key: 'unit', label: t('enterprise.print.colUnit'), value: (r) => r.material?.baseUnitName ?? '' },
+        ...(view === 'movements'
+          ? [{ key: 'deltaQuantity', label: t(ui('quantity')) }]
+          : view === 'reservations'
+            ? [
+                { key: 'quantity', label: t(ui('originalReservation')) },
+                { key: 'remainingQuantity', label: t(ui('reservedQuantity')) },
+              ]
+            : [
+                { key: 'quantity', label: t('enterprise.print.colQty') },
+                { key: 'reservedQuantity', label: t(ui('reservedQuantity')) },
+                { key: 'available', label: t(ui('available')) },
+              ].filter((column) => balanceVisible(column.key))),
+        ...(view === 'movements' || view === 'reservations'
+          ? [
+              { key: 'createdAt', label: t(ui('createdAt')) },
+              { key: 'source', label: t(ui('source')), value: (r: InventoryRow) => r.source?.code ?? '' },
+            ]
+          : []),
+        ...(view === 'reconcile'
+          ? [{
+              key: 'consistent',
+              label: t(ui('reconcile')),
+              value: (r: InventoryRow) => t(ui(r.consistent ? 'consistent' : 'inconsistent')),
+            }]
+          : []),
       ]);
       downloadCsvFile(`inventory-${view}-${businessDate()}.csv`, csv);
     } catch (err) {

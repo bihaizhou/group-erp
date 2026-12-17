@@ -1,5 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useApiClient } from '@nocobase/app-client';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { ClipboardList, FileText, Truck } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
@@ -19,6 +21,10 @@ import {
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
 import { ProcurementOverviewCharts } from '#components/module-charts';
+import {
+  supplierCompanyAllowed,
+  type CompanyPage,
+} from './dashboard-access.js';
 
 type OrderRow = {
   id: string;
@@ -41,25 +47,58 @@ export default function ProcurementOverviewPage() {
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
   const { refresh, busy } = useDashboardRefresh();
+  const api = useApiClient();
   const requests = useCan({
     resource: { type: 'composite', id: 'procurement.requests' },
     action: 'read',
   });
+  const requestsCreate = useCan({
+    resource: { type: 'composite', id: 'procurement.requests' },
+    action: 'create',
+  });
   const orders = useCan({
     resource: { type: 'composite', id: 'procurement.orders' },
     action: 'read',
+  });
+  const ordersCreate = useCan({
+    resource: { type: 'composite', id: 'procurement.orders' },
+    action: 'create',
   });
   const suppliers = useCan({
     resource: { type: 'composite', id: 'procurement.suppliers' },
     action: 'read',
   });
   const enabled = Boolean(subjectId);
+  const supplierAccess = useQuery({
+    queryKey: [
+      'moduleDashboard',
+      'procurement',
+      'supplierCompanies',
+      subjectId,
+    ],
+    enabled: enabled && suppliers.can,
+    queryFn: ({ signal }) =>
+      supplierCompanyAllowed(subjectId, (page, pageSize) =>
+        api.request<CompanyPage>({
+          path: 'procurement/supplierCompanies',
+          query: { page, pageSize },
+          signal,
+        }),
+      ),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const showSuppliers =
+    suppliers.can && supplierAccess.isSuccess && supplierAccess.data;
+  const newRequest = requests.can && requestsCreate.can;
+  const newOrder = orders.can && ordersCreate.can;
 
   const orderCount = useDashboardCount(
     'procurement',
     'orders',
     'procurement/orders',
-    { subjectId },
+    { subjectId, projection: 'links' },
     enabled && orders.can,
   );
   const pendingRequests = useDashboardCount(
@@ -81,13 +120,13 @@ export default function ProcurementOverviewPage() {
     'suppliers',
     'procurement/suppliers',
     { subjectId },
-    enabled && suppliers.can,
+    enabled && showSuppliers,
   );
   const recentOrders = useDashboardList<OrderRow>(
     'procurement',
     'recentOrders',
     'procurement/orders',
-    { subjectId },
+    { subjectId, projection: 'list' },
     enabled && orders.can,
   );
   const recentRequests = useDashboardList<RequestRow>(
@@ -136,7 +175,7 @@ export default function ProcurementOverviewPage() {
             to={withCompany('/functions/procurement/requests?status=approved')}
           />
         ) : null}
-        {suppliers.can ? (
+        {showSuppliers ? (
           <DashboardMetric
             label={t('dashboard.procurement.metrics.suppliers')}
             value={supplierCount.data}
@@ -243,40 +282,42 @@ export default function ProcurementOverviewPage() {
           </DashboardTableCard>
         ) : null}
       </div>
-      <DashboardTodoCard
-        title={t('dashboard.procurement.todos')}
-        description={t('dashboard.procurement.todosDescription')}
-        items={[
-          ...(requests.can
-            ? [
-                {
-                  label: t('dashboard.procurement.todo.request'),
-                  to: withCompany('/functions/procurement/requests/new'),
-                  icon: ClipboardList,
-                },
-              ]
-            : []),
-          ...(orders.can
-            ? [
-                {
-                  label: t('dashboard.procurement.todo.order'),
-                  to: withCompany('/functions/procurement/orders/new'),
-                  icon: FileText,
-                },
-              ]
-            : []),
-          ...(suppliers.can
-            ? [
-                {
-                  label: t('dashboard.procurement.todo.suppliers'),
-                  to: withCompany('/functions/procurement/suppliers'),
-                  icon: Truck,
-                  count: supplierCount.data,
-                },
-              ]
-            : []),
-        ]}
-      />
+      {(newRequest || newOrder || showSuppliers) && (
+        <DashboardTodoCard
+          title={t('dashboard.procurement.todos')}
+          description={t('dashboard.procurement.todosDescription')}
+          items={[
+            ...(newRequest
+              ? [
+                  {
+                    label: t('dashboard.procurement.todo.request'),
+                    to: withCompany('/functions/procurement/requests/new'),
+                    icon: ClipboardList,
+                  },
+                ]
+              : []),
+            ...(newOrder
+              ? [
+                  {
+                    label: t('dashboard.procurement.todo.order'),
+                    to: withCompany('/functions/procurement/orders/new'),
+                    icon: FileText,
+                  },
+                ]
+              : []),
+            ...(showSuppliers
+              ? [
+                  {
+                    label: t('dashboard.procurement.todo.suppliers'),
+                    to: withCompany('/functions/procurement/suppliers'),
+                    icon: Truck,
+                    count: supplierCount.data,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
     </PageContainer>
   );
 }

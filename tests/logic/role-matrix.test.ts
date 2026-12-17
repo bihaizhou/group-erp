@@ -4,6 +4,7 @@ import {
 } from '@nocobase/app-client/plugins';
 import { describe, expect, it } from 'vitest';
 import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import applicationRoutes from '../../client/routes.ts';
 
 /**
@@ -72,6 +73,9 @@ async function api(
       ...(init.body === undefined
         ? {}
         : { 'Content-Type': 'application/json' }),
+      ...(init.method && init.method !== 'GET'
+        ? { 'Idempotency-Key': `${Date.now()}.${randomUUID()}` }
+        : {}),
       Cookie: cookie,
       Origin: base.replace(/\/main$/, ''),
     },
@@ -127,7 +131,7 @@ describe.skipIf(!enabled)('role matrix', () => {
     const admin = await signIn(adminEmail, adminPassword);
     const stamp = Date.now();
     const email = `role-matrix-${stamp}@test.local`;
-    const password = `Matrix-${stamp}!`;
+    const password = `Matrix-${randomUUID()}!`;
     const created = await api(admin, 'users', {
       method: 'POST',
       body: { name: 'role matrix probe', email, password },
@@ -138,17 +142,23 @@ describe.skipIf(!enabled)('role matrix', () => {
     try {
       const session = await signIn(email, password);
       const pages = pageList();
+      expect(pages.length).toBeGreaterThan(0);
       const setsResponse = await api(admin, 'authorization/permissionSets');
       const sets = ((await setsResponse.json()) as { data: SetInfo[] }).data;
       const business = sets.filter(
         (set) => set.key !== 'root' && set.grants.length > 0,
       );
+      expect(business.length).toBeGreaterThan(0);
       const assignments = await Promise.all(
         sets.map(async (set) => {
           const response = await api(
             admin,
             `authorization/permissionSets/${set.key}/assignments`,
           );
+          expect(
+            response.ok,
+            `list assignments for ${set.key}: ${response.status}`,
+          ).toBe(true);
           const data = ((await response.json()) as { data: unknown[] }).data;
           return [set.key, data.length] as const;
         }),
@@ -204,13 +214,14 @@ describe.skipIf(!enabled)('role matrix', () => {
           actual,
           mismatch: expectedPaths !== actualPaths,
         });
-        await api(
+        const revoked = await api(
           admin,
           `authorization/permissionSets/${set.key}/assignments/${assignmentId}`,
           {
             method: 'DELETE',
           },
         );
+        expect(revoked.ok, `revoke ${set.key}: ${revoked.status}`).toBe(true);
       }
 
       const granted = new Set(
@@ -272,13 +283,34 @@ describe.skipIf(!enabled)('role matrix', () => {
         lines.push('');
       }
       writeFileSync(
-        'docs/角色权限矩阵-2026-10-23.md',
+        process.env.ROLE_MATRIX_OUTPUT ?? 'docs/角色权限矩阵-2026-10-23.md',
         lines.join('\n'),
         'utf8',
       );
-      expect(mismatches).toHaveLength(0);
+      expect(rows.filter((row) => row.skip).map((row) => row.set.key)).toEqual(
+        [],
+      );
+      expect(mismatches.map((row) => row.set.key)).toEqual([]);
     } finally {
-      await api(admin, `users/${userId}`, { method: 'DELETE' });
+      const removed = await api(admin, `users/${userId}?confirm=true`, {
+        method: 'DELETE',
+      });
+      if (!removed.ok) {
+        const body = (await removed.json()) as { error?: { reason?: string } };
+        // Some installations retain accounts for audit. Only that explicit
+        // configuration may fall back to disabling this run's temporary user.
+        expect(removed.status).toBe(400);
+        expect(body.error?.reason).toBe('USER_DELETION_NOT_CONFIGURED');
+        const disabled = await api(admin, `users/${userId}/disable`, {
+          method: 'POST',
+        });
+        expect(disabled.ok, `disable probe user: ${disabled.status}`).toBe(true);
+        const account = await api(admin, `users/${userId}`);
+        expect(account.ok).toBe(true);
+        expect(await account.json()).toMatchObject({
+          data: { id: userId, disabledAt: expect.any(String) },
+        });
+      }
     }
-  }, 180_000);
+  }, 900_000);
 });

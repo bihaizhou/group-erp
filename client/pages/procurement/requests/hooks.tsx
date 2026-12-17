@@ -18,9 +18,9 @@ import {
 } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { randomUuid } from '#lib/random-id';
+import { demandQueryKey, invalidateDemandQueries } from '#lib/demand-route-queries';
 import type {
   Capabilities,
-  Page,
   PurchaseIdentity,
   PurchaseProgress,
   PurchaseRequest,
@@ -44,7 +44,7 @@ export function usePurchaseQuery<T>(
 ) {
   const api = useApiClient();
   return useQuery({
-    queryKey: ['purchase', path, query],
+    queryKey: demandQueryKey('purchase', path, query, headers?.['x-page-key']),
     enabled,
     retry: false,
     refetchOnWindowFocus: false,
@@ -55,7 +55,10 @@ export function usePurchaseQuery<T>(
       ? (old, previousQuery) => {
           const prior = previousQuery?.queryKey[2] as
             Record<string, string | number> | undefined;
-          return prior?.subjectId === query.subjectId ? old : undefined;
+          return prior?.subjectId === query.subjectId &&
+            previousQuery?.queryKey[3] === headers?.['x-page-key']
+            ? old
+            : undefined;
         }
       : undefined,
   });
@@ -84,71 +87,7 @@ export const useCapabilities = (id?: string) =>
   );
 export function usePurchaseRefresh() {
   const cache = useQueryClient();
-  return (saved?: PurchaseRequest, created = false) => {
-    if (saved) {
-      const detailKey = ['purchase', `requests/${saved.id}`, {}];
-      const previous = cache.getQueryData<{ data: PurchaseRequest }>(
-        detailKey,
-      )?.data;
-      cache.setQueryData(detailKey, { data: saved });
-      for (const query of cache
-        .getQueryCache()
-        .findAll({ queryKey: ['purchase', 'requests'] })) {
-        const old = query.state.data as Page<PurchaseRequest> | undefined;
-        if (!old) continue;
-        const params = query.queryKey[2] as Record<string, string | number>;
-        const exists = old.data.some((row) => row.id === saved.id);
-        // When the previous page has no evidence of ownership, let the server
-        // resolve a mine-only filter rather than inserting someone else's request.
-        if (params.mine === 'true' && !exists && !created) continue;
-        const term = String(params.q ?? '')
-          .normalize('NFKC')
-          .toLowerCase();
-        const matches = (row: PurchaseRequest) =>
-          params.subjectId === row.subjectId &&
-          (!params.status || params.status === row.status) &&
-          (!params.identification ||
-            params.identification === row.identificationStatus) &&
-          (!term ||
-            [row.code, row.usage, row.notes].some((v) =>
-              v.normalize('NFKC').toLowerCase().includes(term),
-            )) &&
-          (!params.neededFrom ||
-            (!!row.neededOn && row.neededOn >= String(params.neededFrom))) &&
-          (!params.neededTo ||
-            (!!row.neededOn && row.neededOn <= String(params.neededTo)));
-        const nextMatches = matches(saved),
-          beforeMatches = created
-            ? false
-            : previous
-              ? matches(previous)
-              : exists || nextMatches;
-        let data = old.data.flatMap((row) =>
-          row.id === saved.id ? (nextMatches ? [saved] : []) : [row],
-        );
-        const total = Math.max(
-          0,
-          old.meta.total + Number(nextMatches) - Number(beforeMatches),
-        );
-        if (
-          !exists &&
-          nextMatches &&
-          old.meta.page === 1 &&
-          (!params.orderBy || params.orderBy === '-updatedAt')
-        )
-          data = [saved, ...data].slice(0, old.meta.pageSize);
-        cache.setQueryData(query.queryKey, {
-          ...old,
-          data,
-          meta: { ...old.meta, total },
-        });
-      }
-    }
-    return cache.invalidateQueries({
-      queryKey: ['purchase'],
-      refetchType: 'active',
-    });
-  };
+  return () => invalidateDemandQueries(cache, 'purchase');
 }
 export function usePurchaseError() {
   const { t } = useTranslation();

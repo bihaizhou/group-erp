@@ -33,9 +33,11 @@ const dateValue = (value: string | null) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value! : '';
 
 export function MergePanel({
+  enabled,
   companies,
   businessDate,
 }: {
+  enabled: boolean;
   companies: Choice[];
   businessDate?: string;
 }) {
@@ -62,7 +64,7 @@ export function MergePanel({
       ...(from ? { neededFrom: from } : {}),
       ...(to ? { neededTo: to } : {}),
     },
-    result = usePurchaseQuery<Page<MergeGroup>>('merge', query);
+    result = usePurchaseQuery<Page<MergeGroup>>('merge', query, enabled);
   const total = result.data?.meta.total ?? 0,
     rows = useMemo(() => result.data?.data ?? [], [result.data?.data]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);

@@ -124,8 +124,7 @@ export function escapeHtml(value: unknown): string {
 }
 
 /**
- * Prints a clean, self-contained HTML voucher inside a hidden iframe so SPA
- * navigation and layout are completely unaffected.
+ * Shows an isolated preview. Print media keeps the original A4 table.
  */
 export function printHtmlVoucher(title: string, bodyHtml: string): void {
   const html = `<!doctype html>
@@ -178,6 +177,28 @@ export function printHtmlVoucher(title: string, bodyHtml: string): void {
       padding-top: 8px;
     }
     .sign-item { border-bottom: 1px solid #6b7280; padding-bottom: 4px; }
+    .voucher-lines th { width: auto; }
+    .voucher-lines td, .meta-item { overflow-wrap: anywhere; }
+    @media screen and (max-width: 640px) {
+      body { padding: 12px; font-size: 13px; overflow-wrap: anywhere; }
+      .meta-item { margin: 3px 0; }
+      .meta-label { color: #475569; }
+      .voucher-lines, .voucher-lines tbody { display: block; }
+      .voucher-lines thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+      .voucher-lines tr { display: block; margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 8px; }
+      .voucher-lines td {
+        display: grid;
+        grid-template-columns: minmax(0, 37%) minmax(0, 1fr);
+        gap: 8px;
+        padding: 6px 10px;
+        border: none;
+        text-align: right;
+      }
+      .voucher-lines td + td { border-top: 1px solid #eef2f6; }
+      .voucher-lines td::before { content: attr(data-label); color: #475569; text-align: left; }
+      .voucher-lines td:empty { display: none; }
+      .sign-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .stamp-void {
       color: #b91c1c;
       border: 2px solid #b91c1c;
@@ -210,30 +231,30 @@ export function printHtmlVoucher(title: string, bodyHtml: string): void {
 
   const header = document.createElement('div');
   header.style.cssText =
-    'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;';
+    'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;';
 
   const heading = document.createElement('div');
   heading.textContent = title;
-  heading.style.cssText = 'font-size:14px;font-weight:600;';
+  heading.style.cssText = 'flex:1 1 260px;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:600;';
 
   const btnGroup = document.createElement('div');
-  btnGroup.style.cssText = 'display:flex;align-items:center;gap:8px;';
+  btnGroup.style.cssText = 'display:flex;align-items:center;gap:8px;white-space:nowrap;flex:none;margin-left:auto;';
 
   const printBtn = document.createElement('button');
   printBtn.type = 'button';
   printBtn.textContent = '打印 / 另存 PDF';
   printBtn.style.cssText =
-    'height:32px;padding:0 14px;border-radius:6px;border:none;background:#1d4ed8;color:#ffffff;font-size:13px;font-weight:500;cursor:pointer;';
+    'min-height:40px;padding:0 14px;border-radius:6px;border:none;background:#1d4ed8;color:#ffffff;font-size:13px;font-weight:500;cursor:pointer;';
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.textContent = '关闭';
   closeBtn.style.cssText =
-    'height:32px;padding:0 12px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:13px;cursor:pointer;';
+    'min-height:40px;padding:0 12px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:13px;cursor:pointer;';
 
   const iframe = document.createElement('iframe');
   iframe.title = title;
-  iframe.style.cssText = 'flex:1;width:100%;border:0;background:#ffffff;';
+  iframe.style.cssText = 'flex:1;min-height:0;width:100%;border:0;background:#ffffff;';
   iframe.srcdoc = html;
 
   const cleanup = () => {

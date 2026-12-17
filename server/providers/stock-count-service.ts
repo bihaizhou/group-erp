@@ -319,7 +319,8 @@ export class StockCountService {
         context.actor,
         text(context.input.reason),
       );
-    if (['approve', 'cancel'].includes(operation))
+    // A draft has never acquired the freeze. Only a started count releases it.
+    if (operation === 'approve' || (operation === 'cancel' && head.baselineAt))
       await c.repository('warehouseStockGates').updateOne({
         filter: { id: text(head.warehouseId), countId: text(head.id) },
         values: { countId: null },

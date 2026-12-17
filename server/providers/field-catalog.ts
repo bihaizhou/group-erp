@@ -76,6 +76,7 @@ export const FIELD_CATALOG_RESOURCES: readonly FieldCatalogResource[] = [
     titleKey: 'production.reportShift',
     descriptionKey: 'production.reportOutputHint',
     exclude: [
+      'balanceHistory',
       'confirmedAt',
       'confirmedBy',
       'correctionHistory',
