@@ -108,6 +108,7 @@ export function usePurchaseError() {
         PURCHASE_VERSION_CONFLICT: 'conflict',
         CONFIGURATION_CONFLICT: 'conflict',
         PURCHASE_REQUIRED: 'fieldsInvalid',
+        PURCHASE_NEEDED_BEFORE_BUSINESS_DATE: 'neededOnBeforeBusinessDate',
         PURCHASE_LINES_REQUIRED: 'fieldsInvalid',
         PURCHASE_REVIEWERS_EMPTY: 'noReviewer',
         PURCHASE_REVIEW_DENIED: 'notCandidate',
@@ -131,6 +132,7 @@ export function usePurchaseError() {
         SUPPLY_INVALID_UNIT: 'invalidReference',
         BODY_TOO_LARGE: 'tooLarge',
         PURCHASE_ACTION_UNAVAILABLE: 'actionUnavailable',
+        PURCHASE_ALREADY_ORDERED: 'orderedBeforeCancel',
       };
       if (error.reason && map[error.reason]) return t(ui(map[error.reason]));
       if (

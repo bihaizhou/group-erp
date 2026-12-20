@@ -1,8 +1,10 @@
 export const execution = {
   missingVersion: '无法查看此审核版本',
-  missingVersionHint: '请返回详情，从审核版本列表重新选择。免审单据可能没有审核版本。',
+  missingVersionHint:
+    '请返回详情，从审核版本列表重新选择。免审单据可能没有审核版本。',
   inapplicable: '当前单据无法办理这项业务',
-  inapplicableHint: '单据类型或当前状态不符合要求。请返回详情，查看当前可用的操作。',
+  inapplicableHint:
+    '单据类型或当前状态不符合要求。请返回详情，查看当前可用的操作。',
   noSourceRecord: '没有可显示的来源明细',
   noSourceRecordHint: '请返回单据详情，检查关联记录和来源行。',
   customerActions: {
@@ -135,6 +137,13 @@ export const execution = {
   allStates: '全部状态',
   clearFilters: '清除筛选',
   empty: '暂无单据',
+  reviewListHint: '筛选待审核单据，打开详情核对明细。只有本轮候选人可以审核。',
+  reassignListHint:
+    '查看待审核单据。原审核人均无法办理时，可在详情中交接审核。',
+  reviewAndReassignHint:
+    '打开待审核单据核对明细，按当前审核人情况办理审核或交接。',
+  readListHint: '按状态、日期或单号查找单据，打开详情查看办理进度。',
+  emptyViewHint: '当前公司暂无可查看的单据。',
   emptyHint: '相关业务依据准备好后，即可新建单据。',
   chooseCompany: '请选择公司以查看单据',
   chooseCompanyHint: '请先在上方选择有权办理的公司。',
@@ -172,7 +181,8 @@ export const execution = {
   notFound: '当前范围内无法访问此记录。',
   failed: '请求未能完成，已保留当前输入。',
   committedReadFailed: '操作已成功，但最新视图读取失败。请重新读取后继续。',
-  priceListOverlap: '该客户与物料在所选生效区间内已存在有效价格，请先停用或调整区间日期后再保存。',
+  priceListOverlap:
+    '该客户与物料在所选生效区间内已存在有效价格，请先停用或调整区间日期后再保存。',
   paymentExceeds: '回款金额超过当前未收余额，请核对后重新输入。',
   receivableVoid: '该应收记录已作废，无法继续编辑或登记回款。',
   periodClosed: '所选日期所属会计期间已关账，请联系财务处理后再操作。',
@@ -181,7 +191,8 @@ export const execution = {
   saveAndPost: '保存并过账',
   createAndStartCount: '创建并开始盘库',
   savedAndActionSucceeded: '已保存并{{action}}成功',
-  savedTransitionFailed: '草稿已保存，但自动{{action}}未通过，请在详情页继续处理。',
+  savedTransitionFailed:
+    '草稿已保存，但自动{{action}}未通过，请在详情页继续处理。',
   advancedExternalInfo: '高级 / 外部单据信息',
   fillBlankWithBaseline: '未填项按账面数填平',
   matchBaseline: '同账面',
@@ -202,7 +213,10 @@ export const execution = {
   overflow: '数量超出支持范围。',
   quantityInvalid: '请输入符合精度的有效数量。',
   releaseOverBalance: '释放数量不能超过剩余预留量，请核对上方数量。',
-  copyCancelledOnly: '只可复制已取消的盘点单或调拨单。请返回列表，选择已取消的单据或直接新建。',
+  reserveOverBalance:
+    '预留数量不能超过来源剩余量，请核对上方数量或选择其他来源。',
+  copyCancelledOnly:
+    '只可复制已取消的盘点单或调拨单。请返回列表，选择已取消的单据或直接新建。',
   referenceQuantityRequired:
     '此单位按参考换算，请填写实收或应收的基准单位数量。',
   varianceExceeded: '基准数量与理论值偏差超过允差，请复核地磅和清点结果。',
@@ -210,6 +224,8 @@ export const execution = {
   referenceRejection:
     '参考换算的收货不能同时填写拒收数量，请走质检或质量调整。',
   noReviewer: '独立审核人尚未配置或当前不可用，请联系管理员核对审核设置。',
+  reviewAssignedElsewhere:
+    '这张单据由本轮候选人审核，你可以查看明细，无需处理。',
   reviewersAvailable: '原审核人仍可办理，不能交接。',
   notReviewer: '仅符合条件的独立审核人可办理此操作。',
   typeForbidden:

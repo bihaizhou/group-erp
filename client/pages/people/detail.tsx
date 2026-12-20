@@ -391,7 +391,7 @@ export default function PeopleDetailPage({
           <ChangeChecklist
             changeId={row.id}
             checklist={row.checklist}
-            canEdit={canWrite}
+            canEdit={canWrite && row.status !== 'cancelled'}
           />
         ) : null}
         {kind === 'changes' && row.approval ? (

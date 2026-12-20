@@ -1,10 +1,38 @@
 import { createAppViteConfig } from '@nocobase/dev-config/vite/app';
 import { loadAppVitePlugins } from '@nocobase/dev-config/vite/plugins';
 import path from 'path';
+import type { Plugin } from 'vite';
 import {
   createDevClientConfigPlugin,
   createDevProxy,
 } from '@nocobase/app-cli/dev/proxy';
+
+const pluginLocaleChunks: Plugin = {
+  name: 'group-erp-plugin-locales',
+  apply: 'build',
+  outputOptions(output) {
+    if (
+      output.format !== 'es' ||
+      output.inlineDynamicImports ||
+      output.manualChunks
+    )
+      return;
+    return {
+      ...output,
+      // Keep languages lazy, but share a request across the enabled plugins
+      // and their nested translations. Single-file builds cannot split chunks.
+      onlyExplicitManualChunks: true,
+      manualChunks(id: string) {
+        const normalized = id.replaceAll('\\', '/');
+        if (!normalized.includes('/@nocobase/app-plugin-')) return;
+        const locale = /\/locales\/(?:[^/]+\.)?(zh-CN|en-US)\.[jt]s$/.exec(
+          normalized,
+        );
+        if (locale) return `plugin-locales-${locale[1]}`;
+      },
+    };
+  },
+};
 
 const numberFromEnv = (value: string | undefined): number | undefined => {
   const parsed = Number(value);
@@ -49,6 +77,7 @@ export default createAppViteConfig(async (environment) => {
     root: __dirname,
     ...(command === 'build' ? { base: env.CDN_BASE_URL?.trim() || './' } : {}),
     plugins: [
+      pluginLocaleChunks,
       ...(await loadAppVitePlugins({ appRoot: __dirname, environment })),
       ...(devClientConfig ? [devClientConfig] : []),
     ],

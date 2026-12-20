@@ -59,8 +59,7 @@ export const production = {
   setupDescription:
     '维护生产单元的生产属性与物料清单：按具体产品（如破碎铁、铁粉、大铝、小铝、铜砂、尾砂等）逐项配置原料、产品、副产品与辅料；生产报表与入库严格按单品明细执行，不合并为单一“废金属”。',
   setupDuplicateSkuError: '同一物料只能配置一行，请检查是否重复选择。',
-  setupOutputTypeDuplicateError:
-    '物料清单配置存在重复或无效项，请检查后重试。',
+  setupOutputTypeDuplicateError: '物料清单配置存在重复或无效项，请检查后重试。',
   setupSkuNotFoundError: '选中的物料已停用或不存在，请重新选择。',
   setupWarehouseError: '默认仓库必须是本公司启用仓库，请重新选择。',
   unitProfile: '单元信息',
@@ -164,7 +163,8 @@ export const production = {
   viewPostedInbound: '查看已过账入库单',
   createInboundDraft: '补生成入库单',
   createConsumeOutbound: '补生成消耗出库',
-  consumeOutboundCreated: '已生成 {{count}} 张原料/辅料消耗出库单，待仓库过账。',
+  consumeOutboundCreated:
+    '已生成 {{count}} 张原料/辅料消耗出库单，待仓库过账。',
   consumeOutboundFailed: '生成消耗出库单失败，请检查库存或锁账状态。',
   viewOutboundDraft: '查看消耗出库单',
   viewPostedOutbound: '查看已过账消耗单',
@@ -338,7 +338,8 @@ export const production = {
   startRepair: '开始维修',
   completeRepair: '完工',
   completeRepairTitle: '完成维修工单',
-  completeRepairHint: '填写故障原因、处理结果与停机时长，完工后设备自动恢复在用。',
+  completeRepairHint:
+    '填写故障原因、处理结果与停机时长，完工后设备自动恢复在用。',
   cause: '故障原因',
   causePlaceholder: '选填：导致故障的直接原因',
   solutionPlaceholder: '必填：维修措施与验收结果',
@@ -489,6 +490,9 @@ export const production = {
   overtimeEmpty: '当前筛选下没有加班记录。',
   overtimeNoPeople: '该单元当日没有可登记加班的生产岗位人员。',
   overtimeType_planned: '计划加班',
+  overtimeType_weekday: '工作日加班',
+  overtimeType_weekend: '周末加班',
+  overtimeCompensation_comp_off: '调休',
   overtimeType_temporary: '临时加班',
   overtimeType_holiday: '节假日加班',
   overtimeCompensation_none: '暂不选择',
@@ -576,6 +580,10 @@ export const production = {
   saveAttendance: '保存出勤',
   overtimeType: '加班类型',
   weighbillUi: {
+    warehouseHint:
+      '核对车牌、净重与含水率，按磅单生成入库草稿，已有入库单可直接查看进度。',
+    financeHint: '核对折干重量和结算金额，维护合同价格并处理待定价磅单。',
+    viewHint: '按日期、车牌或磅单号查询过磅记录。',
     title: '原渣过磅进厂',
     description:
       '记录焚烧电厂原渣过磅称重、含水率折干重、处置费/采购结算，支持打印过磅三联单、Excel 导出与批量导入。',
@@ -657,6 +665,7 @@ export const production = {
     actionPrint: '打印',
     viewInbound: '查看入库单',
     inboundDraftBadge: '已推入库草稿',
+    awaitingInboundDraft: '待人工生成入库草稿',
     actionInboundDraft: '入库草稿',
     actionVoid: '作废',
     createdToast: '原渣磅单 {{no}} 已登记',
@@ -679,8 +688,7 @@ export const production = {
     templateAutoSettlement: '自动生成财务结算(true/false)',
     templateFilename: '原渣过磅导入模板',
     createDialogTitle: '登记原渣过磅进厂单',
-    createDialogDesc:
-      '核对车牌和来源电厂，输入实测重量。历史皮重仅供参考。',
+    createDialogDesc: '核对车牌和来源电厂，输入实测重量。历史皮重仅供参考。',
     fieldBusinessDate: '业务日期',
     fieldPlate: '车牌号 *',
     platePlaceholder: '如 沪A·88612',

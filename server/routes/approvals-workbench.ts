@@ -17,31 +17,41 @@ import {
   dataResponse,
   defineApiRoutes,
   describeRoute,
+  executeIdempotentMutation,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
-import {
-  databaseManagerToken,
-  type FilterBuilder,
-  type FilterNode,
-} from '@nocobase/db';
+import { databaseManagerToken } from '@nocobase/db';
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { currentCompanyForUser } from '../providers/company-identity.js';
+import { executionReviewServiceToken } from '../providers/execution.js';
+import { reviewScope } from '../providers/review-scope.js';
+import type { ReviewerSelection } from '@nocobase/lifecycle';
+import { stockDirection } from '../providers/execution-approval.js';
 import { executionResourceIds } from '../providers/execution-resources.js';
 import { recordSystemAudit } from '../providers/finance-governance.js';
 import { inAppDeliveryId } from '../providers/in-app-delivery-id.js';
 import { decidePeriodReopen } from '../providers/period-reopen-service.js';
 import { isSuperAdmin } from '../providers/super-admin.js';
 import { businessDate } from '../providers/business-date.js';
+import { accessFor } from '../providers/field-access.js';
+import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
 import {
   addSignerToApprovalTask,
+  approvalUserNames,
+  approvalFieldIn as fieldIn,
+  assertStageVersion,
+  remainingApprovers,
+  recordStageVote,
+  stageChanged,
   checkIntermediateStageGate,
   evaluateStageAccess,
   onApprovalDecided,
   onApprovalSubmitted,
   remindActualApprovers,
   resolveActiveDelegationsForDelegate,
+  resolveDefaultApproversForDomain,
   runSlaEscalationSweep,
   transferApprovalTask,
   type ApprovalStageState,
@@ -68,20 +78,6 @@ const ORG_KIND_ZH: Record<string, string> = {
   relations: '组织关系',
 };
 
-function fieldIn(
-  f: FilterBuilder,
-  field: string,
-  ids: readonly string[],
-): FilterNode {
-  if (!ids.length) return f.string(field).eq('__none__');
-  if (ids.length <= 100) return f.or(ids.map((id) => f.string(field).eq(id)));
-  const mid = Math.floor(ids.length / 2);
-  return f.or([
-    fieldIn(f, field, ids.slice(0, mid)),
-    fieldIn(f, field, ids.slice(mid)),
-  ]);
-}
-
 const errors = {
   ...apiErrorResponses,
   '400': apiErrorResponse(400),
@@ -103,7 +99,15 @@ const num = (value: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
+interface OvertimeSummary {
+  businessDate?: string;
+  hours?: string;
+  type?: string;
+  compensation?: string;
+}
+
 export interface PendingApprovalItem {
+  overtime?: OvertimeSummary;
   id: string;
   domain:
     | 'pr'
@@ -130,6 +134,7 @@ export interface PendingApprovalItem {
   version: number;
   lifecycleVersion: number;
   createdAt: string;
+  canOpenDetail?: boolean;
   detailUrl: string;
   approveEndpoint: string | null;
   rejectEndpoint?: string | null;
@@ -146,6 +151,7 @@ export interface PendingApprovalItem {
     | 'none';
   workflow?: {
     instanceId: string;
+    stageId?: string;
     supportsPeriodStageCheck?: boolean;
     currentStageIndex: number;
     totalStages: number;
@@ -157,6 +163,10 @@ export interface PendingApprovalItem {
     delegatedFromUserId?: string | null;
     delegatedFromName?: string | null;
     needsProxyDecision?: boolean;
+    canReturn?: boolean;
+    canApprove?: boolean;
+    useBusinessHandoff?: boolean;
+    delegatedOnly?: boolean;
   };
   context?: {
     lineCount?: number;
@@ -168,12 +178,42 @@ export interface PendingApprovalItem {
   };
 }
 
+const supplyDomains: Record<string, string> = {
+  pr: 'procurement.requests',
+  requisition: 'requisitions.requests',
+  po: executionResourceIds.purchaseOrders,
+  so: executionResourceIds.salesOrders,
+  inbound: executionResourceIds.stockDocuments,
+  outbound: executionResourceIds.stockDocuments,
+  count: executionResourceIds.stockCounts,
+  transfer: executionResourceIds.stockTransfers,
+};
+
+const supplyTables: Record<string, string> = {
+  pr: 'purchaseRequests',
+  requisition: 'materialIssueRequests',
+  po: 'purchaseOrders',
+  so: 'salesOrders',
+  inbound: 'stockDocuments',
+  outbound: 'stockDocuments',
+  transfer: 'stockTransfers',
+  count: 'stockCounts',
+};
+
+const proxyFinalDomains = new Set([
+  'overtime',
+  'asset_scrap',
+  'hse_permit',
+  'period_reopen',
+]);
+
 const timelineQuery = z.object({
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
 });
 
 const stageAdvanceBody = z.strictObject({
+  expectedStageId: z.string().uuid().optional(),
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
   comment: z.string().trim().max(1000).optional(),
@@ -182,6 +222,7 @@ const stageAdvanceBody = z.strictObject({
 });
 
 const proxyDecisionBody = z.strictObject({
+  expectedStageId: z.string().uuid().optional(),
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
   decision: z.enum(['approve', 'reject']),
@@ -190,6 +231,7 @@ const proxyDecisionBody = z.strictObject({
 });
 
 const transferBody = z.strictObject({
+  expectedStageId: z.string().uuid().optional(),
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
   code: z.string().trim().max(128).default(''),
@@ -201,6 +243,7 @@ const transferBody = z.strictObject({
 });
 
 const addSignerBody = z.strictObject({
+  expectedStageId: z.string().uuid().optional(),
   domain: z.string().trim().min(1).max(48),
   entityId: z.string().trim().min(1).max(64),
   code: z.string().trim().max(128).default(''),
@@ -224,7 +267,10 @@ const remindBody = z.strictObject({
 const flowRuleStageSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
   mode: z.enum(['any', 'all']).default('any'),
-  approverUserIds: z.array(z.string().trim().min(1).max(64)).max(30).default([]),
+  approverUserIds: z
+    .array(z.string().trim().min(1).max(64))
+    .max(30)
+    .default([]),
 });
 
 const flowRuleSaveBody = z.strictObject({
@@ -236,7 +282,10 @@ const flowRuleSaveBody = z.strictObject({
   stages: z.array(flowRuleStageSchema).min(1).max(8),
   ccUserIds: z.array(z.string().trim().min(1).max(64)).max(30).default([]),
   slaHours: z.coerce.number().int().min(1).max(720).nullable().optional(),
-  escalateToUserIds: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
+  escalateToUserIds: z
+    .array(z.string().trim().min(1).max(64))
+    .max(20)
+    .default([]),
   priority: z.coerce.number().int().min(1).max(1000).default(100),
   enabled: z.boolean().default(true),
 });
@@ -251,7 +300,10 @@ const commentCreateBody = z.strictObject({
   entityType: z.string().trim().min(1).max(64),
   entityId: z.string().trim().min(1).max(64),
   content: z.string().trim().min(1).max(2000),
-  mentionedUserIds: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+  mentionedUserIds: z
+    .array(z.string().trim().min(1).max(64))
+    .max(20)
+    .optional(),
 });
 
 const delegationCreateBody = z.strictObject({
@@ -278,8 +330,8 @@ const auditCenterQuery = z.object({
 });
 
 const essOvertimeBody = z.strictObject({
-  businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
-  hours: z.coerce.number().min(0.5).max(16),
+  businessDate: z.iso.date(),
+  hours: z.coerce.number().min(0.5).max(16).multipleOf(0.5),
   type: z.enum(['weekday', 'weekend', 'holiday']).default('weekday'),
   compensation: z.enum(['pay', 'comp_off']).default('comp_off'),
   reason: z.string().trim().min(2).max(500),
@@ -291,6 +343,16 @@ const essHazardBody = z.strictObject({
   description: z.string().trim().min(4).max(1000),
 });
 
+// Older integrations may omit the header. The workbench always supplies it.
+const essHeaders = z.object({ 'idempotency-key': z.string().optional() });
+const essAccessDenied = () =>
+  new ApiError({
+    status: 'PERMISSION_DENIED',
+    domain: 'account',
+    reason: 'ESS_RECEIPT_FORBIDDEN',
+    message: '当前员工无权查看该提交结果。',
+  });
+
 export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
     const database = app.container.resolve(databaseManagerToken);
@@ -300,7 +362,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       app.config.get<string>('people.timeZone') ?? 'Asia/Shanghai';
 
     const isRoot = (c: Context<Env>) =>
-      isSuperAdmin(database, { type: 'user', id: String(c.get('auth')!.user.id) });
+      isSuperAdmin(database, {
+        type: 'user',
+        id: String(c.get('auth')!.user.id),
+      });
 
     const permits = async (
       c: Context<Env>,
@@ -317,6 +382,139 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         return decision.effect !== 'deny';
       }
       return decision.effect === 'permit';
+    };
+
+    // A self-service request is readable by its author, even though the
+    // department ledger is a separate page with its own company scope.
+    const attachOvertime = async (
+      c: Context<Env>,
+      items: Array<{
+        id: string;
+        entityId?: string;
+        subjectId: string | null;
+        domain: string;
+        detailUrl: string;
+        canOpenDetail?: boolean;
+        overtime?: OvertimeSummary;
+      }>,
+      view: 'pending' | 'initiated' | 'cc',
+      pendingRows?: Row[],
+    ) => {
+      const requests = items.filter((item) => item.domain === 'overtime');
+      if (!requests.length) return;
+      for (const item of requests) item.canOpenDetail = false;
+      const actor = { type: 'user', id: String(c.get('auth')!.user.id) };
+      const canRead =
+        (await permits(c, 'page', 'production-overtime', 'access')) &&
+        (await permits(c, 'settings', 'production', 'read'));
+      if (!canRead && view !== 'initiated') return;
+      const all =
+        canRead && (await permits(c, 'settings', 'production', 'readAll'));
+      const company =
+        canRead && !all
+          ? await currentCompanyForUser(database, timeZone, actor)
+          : null;
+      const ids = requests.map((item) => item.entityId ?? item.id);
+      const rows =
+        pendingRows ??
+        (await database.repository('prdOvertimeRequests').findMany({
+          filter: (f) => fieldIn(f, 'id', ids),
+          select: (s) =>
+            s.fields(
+              'id',
+              'subjectId',
+              'unitId',
+              'createdBy',
+              'businessDate',
+              'hours',
+              'type',
+              'compensation',
+            ),
+          limit: ids.length,
+        }));
+      const byId = new Map<string, Row>(rows.map((row) => [text(row.id), row]));
+      const policies = await pageFieldPoliciesFor(
+        database,
+        actor,
+        'production-overtime',
+      );
+      const fields = ['businessDate', 'hours', 'type', 'compensation'] as const;
+      for (const item of requests) {
+        const row = byId.get(item.entityId ?? item.id);
+        if (!row || !item.subjectId || item.subjectId !== text(row.subjectId))
+          continue;
+        const ledger = canRead && (all || company === item.subjectId);
+        if (
+          !ledger &&
+          !(view === 'initiated' && text(row.createdBy) === actor.id)
+        )
+          continue;
+        const summary: OvertimeSummary = {};
+        for (const field of fields) {
+          if (accessFor(policies, 'production.overtime', field) !== 'hidden')
+            summary[field] = text(row[field]);
+        }
+        item.overtime = summary;
+        if (ledger && text(row.unitId)) {
+          const params = new URLSearchParams({
+            subjectId: item.subjectId,
+            unitId: text(row.unitId),
+          });
+          if (summary.businessDate)
+            params.set('businessDate', summary.businessDate);
+          item.detailUrl =
+            '/functions/production/overtime?' + params.toString();
+          item.canOpenDetail = true;
+        }
+      }
+    };
+
+    // Assignment permits voting in the inbox, but not necessarily reading the
+    // source record. Check the detail route's read policy in batches, including
+    // its row scope (a requester may only be able to read their own records).
+    const markReadableDetails = async (
+      c: Context<Env>,
+      items: Array<{
+        id: string;
+        entityId?: string;
+        domain: string;
+        canOpenDetail?: boolean;
+      }>,
+    ) => {
+      const groups = new Map<string, typeof items>();
+      for (const item of items) {
+        if (!supplyTables[item.domain]) continue;
+        item.canOpenDetail = false;
+        const group = groups.get(item.domain) ?? [];
+        group.push(item);
+        groups.set(item.domain, group);
+      }
+      await Promise.all(
+        Array.from(groups, async ([domain, group]) => {
+          const table = supplyTables[domain];
+          const decision = await c.get('authz').authorize({
+            resource: { type: 'composite', id: supplyDomains[domain] },
+            action: 'read',
+          });
+          if (decision.effect === 'deny') return;
+          const policy = decision.conditions?.database?.[table];
+          if (!policy || policy.read === false) return;
+          const ids = group.map((item) => item.entityId ?? item.id);
+          const readable = await database
+            .repository(table)
+            .withPolicy(policy)
+            .findMany({
+              select: (s) => s.fields('id'),
+              filter: (f) => fieldIn(f, 'id', ids),
+              limit: ids.length,
+            })
+            .catch(() => [] as Row[]);
+          const found = new Set(readable.map((row) => text(row.id)));
+          for (const item of group) {
+            item.canOpenDetail = found.has(item.entityId ?? item.id);
+          }
+        }),
+      );
     };
 
     const resolveAllowedCompanies = async (
@@ -338,11 +536,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         return { all: true, ids: [...map.keys()], map };
       }
       const userId = String(c.get('auth')!.user.id);
-      const own = await currentCompanyForUser(
-        database,
-        timeZone,
-        { type: 'user', id: userId },
-      );
+      const own = await currentCompanyForUser(database, timeZone, {
+        type: 'user',
+        id: userId,
+      });
       return { all: false, ids: own ? [own] : [], map };
     };
 
@@ -406,11 +603,26 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           canReadAllFin,
         ] = await Promise.all([
           permits(c, 'composite', 'procurement.requests', 'review'),
-          permits(c, 'composite', executionResourceIds.purchaseOrders, 'review'),
+          permits(
+            c,
+            'composite',
+            executionResourceIds.purchaseOrders,
+            'review',
+          ),
           permits(c, 'composite', 'requisitions.requests', 'review'),
           permits(c, 'composite', executionResourceIds.salesOrders, 'review'),
-          permits(c, 'composite', executionResourceIds.stockDocuments, 'review'),
-          permits(c, 'composite', executionResourceIds.stockTransfers, 'review'),
+          permits(
+            c,
+            'composite',
+            executionResourceIds.stockDocuments,
+            'review',
+          ),
+          permits(
+            c,
+            'composite',
+            executionResourceIds.stockTransfers,
+            'review',
+          ),
           permits(c, 'composite', executionResourceIds.stockCounts, 'review'),
           permits(c, 'settings', 'hse', 'approve'),
           permits(c, 'settings', 'assets', 'approve'),
@@ -436,11 +648,13 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             })
             .catch(() => []);
 
-        const [{ delegatorIds, delegatorNameMap, rows: validDelegations }, pendingInstances] =
-          await Promise.all([
-            resolveActiveDelegationsForDelegate(database, userId),
-            safeFind('erpApprovalInstances', { status: 'pending' }, 300),
-          ]);
+        const [
+          { delegatorIds, delegatorNameMap, rows: validDelegations },
+          pendingInstances,
+        ] = await Promise.all([
+          resolveActiveDelegationsForDelegate(database, userId),
+          safeFind('erpApprovalInstances', { status: 'pending' }, 300),
+        ]);
 
         // Map delegator domains so a delegate only receives approvals in the delegated scope
         const delegatorDomainsByUser = new Map<string, Set<string>>();
@@ -449,8 +663,12 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           if (!dUid) continue;
           let doms: string[];
           try {
-            const parsed: unknown = d.domains ? JSON.parse(text(d.domains)) : ['all'];
-            doms = Array.isArray(parsed) ? parsed.map((v) => String(v)) : ['all'];
+            const parsed: unknown = d.domains
+              ? JSON.parse(text(d.domains))
+              : ['all'];
+            doms = Array.isArray(parsed)
+              ? parsed.map((v) => String(v))
+              : ['all'];
           } catch {
             doms = ['all'];
           }
@@ -531,13 +749,20 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         }
 
         const [scope, callerIsRoot] = await Promise.all([
-          resolveAllowedCompanies(c, async () => canReadAllOps || canReadAllFin),
+          resolveAllowedCompanies(
+            c,
+            async () => canReadAllOps || canReadAllFin,
+          ),
           isRoot(c),
         ]);
         const companyName = (sid: string | null) =>
           (sid ? scope.map.get(sid) : undefined) ?? '集团/总部';
 
-        const keepRows = (rows: Row[], domain: string, hasNative: boolean): Row[] => {
+        const keepRows = (
+          rows: Row[],
+          domain: string,
+          hasNative: boolean,
+        ): Row[] => {
           const allowedSet = new Set(scope.ids);
           return rows.filter((r) => {
             const id = text(r.id);
@@ -656,6 +881,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               limit: 2000,
             })
             .catch(() => [])) as unknown as Row[];
+          // A truncated batch could make a multi-line document look like a single item.
+          if (lines.length >= 2000) return grouped;
           for (const l of lines) {
             const pid = text(l[fkField]);
             const arr = grouped.get(pid) ?? [];
@@ -731,11 +958,13 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               })
               .catch(() => []) as Promise<unknown> as Promise<Row[]>,
           ]);
-          for (const b of balances) {
+          // Avoid presenting a partial sum as the company's stock.
+          for (const b of balances.length < 500 ? balances : []) {
             const k = `${text(b.subjectId)}:${text(b.skuId)}`;
             onHandBySubjectSku.set(
               k,
-              (onHandBySubjectSku.get(k) ?? 0) + num(b.availableQuantity ?? b.quantity),
+              (onHandBySubjectSku.get(k) ?? 0) +
+                num(b.availableQuantity ?? b.quantity),
             );
           }
           for (const pl of histPoLines) {
@@ -753,32 +982,27 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           lines: Row[],
           partnerSnapshot?: unknown,
         ): PendingApprovalItem['context'] => {
-          let totalOnHand = 0;
-          let matchedStock = false;
-          let firstCurrentPrice: number | null = null;
-          let firstHistPrice: number | null = null;
-          for (const line of lines) {
-            const skuId = text(line.skuId);
-            if (skuId) {
-              const k = `${sid}:${skuId}`;
-              if (onHandBySubjectSku.has(k)) {
-                totalOnHand += onHandBySubjectSku.get(k) ?? 0;
-                matchedStock = true;
-              }
-              const curr = num(line.unitPrice);
-              if (curr > 0 && firstCurrentPrice === null) {
-                firstCurrentPrice = curr;
-                firstHistPrice = lastPoPriceBySubjectSku.get(k) ?? null;
-              }
-            }
-          }
+          // Quantities from different SKUs need not use the same unit. Repeated
+          // lines can also refer to the same stock. Never add them by document.
+          const line = lines.length === 1 ? lines[0] : undefined;
+          const skuId = text(line?.skuId);
+          const key = skuId ? sid + ':' + skuId : null;
+          const onHand = key ? onHandBySubjectSku.get(key) : undefined;
+          const price = num(line?.unitPrice);
+          const firstCurrentPrice = key && price > 0 ? price : null;
+          const firstHistPrice =
+            key && firstCurrentPrice !== null
+              ? (lastPoPriceBySubjectSku.get(key) ?? null)
+              : null;
           let partnerName: string | null = null;
           if (
             partnerSnapshot &&
             typeof partnerSnapshot === 'object' &&
             'name' in (partnerSnapshot as Record<string, unknown>)
           ) {
-            partnerName = text((partnerSnapshot as Record<string, unknown>).name);
+            partnerName = text(
+              (partnerSnapshot as Record<string, unknown>).name,
+            );
           }
           const variance =
             firstCurrentPrice !== null &&
@@ -793,7 +1017,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               : null;
           return {
             lineCount: lines.length,
-            onHandQty: matchedStock ? totalOnHand.toFixed(2) : null,
+            onHandQty: onHand?.toFixed(2) ?? null,
             lastPoUnitPrice:
               firstHistPrice !== null ? firstHistPrice.toFixed(2) : null,
             currentUnitPrice:
@@ -838,7 +1062,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             id,
             domain: 'po',
             code: text(r.code) || id.slice(0, 8),
-            title: text(r.notes) || text(r.reason) || text(r.code) || '采购订单',
+            title:
+              text(r.notes) || text(r.reason) || text(r.code) || '采购订单',
             subjectId: sid,
             companyName: companyName(sid),
             amount: text(r.totalAmount) || null,
@@ -894,7 +1119,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             id,
             domain: 'so',
             code: text(r.code) || id.slice(0, 8),
-            title: text(r.notes) || text(r.reason) || text(r.code) || '销售订单',
+            title:
+              text(r.notes) || text(r.reason) || text(r.code) || '销售订单',
             subjectId: sid,
             companyName: companyName(sid),
             amount: text(r.totalAmount) || null,
@@ -913,7 +1139,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         }
 
         for (const r of docRows.filter((row) => {
-          const dom = text(row.direction) === 'outbound' ? 'outbound' : 'inbound';
+          const dom = stockDirection(row.kind);
           const id = text(row.id);
           if (assignedEntityKeys.has(`${dom}:${id}`)) return true;
           if (!canStock) return false;
@@ -921,7 +1147,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         })) {
           const sid = text(r.subjectId) || null;
           const id = text(r.id);
-          const isOut = text(r.direction) === 'outbound';
+          const isOut = stockDirection(r.kind) === 'outbound';
           items.push({
             id,
             domain: isOut ? 'outbound' : 'inbound',
@@ -986,7 +1212,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             version: num(r.revision) || 1,
             lifecycleVersion: num(r.lifecycleVersion) || 0,
             createdAt: text(r.createdAt),
-            detailUrl: addCompanySuffix(`/functions/warehouse/counts/${id}`, sid),
+            detailUrl: addCompanySuffix(
+              `/functions/warehouse/counts/${id}`,
+              sid,
+            ),
             approveEndpoint: `warehouse/counts/${id}/approve`,
             rejectEndpoint: `warehouse/counts/${id}/return`,
             approveBodyKind: 'execution',
@@ -1062,7 +1291,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             version: num(r.version) || 1,
             lifecycleVersion: 0,
             createdAt: text(r.createdAt),
-            detailUrl: addCompanySuffix('/functions/production/shift-reports', sid),
+            detailUrl: addCompanySuffix(
+              '/functions/production/shift-reports',
+              sid,
+            ),
             approveEndpoint: `production/shift-reports/${id}/confirm`,
             rejectEndpoint: `production/shift-reports/${id}/void`,
             approveBodyKind: 'shift_report',
@@ -1094,7 +1326,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         }
 
         for (const r of orgChangeRows.filter(
-          (row) => canOrg || assignedEntityKeys.has(`org_change:${text(row.id)}`),
+          (row) =>
+            canOrg || assignedEntityKeys.has(`org_change:${text(row.id)}`),
         )) {
           const id = text(r.id);
           const kind = text(r.kind);
@@ -1112,7 +1345,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             lifecycleVersion: 0,
             createdAt: text(r.createdAt),
             detailUrl:
-              kind && recordId ? `/organization/${kind}/${recordId}` : '/organization',
+              kind && recordId
+                ? `/organization/${kind}/${recordId}`
+                : '/organization',
             approveEndpoint: `organization/pending/${id}/approve`,
             rejectEndpoint: `organization/pending/${id}/cancel`,
             approveBodyKind: 'org_change',
@@ -1161,10 +1396,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               ? (change.data as Record<string, unknown>)
               : {};
           const sid =
-            text(changeData.targetSubjectId) ||
-            text(change?.subjectId) ||
-            null;
-          const stageTitle = text(r.title) || text(r.stageKey) || '人事异动审批';
+            text(changeData.targetSubjectId) || text(change?.subjectId) || null;
+          const stageTitle =
+            text(r.title) || text(r.stageKey) || '人事异动审批';
           const changeLabel = text(change?.name) || text(change?.code);
           const title = changeLabel
             ? `${changeLabel} · ${stageTitle}`
@@ -1172,7 +1406,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           items.push({
             id: changeId || text(r.id),
             domain: 'people_change',
-            code: text(change?.code) || changeId.slice(0, 8) || text(r.id).slice(0, 8),
+            code:
+              text(change?.code) ||
+              changeId.slice(0, 8) ||
+              text(r.id).slice(0, 8),
             title,
             subjectId: sid,
             companyName: companyName(sid),
@@ -1187,13 +1424,19 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
                 : '/functions/personnel/approvals',
               sid,
             ),
-            approveEndpoint: changeId ? `people/changes/${changeId}/fire` : null,
+            approveEndpoint: changeId
+              ? `people/changes/${changeId}/fire`
+              : null,
             rejectEndpoint: changeId ? `people/changes/${changeId}/fire` : null,
             approveBodyKind: changeId ? 'people_change' : 'none',
           });
         }
 
-        for (const r of keepRows(periodReopenRows, 'period_reopen', canFinApprove)) {
+        for (const r of keepRows(
+          periodReopenRows,
+          'period_reopen',
+          canFinApprove,
+        )) {
           const sid = text(r.subjectId) || null;
           const id = text(r.id);
           const periodCode = text(r.period) || id.slice(0, 7);
@@ -1242,7 +1485,11 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         const nowIso = new Date().toISOString();
         const visibleItems: PendingApprovalItem[] = [];
         for (const item of items) {
-          const inst = instByKey.get(`${item.domain}:${item.id}`);
+          const inst =
+            instByKey.get(`${item.domain}:${item.id}`) ??
+            (item.domain === 'outbound'
+              ? instByKey.get(`inbound:${item.id}`)
+              : undefined);
           const hasNative = Boolean(nativeCanByDomain[item.domain]);
           if (!inst) {
             if (hasNative) visibleItems.push(item);
@@ -1257,7 +1504,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             stages = [];
           }
           const currentIdx = num(inst.currentStageIndex);
-          const totalStages = Math.max(1, num(inst.totalStages) || stages.length);
+          const totalStages = Math.max(
+            1,
+            num(inst.totalStages) || stages.length,
+          );
           let currentApprovers: string[];
           try {
             currentApprovers = JSON.parse(
@@ -1275,25 +1525,56 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             isSuperAdmin: callerIsRoot,
           });
           // Enforce multi-stage precision: Stage 2 approvers should not see Stage 1 items prematurely
-          if (evalRes.enforceStageAssignment && !evalRes.isAssigned) {
+          if (
+            evalRes.enforceStageAssignment &&
+            (!evalRes.isAssigned || text(inst.initiatorUserId) === userId)
+          ) {
             continue;
           }
+          // Review permission alone does not make someone a candidate. Keep
+          // configured workflows and their delegation checks independent.
+          if (
+            item.approveBodyKind === 'execution' &&
+            stages[currentIdx]?.executionReviewTaskId &&
+            !currentApprovers.includes(userId)
+          )
+            continue;
           if (item.domain === 'period_reopen') {
             const signer = currentApprovers.includes(userId)
               ? userId
-              : evalRes.matchedDelegatorId ?? userId;
-            if (!evalRes.isAssigned ||
-                (!callerIsRoot && text(inst.initiatorUserId) === userId) ||
-                stages[currentIdx]?.decisions.some(
-                  (decision) => (decision.onBehalfOfUserId || decision.userId) === signer,
-                )) {
+              : (evalRes.matchedDelegatorId ?? userId);
+            if (
+              !evalRes.isAssigned ||
+              (!callerIsRoot && text(inst.initiatorUserId) === userId) ||
+              stages[currentIdx]?.decisions.some(
+                (decision) =>
+                  (decision.onBehalfOfUserId || decision.userId) === signer,
+              )
+            ) {
               continue;
             }
           }
+          // A proxy can vote at an intermediate step. Final posting still
+          // needs a qualified reviewer, and a proxy cannot return these forms.
+          if (
+            !hasNative &&
+            !proxyFinalDomains.has(item.domain) &&
+            !evalRes.needsIntermediateAdvance &&
+            item.domain !== 'shift_report'
+          )
+            continue;
+          if (
+            item.domain === 'overtime' &&
+            text(inst.initiatorUserId) === userId
+          )
+            continue;
           const slaDueAt = text(inst.slaDueAt) || null;
           item.workflow = {
             instanceId: text(inst.id),
-            ...(item.domain === 'period_reopen' ? { supportsPeriodStageCheck: true } : {}),
+            stageId: stages[currentIdx]?.stageId,
+            ...(item.domain === 'period_reopen'
+              ? { supportsPeriodStageCheck: true }
+              : {}),
             currentStageIndex: currentIdx,
             totalStages,
             currentStageName: evalRes.stageName,
@@ -1307,10 +1588,30 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
                 evalRes.matchedDelegatorId)
               : null,
             needsProxyDecision: !hasNative,
+            ...(!hasNative &&
+            item.domain === 'shift_report' &&
+            !evalRes.needsIntermediateAdvance
+              ? { canApprove: false }
+              : {}),
+            ...(!currentApprovers.includes(userId) && !callerIsRoot
+              ? { delegatedOnly: true }
+              : {}),
+            ...((!hasNative ||
+              (supplyDomains[item.domain] &&
+                evalRes.needsIntermediateAdvance)) &&
+            !proxyFinalDomains.has(item.domain) &&
+            item.domain !== 'shift_report'
+              ? { canReturn: false }
+              : {}),
+            ...(stages[currentIdx]?.executionReviewTaskId
+              ? { useBusinessHandoff: true }
+              : {}),
           };
           visibleItems.push(item);
         }
 
+        await markReadableDetails(c, visibleItems);
+        await attachOvertime(c, visibleItems, 'pending', overtimeRows);
         visibleItems.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
         const countsByDomain: Record<string, number> = {};
@@ -1334,7 +1635,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/processed',
       describeRoute({
         operationId: 'listProcessedApprovals',
-        summary: 'List approval actions already processed by the signed-in user',
+        summary:
+          'List approval actions already processed by the signed-in user',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1422,6 +1724,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             completedAt: text(r.completedAt) || null,
           };
         });
+        await markReadableDetails(c, items);
+        await attachOvertime(c, items, 'initiated');
         return c.json({ data: { items, total: items.length } });
       },
     );
@@ -1467,6 +1771,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             createdAt: text(r.createdAt),
             updatedAt: text(r.updatedAt),
           }));
+        await markReadableDetails(c, items);
+        await attachOvertime(c, items, 'cc');
         return c.json({ data: { items, total: items.length } });
       },
     );
@@ -1476,7 +1782,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/timeline',
       describeRoute({
         operationId: 'getApprovalTimeline',
-        summary: 'Read multi-stage workflow stepper and approval history for a document',
+        summary:
+          'Read multi-stage workflow stepper and approval history for a document',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1512,24 +1819,55 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             for (const uid of st.approverUserIds) userIds.add(uid);
           }
         }
-        const nameMap = new Map<string, string>();
-        if (userIds.size > 0) {
-          const users = (await database
-            .repository('user')
-            .findMany({ limit: 500 })
-            .catch(() => [] as Row[])) as Row[];
-          for (const u of users) {
-            const id = text(u.id);
-            if (!userIds.has(id)) continue;
-            nameMap.set(id, text(u.name) || text(u.email) || id);
-          }
-        }
+        const nameMap = await approvalUserNames(database, userIds);
 
+        const currentIdx = num(instance?.currentStageIndex);
+        const current = stages[currentIdx];
+        let actions = {};
+        const resource = supplyDomains[domain];
+        if (instance?.status === 'pending' && current && resource) {
+          const actorUserId = String(c.get('auth')!.user.id);
+          const [delegations, native] = await Promise.all([
+            resolveActiveDelegationsForDelegate(database, actorUserId, domain),
+            permits(c, 'composite', resource, 'review'),
+          ]);
+          const currentApproverIds = remainingApprovers(current);
+          const access = evaluateStageAccess({
+            stages,
+            currentIdx,
+            currentApproverIds,
+            actorUserId,
+            activeDelegatorIds: delegations.delegatorIds,
+            isSuperAdmin: false,
+          });
+          const eligible =
+            text(instance.initiatorUserId) !== actorUserId &&
+            access.isAssigned &&
+            !access.alreadySigned;
+          const canFinalize =
+            eligible &&
+            native &&
+            !access.needsIntermediateAdvance &&
+            currentApproverIds.includes(actorUserId);
+          actions = {
+            canApprove:
+              (access.needsIntermediateAdvance && eligible) || canFinalize,
+            canReturn: canFinalize,
+            hasNextStage: access.needsIntermediateAdvance,
+            alreadySigned: access.alreadySigned,
+            remainingApprovers: currentApproverIds.map((id) => ({
+              id,
+              name: nameMap.get(id) ?? id,
+            })),
+          };
+        }
         return c.json({
           data: {
             instance: instance
               ? {
                   id: text(instance.id),
+                  stageId: current?.stageId,
+                  ...actions,
                   status: text(instance.status),
                   currentStageIndex: num(instance.currentStageIndex),
                   totalStages: Math.max(
@@ -1589,15 +1927,49 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           input.domain,
           input.entityId,
         );
+        assertStageVersion(
+          gate.currentStage ?? undefined,
+          input.expectedStageId,
+        );
         if (!gate.hasPendingIntermediateStage || !gate.instance) {
+          if (input.expectedStageId) throw stageChanged();
           return c.json({
             data: { stageAdvanced: false, readyForFinalApprove: true },
+          });
+        }
+        const actorId = String(user.id);
+        const { delegatorIds, delegatorNameMap } =
+          await resolveActiveDelegationsForDelegate(
+            database,
+            actorId,
+            input.domain,
+          );
+        const assigned = gate.currentStage
+          ? remainingApprovers(gate.currentStage)
+          : [];
+        const delegatedBy = assigned.includes(actorId)
+          ? null
+          : (assigned.find((id) => delegatorIds.has(id)) ?? null);
+        if (
+          (!assigned.includes(actorId) && !delegatedBy) ||
+          gate.currentStage?.decisions.some(
+            (decision) =>
+              decision.userId === actorId ||
+              decision.onBehalfOfUserId === actorId,
+          ) ||
+          text(gate.instance.initiatorUserId) === actorId
+        ) {
+          throw new ApiError({
+            status: 'FAILED_PRECONDITION',
+            domain: 'approvals',
+            reason: 'STAGE_NOT_ASSIGNED',
+            message: '审批节点已变更，请刷新待办。',
           });
         }
         const inAppStore = app.container.has(inAppNotificationStoreToken)
           ? app.container.resolve(inAppNotificationStoreToken)
           : undefined;
-        const result = await onApprovalDecided(database, {
+        const result = await recordStageVote(database, gate.instance, {
           domain: input.domain,
           entityId: input.entityId,
           subjectId: text(gate.instance.subjectId) || null,
@@ -1606,8 +1978,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           action: 'approve',
           actorUserId: String(user.id),
           actorName: text(user.name) || text(user.email),
-          onBehalfOfUserId: input.onBehalfOfUserId ?? null,
-          onBehalfOfName: input.onBehalfOfName ?? null,
+          onBehalfOfUserId: delegatedBy,
+          onBehalfOfName: delegatedBy
+            ? (delegatorNameMap.get(delegatedBy) ?? delegatedBy)
+            : null,
           comment: input.comment ?? null,
           detailUrl: text(gate.instance.detailUrl) || '/inbox?tab=approvals',
           initiatorUserId: text(gate.instance.initiatorUserId) || null,
@@ -1690,6 +2064,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           activeDelegatorIds: delegatorIds,
           isSuperAdmin: callerIsRoot,
         });
+        assertStageVersion(stages[currentIdx], input.expectedStageId);
+        if (evalRes.alreadySigned || text(inst.initiatorUserId) === userId)
+          throw stageChanged();
         const explicitlyAssigned =
           callerIsRoot ||
           currentApprovers.includes(userId) ||
@@ -1749,125 +2126,338 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        await recordSystemAudit(database, {
-          subjectId,
-          module: 'approvals',
-          entityType: input.domain,
-          entityId: input.entityId,
-          action:
-            input.decision === 'approve' ? 'proxy_approve' : 'proxy_reject',
-          actorId: userId,
-          actorName,
-          summary: `${actorName}${onBehalfOfName ? `（代 ${onBehalfOfName}）` : ''}通过受托/转交审批通道${input.decision === 'approve' ? '同意' : '驳回'} ${code}：${input.reason}`,
-        });
-
-        // 1. Intermediate stage or countersign step: works across all 14 domains cleanly
-        if (input.decision === 'approve' && evalRes.needsIntermediateAdvance) {
-          const adv = await onApprovalDecided(database, {
-            domain: input.domain,
-            entityId: input.entityId,
-            subjectId,
-            code,
-            title,
-            action: 'approve',
-            actorUserId: userId,
-            actorName,
-            onBehalfOfUserId,
-            onBehalfOfName,
-            comment: input.reason,
-            detailUrl,
-            initiatorUserId,
-            inAppStore,
-          });
-          return c.json({
-            data: {
-              stageAdvanced: adv.stageAdvanced,
-              nextStageName: adv.nextStageName ?? null,
-              completed: false,
-            },
-          });
-        }
-
-        // 2. Final stage or reject on direct-status operational domains
-        const now = new Date();
-        if (input.domain === 'hse_permit') {
-          await database.repository('hseWorkPermits').updateOne({
-            filter: { id: input.entityId },
-            values: {
-              status: input.decision === 'approve' ? 'approved' : 'rejected',
-              approverId: userId,
-              approvedAt: now.toISOString(),
-              updatedAt: now.toISOString(),
-            } as never,
-          });
-        } else if (input.domain === 'asset_scrap') {
-          await database.repository('assets').updateOne({
-            filter: { id: input.entityId },
-            values: {
-              scrapPending: false,
-              status: input.decision === 'approve' ? 'scrapped' : 'in_use',
-              updatedAt: now.toISOString(),
-            } as never,
-          });
-        } else if (input.domain === 'overtime') {
-          await database.repository('prdOvertimeRequests').updateOne({
-            filter: { id: input.entityId },
-            values: {
-              status: input.decision === 'approve' ? 'approved' : 'rejected',
-              approverId: userId,
-              approverName: actorName,
-              decidedAt: now.toISOString(),
-              rejectReason: input.decision === 'reject' ? input.reason : null,
-              updatedAt: now.toISOString(),
-            } as never,
-          });
-        } else if (input.domain === 'shift_report' && input.decision === 'reject') {
-          await database.repository('prdShiftReports').updateOne({
-            filter: { id: input.entityId },
-            values: {
-              status: 'voided',
-              voidReason: input.reason,
-              voidedBy: userId,
-              voidedAt: now.toISOString(),
-              updatedAt: now.toISOString(),
-            } as never,
-          });
-        } else {
+        if (input.domain === 'overtime' && initiatorUserId === userId) {
           throw new ApiError({
-            status: 'FAILED_PRECONDITION',
+            status: 'PERMISSION_DENIED',
             domain: 'approvals',
-            reason: 'PROXY_FINAL_POSTING_REQUIRES_ROLE',
-            message:
-              '该单据已到终审过账环节（涉及库存或订单台账），需由具备对应模块复核权限的审批人执行终审；中间节点或加签节点可由受托人直接流转。',
+            reason: 'SELF_APPROVAL',
+            message: '不能审批本人的加班申请。',
           });
         }
+        const result = await database.transaction(async (tx) => {
+          const claimed = await tx
+            .repository('erpApprovalInstances')
+            .updateMany({
+              filter: {
+                id: text(inst.id),
+                status: 'pending',
+                currentStageIndex: currentIdx,
+                stagesSnapshotJson: inst.stagesSnapshotJson,
+              } as never,
+              values: { updatedAt: new Date().toISOString() } as never,
+            });
+          if (claimed.updatedCount !== 1)
+            throw new ApiError({
+              status: 'FAILED_PRECONDITION',
+              domain: 'approvals',
+              reason: 'STAGE_CHANGED',
+              message: '审批节点已变更，请刷新待办后重试。',
+            });
+          await recordSystemAudit(tx, {
+            subjectId,
+            module: 'approvals',
+            entityType: input.domain,
+            entityId: input.entityId,
+            action:
+              input.decision === 'approve' ? 'proxy_approve' : 'proxy_reject',
+            actorId: userId,
+            actorName,
+            summary: `${actorName}${onBehalfOfName ? `（代 ${onBehalfOfName}）` : ''}通过受托/转交审批通道${input.decision === 'approve' ? '同意' : '驳回'} ${code}：${input.reason}`,
+          });
 
-        await onApprovalDecided(database, {
-          domain: input.domain,
-          entityId: input.entityId,
-          subjectId,
-          code,
-          title,
-          action: input.decision,
-          actorUserId: userId,
-          actorName,
-          onBehalfOfUserId,
-          onBehalfOfName,
-          comment: input.reason,
-          detailUrl,
-          initiatorUserId,
-          inAppStore,
-        });
+          // 1. Intermediate stage or countersign step: works across all 14 domains cleanly
+          if (
+            input.decision === 'approve' &&
+            evalRes.needsIntermediateAdvance
+          ) {
+            const adv = await onApprovalDecided(
+              database,
+              {
+                domain: input.domain,
+                entityId: input.entityId,
+                subjectId,
+                code,
+                title,
+                action: 'approve',
+                actorUserId: userId,
+                actorName,
+                onBehalfOfUserId,
+                onBehalfOfName,
+                comment: input.reason,
+                detailUrl,
+                initiatorUserId,
+                inAppStore,
+              },
+              tx,
+            );
+            return {
+              data: {
+                stageAdvanced: adv.stageAdvanced,
+                nextStageName: adv.nextStageName ?? null,
+                completed: false,
+              },
+            };
+          }
 
-        return c.json({
-          data: {
-            stageAdvanced: false,
-            nextStageName: null,
-            completed: true,
-          },
+          // 2. Final stage or reject on direct-status operational domains
+          const now = new Date();
+          if (input.domain === 'hse_permit') {
+            await tx.repository('hseWorkPermits').updateOne({
+              filter: { id: input.entityId },
+              values: {
+                status: input.decision === 'approve' ? 'approved' : 'rejected',
+                approverId: userId,
+                approvedAt: now.toISOString(),
+                updatedAt: now.toISOString(),
+              } as never,
+            });
+          } else if (input.domain === 'asset_scrap') {
+            await tx.repository('assets').updateOne({
+              filter: { id: input.entityId },
+              values: {
+                scrapPending: false,
+                status: input.decision === 'approve' ? 'scrapped' : 'in_use',
+                updatedAt: now.toISOString(),
+              } as never,
+            });
+          } else if (input.domain === 'overtime') {
+            const repo = tx.repository('prdOvertimeRequests');
+            const row = await repo.findOne({
+              filter: { id: input.entityId, status: 'submitted' },
+            });
+            const conflict = () =>
+              new ApiError({
+                status: 'FAILED_PRECONDITION',
+                domain: 'approvals',
+                reason: 'OVERTIME_NOT_PENDING',
+                message: '加班申请已处理或发生变化，请刷新待办。',
+              });
+            if (
+              !row ||
+              text(row.createdBy) === userId ||
+              text(row.subjectId) !== subjectId
+            )
+              throw conflict();
+            const version = num(row.version);
+            const updated = await repo.updateOne({
+              filter: { id: input.entityId, status: 'submitted', version },
+              values: {
+                status: input.decision === 'approve' ? 'approved' : 'rejected',
+                approverId: userId,
+                approverName: actorName,
+                decidedAt: now.toISOString(),
+                rejectReason: input.decision === 'reject' ? input.reason : null,
+                updatedAt: now.toISOString(),
+                updatedBy: userId,
+                version: version + 1,
+              } as never,
+            });
+            if (!updated.record) throw conflict();
+          } else if (
+            input.domain === 'shift_report' &&
+            input.decision === 'reject'
+          ) {
+            await tx.repository('prdShiftReports').updateOne({
+              filter: { id: input.entityId },
+              values: {
+                status: 'voided',
+                voidReason: input.reason,
+                voidedBy: userId,
+                voidedAt: now.toISOString(),
+                updatedAt: now.toISOString(),
+              } as never,
+            });
+          } else {
+            throw new ApiError({
+              status: 'FAILED_PRECONDITION',
+              domain: 'approvals',
+              reason: 'PROXY_FINAL_POSTING_REQUIRES_ROLE',
+              message:
+                '该单据已到终审过账环节（涉及库存或订单台账），需由具备对应模块复核权限的审批人执行终审；中间节点或加签节点可由受托人直接流转。',
+            });
+          }
+
+          await onApprovalDecided(
+            database,
+            {
+              domain: input.domain,
+              entityId: input.entityId,
+              subjectId,
+              code,
+              title,
+              action: input.decision,
+              actorUserId: userId,
+              actorName,
+              onBehalfOfUserId,
+              onBehalfOfName,
+              comment: input.reason,
+              detailUrl,
+              initiatorUserId,
+              inAppStore,
+            },
+            tx,
+          );
+
+          return {
+            data: {
+              stageAdvanced: false,
+              nextStageName: null,
+              completed: true,
+            },
+          };
         });
+        return c.json(result);
       },
     );
+
+    const checkFinalReviewers = async (
+      domain: string,
+      subjectId: string | null,
+      candidates: string[],
+    ) => {
+      const grants = await resolveDefaultApproversForDomain(database, {
+        domain,
+        subjectId,
+        candidateIds: candidates,
+      });
+      let eligible = grants;
+      if (subjectId) {
+        const scope: Record<string, string> = {
+          po: 'purchaseOrders',
+          so: 'salesOrders',
+          pr: 'procurement',
+          requisition: 'requisitions',
+          inbound: 'stockDocuments',
+          outbound: 'stockDocuments',
+          transfer: 'stockTransfers',
+          count: 'stockCounts',
+        };
+        const group =
+          domain === 'pr'
+            ? 'purchaseReview'
+            : domain === 'requisition'
+              ? 'issueReview'
+              : 'executionReview';
+        const reviews = app.container.resolve(executionReviewServiceToken);
+        const rules = await reviews.parameters.read(
+          reviewScope(scope[domain], subjectId),
+          group,
+        );
+        if (
+          rules?.values.reviewerSelections &&
+          Array.isArray(rules.values.reviewerSelections)
+        ) {
+          const reviewers = await reviews.reviewers.resolve(
+            database.connection(),
+            subjectId,
+            rules.values.reviewerSelections as unknown as ReviewerSelection[],
+            [],
+          );
+          eligible = grants.filter((id) => reviewers.includes(id));
+        }
+      }
+      if (candidates.some((id) => !eligible.includes(id)))
+        throw new ApiError({
+          status: 'FAILED_PRECONDITION',
+          domain: 'approvals',
+          reason: 'FINAL_REVIEWER_REQUIRED',
+          message:
+            '终审人需要有该类单据的审核权限，并符合公司的审核设置。其他同事可放在前面的审批节点。',
+        });
+    };
+
+    // Check the live stage, including reassignments made in another tab.
+    // The business document still enforces its own approval and posting rules.
+    const validateHandoff = async (
+      c: Context<Env>,
+      input: { domain: string; entityId: string; expectedStageId?: string },
+      target: string,
+      placement: 'transfer' | 'before' | 'after',
+    ) => {
+      const actor = String(c.get('auth')!.user.id);
+      const gate = await checkIntermediateStageGate(
+        database,
+        input.domain,
+        input.entityId,
+      );
+      const instance = gate.instance;
+      const stage = gate.currentStage;
+      const invalid = (reason: string, message: string) =>
+        new ApiError({
+          status: 'FAILED_PRECONDITION',
+          domain: 'approvals',
+          reason,
+          message,
+        });
+      if (!instance || !stage || stage.status !== 'pending')
+        throw invalid('STAGE_CHANGED', '待办已变化，请刷新后重试。');
+      assertStageVersion(stage, input.expectedStageId);
+      const initiator = text(instance.initiatorUserId);
+      if (actor === target || target === initiator)
+        throw invalid(
+          'INVALID_APPROVER',
+          '请另选审批人，不能选择本人或单据发起人。',
+        );
+      if (
+        !remainingApprovers(stage).includes(actor) ||
+        stage.decisions.some((d) => d.userId === actor)
+      ) {
+        throw invalid(
+          'STAGE_NOT_ASSIGNED',
+          '当前节点已交由其他人处理，请刷新待办。',
+        );
+      }
+      if (placement === 'transfer' && stage.approverUserIds.includes(target))
+        throw invalid('ALREADY_ASSIGNED', '对方已在当前节点，请选择其他同事。');
+      if (stage.executionReviewTaskId && placement !== 'before') {
+        throw invalid(
+          'BUSINESS_HANDOFF_REQUIRED',
+          '请从单据详情办理审核交接。',
+        );
+      }
+      if (
+        placement !== 'before' &&
+        gate.currentIdx + 1 === gate.stages.length &&
+        !proxyFinalDomains.has(input.domain)
+      ) {
+        if (supplyDomains[input.domain]) {
+          const key =
+            input.domain === 'pr'
+              ? 'requestId'
+              : input.domain === 'requisition'
+                ? 'issueRequestId'
+                : 'documentId';
+          const task = await database
+            .repository(
+              key === 'documentId'
+                ? 'executionReviewTasks'
+                : 'supplyChainReviewTasks',
+            )
+            .findOne({ filter: { [key]: input.entityId, status: 'pending' } });
+          if (
+            !task ||
+            !Array.isArray(task.candidates) ||
+            !task.candidates.includes(target)
+          )
+            throw invalid(
+              'FINAL_REVIEWER_REQUIRED',
+              '该同事不在本轮业务审核人名单内。请使用前加签征求意见。',
+            );
+        }
+        const eligible = await resolveDefaultApproversForDomain(database, {
+          domain: input.domain,
+          subjectId: text(instance.subjectId) || null,
+          excludeUserId: initiator,
+          candidateId: target,
+        });
+        if (!eligible.includes(target))
+          throw invalid(
+            'FINAL_REVIEWER_REQUIRED',
+            '该同事不能办理此单终审。需要先征求意见时，请使用前加签。',
+          );
+      }
+      return text(instance.stagesSnapshotJson);
+    };
 
     router.post(
       '/approvals/transfer',
@@ -1885,7 +2475,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           .repository('user')
           .findOne({ filter: { id: input.toUserId } })
           .catch(() => null)) as Row | null;
-        if (!targetUser) {
+        if (!targetUser || targetUser.banned) {
           throw new ApiError({
             status: 'NOT_FOUND',
             domain: 'approvals',
@@ -1893,10 +2483,17 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             message: '目标转交同事不存在。',
           });
         }
+        const expectedSnapshot = await validateHandoff(
+          c,
+          input,
+          input.toUserId,
+          'transfer',
+        );
         const inAppStore = app.container.has(inAppNotificationStoreToken)
           ? app.container.resolve(inAppNotificationStoreToken)
           : undefined;
         const result = await transferApprovalTask(database, {
+          expectedSnapshot,
           domain: input.domain,
           entityId: input.entityId,
           subjectId: input.subjectId ?? null,
@@ -1907,9 +2504,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           actorName: text(user.name) || text(user.email),
           toUserId: input.toUserId,
           toUserName:
-            text(targetUser.name) ||
-            text(targetUser.email) ||
-            input.toUserId,
+            text(targetUser.name) || text(targetUser.email) || input.toUserId,
           reason: input.reason,
           inAppStore,
         });
@@ -1921,7 +2516,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/add-signer',
       describeRoute({
         operationId: 'addApprovalSigner',
-        summary: 'Dynamically insert a before/after co-signer stage onto a pending approval',
+        summary:
+          'Dynamically insert a before/after co-signer stage onto a pending approval',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1933,7 +2529,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           .repository('user')
           .findOne({ filter: { id: input.signerUserId } })
           .catch(() => null)) as Row | null;
-        if (!signerUser) {
+        if (!signerUser || signerUser.banned) {
           throw new ApiError({
             status: 'NOT_FOUND',
             domain: 'approvals',
@@ -1941,10 +2537,17 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             message: '加签目标同事不存在。',
           });
         }
+        const expectedSnapshot = await validateHandoff(
+          c,
+          input,
+          input.signerUserId,
+          input.position,
+        );
         const inAppStore = app.container.has(inAppNotificationStoreToken)
           ? app.container.resolve(inAppNotificationStoreToken)
           : undefined;
         const result = await addSignerToApprovalTask(database, {
+          expectedSnapshot,
           domain: input.domain,
           entityId: input.entityId,
           subjectId: input.subjectId ?? null,
@@ -1970,7 +2573,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/remind',
       describeRoute({
         operationId: 'remindApprovalApprovers',
-        summary: 'Send targeted DingTalk & in-app reminder to actual pending approvers',
+        summary:
+          'Send targeted DingTalk & in-app reminder to actual pending approvers',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -2000,14 +2604,20 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/check-sla',
       describeRoute({
         operationId: 'checkApprovalSlaEscalation',
-        summary: 'Run SLA overdue check and escalate overdue approvals via DingTalk',
+        summary:
+          'Run SLA overdue check and escalate overdue approvals via DingTalk',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
       async (c) => {
         const canAdmin =
           (await isRoot(c)) ||
-          (await permits(c, 'settings', 'authorization.permission-sets', 'assign'));
+          (await permits(
+            c,
+            'settings',
+            'authorization.permission-sets',
+            'assign',
+          ));
         if (!canAdmin) {
           throw new ApiError({
             status: 'PERMISSION_DENIED',
@@ -2029,7 +2639,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/rules',
       describeRoute({
         operationId: 'listApprovalFlowRules',
-        summary: 'List configured amount-tiered multi-stage approval routing rules',
+        summary:
+          'List configured amount-tiered multi-stage approval routing rules',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -2037,51 +2648,199 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         const rows = await database
           .repository('erpApprovalFlowRules')
           .findMany({
-            sort: (s) => [s.field('priority').asc(), s.field('createdAt').desc()],
+            sort: (s) => [
+              s.field('priority').asc(),
+              s.field('createdAt').desc(),
+            ],
             limit: 200,
           })
           .catch(() => [] as Row[]);
-        const items = rows.map((r) => ({
-          id: text(r.id),
-          subjectId: text(r.subjectId) || null,
-          domain: text(r.domain),
-          name: text(r.name),
-          minAmount: text(r.minAmount) || null,
-          maxAmount: text(r.maxAmount) || null,
-          stages: (() => {
-            try {
-              return JSON.parse(text(r.stagesJson) || '[]') as unknown[];
-            } catch {
-              return [];
-            }
-          })(),
-          ccUserIds: (() => {
-            try {
-              return JSON.parse(text(r.ccUserIdsJson) || '[]') as string[];
-            } catch {
-              return [];
-            }
-          })(),
-          slaHours: r.slaHours != null ? Number(r.slaHours) : null,
-          escalateToUserIds: (() => {
-            try {
-              return JSON.parse(
-                text(r.escalateToUserIdsJson) || '[]',
-              ) as string[];
-            } catch {
-              return [];
-            }
-          })(),
-          priority: num(r.priority) || 100,
-          enabled: r.enabled !== false,
-          createdAt: text(r.createdAt),
-        }));
+        // Rule assignment is a group administration permission. A regular
+        // viewer may only inspect rules for their own permitted companies.
         const canManageRules =
           (await isRoot(c)) ||
-          (await permits(c, 'settings', 'authorization.permission-sets', 'assign'));
-        return c.json({ data: { items, canManageRules } });
+          (await permits(
+            c,
+            'settings',
+            'authorization.permission-sets',
+            'assign',
+          ));
+        const scope = await resolveAllowedCompanies(
+          c,
+          async () =>
+            canManageRules ||
+            (await permits(c, 'settings', 'operations', 'readAll')),
+        );
+        const companies = scope.ids
+          .filter((id) => scope.map.has(id))
+          .map((id) => ({ id, name: scope.map.get(id)! }));
+        const items = rows
+          .filter(
+            (r) =>
+              !text(r.subjectId) ||
+              scope.all ||
+              scope.ids.includes(text(r.subjectId)),
+          )
+          .map((r) => ({
+            id: text(r.id),
+            subjectId: text(r.subjectId) || null,
+            updatedAt: text(r.updatedAt),
+            domain: text(r.domain),
+            name: text(r.name),
+            minAmount: text(r.minAmount) || null,
+            maxAmount: text(r.maxAmount) || null,
+            stages: (() => {
+              try {
+                return JSON.parse(text(r.stagesJson) || '[]') as unknown[];
+              } catch {
+                return [];
+              }
+            })(),
+            ccUserIds: (() => {
+              try {
+                return JSON.parse(text(r.ccUserIdsJson) || '[]') as string[];
+              } catch {
+                return [];
+              }
+            })(),
+            slaHours: r.slaHours != null ? Number(r.slaHours) : null,
+            escalateToUserIds: (() => {
+              try {
+                return JSON.parse(
+                  text(r.escalateToUserIdsJson) || '[]',
+                ) as string[];
+              } catch {
+                return [];
+              }
+            })(),
+            priority: num(r.priority) || 100,
+            enabled: r.enabled !== false,
+            createdAt: text(r.createdAt),
+          }));
+        return c.json({ data: { items, canManageRules, companies } });
       },
     );
+
+    const saveFlowRule = async (
+      c: Context<Env>,
+      input: z.infer<typeof flowRuleSaveBody>,
+      edit?: { id: string; expectedUpdatedAt: string },
+    ) => {
+      const canManageRules =
+        (await isRoot(c)) ||
+        (await permits(
+          c,
+          'settings',
+          'authorization.permission-sets',
+          'assign',
+        ));
+      if (!canManageRules) {
+        throw new ApiError({
+          status: 'PERMISSION_DENIED',
+          domain: 'approvals',
+          reason: 'FORBIDDEN',
+          message: '缺少配置审批流规则的权限。',
+        });
+      }
+      const user = c.get('auth')!.user;
+      const id = edit?.id ?? randomUUID();
+      const nowIso = new Date().toISOString();
+      // Finance and older installations may route an explicit group subject.
+      if (input.subjectId) {
+        const company = await database.repository('orgSubjects').findOne({
+          filter: { id: input.subjectId, status: 'active' },
+        });
+        if (!company)
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'approvals',
+            reason: 'COMPANY_UNAVAILABLE',
+            message: '请选择有效的项目公司。',
+          });
+      }
+      const amounts = [input.minAmount, input.maxAmount];
+      if (
+        amounts.some((value) => value && !/^\d+(?:\.\d+)?$/u.test(value)) ||
+        (input.minAmount &&
+          input.maxAmount &&
+          Number(input.minAmount) > Number(input.maxAmount))
+      )
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT',
+          domain: 'approvals',
+          reason: 'INVALID_AMOUNT_RANGE',
+          message: '请检查金额区间。金额不能为负数，最低金额不能大于最高金额。',
+        });
+      if (input.enabled && supplyDomains[input.domain]) {
+        const final = input.stages.at(-1)!;
+        if (
+          input.stages.length > 1 &&
+          input.stages.some((s) => !s.approverUserIds.length)
+        )
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'approvals',
+            reason: 'EMPTY_APPROVAL_STAGE',
+            message: '多级审批的每个节点都需要选择审批人。',
+          });
+        if (final.approverUserIds.length) {
+          await checkFinalReviewers(
+            input.domain,
+            input.subjectId ?? null,
+            final.approverUserIds,
+          );
+        }
+      }
+      const values = {
+        subjectId: input.subjectId ?? null,
+        domain: input.domain,
+        name: input.name,
+        minAmount: input.minAmount || null,
+        maxAmount: input.maxAmount || null,
+        stagesJson: JSON.stringify(input.stages),
+        ccUserIdsJson: JSON.stringify(input.ccUserIds),
+        slaHours: input.slaHours ?? null,
+        escalateToUserIdsJson: JSON.stringify(input.escalateToUserIds),
+        priority: input.priority,
+        enabled: input.enabled,
+        updatedAt: nowIso,
+      };
+      const rules = database.repository('erpApprovalFlowRules');
+      if (edit) {
+        const result = await rules.updateMany({
+          filter: { id, updatedAt: edit.expectedUpdatedAt },
+          values: values as never,
+        });
+        if (result.updatedCount !== 1)
+          throw new ApiError({
+            status: 'FAILED_PRECONDITION',
+            httpStatus: 409,
+            domain: 'approvals',
+            reason: 'RULE_CHANGED',
+            message: '规则已被修改或删除，请刷新后再编辑。',
+          });
+      } else {
+        await rules.createOne({
+          values: {
+            ...values,
+            id,
+            createdBy: String(user.id),
+            createdAt: nowIso,
+          } as never,
+        });
+      }
+      await recordSystemAudit(database, {
+        subjectId: input.subjectId ?? null,
+        module: 'approvals',
+        entityType: 'approvalFlowRule',
+        entityId: id,
+        action: edit ? 'update' : 'create',
+        actorId: String(user.id),
+        actorName: text(user.name) || text(user.email),
+        summary: `${edit ? '更新' : '新增'}审批流规则「${input.name}」（业务域：${input.domain}，共 ${input.stages.length} 级节点）`,
+      });
+      return { id, ...input, updatedAt: nowIso };
+    };
 
     router.post(
       '/approvals/rules',
@@ -2092,52 +2851,32 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         responses: { '201': dataResponse(object), ...errors },
       }),
       apiValidator('json', flowRuleSaveBody),
+      async (c) =>
+        c.json({ data: await saveFlowRule(c, c.req.valid('json')) }, 201),
+    );
+
+    router.patch(
+      '/approvals/rules/:id',
+      describeRoute({
+        operationId: 'updateApprovalFlowRule',
+        summary: 'Update the workflow for future submissions',
+        tags: ['Approvals'],
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('param', idParam),
+      apiValidator(
+        'json',
+        flowRuleSaveBody.extend({
+          expectedUpdatedAt: z.string().min(1).max(40),
+        }),
+      ),
       async (c) => {
-        const canManageRules =
-          (await isRoot(c)) ||
-          (await permits(c, 'settings', 'authorization.permission-sets', 'assign'));
-        if (!canManageRules) {
-          throw new ApiError({
-            status: 'PERMISSION_DENIED',
-            domain: 'approvals',
-            reason: 'FORBIDDEN',
-            message: '缺少配置审批流规则的权限。',
-          });
-        }
-        const input = c.req.valid('json');
-        const user = c.get('auth')!.user;
-        const id = randomUUID();
-        const nowIso = new Date().toISOString();
-        await database.repository('erpApprovalFlowRules').createOne({
-          values: {
-            id,
-            subjectId: input.subjectId ?? null,
-            domain: input.domain,
-            name: input.name,
-            minAmount: input.minAmount || null,
-            maxAmount: input.maxAmount || null,
-            stagesJson: JSON.stringify(input.stages),
-            ccUserIdsJson: JSON.stringify(input.ccUserIds),
-            slaHours: input.slaHours ?? null,
-            escalateToUserIdsJson: JSON.stringify(input.escalateToUserIds),
-            priority: input.priority,
-            enabled: input.enabled,
-            createdBy: String(user.id),
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          } as never,
+        const { expectedUpdatedAt, ...input } = c.req.valid('json');
+        const data = await saveFlowRule(c, input, {
+          id: c.req.valid('param').id,
+          expectedUpdatedAt,
         });
-        await recordSystemAudit(database, {
-          subjectId: input.subjectId ?? null,
-          module: 'approvals',
-          entityType: 'approvalFlowRule',
-          entityId: id,
-          action: 'create',
-          actorId: String(user.id),
-          actorName: text(user.name) || text(user.email),
-          summary: `新增审批流规则「${input.name}」（业务域：${input.domain}，共 ${input.stages.length} 级节点）`,
-        });
-        return c.json({ data: { id, ...input } }, 201);
+        return c.json({ data });
       },
     );
 
@@ -2153,7 +2892,12 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const canManageRules =
           (await isRoot(c)) ||
-          (await permits(c, 'settings', 'authorization.permission-sets', 'assign'));
+          (await permits(
+            c,
+            'settings',
+            'authorization.permission-sets',
+            'assign',
+          ));
         if (!canManageRules) {
           throw new ApiError({
             status: 'PERMISSION_DENIED',
@@ -2196,7 +2940,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           .findMany({ limit: 300 })
           .catch(() => [])) as unknown as Row[];
         const items = users
-          .filter((u) => text(u.id) && text(u.id) !== currentUserId && !u.banned)
+          .filter(
+            (u) => text(u.id) && text(u.id) !== currentUserId && !u.banned,
+          )
           .map((u) => ({
             id: text(u.id),
             name: text(u.name) || text(u.username) || text(u.email),
@@ -2210,7 +2956,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/approvals/delegations',
       describeRoute({
         operationId: 'listApprovalDelegations',
-        summary: 'List approval delegations created by or assigned to the signed-in user',
+        summary:
+          'List approval delegations created by or assigned to the signed-in user',
         tags: ['Approvals'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -2242,22 +2989,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               .filter(Boolean),
           ),
         ];
-        const userIdSet = new Set(userIds);
-        const nameMap = new Map<string, string>();
-        if (userIdSet.size > 0) {
-          const users = (await database
-            .repository('user')
-            .findMany({ limit: 500 })
-            .catch(() => [])) as unknown as Row[];
-          for (const u of users) {
-            const id = text(u.id);
-            if (!userIdSet.has(id)) continue;
-            nameMap.set(
-              id,
-              text(u.name) || text(u.username) || text(u.email) || id,
-            );
-          }
-        }
+        const nameMap = await approvalUserNames(database, userIds);
         const decorate = (r: Row) => ({
           ...r,
           delegatorName:
@@ -2437,7 +3169,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/comments',
       describeRoute({
         operationId: 'createDocumentComment',
-        summary: 'Post a collaboration comment with optional @mentions on an ERP document',
+        summary:
+          'Post a collaboration comment with optional @mentions on an ERP document',
         tags: ['Comments'],
         responses: { '201': dataResponse(object), ...errors },
       }),
@@ -2506,7 +3239,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/search/global',
       describeRoute({
         operationId: 'globalErpSearch',
-        summary: 'Search ERP documents, materials, partners, and employees across authorized scopes',
+        summary:
+          'Search ERP documents, materials, partners, and employees across authorized scopes',
         tags: ['Search'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -2541,7 +3275,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           permits(c, 'page', 'people-employees', 'access'),
           permits(c, 'settings', 'operations', 'readAll'),
         ]);
-        const scope = await resolveAllowedCompanies(c, async () => canReadAllOps);
+        const scope = await resolveAllowedCompanies(
+          c,
+          async () => canReadAllOps,
+        );
 
         type Hit = {
           id: string;
@@ -2567,27 +3304,18 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             })
             .catch(() => []);
 
-        const [
-          pos,
-          sos,
-          prs,
-          reqs,
-          docs,
-          wbs,
-          skus,
-          partners,
-          emps,
-        ] = await Promise.all([
-          canPo ? fetchRecent('purchaseOrders') : [],
-          canSo ? fetchRecent('salesOrders') : [],
-          canPr ? fetchRecent('purchaseRequests') : [],
-          canReq ? fetchRecent('materialIssueRequests') : [],
-          canIn || canOut ? fetchRecent('stockDocuments') : [],
-          canWb ? fetchRecent('prdSlagWeighbills') : [],
-          canSku ? fetchRecent('materialSkus', 300) : [],
-          canSup || canCust ? fetchRecent('businessPartners', 300) : [],
-          canEmp ? fetchRecent('personnelEmployees', 300) : [],
-        ]);
+        const [pos, sos, prs, reqs, docs, wbs, skus, partners, emps] =
+          await Promise.all([
+            canPo ? fetchRecent('purchaseOrders') : [],
+            canSo ? fetchRecent('salesOrders') : [],
+            canPr ? fetchRecent('purchaseRequests') : [],
+            canReq ? fetchRecent('materialIssueRequests') : [],
+            canIn || canOut ? fetchRecent('stockDocuments') : [],
+            canWb ? fetchRecent('prdSlagWeighbills') : [],
+            canSku ? fetchRecent('materialSkus', 300) : [],
+            canSup || canCust ? fetchRecent('businessPartners', 300) : [],
+            canEmp ? fetchRecent('personnelEmployees', 300) : [],
+          ]);
 
         for (const r of filterByCompanies(pos, scope.ids, scope.all)) {
           if (matchRow(r, ['code', 'notes', 'reason'])) {
@@ -2650,7 +3378,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           }
         }
         for (const r of filterByCompanies(docs, scope.ids, scope.all)) {
-          const isOut = text(r.direction) === 'outbound';
+          const isOut = stockDirection(r.kind) === 'outbound';
           if ((isOut && !canOut) || (!isOut && !canIn)) continue;
           if (matchRow(r, ['code', 'notes'])) {
             hits.push({
@@ -2676,7 +3404,10 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
               code: text(r.weighbillNo),
               title: `${text(r.plateNo)} · ${text(r.sourceName)}`,
               subtitle: `${text(r.businessDate)} · ${text(r.netTons)}t`,
-              to: withSid('/functions/production/weighbills', text(r.subjectId)),
+              to: withSid(
+                '/functions/production/weighbills',
+                text(r.subjectId),
+              ),
             });
           }
         }
@@ -2693,7 +3424,9 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           }
         }
         for (const r of partners) {
-          if (matchRow(r, ['code', 'name', 'registrationCode', 'contactName'])) {
+          if (
+            matchRow(r, ['code', 'name', 'registrationCode', 'contactName'])
+          ) {
             hits.push({
               id: text(r.id),
               type: 'partner',
@@ -2918,6 +3651,7 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
         tags: ['Account'],
         responses: { '201': dataResponse(object), ...errors },
       }),
+      apiValidator('header', essHeaders),
       apiValidator('json', essOvertimeBody),
       async (c) => {
         const user = c.get('auth')!.user;
@@ -2965,51 +3699,90 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           });
         }
 
-        const id = randomUUID();
-        const requestNo = `OT-${input.businessDate.replace(/-/gu, '')}-${id.slice(0, 4).toUpperCase()}`;
-        const nowIso = new Date().toISOString();
-        await database.repository('prdOvertimeRequests').createOne({
-          values: {
-            id,
-            subjectId,
-            unitId,
-            personId: empId,
-            positionId,
-            businessDate: input.businessDate,
-            requestNo,
-            hours: input.hours.toFixed(2),
-            type: input.type,
-            reason: input.reason,
-            compensation: input.compensation,
-            status: 'submitted',
-            approverId: null,
-            approverName: null,
-            decidedAt: null,
-            rejectReason: null,
-            version: 1,
-            createdBy: userId,
-            updatedBy: userId,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          } as never,
-        });
+        const result = await executeIdempotentMutation<{
+          id: string;
+          requestNo: string;
+          status: 'submitted';
+        }>({
+          connection: database.connection(),
+          key:
+            c.req.valid('header')['idempotency-key'] ??
+            `${Date.now()}.${randomUUID()}`,
+          operation: 'account/ess/overtime',
+          principal: `${app.appName}:${userId}`,
+          input,
+          authorize: () => {
+            if (text(employee.accountId) !== userId) throw essAccessDenied();
+          },
+          authorizeReplay: async ({ id }) => {
+            const row = await database
+              .repository('prdOvertimeRequests')
+              .findOne({
+                filter: { id, subjectId, personId: empId, createdBy: userId },
+              });
+            if (!row) throw essAccessDenied();
+          },
+          execute: async (tx) => {
+            const id = randomUUID();
+            const requestNo = `OT-${input.businessDate.replace(/-/gu, '')}-${id.slice(0, 4).toUpperCase()}`;
+            const nowIso = new Date().toISOString();
+            await tx.repository('prdOvertimeRequests').createOne({
+              values: {
+                id,
+                subjectId,
+                unitId,
+                personId: empId,
+                positionId,
+                businessDate: input.businessDate,
+                requestNo,
+                hours: input.hours.toFixed(2),
+                type: input.type,
+                reason: input.reason,
+                compensation: input.compensation,
+                status: 'submitted',
+                approverId: null,
+                approverName: null,
+                decidedAt: null,
+                rejectReason: null,
+                version: 1,
+                createdBy: userId,
+                updatedBy: userId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              } as never,
+            });
 
-        const inAppStore = app.container.has(inAppNotificationStoreToken)
-          ? app.container.resolve(inAppNotificationStoreToken)
-          : undefined;
-        await onApprovalSubmitted(database, {
-          domain: 'overtime',
-          entityId: id,
-          subjectId,
-          code: requestNo,
-          title: input.reason,
-          initiatorUserId: userId,
-          initiatorName: actorName,
-          detailUrl: `/functions/production/overtime?subjectId=${encodeURIComponent(subjectId)}`,
-          inAppStore,
+            const inAppStore = app.container.has(inAppNotificationStoreToken)
+              ? app.container.resolve(inAppNotificationStoreToken)
+              : undefined;
+            const approval = await onApprovalSubmitted(
+              database,
+              {
+                domain: 'overtime',
+                entityId: id,
+                subjectId,
+                code: requestNo,
+                title: input.reason,
+                initiatorUserId: userId,
+                initiatorName: actorName,
+                detailUrl: `/functions/production/overtime?subjectId=${encodeURIComponent(subjectId)}`,
+                inAppStore,
+              },
+              tx,
+            );
+            if (!approval.instanceId)
+              throw new ApiError({
+                status: 'FAILED_PRECONDITION',
+                domain: 'account',
+                reason: 'OVERTIME_APPROVAL_UNAVAILABLE',
+                message:
+                  '加班审批流程暂不可用，申请未保存，请联系管理员检查审批人配置。',
+              });
+            return { id, requestNo, status: 'submitted' };
+          },
         });
-
-        return c.json({ data: { id, requestNo, status: 'submitted' } }, 201);
+        c.header('Idempotency-Replayed', String(result.replayed));
+        return c.json({ data: result.data }, 201);
       },
     );
 
@@ -3017,10 +3790,12 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/account/ess/hazard',
       describeRoute({
         operationId: 'submitEssHazardReport',
-        summary: 'Allow any employee to report a workplace safety/environmental hazard',
+        summary:
+          'Allow any employee to report a workplace safety/environmental hazard',
         tags: ['Account'],
         responses: { '201': dataResponse(object), ...errors },
       }),
+      apiValidator('header', essHeaders),
       apiValidator('json', essHazardBody),
       async (c) => {
         const user = c.get('auth')!.user;
@@ -3041,50 +3816,78 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           });
         }
         const subjectId = text(employee.subjectId);
-        const nowIso = new Date().toISOString();
-        const id = randomUUID();
-        await database.repository('hseHazards').createOne({
-          values: {
-            id,
-            subjectId,
-            unitId: null,
-            source: 'report',
-            level: input.level,
-            description: input.description,
-            location: input.location,
-            discoveredAt: businessDate(timeZone, new Date(nowIso)),
-            ownerId: null,
-            ownerName: '',
-            dueAt: null,
-            sourceRef: null,
-            inspectorId: null,
-            status: 'open',
-            history: [],
-            rectification: '',
-            verifiedBy: null,
-            verifiedAt: null,
-            closedBy: null,
-            closedAt: null,
-            version: 1,
-            createdBy: userId,
-            updatedBy: userId,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          } as never,
-        });
+        const result = await executeIdempotentMutation<{
+          id: string;
+          status: 'open';
+        }>({
+          connection: database.connection(),
+          key:
+            c.req.valid('header')['idempotency-key'] ??
+            `${Date.now()}.${randomUUID()}`,
+          operation: 'account/ess/hazard',
+          principal: `${app.appName}:${userId}`,
+          input,
+          authorize: () => {
+            if (text(employee.accountId) !== userId) throw essAccessDenied();
+          },
+          authorizeReplay: async ({ id }) => {
+            const row = await database.repository('hseHazards').findOne({
+              filter: { id, subjectId, createdBy: userId },
+            });
+            if (!row) throw essAccessDenied();
+          },
+          execute: async (tx) => {
+            const nowIso = new Date().toISOString();
+            const id = randomUUID();
+            await tx.repository('hseHazards').createOne({
+              values: {
+                id,
+                subjectId,
+                unitId: null,
+                source: 'report',
+                level: input.level,
+                description: input.description,
+                location: input.location,
+                discoveredAt: businessDate(timeZone, new Date(nowIso)),
+                ownerId: null,
+                ownerName: '',
+                dueAt: null,
+                sourceRef: null,
+                inspectorId: null,
+                status: 'open',
+                history: [],
+                rectification: '',
+                verifiedBy: null,
+                verifiedAt: null,
+                closedBy: null,
+                closedAt: null,
+                version: 1,
+                createdBy: userId,
+                updatedBy: userId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              } as never,
+            });
 
-        await recordSystemAudit(database, {
-          subjectId,
-          module: 'hse',
-          entityType: 'hseHazard',
-          entityId: id,
-          action: 'ess_report',
-          actorId: userId,
-          actorName,
-          summary: `员工自助随手拍上报${input.level === 'major' ? '重大' : '一般'}隐患（${input.location}）：${input.description.slice(0, 80)}`,
+            await recordSystemAudit(
+              tx,
+              {
+                subjectId,
+                module: 'hse',
+                entityType: 'hseHazard',
+                entityId: id,
+                action: 'ess_report',
+                actorId: userId,
+                actorName,
+                summary: `员工自助随手拍上报${input.level === 'major' ? '重大' : '一般'}隐患（${input.location}）：${input.description.slice(0, 80)}`,
+              },
+              true,
+            );
+            return { id, status: 'open' };
+          },
         });
-
-        return c.json({ data: { id, status: 'open' } }, 201);
+        c.header('Idempotency-Replayed', String(result.replayed));
+        return c.json({ data: result.data }, 201);
       },
     );
 
@@ -3093,7 +3896,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       '/audit-center/logs',
       describeRoute({
         operationId: 'listGlobalAuditLogs',
-        summary: 'Query unified governance, finance, and organization audit logs',
+        summary:
+          'Query unified governance, finance, and organization audit logs',
         tags: ['Audit'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -3182,7 +3986,8 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
             action: text(r.action),
             actorId: text(r.actorId),
             actorName: text(r.actorId),
-            summary: text(r.reason) || `${text(r.entityType)}:${text(r.action)}`,
+            summary:
+              text(r.reason) || `${text(r.entityType)}:${text(r.action)}`,
             createdAt: text(r.createdAt),
           })),
           ...orgRows.map((r) => ({
@@ -3210,32 +4015,18 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
           )
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-        const actorIdSet = new Set(
-          filtered.map((r) => r.actorId).filter(Boolean),
-        );
-        if (actorIdSet.size > 0) {
-          const users = (await database
-            .repository('user')
-            .findMany({ limit: 500 })
-            .catch(() => [])) as unknown as Row[];
-          const nameMap = new Map<string, string>();
-          for (const u of users) {
-            const id = text(u.id);
-            if (!actorIdSet.has(id)) continue;
-            nameMap.set(
-              id,
-              text(u.name) || text(u.username) || text(u.email) || id,
-            );
-          }
-          for (const item of filtered) {
-            item.actorName = nameMap.get(item.actorId) ?? item.actorName;
-          }
-        }
-
         const start = (page - 1) * pageSize;
+        const items = filtered.slice(start, start + pageSize);
+        const nameMap = await approvalUserNames(
+          database,
+          items.map((r) => r.actorId),
+        );
+        for (const item of items) {
+          item.actorName = nameMap.get(item.actorId) ?? item.actorName;
+        }
         return c.json({
           data: {
-            items: filtered.slice(start, start + pageSize),
+            items,
             total: filtered.length,
             page,
             pageSize,

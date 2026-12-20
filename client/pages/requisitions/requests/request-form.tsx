@@ -1,3 +1,5 @@
+import { currentReturn } from '../../procurement/requests/current-return.js';
+import { RequestReturnNote } from '../../procurement/requests/request-return.js';
 import { useDemandAttachmentMetadata } from '#components/demand-attachments/hooks';
 import { AccessDenied } from '#components/access-denied';
 import type { DemandAttachment } from '#components/demand-attachments/model';
@@ -14,7 +16,13 @@ import {
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { useIsMobile } from '#hooks/use-mobile';
+import {
+  RequestOptionalFields,
+  requestActionsClass,
+  requestFormClass,
+  RequestAddLine,
+} from '../../procurement/requests/request-form-sections.js';
 import { BackButton } from '#components/back-button';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -123,7 +131,8 @@ export default function RequestFormPage() {
     setLoaded({
       identity,
       record: record.data.data,
-      canOpen: !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
+      canOpen:
+        !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
     });
   const ready = loaded?.identity === identity ? loaded.record : undefined;
   const allowed =
@@ -144,11 +153,7 @@ export default function RequestFormPage() {
       <PageContainer>
         {mode === 'new' ? (
           newOpened ? (
-            <FormBody
-              mode={mode}
-              path={path}
-              pageKey={pageKey}
-            />
+            <FormBody mode={mode} path={path} pageKey={pageKey} />
           ) : create.isPending ? (
             <Loading kind='form' />
           ) : !allowed ? (
@@ -217,6 +222,11 @@ function FormBody({
     [params] = useSearchParams(),
     scope = useCurrentCompany(),
     refresh = useIssueRefresh();
+  const mobile = useIsMobile();
+  const requiredLabel = (field: string) =>
+    mobile
+      ? `${t(ui(field))} *`
+      : `${t(ui(field))} (${t(ui('requiredToSubmit'))})`;
   const initialContent = () => {
     const c = initial
       ? requestContent(initial)
@@ -439,14 +449,9 @@ function FormBody({
   };
   const fieldError = (name: string) => {
     const code = errors[name];
-    const message =
-      code === 'linesRequired'
-        ? '请至少添加一条领用需求明细后再提交审核'
-        : code
-          ? t(ui(code), {
-              field: t(ui(name === 'subjectId' ? 'company' : name)),
-            })
-          : '';
+    const message = code
+      ? t(ui(code), { field: t(ui(name === 'subjectId' ? 'company' : name)) })
+      : '';
     return <>{code && <FieldError>{message}</FieldError>}</>;
   };
   const update = <K extends keyof Content>(field: K, value: Content[K]) => {
@@ -490,14 +495,15 @@ function FormBody({
       const firstCode = invalid[keys[0]];
       revealFormError({
         container: document.getElementById('issue-request-form'),
-        targetIds: keys.map((k) => (k.startsWith('line-') ? k : `issue-${k}`)),
+        targetIds: keys.map((key) =>
+          key.startsWith('line-') ? key : `issue-${key}`,
+        ),
         message:
           firstCode === 'linesRequired'
-            ? '请至少添加一条领用需求明细后再提交审核'
-            : alsoSubmit
-              ? `提交审核前请先完善 ${keys.length} 项必填或有误字段`
-              : `请先完善表单中的 ${keys.length} 项必填或有误字段`,
-        count: keys.length,
+            ? t(ui(firstCode))
+            : t(ui(alsoSubmit ? 'reviewBeforeSubmit' : 'reviewFields'), {
+                count: keys.length,
+              }),
       });
       return;
     }
@@ -548,7 +554,6 @@ function FormBody({
             type: 'success',
             title: t(ui('submitted'), {
               code: submitted.data.code,
-              defaultValue: `${submitted.data.code} 已保存并提交审核`,
             }),
           });
           exit();
@@ -557,14 +562,11 @@ function FormBody({
           void refresh();
           toaster.show({
             type: 'warning',
-            title: t(ui('savedSubmitFailed'), {
-              defaultValue:
-                '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
-            }),
+            title: t(ui('savedSubmitFailed')),
             description:
               submitError instanceof ApiClientError && submitError.reason
                 ? t(ui(`reason.${submitError.reason}`), {
-                    defaultValue: '请检查必填项或审核规则配置后重新提交。',
+                    defaultValue: t(ui('submitRetryHint')),
                   })
                 : undefined,
           });
@@ -797,6 +799,34 @@ function FormBody({
       setHints((old) => ({ ...old, [id]: preview }));
     },
   };
+  const company =
+    scope?.id === draft.subjectId ? scope : (row?.display.company ?? null);
+  const notes = pageFields.visible('issue.request', 'notes') && (
+    <Field data-invalid={!!errors.notes} className='md:col-span-2'>
+      <FieldLabel htmlFor='issue-notes'>{t(ui('notes'))}</FieldLabel>
+      <Textarea
+        id='issue-notes'
+        value={draft.notes}
+        onChange={(e) => update('notes', e.target.value)}
+        aria-invalid={!!errors.notes}
+      />
+      {fieldError('notes')}
+    </Field>
+  );
+  const addLine = (
+    <RequestAddLine
+      prefix='issue'
+      label={t(ui('addLine'))}
+      limit={draft.lines.length >= 100 ? t(ui('lineLimit')) : undefined}
+      disabled={!draft.subjectId}
+      mobile={mobile}
+      onAdd={() => {
+        const line = newLine(draft.subjectId);
+        update('lines', [...draft.lines, line]);
+        return line.id;
+      }}
+    />
+  );
   const localText = [
     t(ui('company')) + ': ' + (scope?.name ?? row?.display.company?.name ?? ''),
     t(ui('usage')) + ': ' + draft.usage,
@@ -814,14 +844,19 @@ function FormBody({
       <PageHeader
         title={title}
         description={
-          mode === 'new'
-            ? '填写需求后可直接保存并提交审核，或先保存草稿。'
-            : t(ui('saveFirstHint'))
+          mode === 'copy'
+            ? t(ui('saveFirstHint'))
+            : mobile
+              ? undefined
+              : t(ui('saveOrSubmitHint'))
         }
       />
+      {mode === 'edit' && (
+        <RequestReturnNote decision={currentReturn(row)} editing />
+      )}
       <form
         id='issue-request-form'
-        className='flex max-w-4xl flex-col gap-6'
+        className={requestFormClass}
         noValidate
         onSubmit={(event) => void submit(event)}
       >
@@ -829,19 +864,20 @@ function FormBody({
         {cap.error && (
           <ErrorNotice error={cap.error} retry={() => void cap.refetch()} />
         )}{' '}
-        {!allowed && (
-          <Alert>
-            <AlertDescription>
-              {t(
-                ui(
-                  currentCapability?.reason === 'ISSUE_ACTION_UNAVAILABLE'
-                    ? 'notDraft'
-                    : 'forbidden',
-                ),
-              )}
-            </AlertDescription>
-          </Alert>
-        )}
+        {!allowed &&
+          !(mode === 'new' ? create.isPending : cap.isPending || cap.error) && (
+            <Alert>
+              <AlertDescription>
+                {t(
+                  ui(
+                    currentCapability?.reason === 'ISSUE_ACTION_UNAVAILABLE'
+                      ? 'notDraft'
+                      : 'forbidden',
+                  ),
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
         {error instanceof ApiClientError && error.status === 409 && row && (
           <Button
             type='button'
@@ -924,20 +960,38 @@ function FormBody({
         >
           <Card>
             <CardHeader>
-              <CardTitle>{t(ui('basicInformation'))}</CardTitle>
+              <CardTitle className='flex flex-wrap items-center justify-between gap-2'>
+                {t(ui('basicInformation'))}
+                {mobile && (
+                  <span className='text-xs font-normal text-muted-foreground'>
+                    * {t(ui('requiredToSubmit'))}
+                  </span>
+                )}
+              </CardTitle>
             </CardHeader>
-            <CardContent className='grid gap-4 md:grid-cols-2'>
-              <div className='md:col-span-2'>
-                <CompanyIdentity
-                  company={
-                    scope?.id === draft.subjectId
-                      ? scope
-                      : (row?.display.company ?? null)
-                  }
-                  hint={t('companyScope.fromIdentity')}
-                />
-                {fieldError('subjectId')}
-              </div>
+            <CardContent className='grid grid-cols-1 gap-4 max-md:gap-3 md:grid-cols-2'>
+              {mobile ? (
+                <div
+                  id='issue-subjectId'
+                  tabIndex={-1}
+                  className='text-sm [overflow-wrap:anywhere]'
+                >
+                  <span className='me-3 text-muted-foreground'>
+                    {t(ui('company'))}
+                  </span>
+                  {[company?.code, company?.name].filter(Boolean).join(' · ') ||
+                    '—'}
+                  {fieldError('subjectId')}
+                </div>
+              ) : (
+                <div className='md:col-span-2'>
+                  <CompanyIdentity
+                    company={company}
+                    hint={t('companyScope.fromIdentity')}
+                  />
+                  {fieldError('subjectId')}
+                </div>
+              )}
               <div className='flex flex-col gap-2'>
                 <ReferencePicker
                   id='issue-requesterEmployeeId'
@@ -951,7 +1005,7 @@ function FormBody({
                   key={`person-${draft.subjectId}`}
                   path='requestOptions'
                   query={{ subjectId: draft.subjectId, kind: 'employees' }}
-                  label={`${t(ui('requester'))} (${t(ui('requiredToSubmit'))})`}
+                  label={requiredLabel('requester')}
                   value={draft.requesterEmployeeId ?? ''}
                   selected={refs.requester ?? row?.display.requester}
                   disabled={!draft.subjectId}
@@ -983,7 +1037,7 @@ function FormBody({
                 key={`recipient-${draft.subjectId}`}
                 path='requestOptions'
                 query={{ subjectId: draft.subjectId, kind: 'employees' }}
-                label={`${t(ui('recipient'))} (${t(ui('requiredToSubmit'))})`}
+                label={requiredLabel('recipient')}
                 value={draft.recipientEmployeeId ?? ''}
                 selected={refs.recipient ?? row?.display.recipient}
                 disabled={!draft.subjectId}
@@ -1009,7 +1063,7 @@ function FormBody({
                     ? { requesterEmployeeId: draft.requesterEmployeeId }
                     : {}),
                 }}
-                label={`${t(ui('unit'))} (${t(ui('requiredToSubmit'))})`}
+                label={requiredLabel('unit')}
                 value={draft.requestingUnitId ?? ''}
                 selected={refs.unit ?? row?.display.unit}
                 disabled={!draft.subjectId || !draft.requesterEmployeeId}
@@ -1021,7 +1075,7 @@ function FormBody({
               />
               <Field data-invalid={!!errors.usage} className='md:col-span-2'>
                 <FieldLabel htmlFor='issue-usage'>
-                  {t(ui('usage'))} ({t(ui('requiredToSubmit'))})
+                  {requiredLabel('usage')}
                 </FieldLabel>
                 <Textarea
                   id='issue-usage'
@@ -1033,7 +1087,7 @@ function FormBody({
               </Field>
               <Field data-invalid={!!errors.neededOn}>
                 <FieldLabel htmlFor='issue-neededOn'>
-                  {t(ui('neededOn'))} ({t(ui('requiredToSubmit'))})
+                  {requiredLabel('neededOn')}
                 </FieldLabel>
                 <DatePicker
                   id='issue-neededOn'
@@ -1053,7 +1107,7 @@ function FormBody({
                 key={`purpose-${draft.subjectId}`}
                 path='requestPurposeOptions'
                 query={{ subjectId: draft.subjectId }}
-                label={`${t(ui('purpose'))} (${t(ui('requiredToSubmit'))})`}
+                label={requiredLabel('purpose')}
                 value={draft.purposeId ?? ''}
                 selected={refs.purpose ?? row?.display.purpose}
                 disabled={!draft.subjectId}
@@ -1062,19 +1116,16 @@ function FormBody({
                   setRefs((old) => ({ ...old, purpose: item }));
                 }}
               />
-              {pageFields.visible('issue.request', 'notes') && (
-                <Field data-invalid={!!errors.notes} className='md:col-span-2'>
-                  <FieldLabel htmlFor='issue-notes'>
-                    {t(ui('notes'))}
-                  </FieldLabel>
-                  <Textarea
-                    id='issue-notes'
-                    value={draft.notes}
-                    onChange={(e) => update('notes', e.target.value)}
-                    aria-invalid={!!errors.notes}
-                  />
-                  {fieldError('notes')}
-                </Field>
+              {mobile && notes ? (
+                <RequestOptionalFields
+                  label={`${t(ui('notes'))} (${t(ui('optional'))})`}
+                  populated={!!draft.notes}
+                  invalid={!!errors.notes}
+                >
+                  {notes}
+                </RequestOptionalFields>
+              ) : (
+                notes
               )}
             </CardContent>
           </Card>
@@ -1082,25 +1133,13 @@ function FormBody({
             <CardHeader>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <CardTitle>{t(ui('lines'))}</CardTitle>
-                <Button
-                  type='button'
-                  variant='outline'
-                  disabled={!draft.subjectId || draft.lines.length >= 100}
-                  title={
-                    draft.lines.length >= 100 ? t(ui('lineLimit')) : undefined
-                  }
-                  id='issue-add-line'
-                  onClick={() =>
-                    update('lines', [...draft.lines, newLine(draft.subjectId)])
-                  }
-                >
-                  <Plus />
-                  {t(ui('addLine'))}
-                </Button>
+                {!mobile && addLine}
               </div>
-              <p className='text-sm text-muted-foreground'>
-                {t(ui('lineLimit'))}
-              </p>
+              {(!mobile || draft.lines.length >= 100) && (
+                <p className='text-sm text-muted-foreground'>
+                  {t(ui('lineLimit'))}
+                </p>
+              )}
             </CardHeader>
             <CardContent
               id='issue-lines'
@@ -1111,6 +1150,7 @@ function FormBody({
               {draft.lines.map((line, index) => (
                 <LineEditor
                   key={line.id}
+                  mobile={mobile}
                   line={line}
                   index={index}
                   preview={hints[line.id]}
@@ -1128,12 +1168,19 @@ function FormBody({
                     ];
                     update('lines', lines);
                   }}
-                  onChange={(next) =>
+                  onChange={(next) => {
+                    setServerErrors((old) =>
+                      Object.fromEntries(
+                        Object.entries(old).filter(
+                          ([key]) => !key.startsWith(`line-${line.id}-`),
+                        ),
+                      ),
+                    );
                     update(
                       'lines',
                       draft.lines.map((l) => (l.id === line.id ? next : l)),
-                    )
-                  }
+                    );
+                  }}
                   onRemove={async () => {
                     if (
                       draft.attachments?.some((file) => file.lineId === line.id)
@@ -1175,21 +1222,28 @@ function FormBody({
                   }
                 />
               ))}
+              {mobile && addLine}
               {fieldError('lines')}
             </CardContent>
           </Card>
-          <DemandAttachments
-            domain='requisitions'
-            requestId={mode === 'edit' ? row?.id : undefined}
-            value={draft.attachments ?? []}
-            lines={draft.lines.map((line, index) => ({
-              id: line.id,
-              label: `${t(ui('lineTitle'), { number: index + 1 })} · ${line.originalName || (line.selection.kind === 'unknown' ? line.selection.originalName : '')}`,
-            }))}
-            onChange={(files) => update('attachments', files)}
-            onBusyChange={setUploading}
-            disabled={busy || !allowed || !!terminal}
-          />
+          {mobile && mode !== 'edit' ? (
+            <p className='text-sm text-muted-foreground'>
+              {t('demandAttachments.saveFirst')}
+            </p>
+          ) : (
+            <DemandAttachments
+              domain='requisitions'
+              requestId={mode === 'edit' ? row?.id : undefined}
+              value={draft.attachments ?? []}
+              lines={draft.lines.map((line, index) => ({
+                id: line.id,
+                label: `${t(ui('lineTitle'), { number: index + 1 })} · ${line.originalName || (line.selection.kind === 'unknown' ? line.selection.originalName : '')}`,
+              }))}
+              onChange={(files) => update('attachments', files)}
+              onBusyChange={setUploading}
+              disabled={busy || !allowed || !!terminal}
+            />
+          )}
           {mode !== 'new' && (
             <Card>
               <CardHeader>
@@ -1214,7 +1268,7 @@ function FormBody({
             </Card>
           )}
         </fieldset>
-        <div className='flex flex-wrap justify-end gap-2'>
+        <div className={requestActionsClass}>
           <Button
             type='button'
             variant='outline'
@@ -1225,7 +1279,7 @@ function FormBody({
           </Button>
           <Button
             type='submit'
-            variant='outline'
+            variant={mobile && mode === 'copy' ? 'default' : 'outline'}
             disabled={
               busy ||
               uploading ||
@@ -1252,7 +1306,7 @@ function FormBody({
               onClick={(event) => void submit(event, true)}
             >
               {busy && <Spinner />}
-              {t(ui('saveAndSubmit'), { defaultValue: '保存并提交审核' })}
+              {t(ui(mobile ? 'submit' : 'saveAndSubmit'))}
             </Button>
           )}
         </div>

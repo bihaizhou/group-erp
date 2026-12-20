@@ -1,3 +1,6 @@
+import { useDocumentReview } from '#components/document-review';
+import { currentReturn } from '../current-return.js';
+import { RequestReturnNote, ReturnedStatus } from '../request-return.js';
 import { DemandAttachments } from '#components/demand-attachments/index';
 import {
   DemandGovernance,
@@ -64,6 +67,8 @@ import {
 } from '../controls.js';
 import {
   transitions,
+  hasOpenPurchaseLine,
+  type PurchaseProgress,
   type Page,
   type Audit,
   type PurchaseRequest,
@@ -91,14 +96,20 @@ export default function RequestDetail() {
     source = useRequest(related ? requestId : undefined),
     linked =
       !related ||
-      (!source.error && !!source.data?.data.display.relatedRequests.some(
-        (r) => r.id === relatedId,
-      )),
+      (!source.error &&
+        !!source.data?.data.display.relatedRequests.some(
+          (r) => r.id === relatedId,
+        )),
     id = related ? relatedId : requestId;
   usePurchaseReturnFocus(ownPath, `purchase-detail-title-${id}`);
   const data = useRequest(!covered && linked ? id : undefined),
     caps = useCapabilities(!covered && !related ? id : undefined),
-    row = data.data?.data;
+    row = data.data?.data,
+    progress = useProgress(!covered && !related && row ? row.id : undefined);
+  const workflow = useDocumentReview(
+    'pr',
+    !covered && row?.status === 'pending' ? row.id : undefined,
+  );
   const terminal =
     data.error instanceof ApiClientError &&
     [401, 403, 404].includes(data.error.status);
@@ -110,7 +121,11 @@ export default function RequestDetail() {
         ? 'cancelRequest'
         : action;
   const capsFor = (action: Action) => {
-    const cap = caps.data?.data.actions[action];
+    const cap = workflow.capability(action, caps.data?.data.actions[action]);
+    // A scoped action can be unavailable for this row even when the user
+    // has the general grant. Do not advertise another applicant's controls.
+    if (cap?.reason === 'PURCHASE_NOT_FOUND')
+      return { cap: undefined, enabled: false, hint: undefined };
     const current =
       !!row &&
       caps.data?.data.recordRevision === row.revision &&
@@ -133,6 +148,9 @@ export default function RequestDetail() {
         : undefined;
     return { cap, enabled, hint };
   };
+  const returned = currentReturn(row);
+  const prioritizeEdit =
+    !!returned && capsFor('update').enabled && !!capsFor('update').cap?.visible;
   const operation = (action: Action) => {
     const { cap, enabled, hint } = capsFor(action);
     if (!cap?.visible) return null;
@@ -143,12 +161,24 @@ export default function RequestDetail() {
           ? 'copy'
           : `actions/${action}`;
     return (
-      <div key={action} className='flex min-w-0 flex-col gap-1'>
+      <div
+        key={action}
+        className={
+          row?.status === 'pending' &&
+          (action === 'approve' || action === 'return')
+            ? 'hidden min-w-0 flex-col gap-1 md:flex'
+            : 'flex min-w-0 flex-col gap-1'
+        }
+      >
         <Button
+          className='max-md:min-h-10'
           disabled={!enabled}
           title={hint}
           variant={
-            enabled && (action === 'submit' || action === 'approve')
+            enabled &&
+            (prioritizeEdit
+              ? action === 'update'
+              : action === 'submit' || action === 'approve')
               ? 'default'
               : 'outline'
           }
@@ -175,6 +205,10 @@ export default function RequestDetail() {
       : [
           ...new Set(
             (['update', ...transitions, 'copy'] as Action[])
+              .filter(
+                (action) =>
+                  capsFor(action).cap?.reason !== 'PURCHASE_ACTION_UNAVAILABLE',
+              )
               .map((action) => capsFor(action).hint)
               .filter((hint): hint is string => !!hint),
           ),
@@ -184,15 +218,20 @@ export default function RequestDetail() {
       action: 'create',
     }),
     canCreatePurchaseOrder =
-      !related && !!row && row.status === 'approved' && canCreateOrder,
+      !related &&
+      !covered &&
+      !!row &&
+      canCreateOrder &&
+      !progress.isFetching &&
+      !progress.error &&
+      hasOpenPurchaseLine(row, progress.data?.data),
     actionList = (['update', ...transitions, 'copy'] as Action[]).filter(
       (action) => capsFor(action).cap?.visible,
     ),
     enabledActions = actionList.filter((action) => capsFor(action).enabled),
     disabledActions = actionList.filter((action) => !capsFor(action).enabled),
-    showActions =
-      !related &&
-      (enabledActions.length > 0 || caps.isFetching || !!caps.error);
+    // A background permission refresh alone must not open a disabled-only menu.
+    showActions = !related && enabledActions.length > 0;
   const title = t(ui('title'));
   return (
     <RouteChildPage>
@@ -203,14 +242,14 @@ export default function RequestDetail() {
             <span
               id={`purchase-detail-title-${id}`}
               tabIndex={-1}
-              className='focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]'
+              className='[overflow-wrap:anywhere] max-md:outline-none md:focus-visible:ring-2 md:focus-visible:ring-ring'
             >
               {title}
             </span>
           }
           description={
             row ? (
-              <span className='font-mono text-xs text-muted-foreground'>
+              <span className='font-mono text-xs break-all text-muted-foreground max-md:tracking-tight max-md:select-all'>
                 {row.code}
               </span>
             ) : undefined
@@ -239,9 +278,18 @@ export default function RequestDetail() {
         ) : !row && !error && (!covered || !linked) ? (
           <Loading kind='detail' />
         ) : row && !terminal ? (
-          <div className='flex flex-col gap-6'>
+          <div className='flex flex-col gap-4 md:gap-6'>
             {(showActions || canCreatePurchaseOrder) && (
-              <div className='flex flex-wrap items-center gap-2'>
+              <div
+                className={
+                  !canCreatePurchaseOrder &&
+                  !disabledActions.length &&
+                  row.status === 'pending' &&
+                  enabledActions.every((a) => a === 'approve' || a === 'return')
+                    ? 'hidden flex-wrap items-center gap-2 md:flex'
+                    : 'flex flex-wrap items-center gap-2'
+                }
+              >
                 {enabledActions.map(operation)}
                 {canCreatePurchaseOrder && row ? (
                   <Button
@@ -257,20 +305,29 @@ export default function RequestDetail() {
                 ) : null}
                 {disabledActions.length > 0 && (
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant='outline' />}>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button variant='outline' className='max-md:min-h-10' />
+                      }
+                    >
                       {t(ui('more'))}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align='start'
-                      className='w-auto min-w-48'
+                      className='w-72 max-w-[calc(100vw-2rem)]'
                     >
                       {disabledActions.map((action) => (
                         <DropdownMenuItem
                           key={action}
                           disabled
-                          title={capsFor(action).hint}
+                          className='flex-col items-start gap-1 whitespace-normal py-2 data-disabled:opacity-100'
                         >
-                          {t(ui(actionKey(action)))}
+                          <span className='font-medium'>
+                            {t(ui(actionKey(action)))}
+                          </span>
+                          <span className='text-xs text-muted-foreground'>
+                            {capsFor(action).hint}
+                          </span>
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
@@ -278,6 +335,7 @@ export default function RequestDetail() {
                 )}
               </div>
             )}
+            {workflow.note}
             {actionHints.length > 0 && (
               <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
                 {actionHints.map((hint) => (
@@ -286,18 +344,23 @@ export default function RequestDetail() {
               </ul>
             )}
             <div className='flex flex-wrap items-center gap-3'>
-              <PurchaseStatus state={row.status} />
+              {returned ? (
+                <ReturnedStatus />
+              ) : (
+                <PurchaseStatus state={row.status} />
+              )}
               <Identification
                 value={row.identificationStatus}
                 lineCount={row.lines.length}
               />
             </div>
+            <RequestReturnNote decision={returned} />
             {related && (
               <p className='text-sm text-muted-foreground'>
                 {t(ui('relatedReadOnly'))}
               </p>
             )}
-            <section className='flex flex-col gap-4'>
+            <section className='flex flex-col gap-4 max-md:rounded-xl max-md:border max-md:bg-card max-md:p-4'>
               <h2 className='text-base font-medium'>{t(ui('detail'))}</h2>
               <RequestInformation
                 row={row}
@@ -316,7 +379,9 @@ export default function RequestDetail() {
                 <DemandLines lines={row.lines} />
               </DemandGovernance>
             </section>
-            {!related && <RequestProgress row={row} />}
+            {!related && (
+              <RequestProgress row={row} data={progress.data?.data} />
+            )}
             <DemandAttachments
               domain='procurement'
               requestId={row.id}
@@ -433,7 +498,7 @@ export function RequestInformation({
         }
       : row.display;
   return (
-    <dl className='flex flex-col gap-4'>
+    <dl className='flex flex-col gap-3 md:gap-4'>
       {[
         ['company', refs.company?.name],
         ['requester', refs.requester?.name],
@@ -468,7 +533,8 @@ export function RequestInformation({
         .map(([key, value]) => (
           <div
             key={key}
-            className='grid min-w-0 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4'
+            data-empty={!snapshot && !value ? true : undefined}
+            className='grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] gap-2 max-md:data-empty:hidden sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4'
           >
             <dt className='text-sm text-muted-foreground'>{t(ui(key!))}</dt>
             <dd className='text-sm break-words'>
@@ -624,13 +690,16 @@ function History({
   );
 }
 
-function RequestProgress({ row }: { row: PurchaseRequest }) {
+function RequestProgress({
+  row,
+  data,
+}: {
+  row: PurchaseRequest;
+  data?: PurchaseProgress;
+}) {
   const { t, i18n } = useTranslation(),
-    progress = useProgress(row.id),
-    data = progress.data?.data,
     byLine = new Map((data?.lines ?? []).map((line) => [line.lineId, line]));
-  if (progress.isPending) return null;
-  if (!data) return null;
+  if (!data || data.requestId !== row.id) return null;
   return (
     <section className='flex flex-col gap-4'>
       <h2 className='text-base font-medium'>{t(ui('progress'))}</h2>

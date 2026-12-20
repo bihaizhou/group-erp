@@ -1,3 +1,4 @@
+import { refreshApprovals } from '#lib/approval-refresh';
 import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useApiClient, useToaster } from '@nocobase/app-client';
@@ -22,6 +23,8 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
+import { useMobileWorkspace } from '../hooks/use-mobile-workspace.js';
+import { supportsMobileTask } from '#lib/mobile-tasks';
 import { ApprovalTimeline } from '#components/approval-timeline';
 import { InboxPage as InboxBlock } from '#extensions/nocobase-inbox/inbox-page';
 import { PageContainer } from '#components/page-container';
@@ -46,8 +49,49 @@ import { StatusBadge } from '#components/status-badge';
 import { businessDate } from '#lib/business-date';
 import { playErrorFeedback, playSuccessFeedback } from '#lib/field-feedback';
 import { randomUuid } from '#lib/random-id';
+import type { ProductionOvertime } from './production/model.js';
+
+type OvertimeSummary = Partial<
+  Pick<ProductionOvertime, 'businessDate' | 'hours' | 'type' | 'compensation'>
+>;
+
+function OvertimeFacts({
+  summary,
+  initiator,
+}: {
+  summary?: OvertimeSummary;
+  initiator?: string | null;
+}) {
+  const { t } = useTranslation();
+  if (!summary) return null;
+  return (
+    <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-sm wrap-anywhere'>
+      {initiator && (
+        <span>
+          {t('enterprise.inbox.timeline.initiator')} {initiator}
+        </span>
+      )}
+      {summary.businessDate && <span>{summary.businessDate}</span>}
+      {summary.hours && (
+        <strong className='tabular-nums'>
+          {summary.hours}
+          {t('production.overtimeHourUnit')}
+        </strong>
+      )}
+      {summary.type && (
+        <span>{t(`production.overtimeType_${summary.type}`)}</span>
+      )}
+      {summary.compensation && (
+        <span>
+          {t(`production.overtimeCompensation_${summary.compensation}`)}
+        </span>
+      )}
+    </div>
+  );
+}
 
 interface WorkflowMeta {
+  stageId?: string;
   instanceId: string;
   supportsPeriodStageCheck?: boolean;
   currentStageIndex: number;
@@ -60,9 +104,14 @@ interface WorkflowMeta {
   delegatedFromUserId?: string | null;
   delegatedFromName?: string | null;
   needsProxyDecision?: boolean;
+  canReturn?: boolean;
+  canApprove?: boolean;
+  useBusinessHandoff?: boolean;
+  delegatedOnly?: boolean;
 }
 
 interface PendingApprovalItem {
+  overtime?: OvertimeSummary;
   id: string;
   domain: string;
   code: string;
@@ -74,6 +123,7 @@ interface PendingApprovalItem {
   version: number;
   lifecycleVersion: number;
   createdAt: string;
+  canOpenDetail?: boolean;
   detailUrl: string;
   approveEndpoint: string | null;
   rejectEndpoint?: string | null;
@@ -107,6 +157,8 @@ interface PendingApprovalsResponse {
   };
 }
 
+const approvalKey = (item: PendingApprovalItem) => item.domain + ':' + item.id;
+
 interface ProcessedApprovalRow {
   id: string;
   domain: string;
@@ -121,6 +173,7 @@ interface ProcessedApprovalRow {
 }
 
 interface InitiatedApprovalRow {
+  overtime?: OvertimeSummary;
   id: string;
   domain: string;
   entityId: string;
@@ -132,6 +185,7 @@ interface InitiatedApprovalRow {
   currentStageIndex: number;
   totalStages: number;
   currentStageName: string;
+  canOpenDetail?: boolean;
   detailUrl: string;
   slaDueAt: string | null;
   isOverdue: boolean;
@@ -150,6 +204,7 @@ interface CcApprovalRow {
   amount: string | null;
   status: string;
   initiatorName: string | null;
+  canOpenDetail?: boolean;
   detailUrl: string;
   createdAt: string;
   updatedAt: string;
@@ -174,6 +229,8 @@ interface FlowRuleStage {
 }
 
 interface FlowRuleRow {
+  updatedAt: string;
+  escalateToUserIds?: string[];
   id: string;
   subjectId: string | null;
   domain: string;
@@ -310,6 +367,13 @@ export default function InboxPage(): ReactElement {
   const toast = useToaster();
   const queryClient = useQueryClient();
 
+  const mobile = useMobileWorkspace();
+  const canOpenDetail = (url: string, readable?: boolean) => {
+    if (readable === false) return false;
+    if (!url || !url.startsWith('/') || url.startsWith('//')) return false;
+    const target = new URL(url, window.location.origin);
+    return !mobile || supportsMobileTask(target.pathname, target.search);
+  };
   const rawTab = params.get('tab');
   const activeTab: 'notifications' | 'approvals' | 'delegations' | 'rules' =
     rawTab === 'approvals' || rawTab === 'delegations' || rawTab === 'rules'
@@ -326,13 +390,15 @@ export default function InboxPage(): ReactElement {
   };
 
   const rawView = params.get('view');
-  const initialView: 'pending' | 'processed' | 'initiated' | 'cc' =
+  const approvalView: 'pending' | 'processed' | 'initiated' | 'cc' =
     rawView === 'processed' || rawView === 'initiated' || rawView === 'cc'
       ? rawView
       : 'pending';
-  const [approvalView, setApprovalView] = useState<
-    'pending' | 'processed' | 'initiated' | 'cc'
-  >(initialView);
+  const setApprovalView = (next: typeof approvalView) => {
+    const nextParams = new URLSearchParams(params);
+    nextParams.set('view', next);
+    setParams(nextParams, { replace: true });
+  };
 
   const pendingQuery = useQuery({
     retry: false,
@@ -383,7 +449,13 @@ export default function InboxPage(): ReactElement {
     enabled: activeTab === 'rules',
     queryKey: ['approval-flow-rules'],
     queryFn: ({ signal }) =>
-      api.request<{ data: { items: FlowRuleRow[]; canManageRules: boolean } }>({
+      api.request<{
+        data: {
+          items: FlowRuleRow[];
+          canManageRules: boolean;
+          companies?: { id: string; name: string }[];
+        };
+      }>({
         path: 'approvals/rules',
         signal,
       }),
@@ -396,11 +468,21 @@ export default function InboxPage(): ReactElement {
   const pendingTotal = pendingQuery.data?.data?.total ?? 0;
   const countsByDomain = pendingQuery.data?.data?.countsByDomain ?? {};
 
-  const [domainFilter, setDomainFilter] = useState(
-    () => params.get('domain') ?? '',
-  );
+  const domainFilter = params.get('domain') ?? '';
+  const setDomainFilter = (domain: string) => {
+    const next = new URLSearchParams(params);
+    if (domain) next.set('domain', domain);
+    else next.delete('domain');
+    setParams(next, { replace: true });
+    setBatchReason('');
+  };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchReason, setBatchReason] = useState('');
+  const [approveTarget, setApproveTarget] =
+    useState<PendingApprovalItem | null>(null);
+  const [opinion, setOpinion] = useState('');
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [moreKey, setMoreKey] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
   const [expandedTimelines, setExpandedTimelines] = useState<Set<string>>(
     () => new Set(),
@@ -464,12 +546,22 @@ export default function InboxPage(): ReactElement {
 
   const batchableVisible = useMemo(
     () =>
-      visibleItems.filter((item) =>
-        Boolean(item.approveEndpoint || item.workflow?.needsProxyDecision),
+      visibleItems.filter(
+        (item) =>
+          item.workflow?.canApprove !== false &&
+          Boolean(item.approveEndpoint || item.workflow?.needsProxyDecision),
       ),
     [visibleItems],
   );
 
+  const selected = batchableVisible.filter((item) =>
+    selectedIds.has(approvalKey(item)),
+  );
+  const returnable = selected.filter(
+    (item) =>
+      item.workflow?.canReturn !== false &&
+      (item.rejectEndpoint || item.workflow?.needsProxyDecision),
+  );
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -481,12 +573,12 @@ export default function InboxPage(): ReactElement {
 
   const toggleSelectAll = () => {
     if (
-      selectedIds.size === batchableVisible.length &&
+      selected.length === batchableVisible.length &&
       batchableVisible.length > 0
     ) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(batchableVisible.map((i) => i.id)));
+      setSelectedIds(new Set(batchableVisible.map(approvalKey)));
     }
   };
 
@@ -499,23 +591,7 @@ export default function InboxPage(): ReactElement {
     });
   };
 
-  const invalidateApprovalQueries = () => {
-    void queryClient.invalidateQueries({
-      queryKey: ['unified-approvals-pending'],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['unified-approvals-processed'],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['unified-approvals-initiated'],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['approval-timeline'],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['header-unread-notifications'],
-    });
-  };
+  const invalidateApprovalQueries = () => refreshApprovals(queryClient);
 
   const runDecisionList = async (
     targets: PendingApprovalItem[],
@@ -526,7 +602,6 @@ export default function InboxPage(): ReactElement {
     setBatchRunning(true);
     const reasonText =
       explicitReason?.trim() ||
-      batchReason.trim() ||
       t(
         mode === 'approve'
           ? 'enterprise.inbox.batchReasonDefault'
@@ -559,7 +634,11 @@ export default function InboxPage(): ReactElement {
               entityId: item.id,
               decision: mode,
               reason: reasonText,
-              ...(item.domain === 'period_reopen' && item.workflow?.supportsPeriodStageCheck
+              ...(item.workflow?.stageId
+                ? { expectedStageId: item.workflow.stageId }
+                : {}),
+              ...(item.domain === 'period_reopen' &&
+              item.workflow?.supportsPeriodStageCheck
                 ? { expectedStageIndex: item.workflow.currentStageIndex }
                 : {}),
             },
@@ -567,14 +646,18 @@ export default function InboxPage(): ReactElement {
           ok += 1;
           if (proxyRes.data.stageAdvanced) {
             advancedStageName = proxyRes.data.nextStageName ?? '';
-          } else if (item.domain === 'period_reopen' && !proxyRes.data.completed) {
+          } else if (!proxyRes.data.completed) {
             awaitingCountersign = true;
           }
           continue;
         }
         // The finance decision records one vote and advances or closes the
         // stage atomically. A separate advance would record a co-signer twice.
-        if (mode === 'approve' && item.domain !== 'period_reopen' && item.workflow?.hasNextStage) {
+        if (
+          mode === 'approve' &&
+          item.domain !== 'period_reopen' &&
+          item.workflow?.hasNextStage
+        ) {
           const adv = await api.request<{
             data: {
               stageAdvanced: boolean;
@@ -588,13 +671,18 @@ export default function InboxPage(): ReactElement {
               domain: item.domain,
               entityId: item.id,
               comment: reasonText,
+              ...(item.workflow.stageId
+                ? { expectedStageId: item.workflow.stageId }
+                : {}),
               onBehalfOfUserId: item.workflow.delegatedFromUserId ?? null,
               onBehalfOfName: item.workflow.delegatedFromName ?? null,
             },
           });
-          if (adv.data.stageAdvanced) {
+          if (adv.data.stageAdvanced || !adv.data.readyForFinalApprove) {
             ok += 1;
-            advancedStageName = adv.data.nextStageName ?? '';
+            if (adv.data.stageAdvanced)
+              advancedStageName = adv.data.nextStageName ?? '';
+            else awaitingCountersign = true;
             continue;
           }
         }
@@ -607,11 +695,18 @@ export default function InboxPage(): ReactElement {
         }>({
           path: endpoint!,
           method: 'POST',
+          ...(item.workflow?.stageId
+            ? { headers: { 'x-approval-stage': item.workflow.stageId } }
+            : {}),
           json: buildDecisionPayload(item, mode, reasonText),
         });
         if (directRes?.data?.stageAdvanced) {
           advancedStageName = directRes.data.nextStageName ?? '';
-        } else if (directRes?.data?.status === 'reopen_pending') {
+        } else if (
+          directRes?.data?.status === 'reopen_pending' ||
+          (directRes?.data?.status === 'pending' &&
+            directRes.data.stageAdvanced === false)
+        ) {
           awaitingCountersign = true;
         }
         ok += 1;
@@ -624,10 +719,15 @@ export default function InboxPage(): ReactElement {
     }
 
     setBatchRunning(false);
+    if (fail === 0) setBatchReason('');
     setSelectedIds(new Set());
     if (fail === 0 && ok > 0) {
       playSuccessFeedback();
-      if (targets.length === 1 && mode === 'approve' && advancedStageName !== null) {
+      if (
+        targets.length === 1 &&
+        mode === 'approve' &&
+        advancedStageName !== null
+      ) {
         toast.show({
           type: 'success',
           title: t('enterprise.inbox.stageAdvanced', {
@@ -637,7 +737,11 @@ export default function InboxPage(): ReactElement {
       } else if (targets.length === 1 && awaitingCountersign) {
         toast.show({
           type: 'success',
-          title: t('enterprise.inbox.reopenCountersigned'),
+          title: t(
+            targets[0]?.domain === 'period_reopen'
+              ? 'enterprise.inbox.reopenCountersigned'
+              : 'enterprise.inbox.waitingForSigners',
+          ),
         });
       } else if (targets.length === 1 && mode === 'approve') {
         toast.show({
@@ -665,7 +769,8 @@ export default function InboxPage(): ReactElement {
       playErrorFeedback();
       toast.show({
         type: 'error',
-        title: lastErrorMessage || t('enterprise.inbox.batchDone', { ok, fail }),
+        title:
+          lastErrorMessage || t('enterprise.inbox.batchDone', { ok, fail }),
       });
     }
     invalidateApprovalQueries();
@@ -710,6 +815,9 @@ export default function InboxPage(): ReactElement {
         json: {
           domain: transferTarget.domain,
           entityId: transferTarget.id,
+          ...(transferTarget.workflow?.stageId
+            ? { expectedStageId: transferTarget.workflow.stageId }
+            : {}),
           code: transferTarget.code,
           title: transferTarget.title,
           subjectId: transferTarget.subjectId,
@@ -746,6 +854,9 @@ export default function InboxPage(): ReactElement {
         json: {
           domain: addSignerTarget.domain,
           entityId: addSignerTarget.id,
+          ...(addSignerTarget.workflow?.stageId
+            ? { expectedStageId: addSignerTarget.workflow.stageId }
+            : {}),
           code: addSignerTarget.code,
           title: addSignerTarget.title,
           subjectId: addSignerTarget.subjectId,
@@ -814,7 +925,9 @@ export default function InboxPage(): ReactElement {
       });
       setDelegateUserId('');
       setDelegateReason('');
-      void queryClient.invalidateQueries({ queryKey: ['approval-delegations'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['approval-delegations'],
+      });
     },
     onError: (err) => {
       toast.show({
@@ -835,7 +948,9 @@ export default function InboxPage(): ReactElement {
         type: 'success',
         title: t('enterprise.inbox.delegation.revoked'),
       });
-      void queryClient.invalidateQueries({ queryKey: ['approval-delegations'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['approval-delegations'],
+      });
     },
     onError: (err) => {
       toast.show({
@@ -846,6 +961,9 @@ export default function InboxPage(): ReactElement {
   });
 
   // Flow rules editor state
+  const [editingRule, setEditingRule] = useState<FlowRuleRow | null>(null);
+  const [ruleSubjectId, setRuleSubjectId] = useState('');
+  const ruleCompanies = rulesQuery.data?.data.companies ?? [];
   const [ruleDomain, setRuleDomain] = useState<string>('po');
   const [ruleName, setRuleName] = useState('');
   const [ruleMinAmount, setRuleMinAmount] = useState('');
@@ -857,12 +975,33 @@ export default function InboxPage(): ReactElement {
     { uid: randomUuid(), name: '', mode: 'any', approverUserIds: [] },
   ]);
 
+  const loadRule = (rule: FlowRuleRow | null) => {
+    setEditingRule(rule);
+    setRuleSubjectId(rule?.subjectId ?? '');
+    setRuleDomain(rule?.domain ?? 'po');
+    setRuleName(rule?.name ?? '');
+    setRuleMinAmount(rule?.minAmount ?? '');
+    setRuleMaxAmount(rule?.maxAmount ?? '');
+    setRuleSlaHours(rule ? String(rule.slaHours ?? '') : '24');
+    setRulePriority(String(rule?.priority ?? 100));
+    setRuleCcUserIds(rule?.ccUserIds ?? []);
+    setRuleStages(
+      rule
+        ? rule.stages.map((stage) => ({ ...stage, uid: randomUuid() }))
+        : [{ uid: randomUuid(), name: '', mode: 'any', approverUserIds: [] }],
+    );
+  };
+
   const createFlowRule = useMutation({
     mutationFn: () =>
       api.request({
-        path: 'approvals/rules',
-        method: 'POST',
+        path: editingRule
+          ? `approvals/rules/${editingRule.id}`
+          : 'approvals/rules',
+        method: editingRule ? 'PATCH' : 'POST',
         json: {
+          ...(editingRule ? { expectedUpdatedAt: editingRule.updatedAt } : {}),
+          subjectId: ruleSubjectId || null,
           domain: ruleDomain,
           name: ruleName.trim(),
           minAmount: ruleMinAmount.trim() || null,
@@ -875,22 +1014,20 @@ export default function InboxPage(): ReactElement {
             approverUserIds: s.approverUserIds,
           })),
           ccUserIds: ruleCcUserIds,
-          escalateToUserIds: [],
-          enabled: true,
+          escalateToUserIds: editingRule?.escalateToUserIds ?? [],
+          enabled: editingRule?.enabled ?? true,
         },
       }),
     onSuccess: () => {
       toast.show({
         type: 'success',
-        title: t('enterprise.inbox.rules.created'),
+        title: t(
+          editingRule
+            ? 'enterprise.inbox.rules.updated'
+            : 'enterprise.inbox.rules.created',
+        ),
       });
-      setRuleName('');
-      setRuleMinAmount('');
-      setRuleMaxAmount('');
-      setRuleCcUserIds([]);
-      setRuleStages([
-        { uid: randomUuid(), name: '', mode: 'any', approverUserIds: [] },
-      ]);
+      loadRule(null);
       void queryClient.invalidateQueries({ queryKey: ['approval-flow-rules'] });
     },
     onError: (err) => {
@@ -955,10 +1092,7 @@ export default function InboxPage(): ReactElement {
 
   const handleCreateFlowRule = (e: FormEvent) => {
     e.preventDefault();
-    if (
-      !ruleName.trim() ||
-      ruleStages.some((s) => !s.name.trim())
-    ) {
+    if (!ruleName.trim() || ruleStages.some((s) => !s.name.trim())) {
       return;
     }
     createFlowRule.mutate();
@@ -1003,82 +1137,108 @@ export default function InboxPage(): ReactElement {
     }
   };
 
+  const activeQuery = {
+    pending: pendingQuery,
+    processed: processedQuery,
+    initiated: initiatedQuery,
+    cc: ccQuery,
+  }[approvalView];
   return (
     <div className='flex h-full flex-col'>
-      <div className='flex flex-wrap items-center justify-between gap-2 border-b bg-background px-4 py-2'>
-        <div className='inline-flex flex-wrap items-center rounded-lg bg-muted p-1 text-sm'>
-          <button
-            type='button'
-            onClick={() => setTab('notifications')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-              activeTab === 'notifications'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Bell className='size-3.5' />
-            {t('enterprise.inbox.tabNotifications')}
-          </button>
-          <button
-            type='button'
-            onClick={() => setTab('approvals')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-              activeTab === 'approvals'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <FileCheck2 className='size-3.5' />
-            {t('enterprise.inbox.tabApprovals')}
-            {pendingTotal > 0 ? (
-              <StatusBadge tone='warning'>{pendingTotal}</StatusBadge>
-            ) : null}
-          </button>
-          <button
-            type='button'
-            onClick={() => setTab('delegations')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-              activeTab === 'delegations'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <UserCheck className='size-3.5' />
-            {t('enterprise.inbox.tabDelegations')}
-          </button>
-          <button
-            type='button'
-            onClick={() => setTab('rules')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-              activeTab === 'rules'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <GitBranch className='size-3.5' />
-            {t('enterprise.inbox.tabRules')}
-          </button>
-        </div>
+      {!mobile && (
+        <div className='flex flex-wrap items-center justify-between gap-2 border-b bg-background px-4 py-2'>
+          <div className='inline-flex flex-wrap items-center rounded-lg bg-muted p-1 text-sm'>
+            <button
+              type='button'
+              onClick={() => setTab('notifications')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'notifications'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Bell className='size-3.5' />
+              {t('enterprise.inbox.tabNotifications')}
+            </button>
+            <button
+              type='button'
+              onClick={() => setTab('approvals')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'approvals'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <FileCheck2 className='size-3.5' />
+              {t('enterprise.inbox.tabApprovals')}
+              {pendingTotal > 0 ? (
+                <StatusBadge tone='warning'>{pendingTotal}</StatusBadge>
+              ) : null}
+            </button>
+            <button
+              type='button'
+              onClick={() => setTab('delegations')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'delegations'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <UserCheck className='size-3.5' />
+              {t('enterprise.inbox.tabDelegations')}
+            </button>
+            <button
+              type='button'
+              onClick={() => setTab('rules')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'rules'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <GitBranch className='size-3.5' />
+              {t('enterprise.inbox.tabRules')}
+            </button>
+          </div>
 
-        {activeTab !== 'notifications' ? (
-          <Button size='sm' variant='outline' onClick={refetchCurrentView}>
-            <RefreshCw
-              className={`size-3.5 ${pendingQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            {t('dashboard.refresh')}
-          </Button>
-        ) : null}
-      </div>
+          {activeTab !== 'notifications' ? (
+            <Button size='sm' variant='outline' onClick={refetchCurrentView}>
+              <RefreshCw
+                className={`size-3.5 ${pendingQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+              {t('dashboard.refresh')}
+            </Button>
+          ) : null}
+        </div>
+      )}
 
       {activeTab === 'notifications' ? (
         <div className='min-h-0 flex-1'>
           <InboxBlock />
         </div>
       ) : activeTab === 'approvals' ? (
-        <PageContainer className='max-w-6xl space-y-4'>
+        <PageContainer
+          className={
+            mobile
+              ? 'max-w-6xl space-y-3 p-3 [&_[data-slot=card]_button]:min-h-[44px] [&_[data-slot=card]_a]:min-h-[44px]'
+              : 'max-w-6xl space-y-4'
+          }
+        >
           {/* 4-View Sub-Tab Switcher */}
-          <div className='flex flex-wrap items-center justify-between gap-3'>
-            <div className='inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1 text-xs'>
+          <div
+            className={
+              mobile
+                ? 'flex items-center gap-1'
+                : 'flex flex-wrap items-center justify-between gap-3'
+            }
+          >
+            <div
+              className={
+                mobile
+                  ? 'grid min-w-0 flex-1 grid-cols-4 rounded-xl bg-card text-xs'
+                  : 'inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1 text-xs'
+              }
+            >
               {(
                 [
                   ['pending', 'enterprise.inbox.viewPending', pendingTotal],
@@ -1090,15 +1250,20 @@ export default function InboxPage(): ReactElement {
                 <button
                   key={viewKey}
                   type='button'
+                  aria-pressed={approvalView === viewKey}
                   onClick={() => setApprovalView(viewKey)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-                    approvalView === viewKey
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={
+                    mobile
+                      ? 'flex min-h-11 min-w-0 items-center justify-center rounded-xl px-1 font-medium aria-pressed:bg-primary aria-pressed:text-primary-foreground'
+                      : `inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                          approvalView === viewKey
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`
+                  }
                 >
                   <span>{t(labelKey)}</span>
-                  {count !== null && count > 0 ? (
+                  {!mobile && count !== null && count > 0 ? (
                     <StatusBadge tone='warning' size='sm'>
                       {count}
                     </StatusBadge>
@@ -1106,42 +1271,95 @@ export default function InboxPage(): ReactElement {
                 </button>
               ))}
             </div>
-            {approvalView === 'pending' ? (
+            {mobile ? (
+              <Button
+                variant='ghost'
+                size='icon'
+                className='size-11'
+                onClick={refetchCurrentView}
+                aria-label={t('dashboard.refresh')}
+              >
+                <RefreshCw
+                  className={activeQuery.isFetching ? 'animate-spin' : ''}
+                />
+              </Button>
+            ) : approvalView === 'pending' ? (
               <p className='text-sm text-muted-foreground'>
                 {t('enterprise.inbox.pendingSummary', { count: pendingTotal })}
               </p>
             ) : null}
           </div>
 
-          {approvalView === 'pending' ? (
+          {activeQuery.isError ? (
+            <div
+              role='alert'
+              className='space-y-3 rounded-xl bg-card p-6 text-center'
+            >
+              <p>{t('enterprise.mobileNav.failed')}</p>
+              <Button variant='outline' onClick={refetchCurrentView}>
+                {t('enterprise.mobileNav.retry')}
+              </Button>
+            </div>
+          ) : activeQuery.isPending ? (
+            <p role='status' className='py-12 text-center text-sm'>
+              {t('listFeedback.loading')}
+            </p>
+          ) : approvalView === 'pending' ? (
             <>
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <Button
-                  size='sm'
-                  variant={domainFilter === '' ? 'default' : 'outline'}
-                  onClick={() => {
-                    setDomainFilter('');
-                    setSelectedIds(new Set());
-                  }}
+              {(!mobile ||
+                Object.keys(countsByDomain).length > 1 ||
+                domainFilter) && (
+                <div
+                  className={
+                    mobile
+                      ? 'flex gap-2 overflow-x-auto [&>button]:min-h-10'
+                      : 'flex flex-wrap items-center gap-1.5'
+                  }
                 >
-                  {t('enterprise.inbox.allDomains')} ({pendingTotal})
-                </Button>
-                {Object.entries(countsByDomain).map(([dom, cnt]) => (
                   <Button
-                    key={dom}
                     size='sm'
-                    variant={domainFilter === dom ? 'default' : 'outline'}
+                    variant={domainFilter === '' ? 'default' : 'outline'}
                     onClick={() => {
-                      setDomainFilter(dom);
+                      setDomainFilter('');
                       setSelectedIds(new Set());
                     }}
                   >
-                    {domainLabel(dom)} ({cnt})
+                    {t('enterprise.inbox.allDomains')} ({pendingTotal})
                   </Button>
-                ))}
-              </div>
-
-              {batchableVisible.length > 0 ? (
+                  {Object.entries(countsByDomain).map(([dom, cnt]) => (
+                    <Button
+                      key={dom}
+                      size='sm'
+                      variant={domainFilter === dom ? 'default' : 'outline'}
+                      onClick={() => {
+                        setDomainFilter(dom);
+                        setSelectedIds(new Set());
+                      }}
+                    >
+                      {domainLabel(dom)} ({cnt})
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {mobile && batchableVisible.length > 1 && (
+                <Button
+                  variant='outline'
+                  className='min-h-10'
+                  aria-expanded={batchOpen}
+                  onClick={() => {
+                    setBatchOpen(!batchOpen);
+                    setSelectedIds(new Set());
+                    setBatchReason('');
+                  }}
+                >
+                  {t(
+                    batchOpen
+                      ? 'enterprise.inbox.cancelAction'
+                      : 'enterprise.mobileNav.batch',
+                  )}
+                </Button>
+              )}
+              {batchableVisible.length > 1 && (!mobile || batchOpen) ? (
                 <Card className='border-primary/20 bg-muted/20'>
                   <CardContent className='flex flex-wrap items-center gap-3 py-3'>
                     <label className='flex cursor-pointer items-center gap-2 text-sm font-medium'>
@@ -1149,12 +1367,12 @@ export default function InboxPage(): ReactElement {
                         type='checkbox'
                         checked={
                           batchableVisible.length > 0 &&
-                          selectedIds.size === batchableVisible.length
+                          selected.length === batchableVisible.length
                         }
                         onChange={toggleSelectAll}
                         className='size-4 rounded border-input'
                       />
-                      {t('enterprise.inbox.allDomains')} ({selectedIds.size}/
+                      {t('enterprise.inbox.selectVisible')} ({selected.length}/
                       {batchableVisible.length})
                     </label>
                     <Input
@@ -1165,70 +1383,87 @@ export default function InboxPage(): ReactElement {
                     />
                     <Button
                       size='sm'
-                      disabled={selectedIds.size === 0 || batchRunning}
+                      disabled={selected.length === 0 || batchRunning}
                       onClick={() => {
-                        void runDecisionList(
-                          batchableVisible.filter((i) => selectedIds.has(i.id)),
-                          'approve',
-                        );
+                        void runDecisionList(selected, 'approve', batchReason);
                       }}
                     >
                       <CheckCheck className='size-4' />
                       {batchRunning
                         ? t('enterprise.inbox.batchProgress')
                         : t('enterprise.inbox.batchApprove', {
-                            count: selectedIds.size,
+                            count: selected.length,
                           })}
                     </Button>
                     <Button
                       size='sm'
                       variant='outline'
                       className='border-destructive/40 text-destructive'
-                      disabled={selectedIds.size === 0 || batchRunning}
+                      disabled={
+                        returnable.length === 0 ||
+                        !batchReason.trim() ||
+                        batchRunning
+                      }
                       onClick={() => {
-                        void runDecisionList(
-                          batchableVisible.filter(
-                            (i) =>
-                              selectedIds.has(i.id) && Boolean(i.rejectEndpoint),
-                          ),
-                          'reject',
-                        );
+                        void runDecisionList(returnable, 'reject', batchReason);
                       }}
                     >
                       <XCircle className='size-4' />
                       {t('enterprise.inbox.batchReject', {
-                        count: selectedIds.size,
+                        count: returnable.length,
                       })}
                     </Button>
                   </CardContent>
                 </Card>
               ) : null}
 
-              {pendingQuery.isPending ? (
-                <Card className='border-dashed'>
-                  <CardContent className='flex flex-col items-center gap-2 py-12 text-center text-muted-foreground'>
-                    <RefreshCw className='size-6 animate-spin text-muted-foreground' />
-                    <p className='text-sm'>{t('listFeedback.loading')}</p>
-                  </CardContent>
-                </Card>
-              ) : visibleItems.length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <Card className='border-dashed'>
                   <CardContent className='flex flex-col items-center gap-2 py-12 text-center text-muted-foreground'>
                     <CheckCircle2 className='size-8 text-primary' />
-                    <p className='text-sm'>{t('enterprise.inbox.noPending')}</p>
+                    {domainFilter && pendingTotal > 0 ? (
+                      <>
+                        <p className='text-sm'>
+                          {t('enterprise.inbox.domainDone', {
+                            count: pendingTotal,
+                          })}
+                        </p>
+                        <Button
+                          variant='outline'
+                          className={mobile ? 'min-h-11' : undefined}
+                          onClick={() => {
+                            setDomainFilter('');
+                            setSelectedIds(new Set());
+                            setBatchOpen(false);
+                          }}
+                        >
+                          {t('enterprise.inbox.showRemaining')}
+                        </Button>
+                      </>
+                    ) : (
+                      <p className='text-sm'>
+                        {t('enterprise.inbox.noPending')}
+                      </p>
+                    )}
                   </CardContent>
                 </Card>
               ) : (
                 <div className='space-y-2.5'>
                   {visibleItems.map((item) => {
-                    const cardKey = `${item.domain}:${item.id}`;
-                    const canBatch = Boolean(
-                      item.approveEndpoint || item.workflow?.needsProxyDecision,
-                    );
-                    const canReject = Boolean(
-                      item.rejectEndpoint || item.workflow?.needsProxyDecision,
-                    );
-                    const checked = selectedIds.has(item.id);
+                    const cardKey = approvalKey(item);
+                    const canBatch =
+                      item.workflow?.canApprove !== false &&
+                      Boolean(
+                        item.approveEndpoint ||
+                        item.workflow?.needsProxyDecision,
+                      );
+                    const canReject =
+                      item.workflow?.canReturn !== false &&
+                      Boolean(
+                        item.rejectEndpoint ||
+                        item.workflow?.needsProxyDecision,
+                      );
+                    const checked = selectedIds.has(cardKey);
                     const showTimeline = expandedTimelines.has(cardKey);
                     const ctx = item.context;
                     const wf = item.workflow;
@@ -1240,14 +1475,23 @@ export default function InboxPage(): ReactElement {
                         }
                       >
                         <CardContent className='space-y-2 py-3.5'>
-                          <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+                          <div
+                            className={
+                              mobile
+                                ? 'flex min-w-0 flex-col gap-3 wrap-anywhere [&>div>div]:w-full'
+                                : 'flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between'
+                            }
+                          >
                             <div className='flex min-w-0 items-start gap-3'>
-                              {canBatch ? (
+                              {canBatch &&
+                              batchableVisible.length > 1 &&
+                              (!mobile || batchOpen) ? (
                                 <input
+                                  aria-label={item.code}
                                   type='checkbox'
                                   checked={checked}
-                                  onChange={() => toggleSelect(item.id)}
-                                  className='mt-1 size-4 shrink-0 rounded border-input'
+                                  onChange={() => toggleSelect(cardKey)}
+                                  className='mt-1 size-5 shrink-0 rounded border-input'
                                 />
                               ) : null}
                               <div className='min-w-0 space-y-1'>
@@ -1255,9 +1499,11 @@ export default function InboxPage(): ReactElement {
                                   <StatusBadge tone='info'>
                                     {domainLabel(item.domain)}
                                   </StatusBadge>
-                                  <span className='font-mono text-sm font-semibold'>
-                                    {item.code}
-                                  </span>
+                                  {!mobile && (
+                                    <span className='font-mono text-sm font-semibold wrap-anywhere'>
+                                      {item.code}
+                                    </span>
+                                  )}
                                   <span className='text-xs text-muted-foreground'>
                                     {item.companyName}
                                   </span>
@@ -1293,9 +1539,44 @@ export default function InboxPage(): ReactElement {
                                     </StatusBadge>
                                   ) : null}
                                 </div>
-                                <p className='truncate text-sm text-foreground'>
-                                  {item.title}
-                                </p>
+                                {mobile &&
+                                canOpenDetail(
+                                  item.detailUrl,
+                                  item.canOpenDetail,
+                                ) ? (
+                                  <Link
+                                    className='flex min-h-11 items-center justify-between gap-2 font-semibold wrap-anywhere'
+                                    to={item.detailUrl}
+                                  >
+                                    <span>{item.title}</span>
+                                    <ArrowRight className='size-4 shrink-0 text-muted-foreground' />
+                                    <span className='sr-only'>
+                                      {t('enterprise.inbox.openDetail')}
+                                    </span>
+                                  </Link>
+                                ) : (
+                                  <p
+                                    className={
+                                      mobile
+                                        ? 'font-medium wrap-anywhere'
+                                        : 'text-sm text-foreground wrap-anywhere'
+                                    }
+                                  >
+                                    {item.title}
+                                  </p>
+                                )}
+                                <OvertimeFacts
+                                  summary={item.overtime}
+                                  initiator={wf?.initiatorName}
+                                />
+                                {mobile && (
+                                  <p
+                                    className='truncate text-xs text-muted-foreground'
+                                    title={item.code}
+                                  >
+                                    {item.code}
+                                  </p>
+                                )}
                                 <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
                                   {ctx?.partnerName ? (
                                     <span>{ctx.partnerName}</span>
@@ -1307,13 +1588,14 @@ export default function InboxPage(): ReactElement {
                                       })}
                                     </span>
                                   ) : null}
-                                  {ctx?.onHandQty ? (
+                                  {ctx?.lineCount === 1 && ctx.onHandQty ? (
                                     <StatusBadge tone='neutral'>
                                       {t('enterprise.inbox.contextStock')}:{' '}
                                       {ctx.onHandQty}
                                     </StatusBadge>
                                   ) : null}
-                                  {ctx?.lastPoUnitPrice ? (
+                                  {ctx?.lineCount === 1 &&
+                                  ctx.lastPoUnitPrice ? (
                                     <StatusBadge
                                       tone={
                                         ctx.priceVariancePct &&
@@ -1341,13 +1623,24 @@ export default function InboxPage(): ReactElement {
                               </div>
                             </div>
 
-                            <div className='flex shrink-0 flex-wrap items-center gap-1.5'>
+                            <div
+                              className={
+                                mobile
+                                  ? 'grid grid-cols-3 gap-2 border-t pt-3 [&>*]:min-h-[44px] [&>*]:px-1 [&>*]:text-sm'
+                                  : 'flex shrink-0 flex-wrap items-center gap-1.5'
+                              }
+                            >
                               {canBatch ? (
                                 <Button
                                   size='sm'
                                   disabled={batchRunning}
                                   onClick={() => {
-                                    void runDecisionList([item], 'approve');
+                                    if (!mobile)
+                                      void runDecisionList([item], 'approve');
+                                    else {
+                                      setOpinion('');
+                                      setApproveTarget(item);
+                                    }
                                   }}
                                   className='min-h-10 sm:min-h-8'
                                 >
@@ -1367,74 +1660,111 @@ export default function InboxPage(): ReactElement {
                                   className='min-h-10 border-destructive/40 text-destructive sm:min-h-8'
                                 >
                                   <XCircle className='size-3.5' />
-                                  {t('enterprise.inbox.rejectOne')}
+                                  {t(
+                                    mobile &&
+                                      (item.approveBodyKind === 'demand' ||
+                                        item.approveBodyKind ===
+                                          'people_change')
+                                      ? 'enterprise.inbox.returnOne'
+                                      : 'enterprise.inbox.rejectOne',
+                                  )}
                                 </Button>
                               ) : null}
-                              <Button
-                                size='sm'
-                                variant='outline'
-                                onClick={() => {
-                                  setTransferTarget(item);
-                                  setTransferUserId('');
-                                  setTransferReason('');
-                                }}
-                                className='min-h-10 sm:min-h-8'
-                              >
-                                <Forward className='size-3.5' />
-                                {t('enterprise.inbox.transfer')}
-                              </Button>
-                              <Button
-                                size='sm'
-                                variant='outline'
-                                onClick={() => {
-                                  setAddSignerTarget(item);
-                                  setAddSignerUserId('');
-                                  setAddSignerPosition('before');
-                                  setAddSignerReason('');
-                                }}
-                                className='min-h-10 sm:min-h-8'
-                              >
-                                <UserPlus className='size-3.5' />
-                                {t('enterprise.inbox.addSigner')}
-                              </Button>
-                              <Button
-                                size='sm'
-                                variant='outline'
-                                disabled={remindMutation.isPending}
-                                onClick={() =>
-                                  remindMutation.mutate({
-                                    domain: item.domain,
-                                    entityId: item.id,
-                                    code: item.code,
-                                    title: item.title,
-                                    subjectId: item.subjectId,
-                                    detailUrl: item.detailUrl,
-                                  })
-                                }
-                                className='min-h-10 sm:min-h-8'
-                              >
-                                <Send className='size-3.5' />
-                                {t('enterprise.inbox.pushDingtalk')}
-                              </Button>
-                              <Button
-                                size='sm'
-                                variant='ghost'
-                                onClick={() => toggleTimeline(cardKey)}
-                                className='min-h-10 sm:min-h-8'
-                              >
-                                <GitCommitHorizontal className='size-3.5' />
-                                {t('enterprise.inbox.toggleTimeline')}
-                              </Button>
-                              <Button
-                                size='sm'
-                                variant='outline'
-                                nativeButton={false}
-                                render={<Link to={item.detailUrl} />}
-                                className='min-h-10 sm:min-h-8'
-                              >
-                                {t('enterprise.inbox.openDetail')}
-                                <ArrowRight className='size-3.5' />
-                              </Button>
+                              {mobile && (
+                                <Button
+                                  variant='ghost'
+                                  size='sm'
+                                  aria-expanded={moreKey === cardKey}
+                                  onClick={() =>
+                                    setMoreKey(
+                                      moreKey === cardKey ? null : cardKey,
+                                    )
+                                  }
+                                >
+                                  {t('enterprise.mobileNav.more')}
+                                </Button>
+                              )}
+                              {(!mobile || moreKey === cardKey) && (
+                                <>
+                                  {!wf?.delegatedOnly && (
+                                    <>
+                                      {!wf?.useBusinessHandoff && (
+                                        <Button
+                                          size='sm'
+                                          variant='outline'
+                                          onClick={() => {
+                                            setTransferTarget(item);
+                                            setTransferUserId('');
+                                            setTransferReason('');
+                                          }}
+                                          className='min-h-10 sm:min-h-8'
+                                        >
+                                          <Forward className='size-3.5' />
+                                          {t('enterprise.inbox.transfer')}
+                                        </Button>
+                                      )}
+                                      <Button
+                                        size='sm'
+                                        variant='outline'
+                                        onClick={() => {
+                                          setAddSignerTarget(item);
+                                          setAddSignerUserId('');
+                                          setAddSignerPosition('before');
+                                          setAddSignerReason('');
+                                        }}
+                                        className='min-h-10 sm:min-h-8'
+                                      >
+                                        <UserPlus className='size-3.5' />
+                                        {t('enterprise.inbox.addSigner')}
+                                      </Button>
+                                    </>
+                                  )}
+                                  <Button
+                                    size='sm'
+                                    variant='outline'
+                                    disabled={remindMutation.isPending}
+                                    onClick={() =>
+                                      remindMutation.mutate({
+                                        domain: item.domain,
+                                        entityId: item.id,
+                                        code: item.code,
+                                        title: item.title,
+                                        subjectId: item.subjectId,
+                                        detailUrl: item.detailUrl,
+                                      })
+                                    }
+                                    className='min-h-10 sm:min-h-8'
+                                  >
+                                    <Send className='size-3.5' />
+                                    {t('enterprise.inbox.pushDingtalk')}
+                                  </Button>
+                                  <Button
+                                    size='sm'
+                                    variant='ghost'
+                                    onClick={() => toggleTimeline(cardKey)}
+                                    className='min-h-10 sm:min-h-8'
+                                  >
+                                    <GitCommitHorizontal className='size-3.5' />
+                                    {t('enterprise.inbox.toggleTimeline')}
+                                  </Button>
+                                </>
+                              )}
+                              {!mobile &&
+                                canOpenDetail(
+                                  item.detailUrl,
+                                  item.canOpenDetail,
+                                ) && (
+                                  <Button
+                                    size='sm'
+                                    variant='outline'
+                                    nativeButton={false}
+                                    render={<Link to={item.detailUrl} />}
+                                    className='min-h-10 sm:min-h-8'
+                                  >
+                                    {t('enterprise.inbox.openDetail')}
+                                    <ArrowRight className='size-3.5' />
+                                  </Button>
+                                )}
                             </div>
                           </div>
                           {showTimeline ? (
@@ -1468,13 +1798,18 @@ export default function InboxPage(): ReactElement {
                           <StatusBadge tone='info'>
                             {domainLabel(row.domain)}
                           </StatusBadge>
-                          <span className='font-mono text-sm font-semibold'>
-                            {row.code}
-                          </span>
+                          {!mobile && (
+                            <span className='font-mono text-sm font-semibold'>
+                              {row.code}
+                            </span>
+                          )}
                           <StatusBadge tone={actionBadgeTone(row.action)}>
-                            {t(`enterprise.inbox.action.${row.action}` as never, {
-                              defaultValue: row.action,
-                            })}
+                            {t(
+                              `enterprise.inbox.action.${row.action}` as never,
+                              {
+                                defaultValue: row.action,
+                              },
+                            )}
                           </StatusBadge>
                           {row.stageName ? (
                             <span className='text-xs text-muted-foreground'>
@@ -1489,7 +1824,23 @@ export default function InboxPage(): ReactElement {
                             </StatusBadge>
                           ) : null}
                         </div>
-                        <p className='truncate text-sm'>{row.title}</p>
+                        <p
+                          className={
+                            mobile
+                              ? 'text-base font-medium wrap-anywhere'
+                              : 'truncate text-sm'
+                          }
+                        >
+                          {row.title}
+                        </p>
+                        {mobile && (
+                          <p
+                            className='truncate text-xs text-muted-foreground'
+                            title={row.code}
+                          >
+                            {row.code}
+                          </p>
+                        )}
                         {row.comment ? (
                           <p className='text-xs text-muted-foreground'>
                             {row.comment}
@@ -1529,9 +1880,11 @@ export default function InboxPage(): ReactElement {
                               <StatusBadge tone='info'>
                                 {domainLabel(row.domain)}
                               </StatusBadge>
-                              <span className='font-mono text-sm font-semibold'>
-                                {row.code}
-                              </span>
+                              {!mobile && (
+                                <span className='font-mono text-sm font-semibold'>
+                                  {row.code}
+                                </span>
+                              )}
                               <StatusBadge tone={statusBadgeTone(row.status)}>
                                 {t(
                                   `enterprise.inbox.status.${row.status}` as never,
@@ -1561,7 +1914,24 @@ export default function InboxPage(): ReactElement {
                                 </StatusBadge>
                               ) : null}
                             </div>
-                            <p className='truncate text-sm'>{row.title}</p>
+                            <p
+                              className={
+                                mobile
+                                  ? 'text-base font-medium wrap-anywhere'
+                                  : 'truncate text-sm'
+                              }
+                            >
+                              {row.title}
+                            </p>
+                            <OvertimeFacts summary={row.overtime} />
+                            {mobile && (
+                              <p
+                                className='truncate text-xs text-muted-foreground'
+                                title={row.code}
+                              >
+                                {row.code}
+                              </p>
+                            )}
                             <p className='text-xs text-muted-foreground'>
                               {row.createdAt
                                 ? new Date(row.createdAt).toLocaleString(
@@ -1599,15 +1969,20 @@ export default function InboxPage(): ReactElement {
                               <GitCommitHorizontal className='size-3.5' />
                               {t('enterprise.inbox.toggleTimeline')}
                             </Button>
-                            <Button
-                              size='sm'
-                              variant='outline'
-                              nativeButton={false}
-                              render={<Link to={row.detailUrl} />}
-                            >
-                              {t('enterprise.inbox.openDetail')}
-                              <ArrowRight className='size-3.5' />
-                            </Button>
+                            {canOpenDetail(
+                              row.detailUrl,
+                              row.canOpenDetail,
+                            ) && (
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                nativeButton={false}
+                                render={<Link to={row.detailUrl} />}
+                              >
+                                {t('enterprise.inbox.openDetail')}
+                                <ArrowRight className='size-3.5' />
+                              </Button>
+                            )}
                           </div>
                         </div>
                         {showTimeline ? (
@@ -1639,9 +2014,11 @@ export default function InboxPage(): ReactElement {
                         <StatusBadge tone='info'>
                           {domainLabel(row.domain)}
                         </StatusBadge>
-                        <span className='font-mono text-sm font-semibold'>
-                          {row.code}
-                        </span>
+                        {!mobile && (
+                          <span className='font-mono text-sm font-semibold'>
+                            {row.code}
+                          </span>
+                        )}
                         <StatusBadge tone={statusBadgeTone(row.status)}>
                           {t(`enterprise.inbox.status.${row.status}` as never, {
                             defaultValue: row.status,
@@ -1659,17 +2036,35 @@ export default function InboxPage(): ReactElement {
                           </StatusBadge>
                         ) : null}
                       </div>
-                      <p className='truncate text-sm'>{row.title}</p>
+                      <p
+                        className={
+                          mobile
+                            ? 'text-base font-medium wrap-anywhere'
+                            : 'truncate text-sm'
+                        }
+                      >
+                        {row.title}
+                      </p>
+                      {mobile && (
+                        <p
+                          className='truncate text-xs text-muted-foreground'
+                          title={row.code}
+                        >
+                          {row.code}
+                        </p>
+                      )}
                     </div>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      nativeButton={false}
-                      render={<Link to={row.detailUrl} />}
-                    >
-                      {t('enterprise.inbox.openDetail')}
-                      <ArrowRight className='size-3.5' />
-                    </Button>
+                    {canOpenDetail(row.detailUrl, row.canOpenDetail) && (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        nativeButton={false}
+                        render={<Link to={row.detailUrl} />}
+                      >
+                        {t('enterprise.inbox.openDetail')}
+                        <ArrowRight className='size-3.5' />
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               ))}
@@ -1882,6 +2277,14 @@ export default function InboxPage(): ReactElement {
                         </StatusBadge>
                         <span className='font-medium'>{rule.name}</span>
                         <StatusBadge tone='neutral' size='sm'>
+                          {rule.subjectId
+                            ? (ruleCompanies.find(
+                                (company) => company.id === rule.subjectId,
+                              )?.name ??
+                              t('enterprise.inbox.rules.inactiveCompany'))
+                            : t('enterprise.inbox.rules.groupScope')}
+                        </StatusBadge>
+                        <StatusBadge tone='neutral' size='sm'>
                           {t('enterprise.inbox.rules.amountRange')}:{' '}
                           {rule.minAmount
                             ? `¥${rule.minAmount}`
@@ -1912,7 +2315,9 @@ export default function InboxPage(): ReactElement {
                             )
                             {st.approverUserIds.length > 0
                               ? `: ${st.approverUserIds
-                                  .map((uid) => candidateNameMap.get(uid) ?? uid)
+                                  .map(
+                                    (uid) => candidateNameMap.get(uid) ?? uid,
+                                  )
                                   .join('、')}`
                               : ''}
                           </span>
@@ -1920,16 +2325,34 @@ export default function InboxPage(): ReactElement {
                       </div>
                     </div>
                     {rulesQuery.data?.data.canManageRules ? (
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        className='text-destructive'
-                        disabled={deleteFlowRule.isPending}
-                        onClick={() => deleteFlowRule.mutate(rule.id)}
-                      >
-                        <Trash2 className='size-3.5' />
-                        {t('enterprise.inbox.rules.delete')}
-                      </Button>
+                      <div className='flex gap-1'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          disabled={createFlowRule.isPending}
+                          onClick={() => {
+                            loadRule(rule);
+                            document
+                              .getElementById('approval-rule-editor')
+                              ?.scrollIntoView?.({ block: 'start' });
+                          }}
+                        >
+                          {t('enterprise.inbox.rules.edit')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          className='text-destructive'
+                          disabled={
+                            deleteFlowRule.isPending ||
+                            editingRule?.id === rule.id
+                          }
+                          onClick={() => deleteFlowRule.mutate(rule.id)}
+                        >
+                          <Trash2 className='size-3.5' />
+                          {t('enterprise.inbox.rules.delete')}
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
                 ))
@@ -1938,18 +2361,49 @@ export default function InboxPage(): ReactElement {
           </Card>
 
           {rulesQuery.data?.data.canManageRules ? (
-            <Card>
+            <Card id='approval-rule-editor' className='scroll-mt-20'>
               <CardHeader>
                 <CardTitle className='text-base'>
-                  {t('enterprise.inbox.rules.createTitle')}
+                  {t(
+                    editingRule
+                      ? 'enterprise.inbox.rules.editTitle'
+                      : 'enterprise.inbox.rules.createTitle',
+                  )}
                 </CardTitle>
+                <CardDescription>
+                  {t('enterprise.inbox.rules.scopeHint')}
+                </CardDescription>
               </CardHeader>
               <CardContent>
-                <form
-                  onSubmit={handleCreateFlowRule}
-                  className='space-y-4'
-                >
+                <form onSubmit={handleCreateFlowRule} className='space-y-4'>
                   <div className='grid gap-3 sm:grid-cols-2'>
+                    <label className='grid gap-1 text-sm sm:col-span-2'>
+                      <span className='text-muted-foreground'>
+                        {t('enterprise.inbox.rules.company')}
+                      </span>
+                      <select
+                        className={nativeSelectClass}
+                        value={ruleSubjectId}
+                        onChange={(e) => setRuleSubjectId(e.target.value)}
+                      >
+                        <option value=''>
+                          {t('enterprise.inbox.rules.groupScope')}
+                        </option>
+                        {ruleSubjectId &&
+                          !ruleCompanies.some(
+                            (c) => c.id === ruleSubjectId,
+                          ) && (
+                            <option value={ruleSubjectId} disabled>
+                              {t('enterprise.inbox.rules.inactiveCompany')}
+                            </option>
+                          )}
+                        {ruleCompanies.map((company) => (
+                          <option key={company.id} value={company.id}>
+                            {company.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <label className='grid gap-1 text-sm'>
                       <span className='text-muted-foreground'>
                         {t('enterprise.inbox.rules.domain')}
@@ -1982,6 +2436,8 @@ export default function InboxPage(): ReactElement {
                       </span>
                       <Input
                         type='number'
+                        step='any'
+                        min='0'
                         value={ruleMinAmount}
                         onChange={(e) => setRuleMinAmount(e.target.value)}
                         placeholder='0'
@@ -1993,6 +2449,8 @@ export default function InboxPage(): ReactElement {
                       </span>
                       <Input
                         type='number'
+                        step='any'
+                        min='0'
                         value={ruleMaxAmount}
                         onChange={(e) => setRuleMaxAmount(e.target.value)}
                       />
@@ -2114,6 +2572,23 @@ export default function InboxPage(): ReactElement {
                         <div className='space-y-1'>
                           <span className='text-xs text-muted-foreground'>
                             {t('enterprise.inbox.rules.approvers')}
+                            {stage.uid === ruleStages.at(-1)?.uid &&
+                              [
+                                'pr',
+                                'requisition',
+                                'po',
+                                'so',
+                                'inbound',
+                                'outbound',
+                                'transfer',
+                                'count',
+                              ].includes(ruleDomain) && (
+                                <span className='block text-foreground'>
+                                  {t(
+                                    'enterprise.inbox.rules.finalReviewerHint',
+                                  )}
+                                </span>
+                              )}
                           </span>
                           <div className='flex max-h-28 flex-wrap gap-2 overflow-y-auto rounded border bg-background p-2 text-xs'>
                             {candidateList.map((u) => (
@@ -2160,15 +2635,87 @@ export default function InboxPage(): ReactElement {
                     </div>
                   ) : null}
 
-                  <Button type='submit' disabled={createFlowRule.isPending}>
-                    {t('enterprise.inbox.rules.save')}
-                  </Button>
+                  <div className='flex gap-2'>
+                    <Button type='submit' disabled={createFlowRule.isPending}>
+                      {t('enterprise.inbox.rules.save')}
+                    </Button>
+                    {editingRule && (
+                      <Button
+                        type='button'
+                        variant='outline'
+                        disabled={createFlowRule.isPending}
+                        onClick={() => loadRule(null)}
+                      >
+                        {t('enterprise.inbox.rules.cancelEdit')}
+                      </Button>
+                    )}
+                  </div>
                 </form>
               </CardContent>
             </Card>
           ) : null}
         </PageContainer>
       )}
+
+      <Dialog
+        open={Boolean(approveTarget)}
+        onOpenChange={(open) => {
+          if (!open) setApproveTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('enterprise.mobileNav.confirm')}</DialogTitle>
+          </DialogHeader>
+          {approveTarget && (
+            <div className='space-y-1 rounded-lg bg-muted p-3 wrap-anywhere'>
+              <p className='text-xs text-muted-foreground'>
+                {approveTarget.companyName} · {approveTarget.code}
+              </p>
+              <p className='font-medium'>{approveTarget.title}</p>
+              <OvertimeFacts summary={approveTarget.overtime} initiator={approveTarget.workflow?.initiatorName} />
+              {approveTarget.amount && (
+                <p className='font-semibold'>
+                  ¥{Number(approveTarget.amount).toLocaleString(i18n.language)}
+                </p>
+              )}
+            </div>
+          )}
+          <label className='grid gap-2 text-sm'>
+            {t('enterprise.inbox.reviewOpinion')}
+            <Input
+              className='h-11 text-base'
+              value={opinion}
+              onChange={(event) => setOpinion(event.target.value)}
+              placeholder={t('enterprise.inbox.approveOne')}
+            />
+          </label>
+          <DialogFooter>
+            <Button
+              variant='outline'
+              className='min-h-11'
+              onClick={() => setApproveTarget(null)}
+            >
+              {t('enterprise.inbox.cancelAction')}
+            </Button>
+            <Button
+              className='min-h-11'
+              disabled={batchRunning}
+              onClick={() => {
+                if (!approveTarget) return;
+                void runDecisionList(
+                  [approveTarget],
+                  'approve',
+                  opinion.trim() || t('enterprise.inbox.approveOne'),
+                );
+                setApproveTarget(null);
+              }}
+            >
+              {t('enterprise.mobileNav.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Reject / Return Dialog */}
       <Dialog
@@ -2184,6 +2731,7 @@ export default function InboxPage(): ReactElement {
               {rejectTarget ? ` · ${rejectTarget.code}` : ''}
             </DialogTitle>
           </DialogHeader>
+          <OvertimeFacts summary={rejectTarget?.overtime} initiator={rejectTarget?.workflow?.initiatorName} />
           <div className='space-y-2'>
             <label className='grid gap-1.5 text-sm'>
               <span className='text-muted-foreground'>
@@ -2335,15 +2883,17 @@ export default function InboxPage(): ReactElement {
                 />
                 <span>{t('enterprise.inbox.addSignerBefore')}</span>
               </label>
-              <label className='flex cursor-pointer items-center gap-2'>
-                <input
-                  type='radio'
-                  name='addSignerPosition'
-                  checked={addSignerPosition === 'after'}
-                  onChange={() => setAddSignerPosition('after')}
-                />
-                <span>{t('enterprise.inbox.addSignerAfter')}</span>
-              </label>
+              {!addSignerTarget?.workflow?.useBusinessHandoff && (
+                <label className='flex cursor-pointer items-center gap-2'>
+                  <input
+                    type='radio'
+                    name='addSignerPosition'
+                    checked={addSignerPosition === 'after'}
+                    onChange={() => setAddSignerPosition('after')}
+                  />
+                  <span>{t('enterprise.inbox.addSignerAfter')}</span>
+                </label>
+              )}
             </div>
             <label className='grid gap-1 text-sm'>
               <span className='text-muted-foreground'>

@@ -10,6 +10,16 @@ export const hse = {
     'Record, investigate and close safety and environmental incidents.',
   export: 'Export',
   hazards: 'Hazards',
+  hazardReviewHint:
+    'Check the reported correction before verifying or returning a hazard.',
+  hazardReportHint:
+    'Report hazards, attach photos and follow the progress of corrections.',
+  hazardUpdated: 'Completed “{{action}}”',
+  hazardReadHint:
+    'Filter by status or level to check the owner, deadline and history.',
+  returnReason: 'Reason for return',
+  awaitingOtherVerifier: 'Awaiting another verifier',
+  removePhoto: 'Remove photo {{name}}',
   hazardsDescription:
     'Record hazards, assign an owner and deadline, then verify closure.',
   certificates: 'Certificates',
@@ -98,7 +108,8 @@ export const hse = {
   saving: 'Saving…',
   cancel: 'Cancel',
   saveFailed: 'Could not save. Try again later.',
-  requiredFieldsMissing: 'Please fill in all required (*) fields before saving.',
+  requiredFieldsMissing:
+    'Please fill in all required (*) fields before saving.',
   previous: 'Previous',
   next: 'Next',
   pageOf: 'Page {{page}} of {{pages}} · {{total}} records',

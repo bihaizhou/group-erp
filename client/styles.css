@@ -715,3 +715,30 @@ label:has(> .sr-only:focus-visible),
   table[data-records] td > a { display: inline-flex; align-items: center; }
   table[data-records] td > :is(.flex,.inline-flex) { justify-content: flex-start; }
 }
+
+
+/* A single inset for the scrollport and fixed document actions, including portals. */
+:root:has(main[data-mobile-workspace]) {
+  --erp-mobile-nav-height: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+}
+main[data-mobile-workspace] {
+  background: var(--muted);
+}
+main[data-mobile-workspace] :is(input:not([type=checkbox],[type=radio]),textarea,select) {
+  font-size: max(16px, 1rem);
+}
+
+/* Covering forms carry a route-aware back link. Do not stack a history
+   back button above it or take away a second row of keyboard space. */
+[data-mobile-header]:has(~ main [data-slot=route-child-page] [data-erp-back]) {
+  display: none;
+}
+main[data-mobile-workspace] [data-erp-back] {
+  min-height: 40px;
+}
+main[data-mobile-workspace] [data-slot=route-child-page] h1 {
+  font-size: 1.25rem;
+}
+main[data-mobile-workspace] [data-slot=route-child-page] form :is(input:not([type=checkbox],[type=radio]),select,button:not([role=radio])) {
+  min-height: 40px;
+}

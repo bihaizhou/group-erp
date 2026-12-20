@@ -1,3 +1,4 @@
+import { readIdentityOnce } from './read-identity-scope.js';
 import { businessDate } from './business-date.js';
 import { activeEmployeeForPrincipal } from './active-employee.js';
 import {
@@ -102,6 +103,36 @@ export const companyAccess = defineRecordAccess('people.companies', (a) =>
     ),
 );
 
+const personnelCompany = readIdentityOnce(
+  async (database, timeZone, principal) => {
+    if (principal.type !== 'user') return null;
+    const person = await activeEmployeeForPrincipal(database, principal);
+    if (
+      !person ||
+      typeof person.id !== 'string' ||
+      typeof person.subjectId !== 'string' ||
+      !person.subjectId
+    )
+      return null;
+    const employments = await database
+      .repository('personnelEmployments')
+      .findMany({
+        filter: { personId: person.id, subjectId: person.subjectId },
+        limit: 10001,
+      });
+    if (employments.length > 10000) return null;
+    const today = businessDate(timeZone);
+    const employed = employments.some((row) => {
+      const data = row.data as {
+        startDate: string;
+        endDate: string | null;
+      };
+      return data.startDate <= today && (!data.endDate || data.endDate > today);
+    });
+    return employed ? person.subjectId : null;
+  },
+);
+
 export function ownCompanyAccess(
   database: DatabaseManager,
   timeZone = 'Asia/Shanghai',
@@ -115,35 +146,8 @@ export function ownCompanyAccess(
         'personnelPrivate',
       )
       .resolver(async ({ principal }) => {
-        if (principal.type !== 'user') return false;
-        const person = await activeEmployeeForPrincipal(database, principal);
-        if (
-          !person ||
-          typeof person.id !== 'string' ||
-          typeof person.subjectId !== 'string' ||
-          !person.subjectId
-        )
-          return false;
-        const employments = await database
-          .repository('personnelEmployments')
-          .findMany({
-            filter: { personId: person.id, subjectId: person.subjectId },
-            limit: 10001,
-          });
-        if (employments.length > 10000) return false;
-        const today = businessDate(timeZone);
-        const employed = employments.some((row) => {
-          const data = row.data as {
-            startDate: string;
-            endDate: string | null;
-          };
-          return (
-            data.startDate <= today && (!data.endDate || data.endDate > today)
-          );
-        });
-        return employed
-          ? condition('subjectId', '$eq', person.subjectId)
-          : false;
+        const company = await personnelCompany(database, timeZone, principal);
+        return company ? condition('subjectId', '$eq', company) : false;
       }),
   );
 }

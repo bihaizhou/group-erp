@@ -4,7 +4,7 @@ import { ChatProvider } from '@nocobase/app-plugin-agents/client/chat';
 import type { ReactElement } from 'react';
 import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
 import { ErrorBoundary } from 'react-error-boundary';
-import { Outlet, useLocation } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AccountCenterDialog } from '#components/account-center-dialog';
 import { BrandWatermark } from '#components/brand-watermark';
@@ -25,7 +25,10 @@ import {
   AppSidebarToggle,
 } from './components/app-sidebar.js';
 import { NavigationMenu } from './components/navigation-menu.js';
-import { AppBrand } from './components/app-brand.js';
+import { ArrowLeft, Monitor } from 'lucide-react';
+import { UserMenu } from './components/user-menu.js';
+import { useMobileWorkspace } from '../hooks/use-mobile-workspace.js';
+import { supportsMobileTask } from '#lib/mobile-tasks';
 import { HeaderActions } from './components/header-actions.js';
 import { CompanySwitcher } from './components/company-switcher.js';
 import { IdentityPreviewBanner } from './components/identity-preview-banner.js';
@@ -45,13 +48,16 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
   useSyncServerLocale();
 
   const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const mobile = useMobileWorkspace();
+  const desktopOnly =
+    mobile && !supportsMobileTask(location.pathname, location.search);
+  const home = location.pathname === '/';
+  const inbox = location.pathname === '/inbox';
   const { session } = useAuthentication();
   const { items: menuItems, denied } = useRouteNavigation(routes);
-  const selectedKey = selectedNavigationId(
-    routes,
-    useLocation().pathname,
-    denied,
-  );
+  const selectedKey = selectedNavigationId(routes, location.pathname, denied);
   const navigationLabel = t('navigation.label', {
     defaultValue: 'Application navigation',
   });
@@ -79,44 +85,109 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
       <RouteTreeProvider routes={routes}>
         <ChatProvider available memoryScope={session?.user?.id}>
           <PageBreadcrumbProvider>
-            <CompanyScopeMemory />
+            {!desktopOnly && <CompanyScopeMemory />}
             <AppSidebarProvider>
-              <AppSidebar label={navigationLabel} footer={<AppSidebarFooter />}>
-                <NavigationMenu
-                  items={menuItems}
+              {!mobile && (
+                <AppSidebar
                   label={navigationLabel}
-                  selectedKey={selectedKey}
-                />
-              </AppSidebar>
+                  footer={<AppSidebarFooter />}
+                >
+                  <NavigationMenu
+                    items={menuItems}
+                    label={navigationLabel}
+                    selectedKey={selectedKey}
+                  />
+                </AppSidebar>
+              )}
               <div className='flex min-w-0 flex-1 flex-col'>
-                <LayoutHeader className='sticky top-0 z-40 gap-2 justify-between'>
-                  <div className='flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3'>
-                    <AppSidebarToggle />
-                    <div className='hidden sm:block md:hidden'>
-                      <AppBrand />
+                {mobile ? (
+                  <LayoutHeader
+                    data-mobile-header
+                    className='h-13 justify-between gap-2'
+                  >
+                    {home || (inbox && !desktopOnly) ? (
+                      <span className='pl-1 text-lg font-semibold'>
+                        {t(
+                          home
+                            ? 'enterprise.mobileNav.home'
+                            : new URLSearchParams(location.search).get(
+                                  'tab',
+                                ) === 'approvals'
+                              ? 'enterprise.mobileNav.approvals'
+                              : 'enterprise.mobileNav.inbox',
+                        )}
+                      </span>
+                    ) : (
+                      <div className='flex min-w-0 items-center gap-1'>
+                        <button
+                          type='button'
+                          className='grid size-11 shrink-0 place-items-center rounded-md active:bg-muted'
+                          aria-label={t('enterprise.mobileNav.back')}
+                          onClick={() => {
+                            if (
+                              ((window.history.state as { idx?: number } | null)
+                                ?.idx ?? 0) > 0
+                            )
+                              void navigate(-1);
+                            else void navigate('/', { replace: true });
+                          }}
+                        >
+                          <ArrowLeft className='size-5' />
+                        </button>
+                        {!desktopOnly && <CompanySwitcher />}
+                      </div>
+                    )}
+                    <UserMenu />
+                  </LayoutHeader>
+                ) : (
+                  <LayoutHeader className='sticky top-0 z-40 gap-2 justify-between'>
+                    <div className='flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3'>
+                      <AppSidebarToggle />
+                      <CompanySwitcher />
+                      <div className='hidden h-5 w-px shrink-0 bg-border sm:block' />
+                      {/* The current page's trail: the route tree's, or the one the page declares (`usePageBreadcrumb`). */}
+                      <Breadcrumbs denied={denied} />
                     </div>
-                    <CompanySwitcher />
-                    <div className='hidden h-5 w-px shrink-0 bg-border sm:block' />
-                    {/* The current page's trail: the route tree's, or the one the page declares (`usePageBreadcrumb`). */}
-                    <Breadcrumbs denied={denied} />
-                  </div>
-                  <HeaderActions />
-                </LayoutHeader>
+                    <HeaderActions />
+                  </LayoutHeader>
+                )}
                 <IdentityPreviewBanner />
                 {/* Keep the fixed mobile bar outside the containing block of every nested page. */}
-                <main className='app-brand-surface relative isolate mb-[calc(3.5rem+1px+env(safe-area-inset-bottom))] min-w-0 flex-1 overflow-hidden sm:mb-0'>
-                  <BrandWatermark className='-z-10' />
+                <main
+                  data-mobile-workspace={mobile || undefined}
+                  className='app-brand-surface relative isolate mb-[var(--erp-mobile-nav-height,0px)] min-w-0 flex-1 overflow-hidden'
+                >
+                  {!mobile && <BrandWatermark className='-z-10' />}
                   {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
               moved by the page's scrolling nor stretched by its height. */}
                   <div className='h-full overflow-y-auto'>
-                    <Outlet />
+                    {desktopOnly ? (
+                      <section className='mx-auto flex max-w-sm flex-col items-center px-6 py-14 text-center'>
+                        <Monitor className='mb-5 size-10 text-primary' />
+                        <h1 className='text-lg font-semibold'>
+                          {t('enterprise.mobileNav.desktop')}
+                        </h1>
+                        <p className='mt-2 text-sm leading-6 text-muted-foreground'>
+                          {t('enterprise.mobileNav.desktopHint')}
+                        </p>
+                        <Link
+                          to='/'
+                          replace
+                          className='mt-6 rounded-lg bg-primary px-6 py-3 font-medium text-primary-foreground'
+                        >
+                          {t('enterprise.mobileNav.return')}
+                        </Link>
+                      </section>
+                    ) : (
+                      <Outlet />
+                    )}
                   </div>
                 </main>
               </div>
             </AppSidebarProvider>
           </PageBreadcrumbProvider>
-          <FloatingChat />
-          <CommandPalette menuItems={menuItems} />
+          {!mobile && <FloatingChat />}
+          {!mobile && <CommandPalette menuItems={menuItems} />}
           <AccountCenterDialog />
           <MobileBottomNav />
         </ChatProvider>

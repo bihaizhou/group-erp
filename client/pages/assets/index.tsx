@@ -131,6 +131,9 @@ const statusTone = (
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+const canSelectAsset = (row: Asset) =>
+  row.status !== 'scrapped' && !row.scrapPending;
+
 const formatAssetCost = (cost: string | null, currency: string | null) => {
   if (!cost) return '—';
   const num = Number(cost);
@@ -159,12 +162,14 @@ export default function AssetsPage() {
   const urlFromReceiptId = search.get('fromReceiptId') ?? '';
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
-  const [custodianSearch,setCustodianSearch]=useState('');
+  const [custodianSearch, setCustodianSearch] = useState('');
   const [custodian, setCustodian] = useState(() => urlCustodian);
   const [open, setOpen] = useState(() => Boolean(urlFromReceiptId));
   const [editing, setEditing] = useState<Asset | null>(null);
   const [q, setQ] = useState('');
-  const [detailId, setDetailId] = useState<string | null>(() => urlAssetId || null);
+  const [detailId, setDetailId] = useState<string | null>(
+    () => urlAssetId || null,
+  );
   const [form, setForm] = useState<Form>(() => ({
     ...emptyForm(subjectId),
     ...(urlFromReceiptId
@@ -223,16 +228,28 @@ export default function AssetsPage() {
         signal,
       }),
   });
+  const inspectedId =
+    detailId ||
+    (action?.kind === 'scrap' && action.row.scrapDecision === 'rejected'
+      ? action.row.id
+      : null);
   const detail = useQuery({
     retry: false,
-    enabled: !!detailId,
-    queryKey: ['assets', 'detail', detailId],
+    enabled: !!inspectedId,
+    queryKey: ['assets', 'detail', inspectedId],
     queryFn: ({ signal }) =>
       api.request<{ data: AssetDetail }>({
-        path: `assets/${detailId}`,
+        path: `assets/${inspectedId}`,
         signal,
       }),
   });
+  const rejection =
+    action?.kind === 'scrap' &&
+    action.row.scrapDecision === 'rejected' &&
+    detail.data?.data.id === action.row.id &&
+    detail.data.data.version === action.row.version
+      ? detail.data.data.events.find((e) => e.action === 'scrap_rejected')?.note
+      : null;
   const subjects = options.data?.data.subjects ?? [];
   const activeCompany = subjects.find(
     (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
@@ -245,6 +262,12 @@ export default function AssetsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const rows = list.data?.data ?? [];
+  const selectable = canManage ? rows.filter(canSelectAsset) : [];
+  const selectedRows = selectable.filter((row) => selected.includes(row.id));
+  const canBatchAssign =
+    selected.length > 0 && selectedRows.length === selected.length;
+  const canBatchReturn =
+    canBatchAssign && selectedRows.every((row) => row.status === 'assigned');
   const meta = list.data?.meta;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['assets'] });
   const openCreate = () => {
@@ -357,13 +380,13 @@ export default function AssetsPage() {
               }
             : kind === 'maintenance' || kind === 'completeMaintenance'
               ? { version: row.version, note: note.trim() || null }
-            : kind === 'scrap'
-              ? { version: row.version, reason: note.trim() }
-              : {
-                  version: row.version,
-                  approve: kind === 'approve',
-                  note: note.trim() || null,
-                };
+              : kind === 'scrap'
+                ? { version: row.version, reason: note.trim() }
+                : {
+                    version: row.version,
+                    approve: kind === 'approve',
+                    note: note.trim() || null,
+                  };
       const path =
         kind === 'scrap'
           ? `assets/${row.id}/scrap/request`
@@ -505,7 +528,9 @@ export default function AssetsPage() {
           </div>
         }
       />
-      <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      {options.isSuccess && (
+        <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      )}
       <div className='mb-4 flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-44'>
           <span className='text-muted-foreground'>
@@ -541,7 +566,13 @@ export default function AssetsPage() {
             }}
           />
         </label>
-        <Input className='sm:max-w-48' value={custodianSearch} placeholder={t('handoff.custodian')} aria-label={t('handoff.custodian')} onChange={event=>setCustodianSearch(event.target.value)}/>
+        <Input
+          className='sm:max-w-48'
+          value={custodianSearch}
+          placeholder={t('handoff.custodian')}
+          aria-label={t('handoff.custodian')}
+          onChange={(event) => setCustodianSearch(event.target.value)}
+        />
         <label className='grid w-full gap-1 text-sm sm:w-44'>
           <span className='text-muted-foreground'>
             {t('assets.fields.custodian')}
@@ -555,15 +586,23 @@ export default function AssetsPage() {
             }}
           >
             <option value=''>{t('assets.allCustodians')}</option>
-            {scopedEmployees.filter(e=>e.id===custodian || (e.name+' '+e.code).toLowerCase().includes(custodianSearch.trim().toLowerCase())).map((employee) => (
-              <option key={employee.id} value={employee.id}>
-                {employee.name} · {employee.code}
-              </option>
-            ))}
+            {scopedEmployees
+              .filter(
+                (e) =>
+                  e.id === custodian ||
+                  (e.name + ' ' + e.code)
+                    .toLowerCase()
+                    .includes(custodianSearch.trim().toLowerCase()),
+              )
+              .map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.name} · {employee.code}
+                </option>
+              ))}
           </select>
         </label>
       </div>
-      {selected.length ? (
+      {canManage && selected.length ? (
         <div className='mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2'>
           <span className='text-sm text-muted-foreground'>
             {t('assets.selectedCount', { count: String(selected.length) })}
@@ -571,6 +610,7 @@ export default function AssetsPage() {
           <Button
             size='sm'
             variant='outline'
+            disabled={!canBatchAssign}
             onClick={() => {
               bulkAct.reset();
               setBulk('assign');
@@ -583,6 +623,7 @@ export default function AssetsPage() {
           <Button
             size='sm'
             variant='outline'
+            disabled={!canBatchReturn}
             onClick={() => {
               bulkAct.reset();
               setBulk('return');
@@ -608,193 +649,207 @@ export default function AssetsPage() {
       ) : rows.length ? (
         <>
           <div className='overflow-x-auto rounded-lg border bg-card'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {canManage ? (
-                  <TableHead className='w-10'>
-                    <input
-                      type='checkbox'
-                      aria-label={t('assets.selectAll')}
-                      checked={
-                        rows.length > 0 && selected.length === rows.length
-                      }
-                      onChange={(event) =>
-                        setSelected(
-                          event.target.checked ? rows.map((row) => row.id) : [],
-                        )
-                      }
-                    />
-                  </TableHead>
-                ) : null}
-                <TableHead>{t('assets.fields.code')}</TableHead>
-                <TableHead>{t('assets.fields.name')}</TableHead>
-                {showField('category') ? (
-                  <TableHead>{t('assets.fields.category')}</TableHead>
-                ) : null}
-                {showField('status') ? (
-                  <TableHead>{t('assets.fields.status')}</TableHead>
-                ) : null}
-                {showField('custodianEmployeeId') ? (
-                  <TableHead>{t('assets.fields.custodian')}</TableHead>
-                ) : null}
-                {showField('location') ? (
-                  <TableHead>{t('assets.fields.location')}</TableHead>
-                ) : null}
-                {showField('originalCost') ? (
-                  <TableHead className='whitespace-nowrap text-right'>
-                    {t('assets.fields.originalCost')}
-                  </TableHead>
-                ) : null}
-                <TableHead className='sticky right-0 bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
-                  {t('assets.fields.actions')}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.id}>
+            <Table>
+              <TableHeader>
+                <TableRow>
                   {canManage ? (
-                    <TableCell>
+                    <TableHead className='w-10'>
                       <input
                         type='checkbox'
-                        aria-label={row.code}
-                        checked={selected.includes(row.id)}
+                        aria-label={t('assets.selectAll')}
+                        disabled={!selectable.length}
+                        checked={
+                          selectable.length > 0 &&
+                          selectedRows.length === selectable.length
+                        }
                         onChange={(event) =>
-                          setSelected((current) =>
+                          setSelected(
                             event.target.checked
-                              ? [...current, row.id]
-                              : current.filter((id) => id !== row.id),
+                              ? selectable.map((row) => row.id)
+                              : [],
                           )
                         }
                       />
-                    </TableCell>
+                    </TableHead>
                   ) : null}
-                  <TableCell className='font-mono text-xs'>
-                    {row.code}
-                  </TableCell>
-                  <TableCell>{row.name}</TableCell>
+                  <TableHead>{t('assets.fields.code')}</TableHead>
+                  <TableHead>{t('assets.fields.name')}</TableHead>
                   {showField('category') ? (
-                    <TableCell>
-                      {row.category ? categoryLabel(row.category) : '—'}
-                    </TableCell>
+                    <TableHead>{t('assets.fields.category')}</TableHead>
                   ) : null}
                   {showField('status') ? (
-                    <TableCell>
-                      <div className='inline-flex flex-wrap items-center gap-1.5'>
-                        <StatusBadge tone={statusTone(row.status)}>
-                          {t(`assets.status.${row.status}`)}
-                        </StatusBadge>
-                        {row.scrapPending ? (
-                          <StatusBadge tone='warning' size='sm'>
-                            {t('assets.pendingScrap')}
+                    <TableHead>{t('assets.fields.status')}</TableHead>
+                  ) : null}
+                  {showField('custodianEmployeeId') ? (
+                    <TableHead>{t('assets.fields.custodian')}</TableHead>
+                  ) : null}
+                  {showField('location') ? (
+                    <TableHead>{t('assets.fields.location')}</TableHead>
+                  ) : null}
+                  {showField('originalCost') ? (
+                    <TableHead className='whitespace-nowrap text-right'>
+                      {t('assets.fields.originalCost')}
+                    </TableHead>
+                  ) : null}
+                  <TableHead className='sticky right-0 bg-card text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
+                    {t('assets.fields.actions')}
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row) => (
+                  <TableRow key={row.id}>
+                    {canManage ? (
+                      <TableCell>
+                        <input
+                          type='checkbox'
+                          aria-label={row.code}
+                          disabled={!canSelectAsset(row)}
+                          checked={selected.includes(row.id)}
+                          onChange={(event) =>
+                            setSelected((current) =>
+                              event.target.checked
+                                ? [...current, row.id]
+                                : current.filter((id) => id !== row.id),
+                            )
+                          }
+                        />
+                      </TableCell>
+                    ) : null}
+                    <TableCell className='font-mono text-xs'>
+                      {row.code}
+                    </TableCell>
+                    <TableCell>{row.name}</TableCell>
+                    {showField('category') ? (
+                      <TableCell>
+                        {row.category ? categoryLabel(row.category) : '—'}
+                      </TableCell>
+                    ) : null}
+                    {showField('status') ? (
+                      <TableCell>
+                        <div className='inline-flex flex-wrap items-center gap-1.5'>
+                          <StatusBadge tone={statusTone(row.status)}>
+                            {t(`assets.status.${row.status}`)}
                           </StatusBadge>
+                          {row.scrapPending ? (
+                            <StatusBadge tone='warning' size='sm'>
+                              {t('assets.pendingScrap')}
+                            </StatusBadge>
+                          ) : row.scrapDecision === 'rejected' ? (
+                            <StatusBadge tone='warning' size='sm'>
+                              {t('assets.event.scrap_rejected')}
+                            </StatusBadge>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    ) : null}
+                    {showField('custodianEmployeeId') ? (
+                      <TableCell>{row.custodian?.name ?? '—'}</TableCell>
+                    ) : null}
+                    {showField('location') ? (
+                      <TableCell>{row.location ?? '—'}</TableCell>
+                    ) : null}
+                    {showField('originalCost') ? (
+                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                        {formatAssetCost(row.originalCost, row.currency)}
+                      </TableCell>
+                    ) : null}
+                    <TableCell className='sticky right-0 bg-card whitespace-nowrap text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
+                      <div className='inline-flex items-center justify-end gap-1'>
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          onClick={() => setDetailId(row.id)}
+                        >
+                          {t('assets.detail')}
+                        </Button>
+                        {(row.scrapPending && canApprove) ||
+                        (canManage &&
+                          row.status !== 'scrapped' &&
+                          !row.scrapPending) ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  size='icon-sm'
+                                  variant='ghost'
+                                  aria-label={t('assets.fields.actions')}
+                                />
+                              }
+                            >
+                              <MoreHorizontal className='size-4' />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align='end'
+                              className='w-auto min-w-36'
+                            >
+                              {row.scrapPending && canApprove ? (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => openAction(row, 'approve')}
+                                  >
+                                    {t('assets.approveScrap')}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => openAction(row, 'reject')}
+                                  >
+                                    {t('assets.rejectScrap')}
+                                  </DropdownMenuItem>
+                                </>
+                              ) : (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => openEdit(row)}
+                                  >
+                                    {t('assets.edit')}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => openAction(row, 'assign')}
+                                  >
+                                    {row.custodian
+                                      ? t('assets.transfer')
+                                      : t('assets.assign')}
+                                  </DropdownMenuItem>
+                                  {row.status === 'assigned' ? (
+                                    <DropdownMenuItem
+                                      onClick={() => openAction(row, 'return')}
+                                    >
+                                      {t('assets.return')}
+                                    </DropdownMenuItem>
+                                  ) : null}
+                                  {row.status === 'maintenance' ? (
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        openAction(row, 'completeMaintenance')
+                                      }
+                                    >
+                                      {t('assets.completeMaintenance')}
+                                    </DropdownMenuItem>
+                                  ) : (
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        openAction(row, 'maintenance')
+                                      }
+                                    >
+                                      {t('assets.maintenance')}
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuItem
+                                    onClick={() => openAction(row, 'scrap')}
+                                  >
+                                    {t('assets.scrap')}
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         ) : null}
                       </div>
                     </TableCell>
-                  ) : null}
-                  {showField('custodianEmployeeId') ? (
-                    <TableCell>{row.custodian?.name ?? '—'}</TableCell>
-                  ) : null}
-                  {showField('location') ? (
-                    <TableCell>{row.location ?? '—'}</TableCell>
-                  ) : null}
-                  {showField('originalCost') ? (
-                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                      {formatAssetCost(row.originalCost, row.currency)}
-                    </TableCell>
-                  ) : null}
-                  <TableCell className='sticky right-0 bg-card whitespace-nowrap text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
-                    <div className='inline-flex items-center justify-end gap-1'>
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        onClick={() => setDetailId(row.id)}
-                      >
-                        {t('assets.detail')}
-                      </Button>
-                      {(row.scrapPending && canApprove) ||
-                      (canManage &&
-                        row.status !== 'scrapped' &&
-                        !row.scrapPending) ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <Button
-                                size='icon-sm'
-                                variant='ghost'
-                                aria-label={t('assets.fields.actions')}
-                              />
-                            }
-                          >
-                            <MoreHorizontal className='size-4' />
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end' className='w-auto min-w-36'>
-                            {row.scrapPending && canApprove ? (
-                              <>
-                                <DropdownMenuItem
-                                  onClick={() => openAction(row, 'approve')}
-                                >
-                                  {t('assets.approveScrap')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => openAction(row, 'reject')}
-                                >
-                                  {t('assets.rejectScrap')}
-                                </DropdownMenuItem>
-                              </>
-                            ) : (
-                              <>
-                                <DropdownMenuItem onClick={() => openEdit(row)}>
-                                  {t('assets.edit')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => openAction(row, 'assign')}
-                                >
-                                  {row.custodian
-                                    ? t('assets.transfer')
-                                    : t('assets.assign')}
-                                </DropdownMenuItem>
-                                {row.status === 'assigned' ? (
-                                  <DropdownMenuItem
-                                    onClick={() => openAction(row, 'return')}
-                                  >
-                                    {t('assets.return')}
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {row.status === 'maintenance' ? (
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      openAction(row, 'completeMaintenance')
-                                    }
-                                  >
-                                    {t('assets.completeMaintenance')}
-                                  </DropdownMenuItem>
-                                ) : (
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      openAction(row, 'maintenance')
-                                    }
-                                  >
-                                    {t('assets.maintenance')}
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem
-                                  onClick={() => openAction(row, 'scrap')}
-                                >
-                                  {t('assets.scrap')}
-                                </DropdownMenuItem>
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      ) : null}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
           <div className='mt-4 flex items-center justify-end gap-2 text-sm'>
             <span className='text-muted-foreground'>
@@ -827,7 +882,7 @@ export default function AssetsPage() {
           {canManage ? t('assets.empty') : t('assets.emptyReadOnly')}
         </p>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open && canManage} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -998,13 +1053,37 @@ export default function AssetsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {action
-                ? t(`assets.action.${action.kind}`, { code: action.row.code })
-                : t('assets.actionTitle')}
+              {action?.kind === 'assign' && action.row.custodian
+                ? `${t('assets.transfer')} · ${action.row.code}`
+                : action
+                  ? t(`assets.action.${action.kind}`, { code: action.row.code })
+                  : t('assets.actionTitle')}
             </DialogTitle>
             <DialogDescription>{t('assets.actionHint')}</DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
+            {action && (
+              <div className='grid gap-1.5 rounded-md bg-muted/50 p-3 text-sm whitespace-pre-wrap wrap-anywhere'>
+                <p className='font-medium'>{action.row.name}</p>
+                {showField('custodianEmployeeId') && action.row.custodian && (
+                  <p>
+                    {t('assets.fields.custodian')} · {action.row.custodian.name}
+                  </p>
+                )}
+                {(action.kind === 'approve' || action.kind === 'reject') &&
+                  showField('scrapReason') &&
+                  action.row.scrapReason && (
+                    <p>
+                      {t('assets.event.scrap_requested')} · {action.row.scrapReason}
+                    </p>
+                  )}
+                {rejection && (
+                  <p>
+                    {t('assets.event.scrap_rejected')} · {rejection}
+                  </p>
+                )}
+              </div>
+            )}
             {action?.kind === 'assign' ? (
               <>
                 <Input
@@ -1080,7 +1159,7 @@ export default function AssetsPage() {
         </DialogContent>
       </Dialog>
       <Dialog
-        open={!!bulk}
+        open={!!bulk && canManage}
         onOpenChange={(value) => {
           if (!value) {
             setBulk(null);
@@ -1168,7 +1247,10 @@ export default function AssetsPage() {
             </Button>
             <Button
               disabled={
-                bulkAct.isPending || (bulk === 'assign' && !bulkEmployeeId)
+                bulkAct.isPending ||
+                (bulk === 'assign'
+                  ? !canBatchAssign || !bulkEmployeeId
+                  : !canBatchReturn)
               }
               onClick={() => bulkAct.mutate()}
             >

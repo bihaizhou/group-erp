@@ -1,5 +1,11 @@
+import {
+  useDocumentReview,
+  executionDomain,
+} from '#components/document-review';
 import { useState } from 'react';
 import { ApiClientError } from '@nocobase/app-client';
+import { IssueNumber } from '../requisitions/requests/issue-number.js';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { FrozenReviewContext } from './review-context.js';
 import {
   Link,
@@ -10,7 +16,13 @@ import {
   useResolvedPath,
 } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Plus, History, FileCheck2, MoreHorizontal, Printer } from 'lucide-react';
+import {
+  Plus,
+  History,
+  FileCheck2,
+  MoreHorizontal,
+  Printer,
+} from 'lucide-react';
 import {
   ApprovalTimeline,
   MobileApprovalBar,
@@ -126,6 +138,19 @@ export default function ExecutionDetail() {
     [historyPage, setHistoryPage] = useState(1),
     [versionPage, setVersionPage] = useState(1),
     createDocument = useExecutionCan('warehouse.documents', 'create'),
+    issuePage = useCan({
+      resource: { type: 'page', id: 'requisitions-requests' },
+      action: 'access',
+    }),
+    issueRead = useExecutionCan('requisitions.requests', 'read'),
+    assetPage = useCan({
+      resource: { type: 'page', id: 'people-assets' },
+      action: 'access',
+    }),
+    manageAssets = useCan({
+      resource: { type: 'settings', id: 'assets' },
+      action: 'manage',
+    }),
     pageFields = usePageFieldVisibility(
       documentRoute
         ? `${config.page}-execution-document`
@@ -149,44 +174,83 @@ export default function ExecutionDetail() {
     reserve = useExecutionCan('warehouse.inventory', 'reserve'),
     reverse = useExecutionCan('warehouse.documents', 'reverse'),
     row = record.data?.data,
+    exhausted =
+      !!row &&
+      isOrder(config) &&
+      row.lines.length > 0 &&
+      row.lines.every((line) => lineFacts(line).remaining === '0'),
+    reversed = caps.data?.data.alreadyReversed === true,
     terminal =
       record.error instanceof ApiClientError &&
       [401, 403, 404].includes(record.error.status);
   useReturnFocus(ownPath, `${config.page}-detail-refresh`);
   const link = (path: string) => ({ pathname: path, search: location.search }),
-    enabled = (action: string) =>
-      caps.data?.data.actions[action]?.visible &&
-      (action !== 'copy' || canCopyExecution(config, row?.status)),
-    primaryAction = ['submit', 'start', 'post', 'approve'].find(
-      (action) => enabled(action) && caps.data?.data.actions[action]?.enabled,
+    workflow = useDocumentReview(
+      executionDomain(config.kind),
+      loadRecord && row?.status === 'pending' ? row.id : undefined,
     ),
-    primaryTransitions = ['submit', 'start', 'post', 'approve'].filter(enabled),
+    capability = (action: string) =>
+      workflow.capability(action, caps.data?.data.actions[action]),
+    enabled = (action: string) =>
+      capability(action)?.visible &&
+      (action !== 'copy' || canCopyExecution(config, row?.status)),
+    primaryTransitions = [
+      'submit',
+      'start',
+      'post',
+      'approve',
+      'reassign',
+    ].filter(
+      (action) =>
+        enabled(action) &&
+        (action !== 'reassign' || caps.data?.data.actions.reassign.enabled),
+    ),
+    primaryAction = primaryTransitions.find(
+      (action) => capability(action)?.enabled,
+    ),
+    secondaryTransitions = ['return', 'withdraw', 'revise', 'copy'].filter(
+      enabled,
+    ),
+    reviewHint =
+      row?.status !== 'pending' ||
+      caps.error ||
+      caps.isFetching ||
+      primaryAction
+        ? undefined
+        : enabled('reassign') &&
+            caps.data?.data.actions.reassign.reason ===
+              'STOCK_REVIEWERS_STILL_AVAILABLE'
+          ? 'reviewersAvailable'
+          : enabled('approve') &&
+              capability('approve')?.reason === 'STOCK_REVIEW_FORBIDDEN'
+            ? 'reviewAssignedElsewhere'
+            : undefined,
     enabledTransitions = primaryTransitions.filter(
-      (action) => caps.data?.data.actions[action]?.enabled,
+      (action) => capability(action)?.enabled,
     ),
     blockedTransitions = primaryTransitions.filter(
-      (action) => !caps.data?.data.actions[action]?.enabled,
+      (action) => !capability(action)?.enabled,
     ),
     actionButton = (action: string) => (
       <Button
         key={action}
         variant={action === primaryAction ? 'default' : 'outline'}
         nativeButton={false}
-        disabled={!caps.data?.data.actions[action]?.enabled || caps.isFetching}
+        disabled={!capability(action)?.enabled || caps.isFetching}
         render={<Link to={link(`actions/${action}`)} />}
       >
         {t(ui(`actions.${action}`))}
       </Button>
     );
-  const showQuantityColumn =
-      showLine('quantity') || showLine('baseQuantity'),
+  const showQuantityColumn = showLine('quantity') || showLine('baseQuantity'),
     showOrderProgress =
       showLine('fulfilledQuantity') ||
       showLine('returnedQuantity') ||
       showLine('netExecuted'),
     showOrderRemainder =
       showLine('remainingQuantity') || showLine('closedQuantity'),
-    showTransferDispatch = showLine('dispatchedQuantity') || showLine('transit'),
+    showTransferDispatch =
+      showLine('dispatchedQuantity') || showLine('transit'),
     showTransferReceive =
       showLine('receivedQuantity') || showLine('discrepancyQuantity'),
     detailLineFields = [
@@ -198,9 +262,7 @@ export default function ExecutionDetail() {
           : []),
       ...(isOrder(config)
         ? [
-            ...(priceVisible
-              ? ['unitPrice', 'amount'].filter(showLine)
-              : []),
+            ...(priceVisible ? ['unitPrice', 'amount'].filter(showLine) : []),
             ...(showOrderProgress ? ['fulfilledQuantity'] : []),
             ...(showOrderRemainder ? ['remainingQuantity'] : []),
           ]
@@ -324,6 +386,9 @@ export default function ExecutionDetail() {
                       {t('enterprise.print.printDoc')}
                     </Button>
                     {row.kind === 'purchaseReceipt' &&
+                      assetPage.can &&
+                      manageAssets.can &&
+                      !reversed &&
                       row.status === 'posted' && (
                         <Button
                           variant='outline'
@@ -359,35 +424,37 @@ export default function ExecutionDetail() {
                       </Button>
                     )}
                     {enabledTransitions.map(actionButton)}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant='outline'
-                            size='icon'
-                            aria-label={t(ui('rowActions'), { name: row.code })}
-                          />
-                        }
-                      >
-                        <MoreHorizontal />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align='end'
-                        className='w-auto min-w-40'
-                      >
-                        {blockedTransitions.map((action) => (
-                          <DropdownMenuItem key={action} disabled>
-                            {t(ui(`actions.${action}`))}
-                          </DropdownMenuItem>
-                        ))}
-                        {['return', 'withdraw', 'revise', 'reassign', 'copy']
-                          .filter(enabled)
-                          .map((action) => (
+                    {(blockedTransitions.length > 0 ||
+                      secondaryTransitions.length > 0 ||
+                      enabled('closeRemainder') ||
+                      enabled('cancel')) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant='outline'
+                              size='icon'
+                              aria-label={t(ui('rowActions'), {
+                                name: row.code,
+                              })}
+                            />
+                          }
+                        >
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align='end'
+                          className='w-auto min-w-40'
+                        >
+                          {blockedTransitions.map((action) => (
+                            <DropdownMenuItem key={action} disabled>
+                              {t(ui(`actions.${action}`))}
+                            </DropdownMenuItem>
+                          ))}
+                          {secondaryTransitions.map((action) => (
                             <DropdownMenuItem
                               key={action}
-                              disabled={
-                                !caps.data?.data.actions[action].enabled
-                              }
+                              disabled={!capability(action)?.enabled}
                               render={
                                 <Link
                                   to={link(
@@ -401,32 +468,35 @@ export default function ExecutionDetail() {
                               {t(ui(`actions.${action}`))}
                             </DropdownMenuItem>
                           ))}
-                        {enabled('closeRemainder') && (
-                          <DropdownMenuItem
-                            disabled={
-                              !caps.data?.data.actions.closeRemainder.enabled
-                            }
-                            render={
-                              <Link to={link('actions/closeRemainder')} />
-                            }
-                          >
-                            {t(ui('closeRemainder'))}
-                          </DropdownMenuItem>
-                        )}
-                        {enabled('cancel') && (
-                          <>
-                            <DropdownMenuSeparator />
+                          {enabled('closeRemainder') && (
                             <DropdownMenuItem
-                              variant='destructive'
-                              disabled={!caps.data?.data.actions.cancel.enabled}
-                              render={<Link to={link('actions/cancel')} />}
+                              disabled={
+                                !caps.data?.data.actions.closeRemainder.enabled
+                              }
+                              render={
+                                <Link to={link('actions/closeRemainder')} />
+                              }
                             >
-                              {t(ui('actions.cancel'))}
+                              {t(ui('closeRemainder'))}
                             </DropdownMenuItem>
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          )}
+                          {enabled('cancel') && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant='destructive'
+                                disabled={
+                                  !caps.data?.data.actions.cancel.enabled
+                                }
+                                render={<Link to={link('actions/cancel')} />}
+                              >
+                                {t(ui('actions.cancel'))}
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </>
                 }
               />
@@ -444,6 +514,12 @@ export default function ExecutionDetail() {
               )}
               <div className='flex flex-wrap items-center gap-3'>
                 <RecordStatus status={row.status} />
+                {workflow.note}
+                {reviewHint && (
+                  <p className='text-sm text-muted-foreground'>
+                    {t(ui(reviewHint))}
+                  </p>
+                )}
                 {row.status === 'posted' && (
                   <p className='text-sm text-muted-foreground'>
                     {t(ui('postedHint'))}
@@ -509,18 +585,29 @@ export default function ExecutionDetail() {
                         ? [
                             [
                               'issueRequest',
-                              <Link
-                                key='issue-req-link'
-                                className='font-medium text-primary underline-offset-4 hover:underline'
-                                to={`/functions/requisitions/requests/${row.display.issueRequest.id}?subjectId=${encodeURIComponent(row.subjectId)}`}
-                              >
-                                {row.display.issueRequest.code}
-                              </Link>,
+                              issuePage.can && issueRead.can ? (
+                                <Link
+                                  key='issue-req-link'
+                                  className='font-medium text-primary underline-offset-4 hover:underline'
+                                  to={`/functions/requisitions/requests/${row.display.issueRequest.id}?subjectId=${encodeURIComponent(row.subjectId)}`}
+                                >
+                                  {row.display.issueRequest.code}
+                                </Link>
+                              ) : (
+                                <IssueNumber
+                                  key='issue-number'
+                                  code={row.display.issueRequest.code}
+                                />
+                              ),
                             ] as [string, import('react').ReactNode],
-                            ['recipient', row.display.recipient?.name] as [
-                              string,
-                              import('react').ReactNode,
-                            ],
+                            ...(row.display.recipient?.name
+                              ? [
+                                  ['recipient', row.display.recipient.name] as [
+                                    string,
+                                    string,
+                                  ],
+                                ]
+                              : []),
                           ]
                         : []),
                       ['reason', row.reason],
@@ -614,7 +701,11 @@ export default function ExecutionDetail() {
                     {isOrder(config) && row.totalAmount ? (
                       <span className='text-sm font-normal text-muted-foreground tabular-nums'>
                         {t(ui('totalAmount'))}:{' '}
-                        {formatMoney(row.totalAmount, row.currency, i18n.language)}
+                        {formatMoney(
+                          row.totalAmount,
+                          row.currency,
+                          i18n.language,
+                        )}
                       </span>
                     ) : null}
                   </CardTitle>
@@ -674,8 +765,8 @@ export default function ExecutionDetail() {
                                       {[
                                         line.materialSnapshot.code,
                                         ...Object.values(
-                                          line.materialSnapshot.attributeValues ??
-                                            {},
+                                          line.materialSnapshot
+                                            .attributeValues ?? {},
                                         ),
                                       ]
                                         .filter(Boolean)
@@ -1005,6 +1096,7 @@ export default function ExecutionDetail() {
                         <Button
                           variant='outline'
                           nativeButton={false}
+                          disabled={exhausted}
                           render={<Link to={link('reserve')} />}
                         >
                           {t(ui('reserve'))}
@@ -1020,9 +1112,7 @@ export default function ExecutionDetail() {
                             <Button
                               key={action}
                               variant='outline'
-                              disabled={
-                                !caps.data?.data.actions[action].enabled
-                              }
+                              disabled={!capability(action)?.enabled}
                               nativeButton={false}
                               render={<Link to={link(`${action}/new`)} />}
                             >
@@ -1038,6 +1128,7 @@ export default function ExecutionDetail() {
                       <div>
                         <Button
                           variant='outline'
+                          disabled={exhausted}
                           nativeButton={false}
                           render={
                             <Link
@@ -1066,6 +1157,7 @@ export default function ExecutionDetail() {
                       <div>
                         <Button
                           variant='outline'
+                          disabled={reversed}
                           nativeButton={false}
                           render={<Link to={link('returns/new')} />}
                         >
@@ -1076,10 +1168,12 @@ export default function ExecutionDetail() {
                   {row.status === 'posted' &&
                     row.kind &&
                     row.kind !== 'reversal' &&
+                    createDocument.can &&
                     reverse.can && (
                       <div>
                         <Button
                           variant='outline'
+                          disabled={reversed}
                           nativeButton={false}
                           render={<Link to={link('reversal/new')} />}
                         >
@@ -1202,19 +1296,7 @@ export default function ExecutionDetail() {
                 </Card>
               </div>
               <ApprovalTimeline
-                domain={
-                  config.kind === 'purchaseOrders'
-                    ? 'po'
-                    : config.kind === 'salesOrders'
-                      ? 'so'
-                      : config.kind === 'inbounds'
-                        ? 'inbound'
-                        : config.kind === 'outbounds'
-                          ? 'outbound'
-                          : config.kind === 'stockTransfers'
-                            ? 'transfer'
-                            : 'count'
-                }
+                domain={executionDomain(config.kind)}
                 entityId={row.id}
               />
               <DocumentComments
@@ -1226,17 +1308,17 @@ export default function ExecutionDetail() {
                 visible={
                   row.status === 'pending' &&
                   Boolean(
-                    caps.data?.data.actions.approve?.enabled ||
-                      caps.data?.data.actions.return?.enabled,
+                    capability('approve')?.enabled ||
+                    capability('return')?.enabled,
                   )
                 }
                 onApprove={
-                  caps.data?.data.actions.approve?.enabled
+                  capability('approve')?.enabled
                     ? () => void navigate(link('actions/approve'))
                     : undefined
                 }
                 onReject={
-                  caps.data?.data.actions.return?.enabled
+                  capability('return')?.enabled
                     ? () => void navigate(link('actions/return'))
                     : undefined
                 }
@@ -1273,7 +1355,13 @@ function RelatedDocuments({
               : 'originalDocumentId',
     result = useExecutionQuery<Page<ExecutionRecord>>(
       'warehouse/documents',
-      { subjectId: row.subjectId, [field]: row.id, page, pageSize: 10, projection: 'links' },
+      {
+        subjectId: row.subjectId,
+        [field]: row.id,
+        page,
+        pageSize: 10,
+        projection: 'links',
+      },
       read.can,
     );
   if (!read.can) return null;

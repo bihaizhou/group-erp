@@ -91,17 +91,26 @@ export async function warehouseSources(
         f.string('subjectId').eq(q.subjectId),
         f.string('status').eq(status),
         ...(q.sourceId ? [f.string('id').eq(q.sourceId)] : []),
+        // A discrepancy can be recorded at either end of the transfer.
+        // Dispatch and receipt stay restricted to their respective warehouse.
         ...(table === 'materialIssueRequests'
           ? []
-          : [
-              f
-                .string(
-                  table === 'stockTransfers' && q.kind === 'transferReceipt'
-                    ? 'destinationWarehouseId'
-                    : 'warehouseId',
-                )
-                .eq(q.warehouseId),
-            ]),
+          : q.kind === 'transferDiscrepancy'
+            ? [
+                f.or([
+                  f.string('warehouseId').eq(q.warehouseId),
+                  f.string('destinationWarehouseId').eq(q.warehouseId),
+                ]),
+              ]
+            : [
+                f
+                  .string(
+                    q.kind === 'transferReceipt'
+                      ? 'destinationWarehouseId'
+                      : 'warehouseId',
+                  )
+                  .eq(q.warehouseId),
+              ]),
         ...(original ? [f.string('kind').eq(original)] : []),
         ...(q.kind === 'reversal' ? [f.string('kind').ne('reversal')] : []),
         ...(q.q

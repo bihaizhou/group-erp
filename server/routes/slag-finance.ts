@@ -244,6 +244,7 @@ const payableImportBody = z.strictObject({
 });
 
 const payableSettle = z.strictObject({
+  expectedPaidAmount: z.string().trim().regex(/^\d{1,16}(?:\.\d{1,2})?$/).optional(),
   amount: z.number().positive().refine((v) => /^\d{1,13}(?:\.\d{1,2})?$/.test(String(v))),
   settledAt: z.iso.date().optional(),
   invoiceNo: z.string().trim().max(100).nullable().optional(),
@@ -344,13 +345,14 @@ function verifyDeviceToken(provided: string | undefined): boolean {
 function assertDeviceCompanyBinding(deviceId: string, subjectId: string): void {
   const raw = process.env.WEIGHBRIDGE_DEVICE_BINDINGS?.trim();
   if (!raw) return;
-  let bindings: Record<string, string>;
+  let boundSubjectId: unknown;
   try {
-    bindings = JSON.parse(raw) as Record<string, string>;
+    const bindings: unknown = JSON.parse(raw);
+    if (bindings && typeof bindings === 'object' && !Array.isArray(bindings))
+      boundSubjectId = (bindings as Row)[deviceId];
   } catch {
-    return;
+    // A configured but unreadable binding must never disable scope checks.
   }
-  const boundSubjectId = bindings[deviceId];
   if (!boundSubjectId || boundSubjectId !== subjectId) {
     throw new ApiError({
       status: 'PERMISSION_DENIED',
@@ -1438,6 +1440,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           await next();
           return;
         }
+        // Authorization requires an authenticated principal. A gateway
+        // without a valid token or user session cannot enter that middleware.
+        actor(c);
         return authz.middleware()(
           c as unknown as Context<AuthorizationEnv, string>,
           next,
@@ -1445,7 +1450,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
       describeRoute({
         summary: 'Ingest raw slag weighbill directly from weighbridge IoT gateway (anti-fraud)',
-        responses: { '201': dataResponse(object), ...errors },
+        responses: { '200': dataResponse(object), '201': dataResponse(object), ...errors },
       }),
       apiValidator('json', deviceWeighbillPush),
       async (c) => {
@@ -1468,7 +1473,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           const company = await database
             .repository('orgSubjects')
             .findOne({ filter: { id: input.subjectId } });
-          if (!company) {
+          if (!company || company.type !== 'company' || company.status !== 'active') {
             throw new ApiError({
               status: 'NOT_FOUND',
               domain: 'slag',
@@ -1476,30 +1481,23 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               message: '目标项目公司不存在，地磅数据推送已拒绝。',
             });
           }
-          actorId = `device:${input.deviceId}`;
+          actorId = `device:${input.deviceId.length > 57 ? deterministicUuid(input.deviceId) : input.deviceId}`;
         }
 
-        const idemKey = (
-          input.idempotencyKey ??
-          c.req.header('x-idempotency-key') ??
-          ''
-        ).trim();
-        if (idemKey) {
-          const existing = (await database
-            .repository('prdSlagWeighbills')
-            .findOne({
-              filter: {
-                subjectId: input.subjectId,
-                idempotencyKey: idemKey,
-              } as never,
-            })
-            .catch(() => null)) as Row | null;
-          if (existing) {
-            return c.json({ data: existing, idempotentReplay: true }, 200);
-          }
+        const headerKey = c.req.header('x-idempotency-key')?.trim();
+        const idemKey = input.idempotencyKey ?? headerKey;
+        if (idemKey === '' || (idemKey && idemKey.length > 128) ||
+            (headerKey && headerKey !== idemKey)) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            domain: 'slag',
+            reason: 'WEIGHBILL_KEY_INVALID',
+            message: '上报编号须一致，且长度为 1 至 128 个字符。',
+          });
         }
-
-        await assertPeriodOpen(database, input.subjectId, input.businessDate);
+        const digest = createHash('sha256')
+          .update(JSON.stringify([actorId, { ...input, idempotencyKey: undefined }]))
+          .digest('hex');
         const grossMilli = toMilliTons(input.grossTons);
         const tareMilli = toMilliTons(input.tareTons);
         if (grossMilli <= tareMilli) {
@@ -1518,7 +1516,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const id = randomUUID();
         const weighbillNo = `WBD-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
 
-        await saveWeighbill(database,{
+        const replay = await saveWeighbill(database,{
             id,
             subjectId: input.subjectId,
             unitId: null,
@@ -1546,24 +1544,18 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             createdBy: actorId,
             createdAt: now,
             updatedAt: now,
-          }, deviceTokenOk ? input.unitPrice : 0, input.autoSettlement);
-        let created: Record<string, unknown> | undefined = await database
+          }, deviceTokenOk ? input.unitPrice : 0, input.autoSettlement, digest);
+        // Stock drafts require an active person. The device commits intake,
+        // pricing and audit together, then an operator uses /inbound.
+        const saved = replay ?? await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
-        if (created) {
-          created = await tryAutoWeighbillInbound(created, { id: actorId });
-        }
-        await recordFinanceAudit(database, {
-          subjectId: input.subjectId,
-          entityType: 'weighbill',
-          entityId: id,
-          entityNo: weighbillNo,
-          action: 'create',
-          actorId,
-          reason: `地磅设备 ${input.deviceId} 直采防作弊入账`,
-          after: created,
-        });
-        return c.json({ data: created }, 201);
+        const data = saved && !deviceTokenOk && !(await permits(c, 'settings', 'finance', 'read'))
+          ? redactWeighbillCommercialFields(saved)
+          : saved;
+        return replay
+          ? c.json({ data, idempotentReplay: true }, 200)
+          : c.json({ data }, 201);
       },
     );
 
@@ -1728,10 +1720,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             message: '缺少生成原渣入库草稿的权限。',
           });
         }
-        // Strictly verify own company scope for production-side draft handoff
-        if (!hasExplicitWarehouse) {
-          await resolveScopedSubject(c, subjectId, ['production'], true);
-        }
+        await resolveScopedSubject(c, subjectId, ['production'], true);
+        const canReadPrices = await permits(c, 'settings', 'finance', 'read');
         await assertPeriodOpen(database, subjectId, text(wb.businessDate));
         if (text(wb.status) === 'void') {
           throw new ApiError({
@@ -1753,17 +1743,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             (existingStatus === 'posted' &&
               (await isStockDocumentReversed(previousDocId)));
           if (!isStale) {
-            return c.json({ data: wb });
+            return c.json({ data: canReadPrices ? wb : redactWeighbillCommercialFields(wb) });
           }
         }
         let warehouseId = text(wb.warehouseId);
         let skuId = text(wb.skuId);
-        if (!warehouseId) {
-          const wh = (await database
-            .repository('warehouses')
-            .findOne({ filter: { subjectId, status: 'active' } })) as Row | null;
-          warehouseId = text(wh?.id);
-        }
         if (!skuId) {
           for (const candidateCode of ['SLAG-RAW', 'SLAG01']) {
             const sku = (await database
@@ -1774,6 +1758,27 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               break;
             }
           }
+        }
+        if (!warehouseId && wb.sourceChannel === 'device') {
+          const configs = await database.repository('prdUnitMaterials').findMany({
+            filter: { subjectId, skuId, status: 'active', role: 'feedstock' },
+          });
+          const targets = new Set(configs.map((entry) => text(entry.defaultWarehouseId)).filter(Boolean));
+          if (targets.size === 1) warehouseId = [...targets][0];
+        }
+        if (!warehouseId) {
+          const warehouses = await database.repository('warehouses').findMany({
+            filter: { subjectId, status: 'active' },
+            limit: 2,
+          });
+          if (wb.sourceChannel === 'device' && warehouses.length > 1)
+            throw new ApiError({
+              status: 'ABORTED',
+              domain: 'slag',
+              reason: 'WEIGHBILL_WAREHOUSE_AMBIGUOUS',
+              message: '请在生产配置中确认原渣物料的唯一默认仓库后再生成入库草稿。',
+            });
+          warehouseId = text(warehouses[0]?.id);
         }
         const sku = skuId
           ? ((await database
@@ -1798,7 +1803,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               subjectId,
               'productionReceipt',
             );
-        const doc = await warehouse.save(
+        await warehouse.save(
           undefined,
           warehouseCreate.parse({
             requestKey: deterministicUuid(
@@ -1821,7 +1826,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               },
               lines: [
                 {
-                  id: randomUUID(),
+                  id: deterministicUuid(`slag-weighbill-line:${id}:${previousDocId}`),
                   selection: {
                     kind: 'known' as const,
                     subjectId,
@@ -1837,19 +1842,28 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           }),
           actor(c),
           access,
+          undefined,
+          async (tx, stockDocumentId) => {
+            await lockSlagPeriod(tx, subjectId, text(wb.businessDate));
+            const repo = tx.repository('prdSlagWeighbills');
+            const current = await repo.findOne({ filter: { id, subjectId } });
+            if (current?.status !== 'recorded' || text(current.stockDocumentId) !== previousDocId)
+              throw new ApiError({
+                status: 'ABORTED',
+                domain: 'slag',
+                reason: 'WEIGHBILL_CHANGED',
+                message: '磅单已变更，请刷新后核对关联入库单。',
+              });
+            await repo.updateOne({
+              filter: { id },
+              values: { stockDocumentId, warehouseId, skuId, updatedAt: new Date().toISOString() },
+            });
+          },
         );
-        const docId = typeof doc.id === 'string' ? doc.id : '';
-        await database.repository('prdSlagWeighbills').updateOne({
-          filter: { id },
-          values: {
-            stockDocumentId: docId,
-            updatedAt: new Date().toISOString(),
-          } as never,
-        });
         const updated = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
-        return c.json({ data: updated });
+        return c.json({ data: updated && !canReadPrices ? redactWeighbillCommercialFields(updated) : updated });
       },
     );
 
@@ -2439,6 +2453,15 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               message: '结算记录不存在。',
             });
           }
+          if (input.expectedPaidAmount !== undefined &&
+              toCents(input.expectedPaidAmount) !== toCents(fresh.paidAmount)) {
+            throw new ApiError({
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'PAYABLE_CHANGED',
+              message: '已核销金额发生变化，请核对最新余额和银行流水。',
+            });
+          }
           const st = text(fresh.status);
           if (st === 'paid' || st === 'void' || st === 'reversed') {
             throw new ApiError({
@@ -2446,6 +2469,22 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               domain: 'finance',
               reason: 'PAYABLE_ALREADY_CLOSED',
               message: '该结算记录已结清、已红冲或已作废，不可重复核销。',
+            });
+          }
+          // Older clients omit the balance. On disposal fees this can safely
+          // mean only the first collection. Free-text notes cannot distinguish
+          // a retry from a second instalment.
+          if (
+            fresh.sourceType === 'slag_weighbill' &&
+            fresh.direction === 'receivable' &&
+            input.expectedPaidAmount === undefined &&
+            toCents(fresh.paidAmount) > 0n
+          ) {
+            throw new ApiError({
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'PAYABLE_CHANGED',
+              message: '该处置费已有核销记录。请使用新版页面核对已核销金额和银行流水，再登记后续收款。',
             });
           }
           const credits = await targetCredits(tx, subjectId, id);

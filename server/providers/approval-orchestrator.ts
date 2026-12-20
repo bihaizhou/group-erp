@@ -1,5 +1,11 @@
+import { ApiError } from '@nocobase/app-server/router';
 import { randomUUID } from 'node:crypto';
-import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
+import type {
+  DatabaseConnection,
+  DatabaseManager,
+  FilterBuilder,
+  FilterNode,
+} from '@nocobase/db';
 import type { InAppStore } from '@nocobase/app-plugin-notification-in-app/server';
 import { businessDate } from './business-date.js';
 import {
@@ -14,6 +20,39 @@ import { isSuperAdmin } from './super-admin.js';
 
 type Row = Record<string, unknown>;
 type ApprovalStore = DatabaseManager | DatabaseConnection;
+
+export function approvalFieldIn(
+  f: FilterBuilder,
+  field: string,
+  ids: readonly string[],
+): FilterNode {
+  if (!ids.length) return f.string(field).eq('__none__');
+  if (ids.length <= 100) return f.or(ids.map((id) => f.string(field).eq(id)));
+  const mid = Math.floor(ids.length / 2);
+  return f.or([
+    approvalFieldIn(f, field, ids.slice(0, mid)),
+    approvalFieldIn(f, field, ids.slice(mid)),
+  ]);
+}
+
+export async function approvalUserNames(
+  database: ApprovalStore,
+  userIds: Iterable<string>,
+): Promise<Map<string, string>> {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (!ids.length) return new Map();
+  const users = await database
+    .repository('user')
+    .findMany({
+      select: (s) => s.fields('id', 'name', 'email'),
+      filter: (f) => approvalFieldIn(f, 'id', ids),
+      limit: ids.length,
+    })
+    .catch(() => [] as Row[]);
+  return new Map(
+    users.map((u) => [text(u.id), text(u.name) || text(u.email) || text(u.id)]),
+  );
+}
 
 // Transactions own approval history and state. Delivery uses the root services
 // and must only begin once that transaction is durable.
@@ -75,6 +114,10 @@ export interface ApprovalStageDecision {
 }
 
 export interface ApprovalStageState {
+  stageId?: string;
+  configured?: boolean;
+  executionReviewTaskId?: string;
+  transferred?: boolean;
   stageIndex: number;
   name: string;
   mode: 'any' | 'all';
@@ -185,6 +228,7 @@ export async function matchApprovalFlowRule(
 
   const stages: ApprovalStageState[] = rawStages.map((s, idx) => ({
     stageIndex: idx,
+    configured: true,
     name: text(s.name) || `第 ${idx + 1} 级审批`,
     mode: s.mode === 'all' ? 'all' : 'any',
     approverUserIds: Array.isArray(s.approverUserIds)
@@ -244,18 +288,7 @@ export async function findActiveDelegationsForDomain(
   const delegatorIdSet = new Set(
     active.map((r) => text(r.delegatorUserId)).filter(Boolean),
   );
-  const users =
-    delegatorIdSet.size > 0
-      ? ((await database
-          .repository('user')
-          .findMany({ limit: 500 })
-          .catch(() => [] as Row[])) as Row[]).filter((u) =>
-          delegatorIdSet.has(text(u.id)),
-        )
-      : [];
-  const nameMap = new Map(
-    users.map((u) => [text(u.id), text(u.name) || text(u.email) || text(u.id)]),
-  );
+  const nameMap = await approvalUserNames(database, delegatorIdSet);
 
   return active.map((r) => ({
     id: text(r.id),
@@ -313,6 +346,9 @@ export async function resolveDefaultApproversForDomain(
     domain: string;
     subjectId?: string | null;
     excludeUserId?: string;
+    // A handoff checks one colleague, not the first page of notification recipients.
+    candidateId?: string;
+    candidateIds?: readonly string[];
   },
 ): Promise<string[]> {
   const resourceMap: Record<string, { type: string; id: string; action: string }> =
@@ -349,7 +385,9 @@ export async function resolveDefaultApproversForDomain(
       org_change: { type: 'settings', id: 'organization', action: 'approve' },
     };
 
-  const target = resourceMap[params.domain];
+  const target = params.candidateId && params.domain === 'people_change'
+    ? { type: 'page', id: 'people-approvals', action: 'access' }
+    : resourceMap[params.domain];
   if (!target) return [];
 
   try {
@@ -422,7 +460,13 @@ export async function resolveDefaultApproversForDomain(
 
     const chosen =
       nonRootMatches.size > 0 ? [...nonRootMatches] : [...rootMatches];
-    return chosen.slice(0, 15);
+    if (params.candidateIds) {
+      const wanted = new Set(params.candidateIds);
+      return chosen.filter((id) => wanted.has(id));
+    }
+    return params.candidateId
+      ? chosen.filter((id) => id === params.candidateId)
+      : chosen.slice(0, 15);
   } catch {
     return [];
   }
@@ -535,6 +579,7 @@ export async function onApprovalSubmitted(
     initiatorName?: string | null;
     detailUrl: string;
     explicitApproverIds?: readonly string[];
+    executionReviewTaskId?: string;
     inAppStore?: InAppStore;
   },
   tx?: DatabaseConnection,
@@ -574,6 +619,9 @@ export async function onApprovalSubmitted(
           name: `${domainLabel}审批`,
           mode: 'any',
           approverUserIds: defaultApprovers,
+          ...(params.executionReviewTaskId
+            ? { executionReviewTaskId: params.executionReviewTaskId }
+            : {}),
           status: 'pending',
           decisions: [],
         },
@@ -592,6 +640,8 @@ export async function onApprovalSubmitted(
       );
     }
 
+    // A new round must invalidate open dialogs even when it repeats the same stage.
+    for (const stage of stages) stage.stageId = randomUUID();
     const baseApprovers = stages[0]?.approverUserIds ?? [];
     if (tx && stages.some((stage) => !stage.approverUserIds.length))
       return { instanceId: null, approverIds: [] };
@@ -806,16 +856,25 @@ export async function onApprovalDecided(
       comment: params.comment,
     });
 
-    // Always close open DingTalk Todo tasks for the current stage
-    await deliverAfterCommit(tx, () => completeDingtalkTodoTasks(database, {
-      domain: params.domain,
-      entityId: params.entityId,
-      status:
-        params.action === 'withdraw' || params.action === 'cancel'
-          ? 'cancelled'
-          : 'done',
-      subjectId: params.subjectId,
-    }).catch(() => undefined));
+    // A partial vote must leave colleagues' reminders open until this stage is complete.
+    const closesStage =
+      params.action !== 'approve' ||
+      currentStage?.mode !== 'all' ||
+      remainingApprovers(currentStage).every(
+        (id) => id === (params.onBehalfOfUserId ?? params.actorUserId),
+      );
+    if (closesStage)
+      await deliverAfterCommit(tx, () =>
+        completeDingtalkTodoTasks(database, {
+          domain: params.domain,
+          entityId: params.entityId,
+          status:
+            params.action === 'withdraw' || params.action === 'cancel'
+              ? 'cancelled'
+              : 'done',
+          subjectId: params.subjectId,
+        }).catch(() => undefined),
+      );
 
     const effectiveInitiator =
       params.initiatorUserId || (instance ? text(instance.initiatorUserId) : '');
@@ -838,21 +897,14 @@ export async function onApprovalDecided(
         onBehalfOfName: params.onBehalfOfName ?? undefined,
       });
 
-      const stageDone =
-        currentStage.mode === 'any' ||
-        currentStage.approverUserIds.every((uid) =>
-          currentStage.decisions.some(
-            (d) =>
-              d.action === 'approve' &&
-              (d.userId === uid || d.onBehalfOfUserId === uid),
-          ),
-        );
-
+      const waiting = remainingApprovers(currentStage);
+      const stageDone = currentStage.mode === 'any' || waiting.length === 0;
       if (!stageDone) {
         await store.repository('erpApprovalInstances').updateOne({
           filter: { id: text(instance.id) },
           values: {
             stagesSnapshotJson: JSON.stringify(stages),
+            currentApproverIdsJson: JSON.stringify(waiting),
             updatedAt: nowIso,
           } as never,
         });
@@ -866,14 +918,16 @@ export async function onApprovalDecided(
         const expandedNext = await expandApproversWithDelegations(
           store,
           params.domain,
-          nextStage.approverUserIds,
+          remainingApprovers(nextStage),
         );
         await store.repository('erpApprovalInstances').updateOne({
           filter: { id: text(instance.id) },
           values: {
             currentStageIndex: currentIdx + 1,
             stagesSnapshotJson: JSON.stringify(stages),
-            currentApproverIdsJson: JSON.stringify(nextStage.approverUserIds),
+            currentApproverIdsJson: JSON.stringify(
+              remainingApprovers(nextStage),
+            ),
             escalatedAt: null,
             updatedAt: nowIso,
           } as never,
@@ -1034,15 +1088,7 @@ export async function checkIntermediateStageGate(
   const currentStage = stages[currentIdx] ?? null;
   const hasNextStage = currentIdx + 1 < stages.length;
   const isCountersignPending =
-    currentStage?.mode === 'all' &&
-    currentStage.approverUserIds.filter(
-      (uid) =>
-        !currentStage.decisions.some(
-          (d) =>
-            d.action === 'approve' &&
-            (d.userId === uid || d.onBehalfOfUserId === uid),
-        ),
-    ).length > 1;
+    currentStage?.mode === 'all' && remainingApprovers(currentStage).length > 1;
   return {
     hasPendingIntermediateStage: Boolean(
       currentStage && (hasNextStage || isCountersignPending),
@@ -1054,7 +1100,58 @@ export async function checkIntermediateStageGate(
   };
 }
 
+export function remainingApprovers(stage: ApprovalStageState): string[] {
+  return stage.approverUserIds.filter(
+    (id) =>
+      !stage.decisions.some(
+        (d) =>
+          d.action === 'approve' && (d.onBehalfOfUserId || d.userId) === id,
+      ),
+  );
+}
+
+export function stageChanged() {
+  return new ApiError({
+    status: 'FAILED_PRECONDITION',
+    domain: 'approvals',
+    httpStatus: 409,
+    reason: 'STAGE_CHANGED',
+    message: '审批节点或办理人已变化，请刷新待办后重试。',
+  });
+}
+
+export function assertStageVersion(
+  stage: ApprovalStageState | undefined,
+  expected?: string,
+) {
+  if (expected && stage?.stageId !== expected) throw stageChanged();
+}
+
+export async function recordStageVote(
+  db: DatabaseManager,
+  instance: Row,
+  params: Parameters<typeof onApprovalDecided>[1],
+) {
+  return db.transaction(async (tx) => {
+    const result = await tx.repository('erpApprovalInstances').updateMany({
+      filter: {
+        id: text(instance.id),
+        status: 'pending',
+        currentStageIndex: Number(instance.currentStageIndex),
+        stagesSnapshotJson: text(instance.stagesSnapshotJson),
+      },
+      values: { updatedAt: new Date().toISOString() },
+    });
+    if (result.updatedCount !== 1) throw stageChanged();
+    const vote = await onApprovalDecided(db, params, tx);
+    // Intermediate votes may not finalize a business document.
+    if (vote.fullyCompleted) throw stageChanged();
+    return vote;
+  });
+}
+
 export interface StageAccessEvaluation {
+  alreadySigned: boolean;
   enforceStageAssignment: boolean;
   isAssigned: boolean;
   matchedDelegatorId: string | null;
@@ -1077,42 +1174,47 @@ export function evaluateStageAccess(params: {
   activeDelegatorIds: ReadonlySet<string>;
   isSuperAdmin: boolean;
 }): StageAccessEvaluation {
-  const { stages, currentIdx, currentApproverIds, actorUserId, activeDelegatorIds, isSuperAdmin } =
-    params;
+  const {
+    stages,
+    currentIdx,
+    currentApproverIds,
+    actorUserId,
+    activeDelegatorIds,
+    isSuperAdmin,
+  } = params;
   const totalStages = Math.max(1, stages.length);
   const currentStage = stages[currentIdx] ?? null;
   const stageName = currentStage?.name ?? '';
-  const matchedDelegatorId =
-    currentApproverIds.find((uid) => activeDelegatorIds.has(uid)) ?? null;
+  const alreadySigned = Boolean(
+    currentStage?.decisions.some(
+      (d) =>
+        d.action === 'approve' &&
+        (d.userId === actorUserId || d.onBehalfOfUserId === actorUserId),
+    ),
+  );
+  const matchedDelegatorId = currentApproverIds.includes(actorUserId)
+    ? null
+    : (currentApproverIds.find((uid) => activeDelegatorIds.has(uid)) ?? null);
   const enforceStageAssignment =
-    totalStages > 1 || currentStage?.mode === 'all';
+    totalStages > 1 ||
+    currentStage?.mode === 'all' ||
+    currentStage?.transferred === true ||
+    currentStage?.configured === true;
   const isAssigned =
-    isSuperAdmin ||
-    currentApproverIds.length === 0 ||
-    currentApproverIds.includes(actorUserId) ||
-    Boolean(matchedDelegatorId);
-
-  let needsIntermediateAdvance = false;
-  if (currentStage) {
-    if (currentIdx + 1 < stages.length) {
-      needsIntermediateAdvance = true;
-    } else if (currentStage.mode === 'all') {
-      const signedAfterActor = new Set<string>();
-      for (const d of currentStage.decisions) {
-        if (d.action !== 'approve') continue;
-        if (d.userId) signedAfterActor.add(d.userId);
-        if (d.onBehalfOfUserId) signedAfterActor.add(d.onBehalfOfUserId);
-      }
-      signedAfterActor.add(actorUserId);
-      if (matchedDelegatorId) signedAfterActor.add(matchedDelegatorId);
-      const allSigned = currentStage.approverUserIds.every((uid) =>
-        signedAfterActor.has(uid),
-      );
-      if (!allSigned) needsIntermediateAdvance = true;
-    }
-  }
-
+    !alreadySigned &&
+    ((isSuperAdmin && !enforceStageAssignment) ||
+      (currentApproverIds.length === 0 && !enforceStageAssignment) ||
+      currentApproverIds.includes(actorUserId) ||
+      Boolean(matchedDelegatorId));
+  const signer = matchedDelegatorId ?? actorUserId;
+  const needsIntermediateAdvance = Boolean(
+    currentStage &&
+    (currentIdx + 1 < stages.length ||
+      (currentStage.mode === 'all' &&
+        remainingApprovers(currentStage).some((id) => id !== signer))),
+  );
   return {
+    alreadySigned,
     enforceStageAssignment,
     isAssigned,
     matchedDelegatorId,
@@ -1136,7 +1238,7 @@ export async function resolveActiveDelegationsForDelegate(
   delegatorNameMap: Map<string, string>;
   rows: Row[];
 }> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = businessDate('Asia/Shanghai');
   const allRows = (await database
     .repository('erpApprovalDelegations')
     .findMany({
@@ -1155,21 +1257,7 @@ export async function resolveActiveDelegationsForDelegate(
   const delegatorIds = new Set(
     rows.map((d) => text(d.delegatorUserId)).filter(Boolean),
   );
-  const delegatorNameMap = new Map<string, string>();
-  if (delegatorIds.size > 0) {
-    const users = (await database
-      .repository('user')
-      .findMany({ limit: 500 })
-      .catch(() => [])) as unknown as Row[];
-    for (const u of users) {
-      const id = text(u.id);
-      if (!delegatorIds.has(id)) continue;
-      delegatorNameMap.set(
-        id,
-        text(u.name) || text(u.username) || text(u.email) || id,
-      );
-    }
-  }
+  const delegatorNameMap = await approvalUserNames(database, delegatorIds);
   return { delegatorIds, delegatorNameMap, rows };
 }
 
@@ -1185,6 +1273,8 @@ export async function enforceDirectApproveStageGate(
     entityId: string;
     actorUserId: string;
     actorName: string;
+    expectedStageId?: string;
+    decision?: 'approve' | 'reject';
     isSuperAdmin?: boolean;
     comment?: string | null;
     subjectId?: string | null;
@@ -1222,6 +1312,7 @@ export async function enforceDirectApproveStageGate(
     })
     .catch(() => null)) as Row | null;
   if (!instance) {
+    if (params.expectedStageId) throw stageChanged();
     return { intercepted: false, onBehalfOfUserId: null, onBehalfOfName: null };
   }
   const stages = parseJson<ApprovalStageState[]>(
@@ -1253,12 +1344,16 @@ export async function enforceDirectApproveStageGate(
     isSuperAdmin: callerIsSuperAdmin,
   });
 
+  assertStageVersion(stages[currentIdx], params.expectedStageId);
   const onBehalfOfUserId = evalRes.matchedDelegatorId;
   const onBehalfOfName = onBehalfOfUserId
     ? (delegatorNameMap.get(onBehalfOfUserId) ?? onBehalfOfUserId)
     : null;
 
-  if (evalRes.enforceStageAssignment && !evalRes.isAssigned) {
+  if (
+    evalRes.enforceStageAssignment &&
+    (!evalRes.isAssigned || instance.initiatorUserId === params.actorUserId)
+  ) {
     return {
       intercepted: true,
       denied: true,
@@ -1266,8 +1361,8 @@ export async function enforceDirectApproveStageGate(
     };
   }
 
-  if (evalRes.needsIntermediateAdvance) {
-    const adv = await onApprovalDecided(database, {
+  if (params.decision !== 'reject' && evalRes.needsIntermediateAdvance) {
+    const adv = await recordStageVote(database, instance, {
       domain: params.domain,
       entityId: params.entityId,
       subjectId: params.subjectId ?? (text(instance.subjectId) || null),
@@ -1304,6 +1399,7 @@ export async function enforceDirectApproveStageGate(
 export async function transferApprovalTask(
   database: DatabaseManager,
   params: {
+    expectedSnapshot?: string;
     domain: string;
     entityId: string;
     subjectId?: string | null;
@@ -1327,6 +1423,12 @@ export async function transferApprovalTask(
       filter: { domain: params.domain, entityId: params.entityId } as never,
     })
     .catch(() => null)) as Row | null;
+  if (
+    params.expectedSnapshot &&
+    (instance?.status !== 'pending' ||
+      instance.stagesSnapshotJson !== params.expectedSnapshot)
+  )
+    throw stageChanged();
 
   const instanceId = instance ? text(instance.id) : randomUUID();
   if (!instance) {
@@ -1373,15 +1475,24 @@ export async function transferApprovalTask(
           params.toUserId,
         ]),
       ];
+      stage.transferred = true;
+      stage.stageId = randomUUID();
       stage.approverUserIds = nextApprovers;
-      await database.repository('erpApprovalInstances').updateOne({
-        filter: { id: instanceId },
-        values: {
-          stagesSnapshotJson: JSON.stringify(stages),
-          currentApproverIdsJson: JSON.stringify(nextApprovers),
-          updatedAt: nowIso,
-        } as never,
-      });
+      const updated = await database
+        .repository('erpApprovalInstances')
+        .updateMany({
+          filter: {
+            id: instanceId,
+            status: 'pending',
+            stagesSnapshotJson: text(instance.stagesSnapshotJson),
+          },
+          values: {
+            stagesSnapshotJson: JSON.stringify(stages),
+            currentApproverIdsJson: JSON.stringify(remainingApprovers(stage)),
+            updatedAt: nowIso,
+          } as never,
+        });
+      if (updated.updatedCount !== 1) throw stageChanged();
     }
   }
 
@@ -1399,6 +1510,7 @@ export async function transferApprovalTask(
     entityId: params.entityId,
     code: params.code,
     title: params.title,
+    stageIndex: Number(instance?.currentStageIndex) || 0,
     action: 'transfer',
     actorUserId: params.actorUserId,
     actorName: params.actorName,
@@ -1453,6 +1565,7 @@ export async function transferApprovalTask(
 export async function addSignerToApprovalTask(
   database: DatabaseManager,
   params: {
+    expectedSnapshot?: string;
     domain: string;
     entityId: string;
     subjectId?: string | null;
@@ -1477,6 +1590,12 @@ export async function addSignerToApprovalTask(
       filter: { domain: params.domain, entityId: params.entityId } as never,
     })
     .catch(() => null)) as Row | null;
+  if (
+    params.expectedSnapshot &&
+    (existing?.status !== 'pending' ||
+      existing.stagesSnapshotJson !== params.expectedSnapshot)
+  )
+    throw stageChanged();
 
   let stages: ApprovalStageState[] = existing
     ? parseJson<ApprovalStageState[]>(existing.stagesSnapshotJson, [])
@@ -1493,6 +1612,7 @@ export async function addSignerToApprovalTask(
   const currentIdx = existing ? Number(existing.currentStageIndex) || 0 : 0;
 
   const newStage: ApprovalStageState = {
+    stageId: randomUUID(),
     stageIndex: 0,
     name: `${params.position === 'before' ? '前加签' : '后加签'}（${params.signerUserName}）`,
     mode: 'any',
@@ -1501,6 +1621,7 @@ export async function addSignerToApprovalTask(
     decisions: [],
   };
 
+  if (stages[currentIdx]) stages[currentIdx].stageId = randomUUID();
   if (params.position === 'before') {
     if (stages[currentIdx]) stages[currentIdx].status = 'waiting';
     stages.splice(currentIdx, 0, newStage);
@@ -1509,21 +1630,28 @@ export async function addSignerToApprovalTask(
   }
   stages = stages.map((s, idx) => ({ ...s, stageIndex: idx }));
 
-  const activeApprovers = stages[currentIdx]?.approverUserIds ?? [
-    params.signerUserId,
-  ];
+  const activeApprovers = stages[currentIdx]
+    ? remainingApprovers(stages[currentIdx])
+    : [params.signerUserId];
   const instanceId = existing ? text(existing.id) : randomUUID();
 
   if (existing) {
-    await database.repository('erpApprovalInstances').updateOne({
-      filter: { id: instanceId },
-      values: {
-        totalStages: stages.length,
-        stagesSnapshotJson: JSON.stringify(stages),
-        currentApproverIdsJson: JSON.stringify(activeApprovers),
-        updatedAt: nowIso,
-      } as never,
-    });
+    const updated = await database
+      .repository('erpApprovalInstances')
+      .updateMany({
+        filter: {
+          id: instanceId,
+          status: 'pending',
+          stagesSnapshotJson: text(existing.stagesSnapshotJson),
+        },
+        values: {
+          totalStages: stages.length,
+          stagesSnapshotJson: JSON.stringify(stages),
+          currentApproverIdsJson: JSON.stringify(activeApprovers),
+          updatedAt: nowIso,
+        } as never,
+      });
+    if (updated.updatedCount !== 1) throw stageChanged();
   } else {
     await database.repository('erpApprovalInstances').createOne({
       values: {
@@ -1555,7 +1683,7 @@ export async function addSignerToApprovalTask(
     entityId: params.entityId,
     code: params.code,
     title: params.title,
-    stageIndex: currentIdx,
+    stageIndex: currentIdx + (params.position === 'before' ? 0 : 1),
     stageName: newStage.name,
     action: 'add_signer',
     actorUserId: params.actorUserId,

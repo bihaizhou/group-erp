@@ -382,13 +382,33 @@ export class IssueRequestService {
           .repository('stockIssueFulfillments')
           .findMany({ filter: { issueRequestId: id }, limit: 10001 }),
         now = new Date();
-      let received = 0;
-      for (const row of fulfillments) {
+      // Warehouse posting locks the same header before fulfillment rows but
+      // can change the balance without changing the request's revision.
+      const pending = fulfillments.flatMap((row) => {
         const available =
           stockMicros(text(row.issuedQuantity)) -
           stockMicros(text(row.returnedQuantity)) -
           stockMicros(text(row.receivedQuantity ?? '0'));
-        if (available <= 0n) continue;
+        return available > 0n ? [{ row, available }] : [];
+      });
+      if (input.expectedLines) {
+        const expected = new Map(
+          input.expectedLines.map((line) => [
+            line.id,
+            stockMicros(line.quantity),
+          ]),
+        );
+        if (
+          pending.length !== input.expectedLines.length ||
+          pending.some(
+            ({ row, available }) => expected.get(text(row.id)) !== available,
+          )
+        )
+          return issueError('ISSUE_VERSION_CONFLICT', 'ABORTED');
+      }
+      if (!pending.length)
+        return issueError('ISSUE_NOTHING_TO_RECEIVE', 'FAILED_PRECONDITION');
+      for (const { row, available } of pending) {
         await c.repository('stockIssueFulfillments').updateOne({
           filter: { id: text(row.id), revision: Number(row.revision) },
           values: {
@@ -398,10 +418,7 @@ export class IssueRequestService {
             revision: Number(row.revision) + 1,
           },
         });
-        received += 1;
       }
-      if (!received)
-        return issueError('ISSUE_NOTHING_TO_RECEIVE', 'FAILED_PRECONDITION');
       await c.repository('materialIssueRequests').updateOne({
         filter: { id, revision: Number(before.revision) },
         values: {
@@ -1742,6 +1759,20 @@ export class IssueRequestService {
       ? normalizeParameterValues(issueRuleGroup, current.values)
       : json(issueRuleDefaults);
   }
+  private async checkCancellation(c: DatabaseConnection, id: string) {
+    const issued = await c.repository('stockIssueFulfillments').findMany({
+      filter: { issueRequestId: id },
+      limit: 10001,
+    });
+    if (
+      issued.some(
+        (line) =>
+          stockMicros(text(line.issuedQuantity)) >
+          stockMicros(text(line.returnedQuantity)),
+      )
+    )
+      return issueError('ISSUE_ALREADY_ISSUED', 'FAILED_PRECONDITION');
+  }
   async capabilities(
     id: string,
     actor: LifecycleActor,
@@ -1779,6 +1810,7 @@ export class IssueRequestService {
       string,
       { visible: boolean; enabled: boolean; reason: string | null }
     > = {};
+    let reservations: ReturnType<typeof guardIssueReservations> | undefined;
     for (const [action, states] of Object.entries(from)) {
       const grant = access[action];
       if (!grant) {
@@ -1819,6 +1851,11 @@ export class IssueRequestService {
             id,
           );
         }
+        if (action === 'revise' || action === 'cancel') {
+          reservations ??= guardIssueReservations(c, id);
+          await reservations;
+        }
+        if (action === 'cancel') await this.checkCancellation(c, id);
         if (action === 'submit') {
           await this.validateSubmission(c, row, actor, grant, true);
           await this.sourceHooks?.checkSubmission(
@@ -2038,20 +2075,8 @@ export class IssueRequestService {
       });
       return { reviewRound: Number(record.reviewRound) + 1 };
     }
-    if (operation === 'cancel') {
-      const issued = await c.repository('stockIssueFulfillments').findMany({
-        filter: { issueRequestId: text(record.id) },
-        limit: 10001,
-      });
-      if (
-        issued.some(
-          (row) =>
-            stockMicros(text(row.issuedQuantity)) >
-            stockMicros(text(row.returnedQuantity)),
-        )
-      )
-        return issueError('ISSUE_ALREADY_ISSUED', 'FAILED_PRECONDITION');
-    }
+    if (operation === 'cancel')
+      await this.checkCancellation(c, text(record.id));
     if (record.status === 'pending') {
       const task = await this.currentTask(c, record);
       if (operation === 'approve' || operation === 'return') {

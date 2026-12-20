@@ -1,3 +1,4 @@
+import { refreshApprovals } from '#lib/approval-refresh';
 import { useApiClient, ApiClientError } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -85,6 +86,7 @@ export function usePeopleError() {
 export function usePeopleRefresh() {
   const cache = useQueryClient();
   return async (row?: Row, kind?: Kind) => {
+    refreshApprovals(cache);
     if (row && kind) {
       cache.setQueryData(['people-record', kind, row.id], { data: row });
       // Mutation responses are compact rows. Reload workflow actions/history and derived staffing before returning.

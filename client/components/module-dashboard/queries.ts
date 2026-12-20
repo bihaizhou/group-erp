@@ -1,9 +1,11 @@
+import { useReadIdentity } from '#hooks/use-read-identity';
 import { useApiClient } from '@nocobase/app-client';
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 
 type DashboardQuery = Record<string, string | number>;
 type CountResponse = { meta?: { total?: number } };
-type ListEnvelope<T> = { data: T[] | { data: T[] } };
+type DashboardPage<T> = CountResponse & { data: T[] };
+type ListEnvelope<T> = DashboardPage<T> | { data: DashboardPage<T> };
 
 /** Countable records behind a module dashboard, independent of the page that renders them. */
 const keyFor = (module: string, ...parts: unknown[]) => [
@@ -24,8 +26,9 @@ export function useDashboardCount(
   enabled = true,
 ) {
   const api = useApiClient();
+  const { identity, ready } = useReadIdentity();
   return useQuery({
-    queryKey: keyFor(module, 'count', key, path, query),
+    queryKey: keyFor(module, 'count', key, path, query, identity),
     queryFn: ({ signal }) =>
       api.request<CountResponse>({
         path,
@@ -33,7 +36,7 @@ export function useDashboardCount(
         signal,
       }),
     select: (payload) => payload.meta?.total ?? 0,
-    enabled,
+    enabled: ready && enabled,
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -53,8 +56,9 @@ export function useDashboardList<T>(
   shape: 'flat' | 'nested' = 'flat',
 ) {
   const api = useApiClient();
-  return useQuery({
-    queryKey: keyFor(module, 'list', key, path, query, shape),
+  const { identity, ready } = useReadIdentity();
+  const result = useQuery({
+    queryKey: keyFor(module, 'list', key, path, query, shape, identity),
     queryFn: async ({ signal }) => {
       const payload = await api.request<ListEnvelope<T>>({
         path,
@@ -62,14 +66,24 @@ export function useDashboardList<T>(
         signal,
       });
       return shape === 'nested'
-        ? (payload.data as { data: T[] }).data
-        : (payload.data as T[]);
+        ? (payload.data as DashboardPage<T>)
+        : (payload as DashboardPage<T>);
     },
-    enabled,
+    enabled: ready && enabled,
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
+  // Read totals from the same authorized page as the rows. A filtered
+  // statistic still needs its own count if the list uses different filters.
+  return {
+    data: result.data?.data,
+    total: result.data?.meta?.total,
+    isPending: result.isPending,
+    isLoading: result.isLoading,
+    isError: result.isError,
+    refetch: result.refetch,
+  };
 }
 
 /** Refresh every card of a dashboard in one pass. */

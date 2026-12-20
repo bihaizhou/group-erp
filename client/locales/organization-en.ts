@@ -171,6 +171,7 @@ export const org = {
     approved: 'Approved. It will apply on its effective date.',
     awaitingApproval: 'Awaiting approval',
     ready: 'Ready to apply',
+    failed: 'Failed to apply',
   },
   statusTitle: '{{action}} "{{name}}"?',
   disableConsequence:
@@ -366,13 +367,19 @@ export const erp = {
   noModulesTitle: 'No business modules assigned yet',
   noModulesDescription:
     'Your account currently has no position-based business menus. Contact your plant HR or system administrator if you need access to production, warehouse, procurement, or HSE modules.',
+  dailyTasks: 'Frequent tasks',
+  approvalsFailed: 'Unable to load your pending approvals.',
   quickActionsTitle: 'Daily Quick Actions',
-  quickActionsDescription: 'High-frequency workspaces matched to your role permissions.',
+  quickActionsDescription:
+    'High-frequency workspaces matched to your role permissions.',
   approvalsTitle: 'My Pending Approvals',
-  approvalsDescription: 'Unified entry to every approval queue assigned to your role.',
+  approvalsDescription:
+    'Unified entry to every approval queue assigned to your role.',
   settingsTitle: 'System Settings',
-  settingsDescription: 'Manage users, permission sets, position mappings, and review workflows.',
-  settingsBoundary: 'Centralized administration for accounts, roles, and company approval rules.',
+  settingsDescription:
+    'Manage users, permission sets, position mappings, and review workflows.',
+  settingsBoundary:
+    'Centralized administration for accounts, roles, and company approval rules.',
   openSettings: 'Open system settings',
   shortcut: {
     weighbills: 'Raw Slag Weighbills',
@@ -380,6 +387,10 @@ export const erp = {
     shiftReview: 'Shift Report Review',
     productionSetup: 'Production Line Setup',
     equipment: 'Equipment & Maintenance',
+    inbounds: 'Inbound documents',
+    outbounds: 'Outbound documents',
+    downtime: 'Downtime records',
+    materialRequests: 'Material requests',
     draftInbounds: 'Draft Inbounds to Post',
     draftOutbounds: 'Draft Outbounds to Post',
     inventory: 'Inventory Ledger',

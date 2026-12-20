@@ -87,6 +87,12 @@ for (const [area, domain] of [
     cache.setQueryData(copy, original);
     cache.setQueryData(rows, { data: [original.data] });
     cache.setQueryData(other, original);
+    const lifecycle = [
+      ['approval-timeline', domain, 'request-1'],
+      ['unified-approvals-pending'],
+      ['unified-approvals-initiated'],
+    ];
+    for (const key of lifecycle) cache.setQueryData(key, { status: 'pending' });
     expect(cache.getQueryData(listEdit)).toBeUndefined();
     expect(cache.getQueryData(view)).toEqual(original);
 
@@ -99,6 +105,7 @@ for (const [area, domain] of [
     try {
       await invalidateDemandQueries(cache, domain);
       expect(read).not.toHaveBeenCalled();
+      for (const key of lifecycle) expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
       for (const key of [view, edit, copy, rows]) {
         expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
       }

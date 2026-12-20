@@ -25,7 +25,12 @@ type Payment = {
   requestKey: string;
 };
 
-async function renderCollections(mode: 'registered' | 'lost' | 'unconfirmed') {
+type PaymentScenario = 'registered' | 'lost' | 'unconfirmed';
+
+async function renderLedger(
+  mode: PaymentScenario,
+  access?: 'finance' | 'sales' | 'pageOnly',
+) {
   const calls: Payment[] = [];
   const path = 'sales/receivables/receivable';
   const history =
@@ -62,11 +67,41 @@ async function renderCollections(mode: 'registered' | 'lost' | 'unconfirmed') {
       },
       fetch: answerApi((request) => {
         if (request.path === 'authorization/permissions')
-          return { data: { unrestricted: true, permissions: [] } };
+          return {
+            data: {
+              unrestricted: !access,
+              permissions: [
+                {
+                  resource: { type: 'settings', id: 'finance' },
+                  actions: ['manage'],
+                },
+                ...(access === 'pageOnly' || access === 'sales'
+                  ? [
+                      {
+                        resource: { type: 'page', id: 'sales-orders' },
+                        actions: ['access'],
+                      },
+                    ]
+                  : []),
+                ...(access === 'sales'
+                  ? [
+                      {
+                        resource: { type: 'composite', id: 'sales.orders' },
+                        actions: ['read'],
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          };
         if (request.path === 'page-field-visibility/effective')
           return { data: { configured: false, visible: [], writable: [] } };
         const row = {
           id: 'receivable',
+          orderId: 'order',
+          order: { code: 'SO-100' },
+          documentId: 'shipment',
+          document: { code: 'WH-100' },
           customer: { name: 'Customer' },
           status: history.length ? 'partially_paid' : 'open',
           priced: true,
@@ -97,6 +132,11 @@ async function renderCollections(mode: 'registered' | 'lost' | 'unconfirmed') {
     name: copy.registerPayment,
   });
   await waitFor(() => expect(register).toBeEnabled());
+  return { user, register, calls, view };
+}
+
+async function renderCollections(mode: PaymentScenario) {
+  const { user, register, calls, view } = await renderLedger(mode);
   await user.click(register);
   const dialog = within(
     await screen.findByRole('dialog', { name: copy.registerPayment }),
@@ -108,6 +148,29 @@ async function renderCollections(mode: 'registered' | 'lost' | 'unconfirmed') {
   await user.type(amount, '200.00');
   return { user, calls, view, dialog, save, reference };
 }
+
+it.each(['finance', 'sales', 'pageOnly'] as const)(
+  'only links to readable source ledgers (%s)',
+  async (access) => {
+    const { calls } = await renderLedger('registered', access);
+    const details = within(
+      screen.getByRole('dialog', { name: copy.detailTitle }),
+    );
+    expect(details.getByText('WH-100').closest('a')).toBeNull();
+    expect(
+      document.querySelector('a[href*="/warehouse/outbounds/"]'),
+    ).toBeNull();
+    if (access === 'sales')
+      expect(
+        await details.findByRole('link', { name: 'SO-100' }),
+      ).toHaveAttribute(
+        'href',
+        '/functions/sales/orders/order?subjectId=company',
+      );
+    else expect(details.getByText('SO-100').closest('a')).toBeNull();
+    expect(calls).toHaveLength(0);
+  },
+);
 
 it('requires a receipt, shows the original after reload and allows a separate same-value receipt', async () => {
   const { user, calls, dialog, save, reference } =

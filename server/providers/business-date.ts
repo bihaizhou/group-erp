@@ -1,14 +1,36 @@
+// Reuse the ICU formatter, never the formatted date. Each call still uses
+// the supplied instant, including at midnight and daylight saving changes.
+function businessFormatter(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+) {
+  const byZone = new Map<string, Intl.DateTimeFormat>();
+  return (timeZone: string) => {
+    const existing = byZone.get(timeZone);
+    if (existing) return existing;
+    const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+    if (byZone.size >= 16) byZone.delete(byZone.keys().next().value!);
+    byZone.set(timeZone, formatter);
+    return formatter;
+  };
+}
+
+const dateFormatter = businessFormatter('en-CA', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const hourFormatter = businessFormatter('en-US', {
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
 /** Civil business dates must not depend on the server's OS or a visitor's timezone. */
 export function businessDate(
   timeZone = 'Asia/Shanghai',
   at = new Date(),
 ): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(at);
+  const parts = dateFormatter(timeZone).formatToParts(at);
   const value = (type: string) =>
     parts.find((part) => part.type === type)!.value;
   return `${value('year')}-${value('month')}-${value('day')}`;
@@ -19,12 +41,7 @@ export function businessHour(
   timeZone = 'Asia/Shanghai',
   at = new Date(),
 ): number {
-  const hour = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour: '2-digit',
-    hourCycle: 'h23',
-  }).format(at);
-  return Number(hour);
+  return Number(hourFormatter(timeZone).format(at));
 }
 
 /** The production shift in progress: 08:00-20:00 is the day shift. */

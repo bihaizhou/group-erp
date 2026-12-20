@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useApiClient, useSubmission, useToaster } from '@nocobase/app-client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
@@ -9,12 +10,13 @@ import {
   ArrowUpFromLine,
   Boxes,
   ChartNoAxesCombined,
-  CheckCircle2,
+  ArrowRightLeft,
   ClipboardCheck,
   ClipboardList,
   Clock,
   Coins,
   FileCheck2,
+  RefreshCw,
   PackageSearch,
   Scale,
   Settings,
@@ -26,6 +28,8 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
+import { MobileWorkbench } from './mobile-workbench.js';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import {
@@ -34,7 +38,6 @@ import {
   CardTitle,
   CardDescription,
   CardContent,
-  CardFooter,
 } from '#components/ui/card';
 import {
   Dialog,
@@ -45,26 +48,18 @@ import {
 } from '#components/ui/dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+import { Textarea } from '#components/ui/textarea';
 import { nativeSelectClass } from '#components/native-controls';
 import { StatusBadge } from '#components/status-badge';
-import { ExecutivePulseStrip } from '#components/module-charts';
+import { ExecutivePulseStrip } from '#components/executive-pulse-strip';
 import { businessDate } from '#lib/business-date';
-import {
-  accessKey,
-  useModuleAccess,
-} from '../../hooks/use-module-access.js';
+import { refreshApprovals } from '#lib/approval-refresh';
+import { accessKey, useModuleAccess } from '../../hooks/use-module-access.js';
 import {
   homeChecks,
   homeModules,
   type AccessCheck,
 } from '../../modules/catalog.js';
-
-const boundaryKeys: Record<string, string> = {
-  organization: 'erp.organizationBoundary',
-  hr: 'erp.hrBoundary',
-  functions: 'erp.functionsBoundary',
-  settings: 'erp.settingsBoundary',
-};
 
 type ShortcutItem = {
   id: string;
@@ -88,7 +83,13 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: ChartNoAxesCombined,
     check: page('operations-overview'),
   },
-  {id:'issues',labelKey:'handoff.issues',to:'/functions/operations/issues',icon:ShieldAlert,check:page('operations-issues')},
+  {
+    id: 'issues',
+    labelKey: 'handoff.issues',
+    to: '/functions/operations/issues',
+    icon: ShieldAlert,
+    check: page('operations-issues'),
+  },
   {
     id: 'financeOverview',
     labelKey: 'erp.shortcut.financeOverview',
@@ -125,16 +126,16 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     check: page('production-shift-reports'),
   },
   {
-    id: 'draftInbounds',
-    labelKey: 'erp.shortcut.draftInbounds',
-    to: '/functions/warehouse/inbounds?status=draft',
+    id: 'inbounds',
+    labelKey: 'erp.shortcut.inbounds',
+    to: '/functions/warehouse/inbounds',
     icon: ArrowDownToLine,
     check: page('warehouse-inbounds'),
   },
   {
-    id: 'draftOutbounds',
-    labelKey: 'erp.shortcut.draftOutbounds',
-    to: '/functions/warehouse/outbounds?status=draft',
+    id: 'outbounds',
+    labelKey: 'erp.shortcut.outbounds',
+    to: '/functions/warehouse/outbounds',
     icon: ArrowUpFromLine,
     check: page('warehouse-outbounds'),
   },
@@ -145,7 +146,13 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: Boxes,
     check: page('warehouse-inventory'),
   },
-  { id: 'counts',labelKey:'handoff.counts',to:'/functions/warehouse/counts',icon:Boxes,check:page('warehouse-counts') },
+  {
+    id: 'counts',
+    labelKey: 'handoff.counts',
+    to: '/functions/warehouse/counts',
+    icon: Boxes,
+    check: page('warehouse-counts'),
+  },
   {
     id: 'purchaseRequests',
     labelKey: 'erp.shortcut.purchaseRequests',
@@ -188,9 +195,27 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: ShieldAlert,
     check: page('hse-hazards'),
   },
-  { id: 'inspections',labelKey:'handoff.inspections',to:'/functions/hse/inspections',icon:ShieldAlert,check:page('hse-inspections') },
-  { id: 'permits',labelKey:'handoff.permits',to:'/functions/hse/work-permits',icon:ShieldAlert,check:page('hse-work-permits') },
-  { id: 'certificates',labelKey:'handoff.certificates',to:'/functions/hse/certificates',icon:ShieldAlert,check:page('hse-certificates') },
+  {
+    id: 'inspections',
+    labelKey: 'handoff.inspections',
+    to: '/functions/hse/inspections',
+    icon: ShieldAlert,
+    check: page('hse-inspections'),
+  },
+  {
+    id: 'permits',
+    labelKey: 'handoff.permits',
+    to: '/functions/hse/work-permits',
+    icon: ShieldAlert,
+    check: page('hse-work-permits'),
+  },
+  {
+    id: 'certificates',
+    labelKey: 'handoff.certificates',
+    to: '/functions/hse/certificates',
+    icon: ShieldAlert,
+    check: page('hse-certificates'),
+  },
   {
     id: 'equipment',
     labelKey: 'erp.shortcut.equipment',
@@ -212,10 +237,34 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: UsersRound,
     check: page('people-changes'),
   },
-  {id:'evaluate',labelKey:'handoff.evaluate',to:'/human-resources/evaluations',icon:UsersRound,check:page('people-evaluations')},
-  {id:'plan',labelKey:'handoff.plan',to:'/human-resources/workforcePlans',icon:UsersRound,check:page('people-workforcePlans')},
-  { id: 'people',labelKey:'handoff.people',to:'/functions/personnel/employees',icon:UsersRound,check:page('people-employees') },
-  { id: 'requests',labelKey:'handoff.requests',to:'/functions/warehouse/materials/requests',icon:PackageSearch,check:page('warehouse-material-requests') },
+  {
+    id: 'evaluate',
+    labelKey: 'handoff.evaluate',
+    to: '/human-resources/evaluations',
+    icon: UsersRound,
+    check: page('people-evaluations'),
+  },
+  {
+    id: 'plan',
+    labelKey: 'handoff.plan',
+    to: '/human-resources/workforcePlans',
+    icon: UsersRound,
+    check: page('people-workforcePlans'),
+  },
+  {
+    id: 'people',
+    labelKey: 'handoff.people',
+    to: '/functions/personnel/employees',
+    icon: UsersRound,
+    check: page('people-employees'),
+  },
+  {
+    id: 'requests',
+    labelKey: 'handoff.requests',
+    to: '/functions/warehouse/materials/requests',
+    icon: PackageSearch,
+    check: page('warehouse-material-requests'),
+  },
   {
     id: 'materials',
     labelKey: 'erp.shortcut.materials',
@@ -223,7 +272,55 @@ const dailyShortcuts: readonly ShortcutItem[] = [
     icon: PackageSearch,
     check: page('warehouse-materials'),
   },
-  { id: 'history',labelKey:'handoff.history',to:'/organization/history',icon:Settings,check:page('organization-history') },
+  {
+    id: 'transfers',
+    labelKey: 'enterprise.inbox.domain.transfer',
+    to: '/functions/warehouse/transfers',
+    icon: ArrowRightLeft,
+    check: page('warehouse-transfers'),
+  },
+  {
+    id: 'corrective',
+    labelKey: 'enterprise.mobileNav.tasks.hse-actions',
+    to: '/functions/hse/actions',
+    icon: ClipboardCheck,
+    check: page('hse-actions'),
+  },
+  {
+    id: 'suppliers',
+    labelKey: 'procurement.suppliers',
+    to: '/functions/procurement/suppliers',
+    icon: UsersRound,
+    check: page('procurement-suppliers'),
+  },
+  {
+    id: 'customers',
+    labelKey: 'customers.customers',
+    to: '/functions/sales/customers',
+    icon: UsersRound,
+    check: page('sales-customers'),
+  },
+  {
+    id: 'overtime',
+    labelKey: 'enterprise.inbox.domain.overtime',
+    to: '/functions/production/overtime',
+    icon: Clock,
+    check: page('production-overtime'),
+  },
+  {
+    id: 'downtime',
+    labelKey: 'erp.shortcut.downtime',
+    to: '/functions/production/downtime',
+    icon: Clock,
+    check: page('production-downtime'),
+  },
+  {
+    id: 'history',
+    labelKey: 'handoff.history',
+    to: '/organization/history',
+    icon: Settings,
+    check: page('organization-history'),
+  },
   {
     id: 'positionPermissions',
     labelKey: 'erp.shortcut.positionPermissions',
@@ -245,20 +342,12 @@ const settingsCheck = (id: string, action: string): AccessCheck => ({
   action,
 });
 
-const allHomeChecks: readonly AccessCheck[] = [
-  ...homeChecks,
-  ...dailyShortcuts.map((s) => s.check),
-  page('hse-work-permits'),
+const reviewChecks = [
   page('people-approvals'),
-  page('warehouse-transfers'),
-  page('warehouse-counts'),
-  settingsCheck('users', 'read'),
-  settingsCheck('authorization.permission-sets', 'read'),
   settingsCheck('hse', 'approve'),
   settingsCheck('assets', 'approve'),
   settingsCheck('production', 'approve'),
   settingsCheck('organization', 'approve'),
-  page('production-overtime'),
   composite('procurement.requests', 'review'),
   composite('procurement.orders', 'review'),
   composite('requisitions.requests', 'review'),
@@ -268,10 +357,121 @@ const allHomeChecks: readonly AccessCheck[] = [
   composite('warehouse.counts', 'review'),
 ];
 
+const allHomeChecks: readonly AccessCheck[] = [
+  ...homeChecks,
+  ...dailyShortcuts.map((s) => s.check),
+  ...reviewChecks,
+  settingsCheck('users', 'read'),
+  settingsCheck('authorization.permission-sets', 'read'),
+  settingsCheck('production', 'report'),
+  settingsCheck('production', 'manage'),
+  settingsCheck('hse', 'manage'),
+  settingsCheck('operations', 'manage'),
+  composite('warehouse.documents', 'create'),
+  composite('sales.orders', 'create'),
+  composite('materials.requests', 'review'),
+  composite('procurement.orders', 'create'),
+];
+
+// A multi-role account keeps every authorized page. Only the first row changes.
+function dailyFocus(has: (check: AccessCheck) => boolean) {
+  if (has(page('operations-overview')))
+    return [
+      'operationsOverview',
+      'issues',
+      'shiftReview',
+      'financeOverview',
+      'salesReceivables',
+      'hseHazards',
+    ];
+  if (has(composite('warehouse.documents', 'create')))
+    return [
+      'inbounds',
+      'outbounds',
+      'inventory',
+      'transfers',
+      'counts',
+      'weighbills',
+    ];
+  if (has(composite('sales.orders', 'create')))
+    return [
+      'salesOrders',
+      'customers',
+      'priceLists',
+      'salesReceivables',
+      'inventory',
+    ];
+  if (has(composite('procurement.orders', 'create')))
+    return [
+      'purchaseOrders',
+      'purchaseRequests',
+      'suppliers',
+      'requests',
+      'materials',
+    ];
+  if (
+    has(page('production-equipment')) &&
+    has(settingsCheck('production', 'approve'))
+  )
+    return [
+      'shiftReview',
+      'equipment',
+      'downtime',
+      'shiftEntry',
+      'overtime',
+      'financeOverview',
+      'purchaseRequests',
+      'requisitions',
+    ];
+  if (has(page('production-report')))
+    return [
+      'shiftEntry',
+      'requisitions',
+      'purchaseRequests',
+      'hseHazards',
+      'overtime',
+      'weighbills',
+    ];
+  if (has(page('finance-overview')))
+    return ['financeOverview', 'salesReceivables', 'weighbills'];
+  if (has(page('position-permissions')))
+    return ['positionPermissions', 'history'];
+  if (has(page('people-overview')))
+    return ['plan', 'evaluate', 'people', 'personnelChanges', 'history'];
+  if (has(page('people-changes')))
+    return ['personnelChanges', 'people', 'plan'];
+  if (has(settingsCheck('hse', 'manage')))
+    return [
+      'hseHazards',
+      'corrective',
+      'inspections',
+      'permits',
+      'certificates',
+    ];
+  if (has(page('warehouse-material-requests')))
+    return [
+      'requests',
+      'materials',
+      'purchaseRequests',
+      'suppliers',
+      'customers',
+    ];
+  return [];
+}
+
 export default function HomePage() {
+  const mobile = useMobileWorkspace();
   const { t, i18n } = useTranslation();
   const api = useApiClient();
   const toast = useToaster();
+  const { session } = useAuthentication();
+  const employeeAccount = session?.user.id;
+  const overtimeSubmission = useSubmission({
+    scope: `${employeeAccount}:account/ess/overtime`,
+  });
+  const hazardSubmission = useSubmission({
+    scope: `${employeeAccount}:account/ess/hazard`,
+  });
   const queryClient = useQueryClient();
   const { allowed, isPending } = useModuleAccess(allHomeChecks);
   const [essOvertimeOpen, setEssOvertimeOpen] = useState(false);
@@ -291,138 +491,8 @@ export default function HomePage() {
   const [essHazardDesc, setEssHazardDesc] = useState('');
   const has = (check: AccessCheck) => allowed.has(accessKey(check));
 
-  // Unified pending-approval capability checks driven via useModuleAccess so Plant GMs / Approvers never hunt across 8 menus.
-  const canReviewPr = has(composite('procurement.requests', 'review'));
-  const canReviewPo = has(composite('procurement.orders', 'review'));
-  const canReviewReq = has(composite('requisitions.requests', 'review'));
-  const canReviewSo = has(composite('sales.orders', 'review'));
-  const canReviewStock = has(composite('warehouse.documents', 'review'));
-  const canReviewTransfer = has(composite('warehouse.transfers', 'review'));
-  const canReviewCount = has(composite('warehouse.counts', 'review'));
-  const canApproveHse = has(settingsCheck('hse', 'approve'));
-  const canApproveAsset = has(settingsCheck('assets', 'approve'));
-  const canApproveProd = has(settingsCheck('production', 'approve'));
-  const canApproveOrg = has(settingsCheck('organization', 'approve'));
-  const canApprovePersonnel = has(page('people-approvals'));
-
-  const approvalLinks = [
-    canReviewPr && allowed.has(accessKey(page('procurement-requests')))
-      ? {
-          id: 'reviewPr',
-          domain: 'pr',
-          label: t('erp.shortcut.reviewPr'),
-          to: '/functions/procurement/requests?status=pending',
-        }
-      : null,
-    canReviewPo && allowed.has(accessKey(page('procurement-orders')))
-      ? {
-          id: 'reviewPo',
-          domain: 'po',
-          label: t('erp.shortcut.reviewPo'),
-          to: '/functions/procurement/orders?status=pending',
-        }
-      : null,
-    canReviewReq && allowed.has(accessKey(page('requisitions-requests')))
-      ? {
-          id: 'reviewReq',
-          domain: 'requisition',
-          label: t('erp.shortcut.reviewReq'),
-          to: '/functions/requisitions/requests?status=pending',
-        }
-      : null,
-    canReviewSo && allowed.has(accessKey(page('sales-orders')))
-      ? {
-          id: 'reviewSo',
-          domain: 'so',
-          label: t('erp.shortcut.reviewSo'),
-          to: '/functions/sales/orders?status=pending',
-        }
-      : null,
-    canReviewStock && allowed.has(accessKey(page('warehouse-inbounds')))
-      ? {
-          id: 'reviewInbounds',
-          domain: 'inbound',
-          label: t('erp.shortcut.reviewInbounds'),
-          to: '/functions/warehouse/inbounds?status=pending',
-        }
-      : null,
-    canReviewStock && allowed.has(accessKey(page('warehouse-outbounds')))
-      ? {
-          id: 'reviewOutbounds',
-          domain: 'outbound',
-          label: t('erp.shortcut.reviewOutbounds'),
-          to: '/functions/warehouse/outbounds?status=pending',
-        }
-      : null,
-    canReviewTransfer && allowed.has(accessKey(page('warehouse-transfers')))
-      ? {
-          id: 'reviewTransfers',
-          domain: 'transfer',
-          label: t('erp.shortcut.reviewTransfers'),
-          to: '/functions/warehouse/transfers?status=pending',
-        }
-      : null,
-    canReviewCount && allowed.has(accessKey(page('warehouse-counts')))
-      ? {
-          id: 'reviewCounts',
-          domain: 'count',
-          label: t('erp.shortcut.reviewCounts'),
-          to: '/functions/warehouse/counts?status=pending',
-        }
-      : null,
-    canApproveHse && allowed.has(accessKey(page('hse-work-permits')))
-      ? {
-          id: 'reviewPermits',
-          domain: 'hse_permit',
-          label: t('erp.shortcut.reviewPermits'),
-          to: '/functions/hse/work-permits?status=submitted',
-        }
-      : null,
-    canApproveAsset && allowed.has(accessKey(page('people-assets')))
-      ? {
-          id: 'reviewAssets',
-          domain: 'asset_scrap',
-          label: t('erp.shortcut.reviewAssets'),
-          to: '/functions/assets',
-        }
-      : null,
-    canApproveProd && allowed.has(accessKey(page('production-shift-reports')))
-      ? {
-          id: 'reviewShiftReports',
-          domain: 'shift_report',
-          label: t('enterprise.inbox.domain.shift_report'),
-          to: '/functions/production/shift-reports',
-        }
-      : null,
-    canApproveProd && allowed.has(accessKey(page('production-overtime')))
-      ? {
-          id: 'reviewOvertime',
-          domain: 'overtime',
-          label: t('enterprise.inbox.domain.overtime'),
-          to: '/functions/production/overtime',
-        }
-      : null,
-    canApproveOrg
-      ? {
-          id: 'reviewOrgChange',
-          domain: 'org_change',
-          label: t('enterprise.inbox.domain.org_change'),
-          to: '/inbox?tab=approvals&domain=org_change',
-        }
-      : null,
-    canApprovePersonnel
-      ? {
-          id: 'reviewPersonnel',
-          domain: 'people_change',
-          label: t('erp.shortcut.reviewPersonnel'),
-          to: '/functions/personnel/approvals',
-        }
-      : null,
-  ].filter(
-    (x): x is { id: string; domain: string; label: string; to: string } =>
-      x !== null,
-  );
-
+  const canReview = reviewChecks.some(has);
+  const showOperations = has(page('operations-overview'));
   // Single aggregated query replaces 11+ per-module count requests & includes delegated/transferred tasks
   const unifiedPending = useQuery({
     retry: false,
@@ -430,17 +500,15 @@ export default function HomePage() {
     enabled: !isPending,
     queryKey: ['unified-approvals-pending'],
     queryFn: ({ signal }) =>
-      api
-        .request<{
-          data?: {
-            total?: number;
-            countsByDomain?: Record<string, number>;
-          };
-        }>({
-          path: 'approvals/pending',
-          signal,
-        })
-        .catch(() => null),
+      api.request<{
+        data?: {
+          total?: number;
+          countsByDomain?: Record<string, number>;
+        };
+      }>({
+        path: 'approvals/pending',
+        signal,
+      }),
   });
   const unifiedPayload =
     unifiedPending.data?.data && !Array.isArray(unifiedPending.data.data)
@@ -490,60 +558,103 @@ export default function HomePage() {
     retry: false,
     staleTime: 60_000,
     enabled: !isPending && modules.length === 0,
-    queryKey: ['account-profile-summary'],
+    queryKey: ['account-profile-summary', employeeAccount],
     queryFn: ({ signal }) =>
-      api
-        .request<{
-          data?: {
-            employee?: {
-              code?: string;
-              name?: string;
-              companyName?: string | null;
-              unitName?: string | null;
-              positionName?: string | null;
-            } | null;
-            myAssetsCount?: number;
-            myAssets?: {
-              id: string;
-              code: string;
-              name: string;
-              category: string;
-              location: string;
-              status: string;
-            }[];
-            recentInitiated?: {
-              id: string;
-              domain: string;
-              code: string;
-              title: string;
-              status: string;
-              detailUrl: string;
-              createdAt: string;
-            }[];
-            dingtalkBound?: boolean;
-          };
-        }>({ path: 'account/profile-summary', signal })
-        .catch(() => null),
+      api.request<{
+        data?: {
+          employee?: {
+            code?: string;
+            name?: string;
+            companyName?: string | null;
+            unitName?: string | null;
+            positionName?: string | null;
+          } | null;
+          myAssetsCount?: number;
+          myAssets?: {
+            id: string;
+            code: string;
+            name: string;
+            category: string;
+            location: string;
+            status: string;
+          }[];
+          recentInitiated?: {
+            id: string;
+            domain: string;
+            code: string;
+            title: string;
+            status: string;
+            detailUrl: string;
+            createdAt: string;
+          }[];
+          dingtalkBound?: boolean;
+        };
+      }>({ path: 'account/profile-summary', signal }),
   });
   const essProfile =
     profileQuery.data?.data && !Array.isArray(profileQuery.data.data)
       ? profileQuery.data.data
       : null;
 
+  const profileFeedback = profileQuery.isPending ? (
+    <p role='status'>{t('listFeedback.loading')}</p>
+  ) : profileQuery.isError || !essProfile ? (
+    <div className='flex flex-wrap items-center gap-3'>
+      <p role='alert' className='text-sm'>
+        {t('enterprise.ess.profileUnavailable')}
+      </p>
+      <Button
+        variant='outline'
+        className='min-h-11'
+        disabled={profileQuery.isFetching}
+        onClick={() => void profileQuery.refetch()}
+      >
+        {t('enterprise.mobileNav.retry')}
+      </Button>
+    </div>
+  ) : null;
+
+  // Start a fresh form only on an explicit open. Failed submissions stay
+  // editable with the employee's original input.
+  const openOvertime = () => {
+    if (overtimeSubmission.pending) return setEssOvertimeOpen(true);
+    setEssOtDate(businessDate());
+    setEssOtHours('2');
+    setEssOtType('weekday');
+    setEssOtComp('comp_off');
+    setEssOtReason('');
+    setEssOvertimeOpen(true);
+  };
+  const openHazard = () => {
+    if (hazardSubmission.pending) return setEssHazardOpen(true);
+    setEssHazardLoc(essProfile?.employee?.unitName ?? '');
+    setEssHazardLevel('general');
+    setEssHazardDesc('');
+    setEssHazardOpen(true);
+  };
+
   const submitEssOvertime = useMutation({
+    retry: false,
     mutationFn: () =>
-      api.request<{ data: { id: string; requestNo: string } }>({
-        path: 'account/ess/overtime',
-        method: 'POST',
-        json: {
+      overtimeSubmission.run(
+        {
           businessDate: essOtDate,
           hours: Number(essOtHours),
           type: essOtType,
           compensation: essOtComp,
           reason: essOtReason.trim(),
         },
-      }),
+        (key, signal, json) =>
+          api.request<{ data: { id: string; requestNo: string } }>({
+            path: 'account/ess/overtime',
+            method: 'POST',
+            headers: { 'Idempotency-Key': key },
+            signal,
+            json,
+          }),
+      ),
     onSuccess: (res) => {
+      if (!res) return;
       toast.show({
         type: 'success',
         title: t('enterprise.ess.overtimeSubmitted', {
@@ -551,44 +662,54 @@ export default function HomePage() {
         }),
       });
       setEssOvertimeOpen(false);
-      setEssOtReason('');
-      void queryClient.invalidateQueries({
-        queryKey: ['account-profile-summary'],
-      });
+      refreshApprovals(queryClient);
     },
     onError: (err) => {
       toast.show({
         type: 'error',
-        title: err instanceof Error ? err.message : String(err),
+        title: overtimeSubmission.pending
+          ? t('enterprise.ess.unconfirmed')
+          : err instanceof Error
+            ? err.message
+            : String(err),
       });
     },
   });
 
   const submitEssHazard = useMutation({
+    retry: false,
     mutationFn: () =>
-      api.request<{ data: { id: string } }>({
-        path: 'account/ess/hazard',
-        method: 'POST',
-        json: {
+      hazardSubmission.run(
+        {
           location: essHazardLoc.trim(),
           level: essHazardLevel,
           description: essHazardDesc.trim(),
         },
-      }),
-    onSuccess: () => {
+        (key, signal, json) =>
+          api.request<{ data: { id: string } }>({
+            path: 'account/ess/hazard',
+            method: 'POST',
+            headers: { 'Idempotency-Key': key },
+            signal,
+            json,
+          }),
+      ),
+    onSuccess: (res) => {
+      if (!res) return;
       toast.show({
         type: 'success',
         title: t('enterprise.ess.hazardSubmitted'),
       });
       setEssHazardOpen(false);
-      setEssHazardLoc('');
-      setEssHazardDesc('');
-      setEssHazardLevel('general');
     },
     onError: (err) => {
       toast.show({
         type: 'error',
-        title: err instanceof Error ? err.message : String(err),
+        title: hazardSubmission.pending
+          ? t('enterprise.ess.unconfirmed')
+          : err instanceof Error
+            ? err.message
+            : String(err),
       });
     },
   });
@@ -601,18 +722,355 @@ export default function HomePage() {
 
   const handleEssHazard = (e: FormEvent) => {
     e.preventDefault();
-    if (submitEssHazard.isPending || essHazardLoc.trim().length < 2 || essHazardDesc.trim().length < 4) return;
+    if (
+      submitEssHazard.isPending ||
+      essHazardLoc.trim().length < 2 ||
+      essHazardDesc.trim().length < 4
+    )
+      return;
     submitEssHazard.mutate();
   };
 
-  const [expanded,setExpanded]=useState(false);
-  const shortcuts = dailyShortcuts.filter((item) =>
-    allowed.has(accessKey(item.check)),
+  const [expanded, setExpanded] = useState(false);
+  const focus = dailyFocus(has);
+  const rank = (id: string) => {
+    const index = focus.indexOf(id);
+    return index < 0 ? focus.length : index;
+  };
+  const shortcuts = dailyShortcuts
+    .filter((item) => has(item.check))
+    .sort((a, b) => rank(a.id) - rank(b.id));
+  const shortcutLabel = (item: ShortcutItem) => {
+    if (
+      item.id === 'requests' &&
+      !has(composite('materials.requests', 'review'))
+    )
+      return t('erp.shortcut.materialRequests');
+    if (item.id === 'overtime' && has(settingsCheck('production', 'approve')))
+      return t('enterprise.mobileNav.tasks.production-overtime');
+    if (
+      item.id === 'weighbills' &&
+      !has(settingsCheck('production', 'report')) &&
+      !has(settingsCheck('production', 'manage'))
+    )
+      return t('enterprise.mobileNav.read.production-weighbills');
+    if (
+      item.id === 'shiftReview' &&
+      !has(settingsCheck('production', 'approve'))
+    )
+      return t('enterprise.inbox.domain.shift_report');
+    if (item.id === 'issues' && !has(settingsCheck('operations', 'manage')))
+      return t('enterprise.mobileNav.read.operations-issues');
+    return t(item.labelKey);
+  };
+  const pendingQueues = Object.entries(pendingByDomain)
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  const dialogs = (
+    <>
+      {/* Self-Service Overtime Dialog */}
+      <Dialog
+        open={essOvertimeOpen}
+        onOpenChange={(open) => {
+          if (!submitEssOvertime.isPending) setEssOvertimeOpen(open);
+        }}
+      >
+        <DialogContent showCloseButton={!submitEssOvertime.isPending}>
+          <DialogHeader>
+            <DialogTitle>{t('enterprise.ess.quickOvertime')}</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={handleEssOvertime}
+            aria-busy={submitEssOvertime.isPending}
+          >
+            {overtimeSubmission.pending && !submitEssOvertime.isPending && (
+              <p role='alert' className='mb-3 text-sm'>
+                {t('enterprise.ess.unconfirmed')}
+              </p>
+            )}
+            <fieldset
+              disabled={submitEssOvertime.isPending}
+              className='min-w-0 space-y-3'
+            >
+              <div className='grid gap-3 sm:grid-cols-2'>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.overtimeDate')}
+                  </span>
+                  <Input
+                    type='date'
+                    value={essOtDate}
+                    onChange={(e) => setEssOtDate(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.overtimeHours')}
+                  </span>
+                  <Input
+                    type='number'
+                    step='0.5'
+                    min='0.5'
+                    max='16'
+                    value={essOtHours}
+                    onChange={(e) => setEssOtHours(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.overtimeType')}
+                  </span>
+                  <select
+                    value={essOtType}
+                    onChange={(e) =>
+                      setEssOtType(
+                        e.target.value as 'weekday' | 'weekend' | 'holiday',
+                      )
+                    }
+                    className={nativeSelectClass}
+                  >
+                    <option value='weekday'>
+                      {t('enterprise.ess.overtimeWeekday')}
+                    </option>
+                    <option value='weekend'>
+                      {t('enterprise.ess.overtimeWeekend')}
+                    </option>
+                    <option value='holiday'>
+                      {t('enterprise.ess.overtimeHoliday')}
+                    </option>
+                  </select>
+                </label>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.overtimeComp')}
+                  </span>
+                  <select
+                    value={essOtComp}
+                    onChange={(e) =>
+                      setEssOtComp(e.target.value as 'comp_off' | 'pay')
+                    }
+                    className={nativeSelectClass}
+                  >
+                    <option value='comp_off'>
+                      {t('enterprise.ess.overtimeCompOff')}
+                    </option>
+                    <option value='pay'>
+                      {t('enterprise.ess.overtimeCompPay')}
+                    </option>
+                  </select>
+                </label>
+              </div>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.overtimeReason')}
+                </span>
+                <Textarea
+                  rows={3}
+                  minLength={2}
+                  maxLength={500}
+                  value={essOtReason}
+                  onChange={(e) => setEssOtReason(e.target.value)}
+                  required
+                  className='max-h-36 min-h-20'
+                />
+              </label>
+            </fieldset>
+            <DialogFooter className='mt-4'>
+              <Button
+                type='button'
+                variant='outline'
+                disabled={submitEssOvertime.isPending}
+                onClick={() => setEssOvertimeOpen(false)}
+              >
+                {t('enterprise.inbox.cancelAction')}
+              </Button>
+              <Button
+                type='submit'
+                disabled={
+                  submitEssOvertime.isPending || essOtReason.trim().length < 2
+                }
+              >
+                {t('enterprise.inbox.confirmAction')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Self-Service Safety Hazard Dialog */}
+      <Dialog
+        open={essHazardOpen}
+        onOpenChange={(open) => {
+          if (!submitEssHazard.isPending) setEssHazardOpen(open);
+        }}
+      >
+        <DialogContent showCloseButton={!submitEssHazard.isPending}>
+          <DialogHeader>
+            <DialogTitle>{t('enterprise.ess.quickHazard')}</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={handleEssHazard}
+            aria-busy={submitEssHazard.isPending}
+          >
+            {hazardSubmission.pending && !submitEssHazard.isPending && (
+              <p role='alert' className='mb-3 text-sm'>
+                {t('enterprise.ess.unconfirmed')}
+              </p>
+            )}
+            <fieldset
+              disabled={submitEssHazard.isPending}
+              className='min-w-0 space-y-3'
+            >
+              {essProfile?.employee?.unitName && !essHazardLoc.trim() && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() =>
+                    setEssHazardLoc(essProfile.employee?.unitName ?? '')
+                  }
+                >
+                  {t('handoff.selfLocation')} · {essProfile.employee.unitName}
+                </Button>
+              )}
+              <div className='grid gap-3 sm:grid-cols-2'>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.hazardLocation')}
+                  </span>
+                  <Input
+                    minLength={2}
+                    maxLength={200}
+                    value={essHazardLoc}
+                    onChange={(e) => setEssHazardLoc(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className='grid gap-1 text-sm'>
+                  <span className='text-muted-foreground'>
+                    {t('enterprise.ess.hazardLevel')}
+                  </span>
+                  <select
+                    value={essHazardLevel}
+                    onChange={(e) =>
+                      setEssHazardLevel(e.target.value as 'general' | 'major')
+                    }
+                    className={nativeSelectClass}
+                  >
+                    <option value='general'>
+                      {t('enterprise.ess.hazardGeneral')}
+                    </option>
+                    <option value='major'>
+                      {t('enterprise.ess.hazardMajor')}
+                    </option>
+                  </select>
+                </label>
+              </div>
+              <label className='grid gap-1 text-sm'>
+                <span className='text-muted-foreground'>
+                  {t('enterprise.ess.hazardDesc')}
+                </span>
+                <Textarea
+                  rows={3}
+                  minLength={4}
+                  maxLength={1000}
+                  value={essHazardDesc}
+                  onChange={(e) => setEssHazardDesc(e.target.value)}
+                  required
+                  className='max-h-36 min-h-20'
+                />
+              </label>
+            </fieldset>
+            <DialogFooter className='mt-4'>
+              <Button
+                type='button'
+                variant='outline'
+                disabled={submitEssHazard.isPending}
+                onClick={() => setEssHazardOpen(false)}
+              >
+                {t('enterprise.inbox.cancelAction')}
+              </Button>
+              <Button
+                type='submit'
+                disabled={
+                  submitEssHazard.isPending ||
+                  essHazardLoc.trim().length < 2 ||
+                  essHazardDesc.trim().length < 4
+                }
+              >
+                {t('enterprise.inbox.confirmAction')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
+
+  if (mobile) {
+    return (
+      <>
+        <MobileWorkbench
+          count={unifiedPayload?.total}
+          pendingError={unifiedPending.isError}
+          pendingByDomain={pendingByDomain}
+          reviewer={canReview}
+          selfService={!isPending && modules.length === 0 && !profileFeedback && Boolean(essProfile?.employee)}
+          profileFeedback={isPending || modules.length ? null : profileFeedback ?? (
+            !essProfile?.employee && <p className='text-sm'>{t('enterprise.ess.unassigned')}</p>
+          )}
+          overtime={openOvertime}
+          hazard={openHazard}
+        />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <PageContainer className='max-w-6xl'>
-      <PageHeader title={t('erp.title')} description={t('erp.description')} />
+      <PageHeader
+        title={t('erp.title')}
+        actions={
+          !isPending && modules.length > 0 ? (
+            <>
+              <Button
+                size='sm'
+                variant='outline'
+                nativeButton={false}
+                render={<Link to='/inbox?tab=approvals&view=initiated' />}
+              >
+                {t('enterprise.inbox.viewInitiated')}
+              </Button>
+              {canReview && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to='/inbox?tab=approvals&view=processed' />}
+                >
+                  {t('enterprise.inbox.viewProcessed')}
+                </Button>
+              )}
+              {canReview && !unifiedPendingTotal && !unifiedPending.isError && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to='/inbox?tab=approvals' />}
+                >
+                  <FileCheck2 />
+                  {t('enterprise.inbox.tabApprovals')}
+                  {unifiedPayload && <span className='tabular-nums'>0</span>}
+                </Button>
+              )}
+            </>
+          ) : null
+        }
+      />
       {!isPending && modules.length === 0 ? (
         <Card className='mb-4'>
           <CardHeader>
@@ -620,7 +1078,7 @@ export default function HomePage() {
             <CardDescription>{t('enterprise.ess.description')}</CardDescription>
           </CardHeader>
           <CardContent className='space-y-4'>
-            {essProfile?.employee ? (
+            {profileFeedback ? profileFeedback : essProfile?.employee ? (
               <>
                 <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
                   <div className='rounded-lg border p-3'>
@@ -633,7 +1091,8 @@ export default function HomePage() {
                   </div>
                   <div className='rounded-lg border p-3'>
                     <div className='text-xs text-muted-foreground'>
-                      {t('enterprise.ess.unit')} / {t('enterprise.ess.position')}
+                      {t('enterprise.ess.unit')} /{' '}
+                      {t('enterprise.ess.position')}
                     </div>
                     <div className='mt-1 font-medium'>
                       {[
@@ -673,7 +1132,7 @@ export default function HomePage() {
                   <Button
                     type='button'
                     size='sm'
-                    onClick={() => setEssOvertimeOpen(true)}
+                    onClick={openOvertime}
                   >
                     <Clock className='size-3.5' />
                     {t('enterprise.ess.quickOvertime')}
@@ -682,10 +1141,7 @@ export default function HomePage() {
                     type='button'
                     size='sm'
                     variant='outline'
-                    onClick={() => {
-                      if (!essHazardLoc.trim()) setEssHazardLoc(essProfile.employee?.unitName ?? '');
-                      setEssHazardOpen(true);
-                    }}
+                    onClick={openHazard}
                   >
                     <ShieldAlert className='size-3.5' />
                     {t('enterprise.ess.quickHazard')}
@@ -783,9 +1239,9 @@ export default function HomePage() {
                               </StatusBadge>
                               <span className='text-[11px] text-muted-foreground'>
                                 {item.createdAt
-                                  ? new Date(
-                                      item.createdAt,
-                                    ).toLocaleDateString(i18n.language)
+                                  ? new Date(item.createdAt).toLocaleDateString(
+                                      i18n.language,
+                                    )
                                   : ''}
                               </span>
                             </div>
@@ -819,303 +1275,139 @@ export default function HomePage() {
         </Card>
       ) : null}
 
-      {/* Self-Service Overtime Dialog */}
-      <Dialog open={essOvertimeOpen} onOpenChange={setEssOvertimeOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('enterprise.ess.quickOvertime')}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleEssOvertime} className='space-y-3'>
-            <div className='grid gap-3 sm:grid-cols-2'>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.overtimeDate')}
-                </span>
-                <Input
-                  type='date'
-                  value={essOtDate}
-                  onChange={(e) => setEssOtDate(e.target.value)}
-                  required
-                />
-              </label>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.overtimeHours')}
-                </span>
-                <Input
-                  type='number'
-                  step='0.5'
-                  min='0.5'
-                  max='16'
-                  value={essOtHours}
-                  onChange={(e) => setEssOtHours(e.target.value)}
-                  required
-                />
-              </label>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.overtimeType')}
-                </span>
-                <select
-                  value={essOtType}
-                  onChange={(e) =>
-                    setEssOtType(
-                      e.target.value as 'weekday' | 'weekend' | 'holiday',
-                    )
-                  }
-                  className={nativeSelectClass}
-                >
-                  <option value='weekday'>
-                    {t('enterprise.ess.overtimeWeekday')}
-                  </option>
-                  <option value='weekend'>
-                    {t('enterprise.ess.overtimeWeekend')}
-                  </option>
-                  <option value='holiday'>
-                    {t('enterprise.ess.overtimeHoliday')}
-                  </option>
-                </select>
-              </label>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.overtimeComp')}
-                </span>
-                <select
-                  value={essOtComp}
-                  onChange={(e) =>
-                    setEssOtComp(e.target.value as 'comp_off' | 'pay')
-                  }
-                  className={nativeSelectClass}
-                >
-                  <option value='comp_off'>
-                    {t('enterprise.ess.overtimeCompOff')}
-                  </option>
-                  <option value='pay'>
-                    {t('enterprise.ess.overtimeCompPay')}
-                  </option>
-                </select>
-              </label>
-            </div>
-            <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>
-                {t('enterprise.ess.overtimeReason')}
-              </span>
-              <textarea
-                rows={3}
-                minLength={2} maxLength={500}
-                value={essOtReason}
-                onChange={(e) => setEssOtReason(e.target.value)}
-                required
-                className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
-              />
-            </label>
-            <DialogFooter>
-              <Button
-                type='button'
-                variant='outline'
-                onClick={() => setEssOvertimeOpen(false)}
-              >
-                {t('enterprise.inbox.cancelAction')}
-              </Button>
-              <Button type='submit' disabled={submitEssOvertime.isPending || essOtReason.trim().length < 2}>
-                {t('enterprise.inbox.confirmAction')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Self-Service Safety Hazard Dialog */}
-      <Dialog open={essHazardOpen} onOpenChange={setEssHazardOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('enterprise.ess.quickHazard')}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleEssHazard} className='space-y-3'>
-            {essProfile?.employee?.unitName && !essHazardLoc.trim() && <Button type='button' variant='outline' size='sm' onClick={()=>setEssHazardLoc(essProfile.employee?.unitName??'')}>
-              {t('handoff.selfLocation')} · {essProfile.employee.unitName}
-            </Button>}
-            <div className='grid gap-3 sm:grid-cols-2'>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.hazardLocation')}
-                </span>
-                <Input
-                  minLength={2} maxLength={200}
-                  value={essHazardLoc}
-                  onChange={(e) => setEssHazardLoc(e.target.value)}
-                  required
-                />
-              </label>
-              <label className='grid gap-1 text-sm'>
-                <span className='text-muted-foreground'>
-                  {t('enterprise.ess.hazardLevel')}
-                </span>
-                <select
-                  value={essHazardLevel}
-                  onChange={(e) =>
-                    setEssHazardLevel(e.target.value as 'general' | 'major')
-                  }
-                  className={nativeSelectClass}
-                >
-                  <option value='general'>
-                    {t('enterprise.ess.hazardGeneral')}
-                  </option>
-                  <option value='major'>
-                    {t('enterprise.ess.hazardMajor')}
-                  </option>
-                </select>
-              </label>
-            </div>
-            <label className='grid gap-1 text-sm'>
-              <span className='text-muted-foreground'>
-                {t('enterprise.ess.hazardDesc')}
-              </span>
-              <textarea
-                rows={3}
-                minLength={4} maxLength={1000}
-                value={essHazardDesc}
-                onChange={(e) => setEssHazardDesc(e.target.value)}
-                required
-                className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
-              />
-            </label>
-            <DialogFooter>
-              <Button
-                type='button'
-                variant='outline'
-                onClick={() => setEssHazardOpen(false)}
-              >
-                {t('enterprise.inbox.cancelAction')}
-              </Button>
-              <Button type='submit' disabled={submitEssHazard.isPending || essHazardLoc.trim().length < 2 || essHazardDesc.trim().length < 4}>
-                {t('enterprise.inbox.confirmAction')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <ExecutivePulseStrip
-        enabled={
-          !isPending &&
-          (has(page('operations-overview')) || has(page('finance-overview')))
-        }
-      />
-
-      {approvalLinks.length > 0 || unifiedPendingTotal > 0 ? (
-        <Card className='mb-4'>
-          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2 pb-3'>
-            <div>
-              <CardTitle className='flex items-center gap-2 text-base'>
-                <FileCheck2 className='size-4 text-primary' />
-                {t('erp.approvalsTitle')}
-                {unifiedPendingTotal > 0 ? (
-                  <StatusBadge tone='warning' size='sm'>
-                    {unifiedPendingTotal}
-                  </StatusBadge>
-                ) : null}
-              </CardTitle>
-              <CardDescription>{t('erp.approvalsDescription')}</CardDescription>
-            </div>
+      {dialogs}
+      {unifiedPending.isError ? (
+        <div
+          role='alert'
+          className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm'
+        >
+          {t('erp.approvalsFailed')}
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => void unifiedPending.refetch()}
+            disabled={unifiedPending.isFetching}
+          >
+            <RefreshCw />
+            {t('enterprise.mobileNav.retry')}
+          </Button>
+        </div>
+      ) : unifiedPendingTotal > 0 ? (
+        <Card className='border-primary/20'>
+          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+            <CardTitle className='flex items-center gap-2'>
+              <FileCheck2 className='size-4 text-primary' />
+              {t('enterprise.inbox.tabApprovals')}
+              <StatusBadge tone='warning'>{unifiedPendingTotal}</StatusBadge>
+            </CardTitle>
             <Button
               size='sm'
               nativeButton={false}
               render={<Link to='/inbox?tab=approvals' />}
             >
-              {t('enterprise.inbox.tabApprovals')}
-              <ArrowRight className='size-3.5' />
+              {t('dashboard.viewAll')}
+              <ArrowRight />
             </Button>
           </CardHeader>
-          {approvalLinks.length > 0 ? (
+          {pendingQueues.length > 0 && (
             <CardContent className='flex flex-wrap gap-2'>
-              {[...approvalLinks].sort((a,b)=>(pendingByDomain[b.domain]??0)-(pendingByDomain[a.domain]??0)).map((item) => {
-                const count = pendingByDomain[item.domain];
+              {pendingQueues.map(([domain, count]) => (
+                <Button
+                  key={domain}
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={
+                        '/inbox?tab=approvals&view=pending&domain=' +
+                        encodeURIComponent(domain)
+                      }
+                    />
+                  }
+                >
+                  {t(('enterprise.inbox.domain.' + domain) as never, {
+                    defaultValue: t('enterprise.inbox.tabApprovals'),
+                  })}
+                  <span className='font-semibold text-primary tabular-nums'>
+                    {count}
+                  </span>
+                </Button>
+              ))}
+            </CardContent>
+          )}
+        </Card>
+      ) : null}
+      <ExecutivePulseStrip enabled={!isPending && showOperations} />
+
+      {shortcuts.length > 0 ? (
+        <Card>
+          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+            <CardTitle>{t('erp.dailyTasks')}</CardTitle>
+            {shortcuts.length > 6 && (
+              <Button
+                size='sm'
+                variant='ghost'
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded
+                  ? t('handoff.less')
+                  : t('handoff.more', { num: shortcuts.length })}
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent
+            className={
+              shortcuts.length === 1
+                ? 'grid gap-2'
+                : shortcuts.length < 3
+                  ? 'grid gap-2 sm:grid-cols-2'
+                  : 'grid gap-2 sm:grid-cols-2 lg:grid-cols-3'
+            }
+          >
+            {(expanded ? shortcuts : shortcuts.slice(0, 6)).map(
+              (item, index) => {
+                const Icon = item.icon;
                 return (
                   <Button
                     key={item.id}
-                    variant='outline'
-                    size='sm'
+                    variant={
+                      index === 0 && !showOperations && !unifiedPendingTotal
+                        ? 'default'
+                        : 'outline'
+                    }
+                    className='h-auto justify-between gap-2 px-3 py-3 text-left whitespace-normal'
                     nativeButton={false}
                     render={<Link to={item.to} />}
                   >
-                    <CheckCircle2 className='size-3.5 text-primary' />
-                    {item.label}
-                    {typeof count === 'number' ? (
-                      <StatusBadge
-                        size='sm'
-                        tone={count > 0 ? 'warning' : 'neutral'}
-                        className='ml-1 px-1.5 tabular-nums'
-                      >
-                        {count}
-                      </StatusBadge>
-                    ) : null}
+                    <span className='flex min-w-0 items-center gap-2'>
+                      <Icon className='size-4 shrink-0' />
+                      <span>{shortcutLabel(item)}</span>
+                    </span>
+                    <ArrowRight className='size-3.5 shrink-0 opacity-75' />
                   </Button>
                 );
-              })}
-            </CardContent>
-          ) : null}
-        </Card>
-      ) : null}
-
-      {shortcuts.length > 0 ? (
-        <Card className='mb-4'>
-          <CardHeader className='pb-3'>
-            <CardTitle className='text-base'>
-              {t('erp.quickActionsTitle')}
-              {shortcuts.length>6 && <Button size='sm' variant='ghost' className='ml-2' aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?t('handoff.less'):t('handoff.more',{num:shortcuts.length})}</Button>}
-            </CardTitle>
-            <CardDescription>
-              {t('erp.quickActionsDescription')}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className='grid gap-2 sm:grid-cols-2 lg:grid-cols-4'>
-            {(expanded ? shortcuts : shortcuts.slice(0,6)).map((item) => {
-              const Icon = item.icon;
-              return (
-                <Button
-                  key={item.id}
-                  variant='outline'
-                  className='h-auto justify-between px-3 py-2.5 font-normal'
-                  nativeButton={false}
-                  render={<Link to={item.to} />}
-                >
-                  <span className='flex min-w-0 items-center gap-2'>
-                    <Icon className='size-4 shrink-0 text-primary' />
-                    <span className='truncate'>{t(item.labelKey)}</span>
-                  </span>
-                  <ArrowRight className='size-3.5 shrink-0 text-muted-foreground' />
-                </Button>
-              );
-            })}
+              },
+            )}
           </CardContent>
         </Card>
       ) : null}
 
       {modules.length > 0 ? (
-        <div className='grid gap-4 md:grid-cols-2'>
+        <div className='grid gap-3'>
           {modules.map((module) => {
             const Icon = module.icon;
             return (
-              <Card key={module.id} className='flex flex-col'>
-                <CardHeader>
-                  <div className='mb-2 flex items-center justify-between gap-2'>
-                    <Icon className='size-5 text-primary' />
-                    <StatusBadge tone='success'>
-                      {t('erp.available')}
-                    </StatusBadge>
+              <Card key={module.id} size='sm'>
+                <CardContent className='flex flex-wrap items-center justify-between gap-3'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <Icon className='size-4 shrink-0 text-primary' />
+                    <CardTitle>{t(module.titleKey)}</CardTitle>
                   </div>
-                  <CardTitle>{t(module.titleKey)}</CardTitle>
-                  <CardDescription>{t(module.descriptionKey)}</CardDescription>
-                </CardHeader>
-                <CardContent className='flex-1'>
-                  <p className='text-sm text-muted-foreground'>
-                    {t(boundaryKeys[module.id] ?? 'erp.functionsBoundary')}
-                  </p>
-                </CardContent>
-                {module.path && module.can ? (
-                  <CardFooter>
+                  {module.path && module.can && (
                     <Button
+                      size='sm'
+                      variant='outline'
                       nativeButton={false}
                       render={<Link to={module.path} />}
                     >
@@ -1130,8 +1422,8 @@ export default function HomePage() {
                       )}
                       <ArrowRight />
                     </Button>
-                  </CardFooter>
-                ) : null}
+                  )}
+                </CardContent>
               </Card>
             );
           })}

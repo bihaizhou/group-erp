@@ -221,9 +221,7 @@ export default function HseWorkPermitsPage() {
       setTransition(null);
       toast.show({
         type: 'success',
-        title: doneAction
-          ? t(`hse.permitAction.${doneAction}`)
-          : t('hse.save'),
+        title: doneAction ? t(`hse.permitAction.${doneAction}`) : t('hse.save'),
       });
       void queryClient.invalidateQueries({ queryKey: ['hse-work-permits'] });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
@@ -368,7 +366,9 @@ export default function HseWorkPermitsPage() {
           </>
         }
       />
-      <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      {options.isSuccess && (
+        <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>

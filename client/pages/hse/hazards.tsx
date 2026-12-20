@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Download, Plus, ShieldAlert, X } from 'lucide-react';
@@ -64,7 +66,7 @@ const suggestedDueAt = (level: string, baseDate = businessDate()) =>
 const emptyForm = () => ({
   subjectId: '',
   unitId: '',
-  source: 'employee_report',
+  source: 'report',
   level: 'general',
   description: '',
   location: '',
@@ -78,6 +80,7 @@ const emptyForm = () => ({
 
 export default function HseHazardsPage() {
   const { t, i18n } = useTranslation();
+  const { session } = useAuthentication();
   const api = useApiClient();
   const toaster = useToaster();
   const queryClient = useQueryClient();
@@ -190,13 +193,18 @@ export default function HseHazardsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const { can: canOpenActions } = useCan({
+    resource: { type: 'page', id: 'hse-actions' },
+    action: 'access',
+  });
+  const formOpen = open && (canManage || canReport);
   const currentEmployeeId = options.data?.data.currentEmployeeId ?? '';
   const activeCompany = (options.data?.data.subjects ?? []).find(
     (s) => s.id === (form.subjectId || subjectId),
   );
   const inspectionsQuery = useQuery({
     retry: false,
-    enabled: open && form.source === 'inspection',
+    enabled: formOpen && form.source === 'inspection',
     queryKey: ['hse-inspections-picker', form.subjectId || subjectId],
     queryFn: ({ signal }) =>
       api.request<HsePage<HseInspection>>({
@@ -271,7 +279,8 @@ export default function HseHazardsPage() {
             '',
           dueAt: form.dueAt || null,
           rectification: form.rectification,
-          sourceRef: form.sourceRef.trim() || null,
+          sourceRef:
+            form.source === 'inspection' ? form.sourceRef.trim() : null,
           inspectorId: form.inspectorId || null,
         },
       });
@@ -308,6 +317,14 @@ export default function HseHazardsPage() {
       playErrorFeedback();
     },
   });
+  const cancelCreate = () => {
+    if (create.isPending) return;
+    setOpen(false);
+    setPendingPhotos([]);
+    setValidationError('');
+    create.reset();
+    clearPrefillParams();
+  };
   const advance = useMutation({
     retry: false,
     mutationFn: () => {
@@ -329,7 +346,12 @@ export default function HseHazardsPage() {
       playSuccessFeedback();
       setTransition(null);
       invalidate();
-      toaster.show({ type: 'success', title: t('hse.save') });
+      toaster.show({
+        type: 'success',
+        title: t('hse.hazardUpdated', {
+          action: t(`hse.action.${transition?.action}`),
+        }),
+      });
     },
     onError: () => {
       playErrorFeedback();
@@ -339,6 +361,7 @@ export default function HseHazardsPage() {
     row: HseHazard,
     action: 'startRectification' | 'submitVerification' | 'verify' | 'return',
   ) => {
+    advance.reset();
     setRectification(row.rectification ?? '');
     setNote('');
     setOwnerId(row.ownerId ?? '');
@@ -378,6 +401,9 @@ export default function HseHazardsPage() {
     if (!entry) return '—';
     return `${t(`hse.action.${entry.action}`)} · ${new Date(entry.at).toLocaleDateString(i18n.language)}`;
   };
+  const lastStep = transition?.row.history?.at(-1);
+  const deciding =
+    transition?.action === 'verify' || transition?.action === 'return';
   const rows = list.data?.data ?? [];
   const total = list.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / 20));
@@ -387,7 +413,15 @@ export default function HseHazardsPage() {
     <PageContainer>
       <PageHeader
         title={t('hse.hazards')}
-        description={t('hse.hazardsDescription')}
+        description={
+          canManage
+            ? t('hse.hazardsDescription')
+            : canApprove
+              ? t('hse.hazardReviewHint')
+              : canReport
+                ? t('hse.hazardReportHint')
+                : t('hse.hazardReadHint')
+        }
         actions={
           <>
             <HseRefresh
@@ -429,11 +463,13 @@ export default function HseHazardsPage() {
           </>
         }
       />
-      <ReadOnlyNotice
-        canManage={canManage || canReport}
-        canApprove={canApprove}
-      />
-      <div className='flex flex-wrap items-end gap-3'>
+      {options.isSuccess && (
+        <ReadOnlyNotice
+          canManage={canManage || canReport}
+          canApprove={canApprove}
+        />
+      )}
+      <div className='grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>
           <select
@@ -511,15 +547,17 @@ export default function HseHazardsPage() {
                     <TableCell>{t(`hse.hazardLevel.${row.level}`)}</TableCell>
                   )}
                   {showField('description') && (
-                    <TableCell className='max-w-72 truncate'>
+                    <TableCell className='min-w-36 max-w-60 whitespace-normal wrap-anywhere'>
                       {row.description}
                     </TableCell>
                   )}
                   {showField('location') && (
-                    <TableCell>{row.location}</TableCell>
+                    <TableCell className='max-w-36 whitespace-normal wrap-anywhere'>
+                      {row.location}
+                    </TableCell>
                   )}
                   {showField('ownerName') && (
-                    <TableCell>
+                    <TableCell className='max-w-32 whitespace-normal wrap-anywhere'>
                       {row.ownerId ? row.ownerName : t('hse.pendingAssignment')}
                     </TableCell>
                   )}
@@ -548,11 +586,11 @@ export default function HseHazardsPage() {
                       <HseStatus status={row.status} />
                     </TableCell>
                   )}
-                  <TableCell className='text-xs text-muted-foreground'>
+                  <TableCell className='text-xs whitespace-normal text-muted-foreground'>
                     {lastAction(row)}
                   </TableCell>
                   <TableCell className='whitespace-nowrap text-right'>
-                    <div className='inline-flex items-center justify-end gap-1'>
+                    <div className='flex flex-wrap items-center gap-1 sm:min-w-44 sm:justify-end'>
                       <Button
                         size='sm'
                         variant='ghost'
@@ -565,7 +603,9 @@ export default function HseHazardsPage() {
                         scopeId={row.id}
                         canWrite={canManage || canReport}
                       />
-                      {row.status !== 'closed' && (canManage || canReport) ? (
+                      {row.status !== 'closed' &&
+                      canOpenActions &&
+                      (canManage || canReport) ? (
                         <Button
                           size='sm'
                           variant='ghost'
@@ -601,13 +641,20 @@ export default function HseHazardsPage() {
                         </Button>
                       ) : row.status === 'verifying' && canApprove ? (
                         <>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            onClick={() => openTransition(row, 'verify')}
-                          >
-                            {t('hse.closeHazard')}
-                          </Button>
+                          {row.rectifiedBy &&
+                          row.rectifiedBy === session?.user.id ? (
+                            <span className='text-xs whitespace-normal text-muted-foreground'>
+                              {t('hse.awaitingOtherVerifier')}
+                            </span>
+                          ) : (
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              onClick={() => openTransition(row, 'verify')}
+                            >
+                              {t('hse.closeHazard')}
+                            </Button>
+                          )}
                           <Button
                             size='sm'
                             variant='outline'
@@ -667,13 +714,12 @@ export default function HseHazardsPage() {
         </div>
       )}
       <Dialog
-        open={open}
+        open={formOpen}
         onOpenChange={(nextOpen) => {
-          setOpen(nextOpen);
-          if (!nextOpen) clearPrefillParams();
+          if (!nextOpen) cancelCreate();
         }}
       >
-        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-2xl'>
+        <DialogContent className='max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-hidden p-4 sm:max-w-2xl sm:p-6'>
           <DialogHeader>
             <DialogTitle>{t('hse.createHazard')}</DialogTitle>
             <DialogDescription className='space-y-1.5'>
@@ -685,51 +731,48 @@ export default function HseHazardsPage() {
               ) : null}
             </DialogDescription>
           </DialogHeader>
-          <div className='grid gap-4'>
-            <div className='grid gap-2 sm:grid-cols-2'>
+          <div className='-mx-1 grid min-h-0 min-w-0 gap-3 overflow-y-auto px-1 py-1 [&_label]:min-w-0'>
+            <div className='grid gap-3 sm:grid-cols-2'>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.unit')}</span>
-                <HseSelect
-                  value={form.unitId}
-                  onChange={(value) => set('unitId', value)}
-                  options={units}
-                  placeholder={t('hse.optional')}
+                <span>{t('hse.fields.location')} *</span>
+                <Input
+                  value={form.location}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('location', event.target.value);
+                  }}
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.source')}</span>
+                <span>{t('hse.fields.owner')} *</span>
                 <HseSelect
-                  value={form.source}
-                  onChange={(value) => set('source', value)}
-                  options={hazardSourceKeys.map((key) => ({
-                    id: key,
-                    name: t(`hse.hazardSource.${key}`),
-                  }))}
+                  value={form.ownerId}
+                  onChange={(value) => {
+                    setValidationError('');
+                    const employee = employees.find((e) => e.id === value);
+                    setForm((current) => ({
+                      ...current,
+                      ownerId: value,
+                      unitId: current.unitId || employee?.unitId || '',
+                    }));
+                  }}
+                  options={employees}
+                  placeholder={t('hse.selectOwner')}
                 />
               </label>
-              {form.source === 'inspection' ? (
-                <label className='grid gap-1.5 text-sm'>
-                  <span>{t('hse.fields.sourceRef')}</span>
-                  <select
-                    className={nativeSelectClass}
-                    value={form.sourceRef}
-                    onChange={(event) => set('sourceRef', event.target.value)}
-                  >
-                    <option value=''>{t('hse.selectInspection')}</option>
-                    {form.sourceRef &&
-                    !inspectionOptions.some(
-                      (item) => item.id === form.sourceRef,
-                    ) ? (
-                      <option value={form.sourceRef}>{form.sourceRef}</option>
-                    ) : null}
-                    {inspectionOptions.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {`${t(`hse.inspectionType.${item.type}`)} · ${item.plannedAt} · ${item.inspectorName || item.id.slice(0, 8)}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
+            </div>
+            <label className='grid gap-1.5 text-sm'>
+              <span>{t('hse.fields.description')} *</span>
+              <Textarea
+                rows={3}
+                value={form.description}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('description', event.target.value);
+                }}
+              />
+            </label>
+            <div className='grid gap-3 grid-cols-2'>
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.level')}</span>
                 <HseSelect
@@ -757,81 +800,52 @@ export default function HseHazardsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.location')} *</span>
-                <Input
-                  value={form.location}
-                  onChange={(event) => {
-                    setValidationError('');
-                    set('location', event.target.value);
-                  }}
-                />
-              </label>
-              <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.discoveredAt')} *</span>
-                <Input
-                  type='date'
-                  value={form.discoveredAt}
-                  onChange={(event) => set('discoveredAt', event.target.value)}
-                />
-              </label>
-              <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.owner')} *</span>
+                <span>{t('hse.fields.source')}</span>
                 <HseSelect
-                  value={form.ownerId}
-                  onChange={(value) => {
-                    setValidationError('');
-                    const employee = employees.find((e) => e.id === value);
+                  value={form.source}
+                  onChange={(value) =>
                     setForm((current) => ({
                       ...current,
-                      ownerId: value,
-                      unitId: current.unitId || employee?.unitId || '',
-                    }));
-                  }}
-                  options={employees}
-                  placeholder={t('hse.selectOwner')}
-                />
-              </label>
-              {showField('dueAt') && (
-                <label className='grid gap-1.5 text-sm'>
-                  <span>{t('hse.fields.dueAt')}</span>
-                  <Input
-                    type='date'
-                    value={form.dueAt}
-                    onChange={(event) => set('dueAt', event.target.value)}
-                  />
-                </label>
-              )}
-              <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.inspector')}</span>
-                <HseSelect
-                  value={form.inspectorId}
-                  onChange={(value) => set('inspectorId', value)}
-                  options={employees}
-                  placeholder={t('hse.selectInspector')}
+                      source: value,
+                      sourceRef: '',
+                    }))
+                  }
+                  options={hazardSourceKeys.map((key) => ({
+                    id: key,
+                    name: t(`hse.hazardSource.${key}`),
+                  }))}
                 />
               </label>
             </div>
-            <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.description')} *</span>
-              <Textarea
-                rows={3}
-                value={form.description}
-                onChange={(event) => {
-                  setValidationError('');
-                  set('description', event.target.value);
-                }}
-              />
-            </label>
-            {showField('rectification') && (
+            {form.source === 'inspection' ? (
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.rectification')}</span>
-                <Textarea
-                  rows={3}
-                  value={form.rectification}
-                  onChange={(event) => set('rectification', event.target.value)}
-                />
+                <span>{t('hse.fields.sourceRef')} *</span>
+                <select
+                  className={nativeSelectClass}
+                  aria-label={t('hse.fields.sourceRef')}
+                  required
+                  value={form.sourceRef}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('sourceRef', event.target.value);
+                  }}
+                >
+                  <option value=''>{t('hse.selectInspection')}</option>
+                  {form.sourceRef &&
+                  !inspectionOptions.some(
+                    (item) => item.id === form.sourceRef,
+                  ) ? (
+                    <option value={form.sourceRef}>{form.sourceRef}</option>
+                  ) : null}
+                  {inspectionOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {`${t(`hse.inspectionType.${item.type}`)} · ${item.plannedAt} · ${item.inspectorName || item.id.slice(0, 8)}`}
+                    </option>
+                  ))}
+                </select>
               </label>
-            )}
+            ) : null}
+
             <div className='grid gap-2 text-sm'>
               <div className='flex flex-wrap items-center gap-2'>
                 <Button
@@ -853,7 +867,9 @@ export default function HseHazardsPage() {
                   onChange={(event) => {
                     const picked = [...(event.target.files ?? [])];
                     if (picked.length) {
-                      setPendingPhotos((prev) => [...prev, ...picked].slice(0, 6));
+                      setPendingPhotos((prev) =>
+                        [...prev, ...picked].slice(0, 6),
+                      );
                     }
                     event.target.value = '';
                   }}
@@ -872,7 +888,8 @@ export default function HseHazardsPage() {
                       <span className='max-w-44 truncate'>{file.name}</span>
                       <button
                         type='button'
-                        className='text-muted-foreground hover:text-destructive'
+                        aria-label={t('hse.removePhoto', { name: file.name })}
+                        className='inline-flex size-6 items-center justify-center text-muted-foreground hover:text-destructive'
                         onClick={() =>
                           setPendingPhotos((prev) =>
                             prev.filter((_, i) => i !== idx),
@@ -886,29 +903,97 @@ export default function HseHazardsPage() {
                 </div>
               ) : null}
             </div>
-            {validationError ? (
-              <p className='text-sm text-destructive'>{validationError}</p>
-            ) : null}
-            {create.isError ? (
-              <p className='text-sm text-destructive'>
-                {errorText(create.error)}
+
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <label className='grid gap-1.5 text-sm'>
+                <span>{t('hse.fields.discoveredAt')} *</span>
+                <Input
+                  type='date'
+                  value={form.discoveredAt}
+                  required
+                  onChange={(event) => {
+                    const discoveredAt = event.target.value;
+                    setValidationError('');
+                    setForm((current) => ({
+                      ...current,
+                      discoveredAt,
+                      dueAt:
+                        discoveredAt &&
+                        current.dueAt ===
+                          suggestedDueAt(
+                            current.level,
+                            current.discoveredAt || businessDate(),
+                          )
+                          ? suggestedDueAt(current.level, discoveredAt)
+                          : current.dueAt,
+                    }));
+                  }}
+                />
+              </label>
+              {showField('dueAt') && (
+                <label className='grid gap-1.5 text-sm'>
+                  <span>{t('hse.fields.dueAt')}</span>
+                  <Input
+                    type='date'
+                    value={form.dueAt}
+                    onChange={(event) => set('dueAt', event.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <label className='grid gap-1.5 text-sm'>
+                <span>{t('hse.fields.unit')}</span>
+                <HseSelect
+                  value={form.unitId}
+                  onChange={(value) => set('unitId', value)}
+                  options={units}
+                  placeholder={t('hse.optional')}
+                />
+              </label>
+              <label className='grid gap-1.5 text-sm'>
+                <span>{t('hse.fields.inspector')}</span>
+                <HseSelect
+                  value={form.inspectorId}
+                  onChange={(value) => set('inspectorId', value)}
+                  options={employees}
+                  placeholder={t('hse.selectInspector')}
+                />
+              </label>
+            </div>
+            {showField('rectification') && (
+              <label className='grid gap-1.5 text-sm'>
+                <span>{t('hse.fields.rectification')}</span>
+                <Textarea
+                  rows={3}
+                  value={form.rectification}
+                  onChange={(event) => set('rectification', event.target.value)}
+                />
+              </label>
+            )}
+          </div>
+          <DialogFooter className='-mx-4 -mb-4 flex-row flex-wrap items-center justify-end gap-2 bg-muted px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6'>
+            {validationError || create.isError ? (
+              <p role='alert' className='w-full text-sm text-destructive'>
+                {validationError || errorText(create.error)}
               </p>
             ) : null}
-          </div>
-          <DialogFooter>
             <Button
               variant='outline'
-              onClick={() => setOpen(false)}
+              className='min-h-11 sm:min-h-8'
+              onClick={cancelCreate}
               disabled={create.isPending}
             >
               {t('hse.cancel')}
             </Button>
             <Button
-              className='min-h-11 sm:min-h-8'
+              className='min-h-11 flex-1 sm:min-h-8 sm:flex-none'
               onClick={() => {
                 if (
                   !form.subjectId ||
+                  (form.source === 'inspection' && !form.sourceRef.trim()) ||
                   !form.location.trim() ||
+                  !form.discoveredAt ||
                   !form.description.trim() ||
                   !form.ownerId
                 ) {
@@ -929,10 +1014,10 @@ export default function HseHazardsPage() {
       <Dialog
         open={transition !== null}
         onOpenChange={(value) => {
-          if (!value) setTransition(null);
+          if (!value && !advance.isPending) setTransition(null);
         }}
       >
-        <DialogContent className='sm:max-w-xl'>
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-xl'>
           <DialogHeader>
             <DialogTitle>
               {transition
@@ -944,6 +1029,36 @@ export default function HseHazardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
+            {transition && (
+              <div className='grid gap-1.5 rounded-md bg-muted/50 p-3 text-sm whitespace-pre-wrap wrap-anywhere'>
+                {showField('location') && (
+                  <p className='text-muted-foreground'>
+                    {transition.row.location}
+                  </p>
+                )}
+                {showField('description') && (
+                  <p className='font-medium'>{transition.row.description}</p>
+                )}
+                {deciding && showField('rectification') && (
+                  <div>
+                    <span className='text-muted-foreground'>
+                      {t('hse.fields.rectification')}
+                    </span>
+                    <p>{transition.row.rectification || '—'}</p>
+                  </div>
+                )}
+                {transition.action === 'submitVerification' &&
+                  lastStep?.action === 'return' &&
+                  lastStep.note && (
+                    <div>
+                      <span className='text-muted-foreground'>
+                        {t('hse.returnReason')}
+                      </span>
+                      <p>{lastStep.note}</p>
+                    </div>
+                  )}
+              </div>
+            )}
             {transition?.action === 'startRectification' ? (
               <>
                 <label className='grid gap-1.5 text-sm'>
@@ -967,8 +1082,9 @@ export default function HseHazardsPage() {
             ) : null}
             {transition?.action === 'submitVerification' ? (
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.rectification')}</span>
+                <span>{t('hse.fields.rectification')} *</span>
                 <Textarea
+                  required
                   rows={4}
                   value={rectification}
                   onChange={(event) => setRectification(event.target.value)}
@@ -976,8 +1092,13 @@ export default function HseHazardsPage() {
               </label>
             ) : null}
             <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.note')}</span>
+              <span>
+                {transition?.action === 'return'
+                  ? `${t('hse.returnReason')} *`
+                  : t('hse.fields.note')}
+              </span>
               <Textarea
+                required={transition?.action === 'return'}
                 rows={2}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
@@ -1008,7 +1129,9 @@ export default function HseHazardsPage() {
                 (transition?.action === 'return' && !note.trim())
               }
             >
-              {advance.isPending ? t('hse.saving') : t('hse.save')}
+              {advance.isPending || !transition
+                ? t('hse.saving')
+                : t(`hse.action.${transition.action}`)}
             </Button>
           </DialogFooter>
         </DialogContent>

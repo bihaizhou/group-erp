@@ -16,6 +16,25 @@ export const requestUi = {
   createTitle: 'New purchase request',
   editTitle: 'Edit purchase request',
   copyTitle: 'Copy purchase request',
+  saveAndSubmit: 'Save and submit for review',
+  saveOrSubmitHint:
+    'Submit the request for review or save a draft to finish later.',
+  submitted: '{{code}} saved and submitted for review',
+  savedSubmitFailed:
+    'Draft saved. Check the request details and try submitting again.',
+  submitRetryHint:
+    'Check the required fields and review rules before resubmitting.',
+  linesRequired: 'Add at least one line before submitting for review.',
+  reviewFields: 'Check the highlighted fields ({{count}}).',
+  reviewBeforeSubmit:
+    'Check the highlighted fields ({{count}}) before submitting.',
+  neededOnBeforeBusinessDate:
+    'The needed date cannot be earlier than the business date.',
+  moreOptionalFields: 'Source document and accounting period (optional)',
+  additionalFields: 'Additional information (optional)',
+  lineExtras: 'Supplier, purpose and notes (optional)',
+  employmentFallback:
+    'You have no active assignment at {{current}}. The request now uses {{company}}. To file for another company, set up an assignment there first.',
   saveDraft: 'Save draft',
   save: 'Save',
   cancel: 'Cancel',
@@ -50,6 +69,8 @@ export const requestUi = {
   optional: 'Optional',
   editReason: 'Reason for changes',
   copyReason: 'Reason for copying',
+  copyPastNeed:
+    'The original date has passed. Choose a new date for this request.',
   reasonHint: 'Explain this action in 1–3000 characters.',
   reasonLength: 'Enter 1–3000 characters, excluding blank input.',
   saveNoteTitle: 'Save notes',
@@ -109,6 +130,8 @@ export const requestUi = {
   more: 'More',
   bulkSelected: '{{count}} selected',
   bulkSubmit: 'Submit selected',
+  bulkDateRequired: 'Date required',
+  bulkMissingDates: 'Add a required date to {{count}} selected drafts. Only dated drafts will be submitted.',
   bulkClear: 'Clear selection',
   bulkSelectRow: 'Select request',
   bulkSelectAll: 'Select all requests on this page',
@@ -196,6 +219,7 @@ export const requestUi = {
   withdraw: 'Withdraw',
   revise: 'Revise',
   cancelRequest: 'Cancel',
+  cancelThisRequest: 'Cancel request',
   reassign: 'Match reviewers again',
   copy: 'Copy to a new request',
   actionTitle: '{{action}} purchase request "{{code}}"',
@@ -313,6 +337,8 @@ export const requestUi = {
   lineRetired: 'This line was cancelled. Keep its content as a new line.',
   actionUnavailable:
     'This action is unavailable in the current state. Check the latest record.',
+  orderedBeforeCancel:
+    'This request is linked to a purchase order and cannot be cancelled. Check the order and any receipts with procurement.',
   required: 'Enter {{field}}.',
   invalidQuantity: 'Enter a quantity greater than zero.',
   referenceNotRequestable:

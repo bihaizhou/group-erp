@@ -99,13 +99,6 @@ export default function PersonnelOverviewPage() {
     {},
     assignments.can,
   );
-  const contractExpiries = useDashboardCount(
-    'people',
-    'contractExpiries',
-    'people/contract-expiries',
-    { days: 90 },
-    employments.can,
-  );
   const recentContracts = useDashboardList<ContractRow>(
     'people',
     'recentContracts',
@@ -175,8 +168,8 @@ export default function PersonnelOverviewPage() {
         {employments.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.contracts')}
-            value={contractExpiries.data}
-            isLoading={contractExpiries.isLoading}
+            value={recentContracts.total}
+            isLoading={recentContracts.isLoading}
             icon={CalendarClock}
             to='/functions/personnel/employments'
           />

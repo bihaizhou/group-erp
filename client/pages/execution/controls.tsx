@@ -80,7 +80,9 @@ export function ErrorNotice({
 export function EmptyState({
   type = 'empty',
   children,
+  hint,
 }: {
+  hint?: string;
   type?:
     | 'empty'
     | 'chooseCompany'
@@ -92,9 +94,9 @@ export function EmptyState({
     | 'noCount'
     | 'noHistory'
     | 'noVersions'
-      | 'inapplicable'
-      | 'noSourceRecord'
-      | 'missingVersion'
+    | 'inapplicable'
+    | 'noSourceRecord'
+    | 'missingVersion'
     | 'restricted';
   children?: ReactNode;
 }) {
@@ -106,7 +108,7 @@ export function EmptyState({
           {type === 'restricted' ? <ShieldCheck /> : <Inbox />}
         </EmptyMedia>
         <EmptyTitle>{t(ui(type))}</EmptyTitle>
-        <EmptyDescription>{t(ui(`${type}Hint`))}</EmptyDescription>
+        <EmptyDescription>{hint ?? t(ui(`${type}Hint`))}</EmptyDescription>
       </EmptyHeader>
       {children && <EmptyContent>{children}</EmptyContent>}
     </Empty>

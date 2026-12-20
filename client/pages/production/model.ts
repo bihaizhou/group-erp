@@ -399,9 +399,9 @@ export type ProductionOvertime = {
   positionName: string;
   businessDate: string;
   hours: string;
-  type: OvertimeType;
+  type: OvertimeType | 'weekday' | 'weekend';
   reason: string;
-  compensation: OvertimeCompensation;
+  compensation: OvertimeCompensation | 'comp_off';
   status: OvertimeStatus;
   approverId: string | null;
   approverName: string | null;

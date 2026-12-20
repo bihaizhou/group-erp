@@ -70,6 +70,17 @@ export function CompanyGate({
           // (warehouse, sku, search, page) must not leak into the new one.
           const next = new URLSearchParams();
           next.set(COMPANY_QUERY_PARAM, id);
+          // A workbench shortcut can specify a status before a company is
+          // known. Keep only that filter on first entry, never on recovery
+          // from a stale company or when the user switches companies.
+          const status = previous.get('status');
+          if (
+            status &&
+            !previous.has(COMPANY_QUERY_PARAM) &&
+            !previous.has('reviewSubjectId')
+          ) {
+            next.set('status', status);
+          }
           if (previous.has('reviewSubjectId')) next.set('reviewSubjectId', id);
           if (previous.has('tab')) next.set('tab', previous.get('tab')!);
           return next;
@@ -109,17 +120,18 @@ export function CompanyGate({
   }
 
   if (query.error) {
-    if (
-      query.error instanceof ApiClientError &&
-      query.error.status === 403
-    ) {
+    if (query.error instanceof ApiClientError && query.error.status === 403) {
       return (
         <div className='px-6 py-8'>
           <AccessDenied
             title={t('listFeedback.forbidden')}
             description={t('status.deniedCompany')}
           >
-            <Button variant='outline' nativeButton={false} render={<Link to='/' />}>
+            <Button
+              variant='outline'
+              nativeButton={false}
+              render={<Link to='/' />}
+            >
               {t('navigation.backHome')}
             </Button>
           </AccessDenied>

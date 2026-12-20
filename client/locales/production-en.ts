@@ -530,6 +530,9 @@ export const production = {
   overtimeNoPeople:
     'No production-position people are available for overtime on this date.',
   overtimeType_planned: 'Planned',
+  overtimeType_weekday: 'Weekday overtime',
+  overtimeType_weekend: 'Weekend overtime',
+  overtimeCompensation_comp_off: 'Time off in lieu',
   overtimeType_temporary: 'Temporary',
   overtimeType_holiday: 'Holiday',
   overtimeCompensation_none: 'Not decided',
@@ -624,6 +627,11 @@ export const production = {
   saveAttendance: 'Save attendance',
   overtimeType: 'Overtime type',
   weighbillUi: {
+    warehouseHint:
+      'Check the plate, net weight and moisture, then create an inbound draft or follow an existing receipt.',
+    financeHint:
+      'Check dry weight and settlement amounts, manage contract prices and review unpriced tickets.',
+    viewHint: 'Look up tickets by date, vehicle registration or ticket number.',
     title: 'Raw Slag Weighbills',
     description:
       'Record inbound waste-to-energy slag weighing, moisture dry-ton deduction, disposal fee / purchase settlement, triplicate ticket printing and CSV import/export.',
@@ -709,6 +717,7 @@ export const production = {
     actionPrint: 'Print',
     viewInbound: 'View receipt',
     inboundDraftBadge: 'Receipt drafted',
+    awaitingInboundDraft: 'Waiting for an operator to draft the receipt',
     actionInboundDraft: 'Draft receipt',
     actionVoid: 'Void',
     createdToast: 'Weighbill {{no}} registered',
@@ -759,8 +768,7 @@ export const production = {
     sourceRequiredError: 'Enter the source incineration plant.',
     grossRequiredError:
       'Gross weight must be greater than 0 and greater than tare weight.',
-    tareRequiredError:
-      'Enter a non-negative tare below gross weight.',
+    tareRequiredError: 'Enter a non-negative tare below gross weight.',
     moistureRangeError: 'Moisture must be between 0% and 80%.',
     voidDialogTitle: 'Void weighbill · {{no}}',
     voidDialogDesc:

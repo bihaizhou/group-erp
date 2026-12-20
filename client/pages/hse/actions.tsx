@@ -145,6 +145,7 @@ export default function HseActionsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const formOpen = open && (canManage || (!editing && canReport));
   const activeCompany = (options.data?.data.subjects ?? []).find(
     (s) => s.id === (editing?.subjectId || form.subjectId || subjectId),
   );
@@ -158,7 +159,7 @@ export default function HseActionsPage() {
   const sourceEndpoint = sourceEndpointMap[form.sourceType];
   const sourceRecordsQuery = useQuery({
     retry: false,
-    enabled: open && !editing && Boolean(sourceEndpoint),
+    enabled: formOpen && !editing && Boolean(sourceEndpoint),
     queryKey: [
       'hse-action-source-picker',
       form.sourceType,
@@ -427,10 +428,12 @@ export default function HseActionsPage() {
           </>
         }
       />
-      <ReadOnlyNotice
-        canManage={canManage || canReport}
-        canApprove={canApprove}
-      />
+      {options.isSuccess && (
+        <ReadOnlyNotice
+          canManage={canManage || canReport}
+          canApprove={canApprove}
+        />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>
@@ -653,7 +656,7 @@ export default function HseActionsPage() {
         </div>
       )}
       <Dialog
-        open={open}
+        open={formOpen}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen);
           if (!nextOpen) clearPrefillParams();

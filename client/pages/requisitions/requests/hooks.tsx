@@ -1,5 +1,5 @@
 import { useRetainedQueryData } from '#hooks/use-retained-query-data';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ApiClientError,
   useApiClient,
@@ -116,6 +116,7 @@ export function useIssueError() {
       if (error.status === 404) return t(ui('notFound'));
       const map: Record<string, string> = {
         ISSUE_VERSION_CONFLICT: 'conflict',
+        ISSUE_NOTHING_TO_RECEIVE: 'nothingToReceive',
         CONFIGURATION_CONFLICT: 'conflict',
         ISSUE_REQUIRED: 'fieldsInvalid',
         ISSUE_LINES_REQUIRED: 'fieldsInvalid',
@@ -141,6 +142,8 @@ export function useIssueError() {
         SUPPLY_INVALID_UNIT: 'invalidReference',
         BODY_TOO_LARGE: 'tooLarge',
         ISSUE_ACTION_UNAVAILABLE: 'actionUnavailable',
+        ISSUE_ALREADY_ISSUED: 'issuedBeforeCancel',
+        STOCK_RESERVATIONS_ACTIVE: 'releaseBeforeChange',
       };
       if (error.reason && map[error.reason]) return t(ui(map[error.reason]));
       if (
@@ -190,8 +193,9 @@ export function useConfirm() {
   const { t } = useTranslation();
   const [prompt, setPrompt] = useState<{
     title: string;
-    description: string;
+    description: ReactNode;
     confirm?: string;
+    options?: { cancel: string; variant: 'default' | 'destructive' };
   }>();
   const pendingRef = useRef<((ok: boolean) => void) | null>(null);
   useEffect(
@@ -208,8 +212,9 @@ export function useConfirm() {
   return {
     ask: (
       title = t(ui('unsavedTitle')),
-      description = t(ui('unsavedHint')),
+      description: ReactNode = t(ui('unsavedHint')),
       confirm = t(ui('discard')),
+      options?: { cancel: string; variant: 'default' | 'destructive' },
     ) =>
       new Promise<boolean>((resolve) => {
         if (pendingRef.current) {
@@ -217,7 +222,7 @@ export function useConfirm() {
           return;
         }
         pendingRef.current = resolve;
-        setPrompt({ title, description, confirm });
+        setPrompt({ title, description, confirm, options });
       }),
     dialog: (
       <AlertDialog
@@ -235,9 +240,12 @@ export function useConfirm() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <Button variant='outline' onClick={() => finish(false)}>
-              {t(ui('keepEditing'))}
+              {prompt?.options?.cancel ?? t(ui('keepEditing'))}
             </Button>
-            <Button variant='destructive' onClick={() => finish(true)}>
+            <Button
+              variant={prompt?.options?.variant ?? 'destructive'}
+              onClick={() => finish(true)}
+            >
               {prompt?.confirm}
             </Button>
           </AlertDialogFooter>

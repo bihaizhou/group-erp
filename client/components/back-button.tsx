@@ -38,6 +38,7 @@ export function BackButton({
 
   return (
     <Link
+      data-erp-back
       replace
       className={cn(
         'inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground',

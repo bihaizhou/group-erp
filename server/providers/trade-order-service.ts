@@ -157,10 +157,30 @@ export class TradeOrderService {
             head.createdBy !== actor.id
           )
             return fail('STOCK_WITHDRAW_FORBIDDEN');
-          if (['revise', 'cancel', 'closeRemainder'].includes(action))
-            for (const line of await this.records.lines(c, kind, id))
+          if (action === 'reassign')
+            await this.reviews.requireVacantReview(c, kind, head);
+          if (['revise', 'cancel', 'closeRemainder'].includes(action)) {
+            const lines = await this.records.lines(c, kind, id);
+            if (
+              action === 'cancel' &&
+              lines.some((line) => stockMicros(text(line.fulfilledQuantity)) > 0n)
+            )
+              return fail('STOCK_ORDER_FULFILLED');
+            if (
+              action === 'closeRemainder' &&
+              !lines.some(
+                (line) =>
+                  stockMicros(text(line.baseQuantity)) +
+                    stockMicros(text(line.replacementQuantity)) >
+                  stockMicros(text(line.fulfilledQuantity)) +
+                    stockMicros(text(line.closedQuantity)),
+              )
+            )
+              return fail('STOCK_SOURCE_REMAINING_EXCEEDED');
+            for (const line of lines)
               if (await this.reserved(c, kind, text(line.id)))
                 return fail('STOCK_RESERVATIONS_ACTIVE');
+          }
           if (action === 'submit') {
             const current = await this.reviews.settings(
               c,

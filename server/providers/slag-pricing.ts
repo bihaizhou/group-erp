@@ -199,10 +199,62 @@ export async function saveWeighbill(
   row: Row,
   explicitPrice: number,
   autoSettlement: boolean,
+  deviceRequestDigest?: string,
 ) {
   const subjectId = text(row.subjectId),
     date = text(row.businessDate);
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    const idempotencyKey = text(row.idempotencyKey);
+    if (deviceRequestDigest && idempotencyKey) {
+      // The existing company/key index is not unique. Serialize the lookup
+      // and commit even if a retry changes the business month. SQLite
+      // serializes writes on the same connection.
+      if (tx.dialect === 'postgres') {
+        const client = await tx.client<RawSqlClient>();
+        await client.raw('SELECT pg_advisory_xact_lock(hashtext(?),hashtext(?))', [
+          subjectId,
+          'slag.device:' + idempotencyKey,
+        ]);
+      }
+      const prior = await tx.repository('prdSlagWeighbills').findMany({
+        filter: { subjectId, idempotencyKey },
+        limit: 2,
+      });
+      if (prior.length) {
+        const original: Row = prior[0];
+        const audit = await tx.repository('finAuditLogs').findOne({
+          filter: {
+            subjectId,
+            entityType: 'weighbill',
+            entityId: text(original.id),
+            action: 'create',
+          },
+        });
+        const snapshot: unknown = audit?.afterSnapshot
+          ? JSON.parse(text(audit.afterSnapshot))
+          : null;
+        const digest = snapshot && typeof snapshot === 'object'
+          ? (snapshot as Row).deviceRequestDigest
+          : undefined;
+        // Older gateway records have no request digest. Never accept
+        // changed readings or return another device's record for those keys.
+        const same = digest
+          ? digest === deviceRequestDigest
+          : [
+              'deviceId', 'createdBy', 'businessDate', 'sourceName', 'plateNo',
+              'grossTons', 'tareTons', 'moisturePct', 'settlementMode',
+              'capturePhotoUrl', 'rawPayload',
+            ].every((field) => text(original[field]) === text(row[field]));
+        if (prior.length > 1 || !same)
+          throw new ApiError({
+            status: 'ABORTED',
+            domain: 'slag',
+            reason: 'WEIGHBILL_KEY_CONFLICT',
+            message: '该上报编号已用于其他过磅数据，请核对原始磅单。',
+          });
+        return original;
+      }
+    }
     await lockSlagPeriod(tx, subjectId, date);
     const price =
       explicitPrice > 0
@@ -227,6 +279,19 @@ export async function saveWeighbill(
       .createOne({ values: saved as never });
     if (autoSettlement)
       await createSlagSettlement(tx, saved, text(row.createdBy));
+    if (deviceRequestDigest) {
+      await recordFinanceAudit(tx, {
+        subjectId,
+        entityType: 'weighbill',
+        entityId: text(row.id),
+        entityNo: text(row.weighbillNo),
+        action: 'create',
+        actorId: text(row.createdBy),
+        reason: `地磅设备 ${text(row.deviceId)} 上报`,
+        after: { ...saved, deviceRequestDigest },
+      }, true);
+    }
+    return null;
   });
 }
 

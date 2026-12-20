@@ -1,3 +1,4 @@
+import { refreshApprovals } from './approval-refresh.js';
 import type { QueryClient } from '@tanstack/react-query';
 
 type Domain = 'purchase' | 'issue';
@@ -30,5 +31,6 @@ export function demandQueryKey(
 // page. Refetch visible views under their own policies, and mark other views
 // stale so they refresh when their route is active again.
 export function invalidateDemandQueries(cache: QueryClient, domain: Domain) {
+  refreshApprovals(cache);
   return cache.invalidateQueries({ queryKey: [domain], refetchType: 'active' });
 }

@@ -234,6 +234,10 @@ test('posts partial purchase receipt/inspection/return, protects original quanti
   };
   const receipt = await f.doc(receiptContent);
   await f.fire('/warehouse/documents', receipt, 'post');
+  const fulfilled = await f.admin.fetch(`${base}/${order.id}/capabilities`);
+  expect((await fulfilled.json()).data.actions.cancel).toMatchObject({
+    visible: true, enabled: false, reason: 'STOCK_ORDER_FULFILLED',
+  });
   expect((await f.balance(f.warehouse.id, 'inspection'))?.quantity).toBe('5');
   expect(
     (
@@ -476,6 +480,16 @@ test('transfers retain partial in-transit facts; count freeze covers reservation
     ],
   });
   await f.fire('/warehouse/documents', dispatch, 'post');
+  const inTransit = await f.admin.fetch(
+    `/warehouse/transfers/${transfer.id}/capabilities`,
+  );
+  expect((await inTransit.json()).data.actions).toMatchObject({
+    revise: { enabled: false, reason: 'STOCK_TRANSFER_IN_TRANSIT' },
+    cancel: { enabled: false, reason: 'STOCK_TRANSFER_IN_TRANSIT' },
+    copy: { enabled: false, reason: 'STOCK_COPY_NOT_CANCELLED' },
+    receive: { enabled: true },
+    discrepancy: { enabled: true },
+  });
   const receive = await f.doc({
     ...f.header,
     warehouseId: destination.id,
@@ -689,6 +703,8 @@ test('single-reference labels obey company scope and count approval excludes eve
   expect(counting.status).toBe(200);
   expect((await counting.json()).data.actions.submit).toMatchObject({
     visible: true,
+    enabled: false,
+    reason: 'STOCK_COUNT_INCOMPLETE',
   });
   const edit = async (
     session: typeof f.admin,
@@ -1105,6 +1121,31 @@ test('transfer discrepancy is independently reviewed, consumes the remaining in-
   });
   await f.fire('/warehouse/documents', receive, 'post');
   expect((await f.balance(destination.id))?.quantity).toBe('6');
+  const options = async (kind: string, warehouseId: string) => {
+    const query = new URLSearchParams({
+      kind,
+      warehouseId,
+      subjectId: f.a.id,
+      sourceId: transfer.id,
+      page: '1',
+      pageSize: '1',
+    });
+    const response = await send(
+      f.admin,
+      `/warehouse/documents/sourceOptions?${query}`,
+      undefined,
+      'GET',
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).data;
+  };
+  for (const id of [destination.id, f.header.warehouseId]) {
+    expect(await options('transferDiscrepancy', id)).toMatchObject([
+      { id: transfer.id, lines: [{ id: transferLine, remainingQuantity: '4' }] },
+    ]);
+  }
+  expect(await options('transferDispatch', destination.id)).toEqual([]);
+  expect(await options('transferReceipt', f.header.warehouseId)).toEqual([]);
   await f.orderRules('stockDocuments');
   let discrepancy = await f.doc({
     ...f.header,
@@ -1300,9 +1341,9 @@ test('counts steel sheets in stock while pricing the purchase in tonnes through 
     });
     order = await f.fire(base, order, 'submit');
     order = await f.fire(base, order, 'approve', f.reviewer.session);
-    return { content, order };
+    return { content, order, request };
   };
-  const { content, order } = await approveOrder('14'),
+  const { content, order, request } = await approveOrder('14'),
     orderLineId = content.lines[0].id,
     receiptLineId = randomUUID();
   const receipt = await f.doc({
@@ -1323,6 +1364,20 @@ test('counts steel sheets in stock while pricing the purchase in tonnes through 
   });
   await f.fire('/warehouse/documents', receipt, 'post');
   expect((await balance())?.quantity).toBe('14');
+  const requestPath = `/procurement/requests/${request.id}`;
+  const caps = await f.applicant.session.fetch(`${requestPath}/capabilities`);
+  expect((await caps.json()).data.actions.cancel).toMatchObject({
+    visible: true,
+    enabled: false,
+    reason: 'PURCHASE_ALREADY_ORDERED',
+  });
+  const cancel = await send(
+    f.applicant.session,
+    `${requestPath}/cancel`,
+    mutation(request),
+  );
+  expect(cancel.status).toBe(400);
+  expect((await cancel.json()).error.reason).toBe('PURCHASE_ALREADY_ORDERED');
   expect(
     await database
       .repository('stockDocumentLines')

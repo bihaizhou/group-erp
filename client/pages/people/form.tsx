@@ -88,6 +88,15 @@ export default function PeopleFormPage() {
   const record = usePeopleRecord(kind, id),
     options = usePeopleOptions(kind),
     canWrite = usePeopleCan(kind);
+  const prefillPersonId =
+    !id && kind === 'changes'
+      ? new URLSearchParams(location.search).get('personId')
+      : null;
+  // RecordForm initializes its draft once. A linked employee may be newer than
+  // the cached options. Wait only for the initial refresh, never a later one
+  // that would discard an in-progress draft.
+  const resolvingPerson =
+    prefillPersonId && options.isFetching && !options.isFetchedAfterMount;
   const [pending, setPending] = useState(false),
     [dirty, setDirty] = useState(false),
     [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
@@ -121,17 +130,19 @@ export default function PeopleFormPage() {
         void options.refetch();
       }}
     />
-  ) : !options.data || (id && !record.data) ? (
+  ) : !options.data || resolvingPerson || (id && !record.data) ? (
     <PeopleLoading />
   ) : record.data && !canEditPeopleRecord(kind, record.data.data.status) ? (
     <p role='status'>
-      {t(readOnly.includes(kind)
-        ? 'people.errors.PEOPLE_USE_CHANGE'
-        : 'people.errors.PEOPLE_IMMUTABLE')}
+      {t(
+        readOnly.includes(kind)
+          ? 'people.errors.PEOPLE_USE_CHANGE'
+          : 'people.errors.PEOPLE_IMMUTABLE',
+      )}
     </p>
   ) : (
     <RecordForm
-      key={`${kind}-${id ?? 'new'}-${record.data?.data.version ?? 0}`}
+      key={`${kind}-${id ?? prefillPersonId ?? 'new'}-${record.data?.data.version ?? 0}`}
       kind={kind}
       record={record.data?.data}
       options={options.data.data}
@@ -261,8 +272,7 @@ function RecordForm({
     const defaultSubjectId =
       (urlSubjectId && activeSubjects.some((r) => r.id === urlSubjectId)
         ? urlSubjectId
-        : null) ??
-      (activeSubjects.length === 1 ? activeSubjects[0].id : null);
+        : null) ?? (activeSubjects.length === 1 ? activeSubjects[0].id : null);
     const hasSubjectField = fields[kind].some((f) => f.key === 'subjectId');
     const initial: Data = {
       code: record?.code ?? '',

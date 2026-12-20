@@ -1,3 +1,4 @@
+import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
 import { useSourceReason } from '#hooks/use-source-reason';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -79,6 +80,7 @@ export default function MaterialDetail({
   kind: fixedKind,
   idParam,
 }: { kind?: Kind; idParam?: 'linkedSkuId' } = {}) {
+  const mobile = useMobileWorkspace();
   const { t, i18n } = useTranslation(),
     sourceReason = useSourceReason(),
     cache = useQueryClient(),
@@ -360,7 +362,7 @@ export default function MaterialDetail({
                   {t(`materials.states.${sku.status}`)} ·{' '}
                   {t(`materials.relations.${text(sku.relation)}`)}
                 </span>
-                {skuRead.can ? (
+                {!mobile && skuRead.can ? (
                   <Button
                     variant='outline'
                     nativeButton={false}
@@ -378,7 +380,7 @@ export default function MaterialDetail({
         <GovernanceTaskSource taskId={row.id} />
       )}
       {!catalog ? <WorkflowActions kind={kind} row={row} /> : null}
-      {kind === 'requests' && row.status === 'pending' && newSku.can ? (
+      {kind === 'requests' && row.status === 'pending' && newSku.can && !mobile ? (
         <Card>
           <CardHeader>
             <CardTitle>{t('materials.requestHandling')}</CardTitle>

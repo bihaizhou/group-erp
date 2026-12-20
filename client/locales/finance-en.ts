@@ -210,6 +210,7 @@ export const finance = {
     noRowSelected: 'No settlement selected',
     settledToast: 'Payment settlement posted',
     settleFailedToast: 'Settlement failed',
+    settleChanged: 'The paid amount changed. No new payment was applied. Check the updated balance and bank statement.',
     reversedToast: 'Red-ink reversal {{no}} generated and logged',
     voidedToast: 'Unsettled record voided and logged',
     reverseFailedToast: 'Reversal / void failed',

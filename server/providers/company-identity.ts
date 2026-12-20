@@ -1,9 +1,10 @@
+import { readIdentityOnce } from './read-identity-scope.js';
 import type { DatabaseManager } from '@nocobase/db';
 import { activeEmployeeForPrincipal } from './active-employee.js';
 import { businessDate } from './business-date.js';
 
 // Identity evidence only: callers still need an explicit business permission.
-export async function currentCompanyForUser(
+export const currentCompanyForUser = readIdentityOnce(async function (
   database: DatabaseManager,
   timeZone: string,
   principal: { type: string; id: string },
@@ -31,4 +32,4 @@ export async function currentCompanyForUser(
   })
     ? person.subjectId
     : null;
-}
+});

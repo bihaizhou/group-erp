@@ -38,6 +38,8 @@ export interface PagedReferencePickerProps<
   value: string;
   onChange: (id: string, item?: T) => void;
   selected?: T | null;
+  /** The caller is resolving the selected record by id. */
+  selectionLoading?: boolean;
   error?: string;
   needsReselection?: boolean;
   disabled?: boolean;
@@ -67,6 +69,7 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
   value,
   onChange,
   selected,
+  selectionLoading,
   error,
   needsReselection,
   disabled,
@@ -100,9 +103,13 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
     setPage(1);
   }
   const params = { ...query, q, page, pageSize: compact ? 100 : 20 };
+  // A closed popover only needs a list if the current label cannot be resolved.
+  const needsSelection = Boolean(
+    value && !selectionLoading && selected?.id !== value && retained?.id !== value,
+  );
   const fetched = useQuery<{ data: T[]; meta: { total: number } }>({
     queryKey: [queryKeyPrefix, cachePath, params],
-    enabled: !disabled,
+    enabled: !disabled && (!compact || open || needsSelection),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnMount: 'always',

@@ -1,3 +1,5 @@
+import { currentReturn } from './current-return.js';
+import { RequestReturnNote } from './request-return.js';
 import { useDemandAttachmentMetadata } from '#components/demand-attachments/hooks';
 import { AccessDenied } from '#components/access-denied';
 import type { DemandAttachment } from '#components/demand-attachments/model';
@@ -12,7 +14,13 @@ import {
 } from 'react-router';
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Plus } from 'lucide-react';
+import { useIsMobile } from '#hooks/use-mobile';
+import {
+  RequestOptionalFields,
+  requestActionsClass,
+  requestFormClass,
+  RequestAddLine,
+} from './request-form-sections.js';
 import { BackButton } from '#components/back-button';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -22,6 +30,12 @@ import { DatePicker } from '#components/date-picker';
 import { Button } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { Input } from '#components/ui/input';
+import { ChevronRight } from 'lucide-react';
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '#components/ui/collapsible';
 import {
   Field,
   FieldLabel,
@@ -114,7 +128,8 @@ export default function RequestFormPage() {
     setLoaded({
       identity,
       record: record.data.data,
-      canOpen: !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
+      canOpen:
+        !!cap.data.data.actions[mode === 'copy' ? 'copy' : 'update']?.enabled,
     });
   const ready = loaded?.identity === identity ? loaded.record : undefined;
   const allowed =
@@ -245,6 +260,11 @@ function FormBody({
       : path.endsWith('/edit')
         ? 'procurement-requests-edit'
         : 'procurement-requests-list-edit';
+  const mobile = useIsMobile();
+  const requiredLabel = (field: string) =>
+    mobile
+      ? `${t(ui(field))} *`
+      : `${t(ui(field))} (${t(ui('requiredToSubmit'))})`;
   const initialContent = () => {
     const requestedCompanyId =
       mode === 'new'
@@ -271,6 +291,10 @@ function FormBody({
         null;
     }
     if (mode === 'copy') {
+      const today = blankContent(c.subjectId).businessDate;
+      c.businessDate = today;
+      c.period = null;
+      if (today && c.neededOn && c.neededOn < today) c.neededOn = null;
       c.lines = c.lines.map((l) => ({ ...l, id: randomUuid() }));
       c.attachments = [];
     }
@@ -351,14 +375,7 @@ function FormBody({
             ? 'requester'
             : name;
     const code = errors[name];
-    const message =
-      code === 'neededOnBeforeBusinessDate'
-        ? '需求日期不能早于业务日期'
-        : code === 'linesRequired'
-          ? '请至少添加一条采购需求明细后再提交审核'
-          : code
-            ? t(ui(code), { field: t(ui(label)) })
-            : '';
+    const message = code ? t(ui(code), { field: t(ui(label)) }) : '';
     return <>{code && <FieldError>{message}</FieldError>}</>;
   };
   const update = <K extends keyof Content>(field: K, value: Content[K]) => {
@@ -398,19 +415,22 @@ function FormBody({
     if (Object.keys(invalid).length) {
       const keys = Object.keys(invalid);
       const firstCode = invalid[keys[0]];
-      const msg =
-        firstCode === 'neededOnBeforeBusinessDate'
-          ? '需求日期不能早于业务日期'
-          : firstCode === 'linesRequired'
-            ? '请至少添加一条采购需求明细后再提交审核'
-            : alsoSubmit
-              ? `提交审核前请先完善 ${keys.length} 项必填或有误字段`
-              : `请先完善表单中的 ${keys.length} 项必填或有误字段`;
       revealFormError({
         container: document.getElementById('purchase-request-form'),
-        targetIds: keys.map((k) => (k.startsWith('line-') ? k : `purchase-${k}`)),
-        message: msg,
-        count: keys.length,
+        targetIds: keys.map((key) =>
+          key.startsWith('line-')
+            ? key.endsWith('-detail-originalName')
+              ? key
+              : key.replace(/-originalName$/, '-materialName')
+            : `purchase-${key}`,
+        ),
+        message:
+          firstCode === 'linesRequired' ||
+          firstCode === 'neededOnBeforeBusinessDate'
+            ? t(ui(firstCode))
+            : t(ui(alsoSubmit ? 'reviewBeforeSubmit' : 'reviewFields'), {
+                count: keys.length,
+              }),
       });
       return;
     }
@@ -477,7 +497,6 @@ function FormBody({
             type: 'success',
             title: t(ui('submitted'), {
               code: submitted.data.code,
-              defaultValue: `${submitted.data.code} 已保存并提交审核`,
             }),
           });
           exit();
@@ -486,14 +505,11 @@ function FormBody({
           void refresh();
           toaster.show({
             type: 'warning',
-            title: t(ui('savedSubmitFailed'), {
-              defaultValue:
-                '草稿已保存，但自动提交审核未通过，请在详情页补全后再提交。',
-            }),
+            title: t(ui('savedSubmitFailed')),
             description:
               submitError instanceof ApiClientError && submitError.reason
                 ? t(ui(`reason.${submitError.reason}`), {
-                    defaultValue: '请检查必填项或审核规则配置后重新提交。',
+                    defaultValue: t(ui('submitRetryHint')),
                   })
                 : undefined,
           });
@@ -523,6 +539,7 @@ function FormBody({
       setError(e);
       if (e instanceof ApiClientError && e.status === 400) {
         const fields: Record<string, string> = {
+          PURCHASE_NEEDED_BEFORE_BUSINESS_DATE: 'neededOn',
           PURCHASE_PERSON_UNAVAILABLE: 'requesterEmployeeId',
           PURCHASE_UNIT_UNAVAILABLE: 'requestingUnitId',
           PURCHASE_PERSON_UNIT_MISMATCH: 'requestingUnitId',
@@ -557,11 +574,14 @@ function FormBody({
               : undefined;
         if (field) {
           setServerErrors({
-            [field]: e.reason?.includes('PRECISION')
-              ? 'precision'
-              : e.reason?.includes('OVERFLOW')
-                ? 'overflow'
-                : 'invalidReference',
+            [field]:
+              field === 'neededOn'
+                ? 'neededOnBeforeBusinessDate'
+                : e.reason?.includes('PRECISION')
+                  ? 'precision'
+                  : e.reason?.includes('OVERFLOW')
+                    ? 'overflow'
+                    : 'invalidReference',
           });
           setTimeout(
             () =>
@@ -731,6 +751,48 @@ function FormBody({
       setHints((old) => ({ ...old, [id]: preview }));
     },
   };
+  const visibleSources = (['sourceRef', 'sourceDoc', 'period'] as const).filter(
+    showPageField,
+  );
+  const sourceFields = visibleSources.map((name) => (
+    <Field key={name} data-invalid={!!errors[name]}>
+      <FieldLabel htmlFor={`purchase-${name}`}>{t(ui(name))}</FieldLabel>
+      <Input
+        id={`purchase-${name}`}
+        value={draft[name] ?? ''}
+        onChange={(event) => update(name, event.target.value || null)}
+        placeholder={t(ui(name === 'period' ? 'periodHint' : name))}
+        aria-invalid={!!errors[name]}
+      />
+      {fieldError(name)}
+    </Field>
+  ));
+  const notes = showPageField('notes') && (
+    <Field data-invalid={!!errors.notes} className='md:col-span-2'>
+      <FieldLabel htmlFor='purchase-notes'>{t(ui('notes'))}</FieldLabel>
+      <Textarea
+        id='purchase-notes'
+        value={draft.notes}
+        onChange={(e) => update('notes', e.target.value)}
+        aria-invalid={!!errors.notes}
+      />
+      {fieldError('notes')}
+    </Field>
+  );
+  const addLine = (
+    <RequestAddLine
+      prefix='purchase'
+      label={t(ui('addLine'))}
+      limit={draft.lines.length >= 100 ? t(ui('lineLimit')) : undefined}
+      disabled={!draft.subjectId}
+      mobile={mobile}
+      onAdd={() => {
+        const line = newLine(draft.subjectId);
+        update('lines', [...draft.lines, line]);
+        return line.id;
+      }}
+    />
+  );
   const localText = [
     t(ui('company')) + ': ' + (scope?.name ?? row?.display.company?.name ?? ''),
     t(ui('usage')) + ': ' + draft.usage,
@@ -742,29 +804,40 @@ function FormBody({
     t(ui('notes')) + ': ' + draft.notes,
     t(ui('reason')) + ': ' + reason,
   ].join('\n');
-  const identityLabel = (value?: Choice | null) =>
-    value ? [value.code, value.name].filter(Boolean).join(' · ') : '—';
+  const company =
+    refs.company ??
+    (scope?.id === draft.subjectId ? scope : (row?.display.company ?? null));
+  const identityLabel = (value?: { name?: string; code?: string } | null) =>
+    [value?.code, value?.name].filter(Boolean).join(' · ') || '—';
   return (
     <>
       <BackButton />
       <PageHeader
         title={title}
-        description={t(ui('saveOrSubmitHint'), {
-          defaultValue: '填写需求后可直接保存并提交审核，或先保存草稿。',
-        })}
+        description={
+          mode === 'copy'
+            ? t(ui('saveFirstHint'))
+            : mobile
+              ? undefined
+              : t(ui('saveOrSubmitHint'))
+        }
       />
+      {mode === 'edit' && (
+        <RequestReturnNote decision={currentReturn(row)} editing />
+      )}
       <form
         id='purchase-request-form'
-        className='flex max-w-4xl flex-col gap-6'
+        className={requestFormClass}
         noValidate
         onSubmit={(event) => void submit(event)}
       >
         {redirectedFromScope && refs.company && (
           <Alert>
             <AlertDescription>
-              当前账号在「{scope?.name ?? scope?.code}」无有效任职，已自动切换至你的任职公司「
-              {[refs.company.code, refs.company.name].filter(Boolean).join(' · ')}
-              」（如需为其他公司提单，请先在人事管理中配置该公司任职）。
+              {t(ui('employmentFallback'), {
+                current: scope?.name ?? scope?.code,
+                company: identityLabel(refs.company),
+              })}
             </AlertDescription>
           </Alert>
         )}
@@ -772,19 +845,20 @@ function FormBody({
         {cap.error && (
           <ErrorNotice error={cap.error} retry={() => void cap.refetch()} />
         )}{' '}
-        {!allowed && (
-          <Alert>
-            <AlertDescription>
-              {t(
-                ui(
-                  currentCapability?.reason === 'PURCHASE_ACTION_UNAVAILABLE'
-                    ? 'notDraft'
-                    : 'forbidden',
-                ),
-              )}
-            </AlertDescription>
-          </Alert>
-        )}
+        {!allowed &&
+          !(mode === 'new' ? create.isPending : cap.isPending || cap.error) && (
+            <Alert>
+              <AlertDescription>
+                {t(
+                  ui(
+                    currentCapability?.reason === 'PURCHASE_ACTION_UNAVAILABLE'
+                      ? 'notDraft'
+                      : 'forbidden',
+                  ),
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
         {error instanceof ApiClientError && error.status === 409 && row && (
           <Button
             type='button'
@@ -867,56 +941,94 @@ function FormBody({
         >
           <Card>
             <CardHeader>
-              <CardTitle>{t(ui('basicInformation'))}</CardTitle>
+              <CardTitle className='flex flex-wrap items-center justify-between gap-2'>
+                {t(ui('basicInformation'))}
+                {mobile && (
+                  <span className='text-xs font-normal text-muted-foreground'>
+                    * {t(ui('requiredToSubmit'))}
+                  </span>
+                )}
+              </CardTitle>
             </CardHeader>
-            <CardContent className='grid gap-4 md:grid-cols-2'>
-              <div className='md:col-span-2'>
-                <CompanyIdentity
-                  company={
-                    refs.company ??
-                    (scope?.id === draft.subjectId
-                      ? scope
-                      : (row?.display.company ?? null))
-                  }
-                  hint={t(ui('identityLockedHint'))}
-                />
-                {fieldError('subjectId')}
-              </div>
-              <Field
-                data-invalid={!!errors.requesterEmployeeId}
-                className='flex flex-col gap-2'
-              >
-                <FieldLabel htmlFor='purchase-requesterEmployeeId'>
-                  {t(ui('requester'))} ({t(ui('requiredToSubmit'))})
-                </FieldLabel>
-                <div
-                  id='purchase-requesterEmployeeId'
-                  aria-readonly='true'
-                  className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
-                >
-                  {identityLabel(refs.requester ?? row?.display.requester)}
-                </div>
-                {fieldError('requesterEmployeeId')}
-              </Field>
-              <Field
-                data-invalid={!!errors.requestingUnitId}
-                className='flex flex-col gap-2'
-              >
-                <FieldLabel htmlFor='purchase-requestingUnitId'>
-                  {t(ui('unit'))} ({t(ui('requiredToSubmit'))})
-                </FieldLabel>
-                <div
-                  id='purchase-requestingUnitId'
-                  aria-readonly='true'
-                  className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
-                >
-                  {identityLabel(refs.unit ?? row?.display.unit)}
-                </div>
-                {fieldError('requestingUnitId')}
-              </Field>
+            <CardContent className='grid grid-cols-1 gap-4 max-md:gap-3 md:grid-cols-2'>
+              {mobile ? (
+                <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm'>
+                  <dt className='text-muted-foreground'>{t(ui('company'))}</dt>
+                  <dd
+                    id='purchase-subjectId'
+                    className='[overflow-wrap:anywhere]'
+                    tabIndex={-1}
+                  >
+                    {identityLabel(company)}
+                    {fieldError('subjectId')}
+                  </dd>
+                  <dt className='text-muted-foreground'>
+                    {t(ui('requester'))}
+                  </dt>
+                  <dd
+                    id='purchase-requesterEmployeeId'
+                    className='[overflow-wrap:anywhere]'
+                    tabIndex={-1}
+                  >
+                    {identityLabel(refs.requester ?? row?.display.requester)}
+                    {fieldError('requesterEmployeeId')}
+                  </dd>
+                  <dt className='text-muted-foreground'>{t(ui('unit'))}</dt>
+                  <dd
+                    id='purchase-requestingUnitId'
+                    className='[overflow-wrap:anywhere]'
+                    tabIndex={-1}
+                  >
+                    {identityLabel(refs.unit ?? row?.display.unit)}
+                    {fieldError('requestingUnitId')}
+                  </dd>
+                </dl>
+              ) : (
+                <>
+                  <div className='md:col-span-2'>
+                    <CompanyIdentity
+                      company={company}
+                      hint={t(ui('identityLockedHint'))}
+                    />
+                    {fieldError('subjectId')}
+                  </div>
+                  <Field
+                    data-invalid={!!errors.requesterEmployeeId}
+                    className='flex flex-col gap-2'
+                  >
+                    <FieldLabel htmlFor='purchase-requesterEmployeeId'>
+                      {requiredLabel('requester')}
+                    </FieldLabel>
+                    <div
+                      id='purchase-requesterEmployeeId'
+                      aria-readonly='true'
+                      className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
+                    >
+                      {identityLabel(refs.requester ?? row?.display.requester)}
+                    </div>
+                    {fieldError('requesterEmployeeId')}
+                  </Field>
+                  <Field
+                    data-invalid={!!errors.requestingUnitId}
+                    className='flex flex-col gap-2'
+                  >
+                    <FieldLabel htmlFor='purchase-requestingUnitId'>
+                      {requiredLabel('unit')}
+                    </FieldLabel>
+                    <div
+                      id='purchase-requestingUnitId'
+                      aria-readonly='true'
+                      className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
+                    >
+                      {identityLabel(refs.unit ?? row?.display.unit)}
+                    </div>
+                    {fieldError('requestingUnitId')}
+                  </Field>
+                </>
+              )}
               <Field data-invalid={!!errors.usage} className='md:col-span-2'>
                 <FieldLabel htmlFor='purchase-usage'>
-                  {t(ui('usage'))} ({t(ui('requiredToSubmit'))})
+                  {requiredLabel('usage')}
                 </FieldLabel>
                 <Textarea
                   id='purchase-usage'
@@ -941,87 +1053,66 @@ function FormBody({
               )}
               <Field data-invalid={!!errors.neededOn}>
                 <FieldLabel htmlFor='purchase-neededOn'>
-                  {t(ui('neededOn'))} ({t(ui('requiredToSubmit'))})
+                  {requiredLabel('neededOn')}
                 </FieldLabel>
                 <DatePicker
                   id='purchase-neededOn'
                   value={draft.neededOn ?? ''}
-                  onChange={(v) => update('neededOn', v || null)}
+                  onChange={(v) => {
+                    // Reconfirming the selected day must keep the required date.
+                    if (v) update('neededOn', v);
+                  }}
                   label={t(ui('neededOn'))}
                 />
+                {mode === 'copy' &&
+                  initial?.neededOn &&
+                  !draft.neededOn &&
+                  baseline.businessDate &&
+                  initial.neededOn < baseline.businessDate && (
+                    <FieldDescription>{t(ui('copyPastNeed'))}</FieldDescription>
+                  )}
                 {fieldError('neededOn')}
               </Field>
-              {(showPageField('sourceRef') ||
-                showPageField('sourceDoc') ||
-                showPageField('period')) && (
-                <details className='rounded-md border bg-muted/20 px-3 py-2 md:col-span-2'>
-                  <summary className='cursor-pointer select-none text-xs font-medium text-muted-foreground'>
-                    {t(ui('moreOptionalFields'), {
-                      defaultValue: '更多选填信息（来源单据 / 会计期间）',
-                    })}
-                  </summary>
-                  <div className='mt-3 grid gap-4 md:grid-cols-3'>
-                    {showPageField('sourceRef') && (
-                      <Field>
-                        <FieldLabel htmlFor='purchase-sourceRef'>
-                          {t(ui('sourceRef'))}
-                        </FieldLabel>
-                        <Input
-                          id='purchase-sourceRef'
-                          value={draft.sourceRef ?? ''}
-                          onChange={(e) =>
-                            update('sourceRef', e.target.value || null)
-                          }
-                          placeholder={t(ui('sourceRef'))}
-                        />
-                      </Field>
-                    )}
-                    {showPageField('sourceDoc') && (
-                      <Field>
-                        <FieldLabel htmlFor='purchase-sourceDoc'>
-                          {t(ui('sourceDoc'))}
-                        </FieldLabel>
-                        <Input
-                          id='purchase-sourceDoc'
-                          value={draft.sourceDoc ?? ''}
-                          onChange={(e) =>
-                            update('sourceDoc', e.target.value || null)
-                          }
-                          placeholder={t(ui('sourceDoc'))}
-                        />
-                      </Field>
-                    )}
-                    {showPageField('period') && (
-                      <Field>
-                        <FieldLabel htmlFor='purchase-period'>
-                          {t(ui('period'))}
-                        </FieldLabel>
-                        <Input
-                          id='purchase-period'
-                          value={draft.period ?? ''}
-                          onChange={(e) =>
-                            update('period', e.target.value || null)
-                          }
-                          placeholder={t(ui('periodHint'))}
-                        />
-                      </Field>
-                    )}
-                  </div>
-                </details>
-              )}
-              {showPageField('notes') && (
-                <Field data-invalid={!!errors.notes} className='md:col-span-2'>
-                  <FieldLabel htmlFor='purchase-notes'>
-                    {t(ui('notes'))}
-                  </FieldLabel>
-                  <Textarea
-                    id='purchase-notes'
-                    value={draft.notes}
-                    onChange={(e) => update('notes', e.target.value)}
-                    aria-invalid={!!errors.notes}
-                  />
-                  {fieldError('notes')}
-                </Field>
+              {mobile ? (
+                (notes || visibleSources.length > 0) && (
+                  <RequestOptionalFields
+                    label={t(ui('additionalFields'))}
+                    populated={
+                      !!(notes && draft.notes) ||
+                      visibleSources.some((name) => !!draft[name])
+                    }
+                    invalid={
+                      !!(notes && errors.notes) ||
+                      visibleSources.some((name) => !!errors[name])
+                    }
+                  >
+                    {notes}
+                    {sourceFields}
+                  </RequestOptionalFields>
+                )
+              ) : (
+                <>
+                  {visibleSources.length > 0 && (
+                    <Collapsible className='rounded-md border bg-muted/20 px-3 py-2 md:col-span-2'>
+                      <CollapsibleTrigger
+                        render={
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            className='h-auto w-full justify-start p-0 text-xs text-muted-foreground'
+                          />
+                        }
+                      >
+                        <ChevronRight className='group-aria-expanded/button:rotate-90' />
+                        {t(ui('moreOptionalFields'))}
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className='mt-3 grid gap-4 md:grid-cols-3'>
+                        {sourceFields}
+                      </CollapsibleContent>
+                    </Collapsible>
+                  )}
+                  {notes}
+                </>
               )}
             </CardContent>
           </Card>
@@ -1029,25 +1120,13 @@ function FormBody({
             <CardHeader>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <CardTitle>{t(ui('lines'))}</CardTitle>
-                <Button
-                  type='button'
-                  variant='outline'
-                  disabled={!draft.subjectId || draft.lines.length >= 100}
-                  title={
-                    draft.lines.length >= 100 ? t(ui('lineLimit')) : undefined
-                  }
-                  id='purchase-add-line'
-                  onClick={() =>
-                    update('lines', [...draft.lines, newLine(draft.subjectId)])
-                  }
-                >
-                  <Plus />
-                  {t(ui('addLine'))}
-                </Button>
+                {!mobile && addLine}
               </div>
-              <p className='text-sm text-muted-foreground'>
-                {t(ui('lineLimit'))}
-              </p>
+              {(!mobile || draft.lines.length >= 100) && (
+                <p className='text-sm text-muted-foreground'>
+                  {t(ui('lineLimit'))}
+                </p>
+              )}
             </CardHeader>
             <CardContent
               id='purchase-lines'
@@ -1058,6 +1137,7 @@ function FormBody({
               {draft.lines.map((line, index) => (
                 <LineEditor
                   key={line.id}
+                  mobile={mobile}
                   line={line}
                   index={index}
                   preview={hints[line.id]}
@@ -1075,12 +1155,19 @@ function FormBody({
                     ];
                     update('lines', lines);
                   }}
-                  onChange={(next) =>
+                  onChange={(next) => {
+                    setServerErrors((old) =>
+                      Object.fromEntries(
+                        Object.entries(old).filter(
+                          ([key]) => !key.startsWith(`line-${line.id}-`),
+                        ),
+                      ),
+                    );
                     update(
                       'lines',
                       draft.lines.map((l) => (l.id === line.id ? next : l)),
-                    )
-                  }
+                    );
+                  }}
                   onRemove={async () => {
                     if (
                       draft.attachments?.some((file) => file.lineId === line.id)
@@ -1122,21 +1209,28 @@ function FormBody({
                   }
                 />
               ))}
+              {mobile && addLine}
               {fieldError('lines')}
             </CardContent>
           </Card>
-          <DemandAttachments
-            domain='procurement'
-            requestId={mode === 'edit' ? row?.id : undefined}
-            value={draft.attachments ?? []}
-            lines={draft.lines.map((line, index) => ({
-              id: line.id,
-              label: `${t(ui('lineTitle'), { number: index + 1 })} · ${line.originalName || (line.selection.kind === 'unknown' ? line.selection.originalName : '')}`,
-            }))}
-            onChange={(files) => update('attachments', files)}
-            onBusyChange={setUploading}
-            disabled={busy || !allowed || !!terminal}
-          />
+          {mobile && mode !== 'edit' ? (
+            <p className='text-sm text-muted-foreground'>
+              {t('demandAttachments.saveFirst')}
+            </p>
+          ) : (
+            <DemandAttachments
+              domain='procurement'
+              requestId={mode === 'edit' ? row?.id : undefined}
+              value={draft.attachments ?? []}
+              lines={draft.lines.map((line, index) => ({
+                id: line.id,
+                label: `${t(ui('lineTitle'), { number: index + 1 })} · ${line.originalName || (line.selection.kind === 'unknown' ? line.selection.originalName : '')}`,
+              }))}
+              onChange={(files) => update('attachments', files)}
+              onBusyChange={setUploading}
+              disabled={busy || !allowed || !!terminal}
+            />
+          )}
           {mode !== 'new' && (
             <Card>
               <CardHeader>
@@ -1161,7 +1255,7 @@ function FormBody({
             </Card>
           )}
         </fieldset>
-        <div className='flex flex-wrap justify-end gap-2'>
+        <div className={requestActionsClass}>
           <Button
             type='button'
             variant='outline'
@@ -1172,7 +1266,7 @@ function FormBody({
           </Button>
           <Button
             type='submit'
-            variant='outline'
+            variant={mobile && mode === 'copy' ? 'default' : 'outline'}
             disabled={
               busy ||
               uploading ||
@@ -1199,7 +1293,7 @@ function FormBody({
               onClick={(event) => void submit(event, true)}
             >
               {busy && <Spinner />}
-              {t(ui('saveAndSubmit'), { defaultValue: '保存并提交审核' })}
+              {t(ui(mobile ? 'submit' : 'saveAndSubmit'))}
             </Button>
           )}
         </div>

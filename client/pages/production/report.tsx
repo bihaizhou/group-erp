@@ -1,3 +1,4 @@
+import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
 import { computeShiftYieldMetrics, previewShift } from './yield.js';
 import { ShiftBalance } from './shift-balance.js';
 import { ShiftAttendance } from './shift-attendance.js';
@@ -203,6 +204,7 @@ const fromRoster = (roster: AttendanceRoster): AttendanceDraft[] =>
 
 export default function ProductionReportPage() {
   const { t } = useTranslation();
+  const mobile = useMobileWorkspace();
   const api = useApiClient();
   const [params] = useSearchParams();
   const urlSubjectId = params.get('subjectId') ?? '';
@@ -826,7 +828,7 @@ export default function ProductionReportPage() {
               {!data.materials.length ? (
                 <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
                   <span>{t('production.reportNoMaterials')}</span>
-                  {canViewSetup ? (
+                  {canViewSetup && !mobile ? (
                     <Link
                       className='text-primary underline underline-offset-4'
                       to={

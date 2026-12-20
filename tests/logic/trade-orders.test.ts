@@ -168,9 +168,26 @@ test('approved purchase demand splits into bounded orders; frozen independent re
   ]);
   await f.grant(f.reviewer.user.id, 'procurement.orders', ['read', 'review']);
   await f.saveRules();
-  let demand = await f.draft(f.m.content);
+  const requestContent = {
+    ...f.m.content,
+    suggestedSupplierId: null,
+    lines: f.m.content.lines.map((line) => ({
+      ...line,
+      supplierId: f.supplier.partnerId,
+    })),
+  };
+  let demand = await f.draft(requestContent);
   demand = await f.fire(demand, 'submit');
   demand = await f.fire(demand, 'approve', f.reviewer.session);
+  const options = await f.applicant.session.fetch(
+    `${base}/requestOptions?subjectId=${f.a.id}&requestId=${demand.id}`,
+  );
+  expect(options.status).toBe(200);
+  expect((await options.json()).data[0]).toMatchObject({
+    requestId: demand.id,
+    suggestedSupplierId: f.supplier.partnerId,
+    neededOn: requestContent.neededOn,
+  });
   await f.orderRules('purchaseOrders');
   const content = (quantity: string) => {
     const value = f.orderContent(quantity);
@@ -231,6 +248,10 @@ test('approved purchase demand splits into bounded orders; frozen independent re
   );
   const beforeSubmit = { ...order };
   order = await f.orderFire(base, order, 'submit');
+  const recovery = await f.admin.fetch(`${base}/${order.id}/capabilities`);
+  expect((await recovery.json()).data.actions.reassign).toMatchObject({
+    visible: true, enabled: false, reason: 'STOCK_REVIEWERS_STILL_AVAILABLE',
+  });
   const self = await send(
     f.applicant.session,
     `${base}/${order.id}/approve`,
@@ -318,6 +339,113 @@ test('approved purchase demand splits into bounded orders; frozen independent re
       .repository('stockPostings')
       .count({ filter: { subjectId: String(f.a.id) } }),
   ).toBe(0);
+});
+
+async function requestOrder(...args: Parameters<typeof setup>) {
+  const f = await setup(...args);
+  await f.saveRules();
+  let demand = await f.draft(f.m.content);
+  demand = await f.fire(demand, 'submit');
+  demand = await f.fire(demand, 'approve', f.reviewer.session);
+  const content = f.orderContent('10');
+  content.demandMode = 'request';
+  content.temporaryReason = null;
+  content.lines[0].allocations = [
+    {
+      requestId: demand.id,
+      requestLineId: demand.lines[0].id,
+      requestVersionId: demand.approvedVersionId,
+      baseQuantity: '10',
+    },
+  ];
+  return { f, demand, content };
+}
+
+test('active allocations block request cancellation through revision and resubmission until the order releases them', async ({
+  testApp,
+  database,
+}) => {
+  const { f, demand: approved, content } = await requestOrder(testApp, database);
+  let demand = approved;
+  const base = '/procurement/orders';
+  const order = await f.create(base, { content, requestKey: randomUUID() });
+  const path = `/procurement/requests/${demand.id}`;
+  const caps = async () => {
+    const response = await f.applicant.session.fetch(`${path}/capabilities`);
+    expect(response.status).toBe(200);
+    return (await response.json()).data.actions;
+  };
+  const blocked = async (status: string) => {
+    expect((await caps()).cancel).toMatchObject({
+      visible: true,
+      enabled: false,
+      reason: 'PURCHASE_ALREADY_ORDERED',
+    });
+    const response = await send(
+      f.applicant.session,
+      `${path}/cancel`,
+      mutation(demand),
+    );
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.reason).toBe(
+      'PURCHASE_ALREADY_ORDERED',
+    );
+    expect(
+      await database
+        .repository('purchaseRequests')
+        .findOne({ filter: { id: demand.id } }),
+    ).toMatchObject({
+      status,
+      revision: demand.revision,
+      lifecycleVersion: demand.lifecycleVersion,
+    });
+  };
+  await blocked('approved');
+  expect((await caps()).revise.enabled).toBe(true);
+  demand = await f.fire(demand, 'revise');
+  await blocked('draft');
+  demand = await f.fire(demand, 'submit');
+  await blocked('pending');
+  expect(
+    await database.repository('supplyChainReviewTasks').count({
+      filter: { requestId: demand.id, status: 'pending' },
+    }),
+  ).toBe(1);
+  await f.orderFire(base, order, 'cancel', f.admin);
+  expect((await caps()).cancel).toMatchObject({ visible: true, enabled: true });
+  expect((await f.fire(demand, 'cancel')).status).toBe('cancelled');
+});
+
+test('ordering and cancelling the same purchase demand cannot both commit', async ({
+  testApp,
+  database,
+}) => {
+  const { f, demand, content } = await requestOrder(testApp, database);
+  const [order, cancel] = await Promise.all([
+    send(f.admin, '/procurement/orders', { content, requestKey: randomUUID() }),
+    send(
+      f.applicant.session,
+      `/procurement/requests/${demand.id}/cancel`,
+      mutation(demand),
+    ),
+  ]);
+  const ordered = order.status === 201;
+  expect([order.status, cancel.status]).toEqual(
+    ordered ? [201, 400] : [400, 200],
+  );
+  expect((await (ordered ? cancel : order).json()).error.reason).toBe(
+    ordered ? 'PURCHASE_ALREADY_ORDERED' : 'STOCK_SOURCE_CHANGED',
+  );
+  expect(
+    await database.repository('purchaseAllocations').count({
+      filter: { requestId: demand.id, status: 'active' },
+    }),
+  ).toBe(ordered ? 1 : 0);
+  expect(
+    await database
+      .repository('purchaseRequests')
+      .findOne({ filter: { id: demand.id } }),
+  ).toMatchObject({ status: ordered ? 'approved' : 'cancelled' });
 });
 
 test('a failure after order lines and allocations rolls back the entire creation and request key', async ({

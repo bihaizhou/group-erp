@@ -1,0 +1,90 @@
+diff --git a/dist/server/database/collections.js b/dist/server/database/collections.js
+--- a/dist/server/database/collections.js
++++ b/dist/server/database/collections.js
+@@ -40,10 +40,16 @@
+     const fields = (definition.fields ?? [])
+         .filter((field) => !relationTypes.has(field.type))
+         .map((field) => field.name);
+-    const physical = await connection.collections.getPhysical(name);
++    // db resolves both logical primary keys and their physical flags in the
++    // same schema inspection. Follow its own invalidation lifecycle. Fall back
++    // to the inspector for views, legacy providers or incomplete metadata.
++    const primary = definition.constraints?.find((constraint) => constraint.type === 'primary');
++    const key = primary?.fields[0];
++    const field = key && definition.fields?.find((field) => field.name === key);
++    const known = Boolean(field?.db?.physicalDataType);
++    const physical = known ? undefined : await connection.collections.getPhysical(name);
+     const column = physical?.primaryKey?.columns[0];
+-    const primary = definition.constraints?.find((constraint) => constraint.type === 'primary');
+-    const primaryKey = primary?.fields[0] ?? column ?? 'id';
++    const primaryKey = key ?? column ?? 'id';
+     const schema = physical?.columns.find((candidate) => candidate.columnName === (column ?? primaryKey));
+     return {
+         name,
+@@ -63,7 +69,10 @@
+             ]
+             : [])),
+         primaryKey,
+-        generatedPrimaryKey: schema !== undefined &&
++        generatedPrimaryKey: known
++            ? Boolean(field.autoIncrement || field.defaultValue !== undefined ||
++                field.db.defaultExpression !== undefined || field.db.generated !== undefined)
++            : schema !== undefined &&
+             (schema.autoIncrement ||
+                 schema.default !== undefined ||
+                 schema.generated !== undefined),
+diff --git a/dist/server/database/authorizer.js b/dist/server/database/authorizer.js
+--- a/dist/server/database/authorizer.js
++++ b/dist/server/database/authorizer.js
+@@ -24,9 +24,28 @@
+         return (collection ??
+             this.deny('UNKNOWN_DATABASE_RESOURCE_OR_ACTION', `Unknown database resource or action: ${name}.${action}`));
+     }
++    // Share concurrent descriptions within one identity context only. Never
++    // store a grant, a decision, or a completed result across operations.
++    pendingDescriptions = new WeakMap();
++    describeForCheck(name, action, context) {
++        if (!context)
++            return this.collection(name, action);
++        let pending = this.pendingDescriptions.get(context);
++        if (!pending) {
++            pending = new Map();
++            this.pendingDescriptions.set(context, pending);
++        }
++        const key = JSON.stringify([name, action]);
++        let result = pending.get(key);
++        if (!result) {
++            result = this.collection(name, action).finally(() => pending.delete(key));
++            pending.set(key, result);
++        }
++        return result;
++    }
+     async authorize(request, grantsService, constraintsService) {
+         const resourceId = request.resource.id;
+-        const resolved = await this.collection(resourceId, request.action);
++        const resolved = await this.describeForCheck(resourceId, request.action, constraintsService);
+         if ('effect' in resolved)
+             return resolved;
+         const resource = resolved;
+@@ -210,7 +229,7 @@
+             positive.push(...(await this.compileConstraints([...constraints, ...(config.branchConstraints ?? [])].filter((item) => item.effect === 'expand'), principal, resource, action)));
+             const branchRestrictions = await this.compileConstraints((config.branchConstraints ?? []).filter((item) => item.effect === 'restrict'), principal, resource, action);
+             return {
+-                config,
++                fields: resolveDatabaseFields([config], action),
+                 configured: positive.length > 0,
+                 scope: allScopes([anyScope(positive), ...branchRestrictions]),
+             };
+@@ -234,10 +253,10 @@
+             'group',
+         ]) {
+             for (const field of requested[direction] ?? []) {
+-                if (branches.every((branch) => databaseFieldsAllowed({ [direction]: [field] }, resolveDatabaseFields([branch.config], action))))
++                if (branches.every((branch) => databaseFieldsAllowed({ [direction]: [field] }, branch.fields)))
+                     continue;
+                 required.push(anyScope(branches
+-                    .filter((branch) => databaseFieldsAllowed({ [direction]: [field] }, resolveDatabaseFields([branch.config], action)))
++                    .filter((branch) => databaseFieldsAllowed({ [direction]: [field] }, branch.fields))
+                     .map((branch) => branch.scope)));
+             }
+         }

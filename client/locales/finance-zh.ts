@@ -198,6 +198,7 @@ export const finance = {
     noRowSelected: '未选择结算记录',
     settledToast: '核销收付款已入账',
     settleFailedToast: '核销失败',
+    settleChanged: '已核销金额发生变化，本次未入账。请核对最新余额和银行流水。',
     reversedToast: '已生成负数红冲单 {{no}} 并记入审计日志',
     voidedToast: '未核销结算单已作废并记入审计日志',
     reverseFailedToast: '红冲 / 作废失败',

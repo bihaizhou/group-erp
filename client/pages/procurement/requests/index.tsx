@@ -225,15 +225,29 @@ export default function RequestsPage() {
       {t(ui('create'))}
     </Button>
   );
-  const bulkTargets = (rows ?? []).filter(
+  const selectedDrafts = (rows ?? []).filter(
     (row) => selected.has(row.id) && row.status === 'draft',
   );
+  const missingDates = new Set(
+    selectedDrafts
+      .filter(
+        (row) =>
+          pageFields.visible('purchase.request', 'neededOn') &&
+          row.neededOn === null,
+      )
+      .map((row) => row.id),
+  );
+  const bulkTargets = selectedDrafts.filter((row) => !missingDates.has(row.id));
+  const missingDateHint = missingDates.size
+    ? t(ui('bulkMissingDates'), { count: missingDates.size })
+    : undefined;
   const runBulkSubmit = async () => {
     if (bulkBusy || !bulkTargets.length) return;
     setBulkBusy(true);
     const reason = bulkReason.trim() || t(ui('bulkSubmit'));
     let ok = 0;
     let failed = 0;
+    const remaining = new Set(missingDates);
     for (const row of bulkTargets) {
       const body = {
         version: row.revision,
@@ -255,12 +269,13 @@ export default function RequestsPage() {
         ok += 1;
       } catch {
         failed += 1;
+        remaining.add(row.id);
       }
     }
     setBulkBusy(false);
     setBulkOpen(false);
     setBulkReason('');
-    setSelected(EMPTY_SELECTION);
+    setSelected(remaining);
     void result.refetch();
     toaster.show({
       type: failed ? 'warning' : 'success',
@@ -357,7 +372,9 @@ export default function RequestsPage() {
               ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
                   i18n.language,
                 )
-              : '—'}
+              : missingDates.has(row.original.id)
+                ? t(ui('bulkDateRequired'))
+                : '—'}
           </span>
         ),
       },
@@ -651,7 +668,7 @@ export default function RequestsPage() {
                     <Button
                       size='sm'
                       disabled={!bulkTargets.length}
-                      title={bulkTargets.length ? undefined : t(ui('bulkNone'))}
+                      title={bulkTargets.length ? undefined : (missingDateHint ?? t(ui('bulkNone')))}
                       onClick={() => setBulkOpen(true)}
                     >
                       {t(ui('bulkSubmit'))}
@@ -664,6 +681,11 @@ export default function RequestsPage() {
                     >
                       {t(ui('bulkClear'))}
                     </Button>
+                    {missingDateHint && (
+                      <span role='status' className='text-destructive'>
+                        {missingDateHint}
+                      </span>
+                    )}
                   </div>
                 ) : null}
                 <ServerTable

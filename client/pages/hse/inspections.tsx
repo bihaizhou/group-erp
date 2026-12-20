@@ -301,7 +301,9 @@ export default function HseInspectionsPage() {
           </>
         }
       />
-      <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      {options.isSuccess && (
+        <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>
@@ -699,43 +701,43 @@ export default function HseInspectionsPage() {
                         key={key}
                         className='flex flex-col gap-1.5 rounded-md border bg-background px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between'
                       >
-                      <span className='text-xs leading-snug'>
-                        {idx + 1}. {item}
-                      </span>
-                      <div className='flex shrink-0 items-center gap-1'>
-                        <Button
-                          type='button'
-                          size='sm'
-                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
-                          variant={state === 'pass' ? 'default' : 'outline'}
-                          onClick={() => updateState('pass')}
-                        >
-                          {t('enterprise.frontline.checklistPass')}
-                        </Button>
-                        <Button
-                          type='button'
-                          size='sm'
-                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
-                          variant={
-                            state === 'fail' ? 'destructive' : 'outline'
-                          }
-                          onClick={() => updateState('fail')}
-                        >
-                          {t('enterprise.frontline.checklistFail')}
-                        </Button>
-                        <Button
-                          type='button'
-                          size='sm'
-                          className='min-h-9 px-2.5 text-xs sm:min-h-7'
-                          variant={state === 'na' ? 'secondary' : 'outline'}
-                          onClick={() => updateState('na')}
-                        >
-                          {t('enterprise.frontline.checklistNa')}
-                        </Button>
+                        <span className='text-xs leading-snug'>
+                          {idx + 1}. {item}
+                        </span>
+                        <div className='flex shrink-0 items-center gap-1'>
+                          <Button
+                            type='button'
+                            size='sm'
+                            className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                            variant={state === 'pass' ? 'default' : 'outline'}
+                            onClick={() => updateState('pass')}
+                          >
+                            {t('enterprise.frontline.checklistPass')}
+                          </Button>
+                          <Button
+                            type='button'
+                            size='sm'
+                            className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                            variant={
+                              state === 'fail' ? 'destructive' : 'outline'
+                            }
+                            onClick={() => updateState('fail')}
+                          >
+                            {t('enterprise.frontline.checklistFail')}
+                          </Button>
+                          <Button
+                            type='button'
+                            size='sm'
+                            className='min-h-9 px-2.5 text-xs sm:min-h-7'
+                            variant={state === 'na' ? 'secondary' : 'outline'}
+                            onClick={() => updateState('na')}
+                          >
+                            {t('enterprise.frontline.checklistNa')}
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
             ) : null}
             <label className='grid gap-1.5 text-sm'>

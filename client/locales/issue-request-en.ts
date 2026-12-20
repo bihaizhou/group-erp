@@ -18,6 +18,18 @@ export const requestUi = {
   createTitle: 'New issue request',
   editTitle: 'Edit issue request',
   copyTitle: 'Copy issue request',
+  saveAndSubmit: 'Save and submit for review',
+  saveOrSubmitHint:
+    'Submit the request for review or save a draft to finish later.',
+  submitted: '{{code}} saved and submitted for review',
+  savedSubmitFailed:
+    'Draft saved. Check the request details and try submitting again.',
+  submitRetryHint:
+    'Check the required fields and review rules before resubmitting.',
+  linesRequired: 'Add at least one line before submitting for review.',
+  reviewFields: 'Check the highlighted fields ({{count}}).',
+  reviewBeforeSubmit:
+    'Check the highlighted fields ({{count}}) before submitting.',
   saveDraft: 'Save draft',
   save: 'Save',
   cancel: 'Cancel',
@@ -83,7 +95,9 @@ export const requestUi = {
   receive: 'Confirm receipt',
   receiveTitle: 'Confirm receipt of issued materials?',
   receiveHint:
-    'This records the recipient and time. Only quantities already issued can be confirmed.',
+    'Check the quantities you received. Returns and previous receipts are excluded.',
+  receiptChanged:
+    'Items or quantities changed. No receipt was recorded. Review the latest details and confirm again.',
   receiveNote: 'Counted and confirmed received',
   receiveDone: 'Receipt confirmed',
   nothingToReceive: 'There is no issued quantity awaiting receipt.',
@@ -164,6 +178,7 @@ export const requestUi = {
   withdraw: 'Withdraw',
   revise: 'Revise',
   cancelRequest: 'Cancel',
+  cancelThisRequest: 'Cancel request',
   reassign: 'Match reviewers again',
   copy: 'Copy to a new request',
   actionTitle: '{{action}} issue request "{{code}}"',
@@ -283,6 +298,10 @@ export const requestUi = {
   lineRetired: 'This line was cancelled. Keep its content as a new line.',
   actionUnavailable:
     'This action is unavailable in the current state. Check the latest record.',
+  issuedBeforeCancel:
+    'Some issued items have not been returned. Check the return records with the warehouse first.',
+  releaseBeforeChange:
+    'Ask the warehouse to release the remaining stock reservation first.',
   required: 'Enter {{field}}.',
   invalidQuantity: 'Enter a quantity greater than zero.',
   referenceNotRequestable:

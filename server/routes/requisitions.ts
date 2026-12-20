@@ -751,8 +751,10 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
             id: null,
             name: null,
           };
-          if (transition === 'approve') {
+          if (transition === 'approve' || transition === 'return') {
             const gate = await enforceDirectApproveStageGate(db, {
+              decision: transition === 'return' ? 'reject' : 'approve',
+              expectedStageId: c.req.header('x-approval-stage'),
               domain: 'requisition',
               entityId: id,
               actorUserId: String(authUser.id),

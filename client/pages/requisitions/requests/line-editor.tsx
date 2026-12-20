@@ -8,16 +8,13 @@ import { Textarea } from '#components/ui/textarea';
 import { Field, FieldLabel, FieldError } from '#components/ui/field';
 import { RadioGroup, RadioGroupItem } from '#components/ui/radio-group';
 import { Label } from '#components/ui/label';
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from '#components/ui/collapsible';
+import { RequestOptionalFields } from '../../procurement/requests/request-form-sections.js';
 import { ui, useConfirm } from './hooks.js';
 import { ErrorNotice } from './controls.js';
 import type { DemandLine, Preview } from './model.js';
 export function LineEditor({
   line,
+  mobile,
   index,
   preview,
   error,
@@ -31,6 +28,7 @@ export function LineEditor({
   onSelect,
 }: {
   line: DemandLine;
+  mobile: boolean;
   index: number;
   preview?: Preview;
   error?: string;
@@ -95,22 +93,24 @@ export function LineEditor({
       ? `line-${line.id}-${name}-error`
       : undefined,
   });
-  const fieldError = (name: string) =>
-    validation(name) ? (
+  const fieldError = (name: string) => {
+    const error = validation(name);
+    if (!error) return null;
+    const field = name.replace(/^detail-/, '');
+    const label =
+      field === 'selection'
+        ? 'selectMaterial'
+        : field === 'originalSpecification'
+          ? 'specification'
+          : field === 'requestedUnitText'
+            ? 'unknownUnit'
+            : field;
+    return (
       <FieldError id={`line-${line.id}-${name}-error`}>
-        {t(ui(validation(name)), {
-          field: t(
-            ui(
-              name.replace(/^detail-/, '') === 'originalSpecification'
-                ? 'specification'
-                : name === 'requestedUnitText'
-                  ? 'unknownUnit'
-                  : name.replace(/^detail-/, ''),
-            ),
-          ),
-        })}
+        {t(ui(error), { field: t(ui(label)) })}
       </FieldError>
-    ) : null;
+    );
+  };
   const text = (
     name: 'originalName' | 'originalSpecification' | 'usage' | 'notes',
     label: string,
@@ -181,7 +181,7 @@ export function LineEditor({
       id={`issue-line-${line.id}`}
       tabIndex={-1}
       disabled={busy}
-      className='min-w-0 flex flex-col gap-4 rounded-lg border p-4'
+      className='flex min-w-0 scroll-mt-4 flex-col gap-4 rounded-lg border p-4 max-md:gap-3 max-md:p-3'
     >
       <legend className='px-1 font-medium'>
         {t(ui('lineTitle'), { number: index + 1 })}
@@ -191,10 +191,13 @@ export function LineEditor({
           aria-label={t(ui('lineTitle'), { number: index + 1 })}
           value={s.kind}
           onValueChange={(v: string) => void kind(v)}
-          className='flex flex-wrap gap-4'
+          className='flex flex-wrap gap-4 max-md:gap-2'
         >
           {['known', 'unknown'].map((value) => (
-            <Label key={value} className='flex items-center gap-2'>
+            <Label
+              key={value}
+              className='flex items-center gap-2 max-md:min-h-10'
+            >
               <RadioGroupItem value={value} />
               {t(ui(value))}
             </Label>
@@ -205,6 +208,7 @@ export function LineEditor({
             type='button'
             size='sm'
             variant='outline'
+            className='max-md:disabled:hidden'
             disabled={!canUp}
             onClick={() => onMove(-1)}
           >
@@ -214,6 +218,7 @@ export function LineEditor({
             type='button'
             size='sm'
             variant='outline'
+            className='max-md:disabled:hidden'
             disabled={!canDown}
             onClick={() => onMove(1)}
           >
@@ -232,7 +237,7 @@ export function LineEditor({
       {s.kind === 'known' ? (
         <div className='flex flex-col gap-4'>
           <div className='flex flex-wrap items-center justify-between gap-3'>
-            <span className='break-words text-sm'>
+            <span className='min-w-0 break-words text-sm max-md:[overflow-wrap:anywhere]'>
               {display?.materialSnapshot
                 ? [
                     display.materialSnapshot.code,
@@ -254,7 +259,7 @@ export function LineEditor({
             </Button>
           </div>
           {fieldError('selection')}
-          <div className='grid gap-3 sm:grid-cols-2'>
+          <div className='grid gap-3 grid-cols-1 md:grid-cols-2'>
             <Field>
               <FieldLabel htmlFor={`line-${line.id}-quantity`}>
                 {t(ui('quantity'))} *
@@ -263,6 +268,7 @@ export function LineEditor({
                 id={`line-${line.id}-quantity`}
                 {...attributes('quantity')}
                 inputMode='decimal'
+                enterKeyHint='done'
                 value={s.quantity}
                 onChange={(e) =>
                   onChange({
@@ -274,22 +280,28 @@ export function LineEditor({
               {fieldError('quantity')}
             </Field>
             <div className='flex flex-col gap-2 text-sm'>
-              <p>
-                {t(ui('requestedUnit'))}:{' '}
-                {display?.materialSnapshot?.unitName ?? '—'}
-              </p>
-              <p>
-                {t(ui('packaging'))}: {display?.numeratorSnapshot ?? '—'} /{' '}
-                {display?.denominatorSnapshot ?? '—'}
-              </p>
-              <p aria-live='polite'>
-                {t(ui('baseQuantity'))}:{' '}
-                {current?.baseQuantity ??
-                  (preview && s.quantity === preview.requestedQuantity
-                    ? preview.baseQuantity
-                    : '—')}{' '}
-                {display?.materialSnapshot?.baseUnitName ?? ''}
-              </p>
+              {display ? (
+                <>
+                  <p>
+                    {t(ui('requestedUnit'))}:{' '}
+                    {display?.materialSnapshot?.unitName ?? '—'}
+                  </p>
+                  <p>
+                    {t(ui('packaging'))}: {display?.numeratorSnapshot ?? '—'} /{' '}
+                    {display?.denominatorSnapshot ?? '—'}
+                  </p>
+                  <p aria-live='polite'>
+                    {t(ui('baseQuantity'))}:{' '}
+                    {current?.baseQuantity ??
+                      (preview && s.quantity === preview.requestedQuantity
+                        ? preview.baseQuantity
+                        : '—')}{' '}
+                    {display?.materialSnapshot?.baseUnitName ?? ''}
+                  </p>
+                </>
+              ) : result.isFetching ? (
+                <p role='status'>{t('listFeedback.loading')}</p>
+              ) : null}
               {result.error && (
                 <ErrorNotice
                   error={result.error}
@@ -300,7 +312,7 @@ export function LineEditor({
           </div>
         </div>
       ) : (
-        <div className='grid gap-3 sm:grid-cols-2'>
+        <div className='grid gap-3 grid-cols-1 md:grid-cols-2'>
           {(
             [
               'originalName',
@@ -340,6 +352,7 @@ export function LineEditor({
                   {...attributes(name)}
                   value={s[name]}
                   inputMode={name === 'quantity' ? 'decimal' : undefined}
+                  enterKeyHint={name === 'quantity' ? 'done' : 'next'}
                   onChange={(e) =>
                     onChange({
                       ...line,
@@ -353,19 +366,29 @@ export function LineEditor({
           ))}
         </div>
       )}
-      <Collapsible>
-        <CollapsibleTrigger
-          render={<Button type='button' variant='ghost' size='sm' />}
-        >
-          {t(ui('lineDetails'))}
-        </CollapsibleTrigger>
-        <CollapsibleContent className='mt-3 grid gap-3 sm:grid-cols-2'>
-          {text('originalName', 'originalName')}
-          {text('originalSpecification', 'specification', true)}
-          {text('usage', 'lineUsage', true)}
-          {text('notes', 'lineNotes', true)}
-        </CollapsibleContent>
-      </Collapsible>
+      <RequestOptionalFields
+        label={t(ui('lineDetails'))}
+        populated={
+          mobile &&
+          !!(
+            line.originalName ||
+            line.originalSpecification ||
+            line.usage ||
+            line.notes
+          )
+        }
+        invalid={[
+          'originalName',
+          'originalSpecification',
+          'usage',
+          'notes',
+        ].some((name) => !!validation(`detail-${name}`))}
+      >
+        {text('originalName', 'originalName')}
+        {text('originalSpecification', 'specification', true)}
+        {text('usage', 'lineUsage', true)}
+        {text('notes', 'lineNotes', true)}
+      </RequestOptionalFields>
       {error && <FieldError>{t(ui(error))}</FieldError>}
       {confirm.dialog}
     </fieldset>

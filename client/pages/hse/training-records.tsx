@@ -253,7 +253,9 @@ export default function HseTrainingRecordsPage() {
           </>
         }
       />
-      <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      {options.isSuccess && (
+        <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>

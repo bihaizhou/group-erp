@@ -34,7 +34,9 @@ import {
 } from '../providers/execution.js';
 import { supplierServiceToken } from '../providers/procurement.js';
 import { supplyChainMaterialServiceToken } from '../providers/supply-chain.js';
+import { executionSubmission } from '../providers/execution-approval.js';
 import { executionResourceIds } from '../providers/execution-resources.js';
+import { withExecutionCompanyCheck } from '../providers/execution-company-check.js';
 import {
   executionPage,
   executionQuery,
@@ -295,10 +297,12 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
     });
     const allowed = (kind: TradeKind, action: string) =>
       createMiddleware<Env>(async (c, next) => {
-        const decision = await c.get('authz').authorize({
-          resource: { type: 'composite', id: executionResourceIds[kind] },
-          action,
-        });
+        const decision = await withExecutionCompanyCheck(() =>
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: executionResourceIds[kind] },
+            action,
+          }),
+        );
         if (decision.effect === 'deny' || !decision.conditions?.database)
           return fail('STOCK_FORBIDDEN');
         c.set('executionPolicies', decision.conditions.database);
@@ -640,7 +644,8 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 requestVersionId: parent.approvedVersionId,
                 code: parent.code,
                 neededOn: parent.neededOn ?? null,
-                suggestedSupplierId: parent.suggestedSupplierId ?? null,
+                suggestedSupplierId:
+                  row.supplierId ?? parent.suggestedSupplierId ?? null,
                 skuId: row.skuId,
                 baseUnitId: row.baseUnitId,
                 unitId: row.unitId,
@@ -846,12 +851,14 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
             'copy',
             'closeRemainder',
           ]) {
-            const value = await c.get('authz').authorize({
-              resource: { type: 'composite', id: executionResourceIds[kind] },
-              action: ['approve', 'return'].includes(action)
-                ? 'review'
-                : action,
-            });
+            const value = await withExecutionCompanyCheck(() =>
+              c.get('authz').authorize({
+                resource: { type: 'composite', id: executionResourceIds[kind] },
+                action: ['approve', 'return'].includes(action)
+                  ? 'review'
+                  : action,
+              }),
+            );
             decisions[action] =
               value.effect !== 'deny' && value.conditions?.database
                 ? value.conditions.database
@@ -1050,8 +1057,10 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               id: null,
               name: null,
             };
-            if (action === 'approve') {
+            if (action === 'approve' || action === 'return') {
               const gate = await enforceDirectApproveStageGate(db, {
+                decision: action === 'return' ? 'reject' : 'approve',
+                expectedStageId: c.req.header('x-approval-stage'),
                 domain,
                 entityId: id,
                 actorUserId: String(authUser.id),
@@ -1091,21 +1100,27 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               policies(c),
             );
             const rec = res as unknown as Record<string, unknown>;
-            const sid = text(rec.subjectId) || null;
-            const code = text(rec.code) || id.slice(0, 8);
+            const submission =
+              action === 'submit'
+                ? await executionSubmission(db, kind, id, rec.revision)
+                : null;
+            const sid = submission?.subjectId || text(rec.subjectId) || null;
+            const code = submission?.code || text(rec.code) || id.slice(0, 8);
             const title = text(rec.notes) || text(rec.reason) || code;
             const detailUrl =
               kind === 'purchaseOrders'
                 ? `/functions/procurement/orders/${id}${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`
                 : `/functions/sales/orders/${id}${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`;
-            if (action === 'submit') {
+            if (action === 'submit' && submission) {
               await onApprovalSubmitted(db, {
+                explicitApproverIds: submission.explicitApproverIds,
+                executionReviewTaskId: submission.executionReviewTaskId,
                 domain,
                 entityId: id,
                 subjectId: sid,
                 code,
                 title,
-                amount: text(rec.totalAmount) || null,
+                amount: submission.amount ?? (text(rec.totalAmount) || null),
                 initiatorUserId: String(authUser.id),
                 initiatorName: actorName,
                 detailUrl,

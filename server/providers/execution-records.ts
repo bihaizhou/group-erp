@@ -1,3 +1,4 @@
+import { purchaseAllocationBasis } from './purchase-allocation-basis.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   DatabaseConnection,
@@ -9,6 +10,7 @@ import type { LifecycleRuntime, LifecycleActor } from '@nocobase/lifecycle';
 import type { UserAdministrationService } from '@nocobase/app-plugin-authentication';
 import type { MaterialPolicies } from './material-service.js';
 import type { ExecutionKind } from './execution-workflow.js';
+import { stockKindsByDirection } from './execution-approval.js';
 import type { ExecutionQuery } from './execution-model.js';
 import {
   executionActor,
@@ -317,28 +319,9 @@ export class ExecutionRecords {
         ...(kind === 'stockDocuments' && q.direction
           ? [
               f.or(
-                (q.direction === 'inbound'
-                  ? [
-                      'purchaseReceipt',
-                      'productionReceipt',
-                      'salesReturn',
-                      'issueReturn',
-                      'transferReceipt',
-                      'initial',
-                      'qualityTransfer',
-                      'reversal',
-                      'countAdjustment',
-                    ]
-                  : [
-                      'salesShipment',
-                      'purchaseReturn',
-                      'issue',
-                      'productionIssue',
-                      'transferDispatch',
-                      'loss',
-                      'transferDiscrepancy',
-                    ]
-                ).map((value) => f.string('kind').eq(value)),
+                stockKindsByDirection[q.direction].map((value) =>
+                  f.string('kind').eq(value),
+                ),
               ),
             ]
           : []),
@@ -653,11 +636,9 @@ export class ExecutionRecords {
             limit: 1001,
           })
         : [],
+      basis = purchaseAllocationBasis(allocations),
       lineBase = new Map(
-        orderLines.map((line) => [
-          text(line.id),
-          stockMicros(text(line.baseQuantity)),
-        ]),
+        orderLines.map((line) => [text(line.id), basis(line)]),
       ),
       materials = new Map(
         orderLines.map((line) => [

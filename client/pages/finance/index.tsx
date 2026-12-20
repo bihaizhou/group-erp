@@ -10,6 +10,7 @@ import {
 import { Link, useSearchParams } from 'react-router';
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useDocumentAccess } from '#hooks/use-document-access';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -310,7 +311,8 @@ export function FinanceOverviewPage(): ReactElement {
   const [page, setPage] = useState(1);
   const pageSize = 50;
 
-  const { can: canManageFinance } = useCan({
+  const [trendOpen, setTrendOpen] = useState<boolean | null>(null);
+  const { can: canManageFinance, isPending: checkingFinance, error: financePermissionError } = useCan({
     resource: { type: 'settings', id: 'finance' },
     action: 'manage',
   });
@@ -318,6 +320,7 @@ export function FinanceOverviewPage(): ReactElement {
     resource: { type: 'settings', id: 'finance' },
     action: 'approve',
   });
+  const canViewPurchaseOrder = useDocumentAccess('purchaseOrders');
   const { can: canAccessReceivables } = useCan({
     resource: { type: 'page', id: 'sales-receivables' },
     action: 'access',
@@ -416,6 +419,7 @@ export function FinanceOverviewPage(): ReactElement {
   const [createOpen, setCreateOpen] = useState(false);
   const [detailRow, setDetailRow] = useState<PayableRow | null>(null);
   const [settleRow, setSettleRow] = useState<PayableRow | null>(null);
+  const settlingRef = useRef(false);
   const [reverseRow, setReverseRow] = useState<PayableRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [reverseDate, setReverseDate] = useState(() => businessDate());
@@ -571,6 +575,9 @@ export function FinanceOverviewPage(): ReactElement {
   });
 
   const settle = useMutation({
+    onSettled: () => {
+      settlingRef.current = false;
+    },
     mutationFn: () => {
       if (!settleRow) throw new Error(t('finance.center.noRowSelected'));
       return api.request<{ data: PayableRow }>({
@@ -578,6 +585,7 @@ export function FinanceOverviewPage(): ReactElement {
         method: 'POST',
         json: {
           amount: Number(settleForm.amount),
+          expectedPaidAmount: String(settleRow.paidAmount),
           ...(settleForm.settledAt ? { settledAt: settleForm.settledAt } : {}),
           invoiceNo: settleForm.invoiceNo.trim() || null,
           notes: settleForm.notes.trim() || null,
@@ -593,6 +601,15 @@ export function FinanceOverviewPage(): ReactElement {
       });
     },
     onError: (err) => {
+      if (err instanceof ApiClientError && err.reason === 'PAYABLE_CHANGED') {
+        setSettleRow(null);
+        refreshAll();
+        toaster.show({
+          type: 'warning',
+          title: t('finance.center.settleChanged'),
+        });
+        return;
+      }
       toaster.show({
         type: 'error',
         title:
@@ -773,6 +790,8 @@ export function FinanceOverviewPage(): ReactElement {
 
   const handleSettle = (e: FormEvent) => {
     e.preventDefault();
+    // A second submit can arrive before the pending button has re-rendered.
+    if (!settleRow || settlingRef.current || settle.isPending) return;
     if (!(Number(settleForm.amount) > 0) ||
         !/^\d{1,13}(?:\.\d{1,2})?$/.test(settleForm.amount.trim())) {
       toaster.show({
@@ -781,6 +800,7 @@ export function FinanceOverviewPage(): ReactElement {
       });
       return;
     }
+    settlingRef.current = true;
     settle.mutate();
   };
 
@@ -1355,7 +1375,10 @@ export function FinanceOverviewPage(): ReactElement {
         </Card>
       </div>
 
-      <Collapsible defaultOpen={!canManageFinance}>
+      <Collapsible
+        open={trendOpen ?? (!checkingFinance && !financePermissionError && !canManageFinance)}
+        onOpenChange={setTrendOpen}
+      >
         <CollapsibleTrigger render={<Button variant='outline'/>}>{t('handoff.trend')}</CollapsibleTrigger>
         <CollapsibleContent><FinanceExecutiveAnalytics subjectId={subjectId} /></CollapsibleContent>
       </Collapsible>
@@ -1915,7 +1938,7 @@ export function FinanceOverviewPage(): ReactElement {
       {/* Settle dialog */}
       <Dialog
         open={Boolean(settleRow)}
-        onOpenChange={(o) => !o && setSettleRow(null)}
+        onOpenChange={(o) => !o && !settlingRef.current && setSettleRow(null)}
       >
         <DialogContent className='sm:max-w-md'>
           <DialogHeader>
@@ -1983,6 +2006,7 @@ export function FinanceOverviewPage(): ReactElement {
               <Button
                 type='button'
                 variant='outline'
+                disabled={settle.isPending}
                 onClick={() => setSettleRow(null)}
               >
                 {t('finance.center.cancel')}
@@ -2525,7 +2549,8 @@ export function FinanceOverviewPage(): ReactElement {
                       {t('finance.center.detailSourceDoc')}
                     </div>
                     <div>
-                      {detailRow.sourceType === 'purchase_order' &&
+                      {canViewPurchaseOrder &&
+                      detailRow.sourceType === 'purchase_order' &&
                       detailRow.sourceId ? (
                         <Link
                           className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
@@ -2534,7 +2559,8 @@ export function FinanceOverviewPage(): ReactElement {
                           {t('finance.center.openSourcePo')}
                           <ArrowUpRight className='size-3.5' />
                         </Link>
-                      ) : detailRow.sourceType === 'slag_weighbill' &&
+                      ) : canAccessWeighbills &&
+                        detailRow.sourceType === 'slag_weighbill' &&
                         detailRow.sourceId ? (
                         <Link
                           className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'

@@ -47,7 +47,10 @@ const api = vi.fn(({ path }: ApiCall) => {
   return new Response(null, { status: 404 });
 });
 
-function renderInbox(route = '/inbox', respond?: (request: ApiCall) => unknown) {
+function renderInbox(
+  route = '/inbox',
+  respond?: (request: ApiCall) => unknown,
+) {
   return renderWithApp(
     <AuthenticationProvider>
       <TooltipProvider>
@@ -75,6 +78,42 @@ function renderInbox(route = '/inbox', respond?: (request: ApiCall) => unknown) 
   );
 }
 
+it('shows the self-service overtime facts without a link to a restricted ledger', async () => {
+  await renderInbox('/inbox?tab=approvals&view=initiated', ({ path }) => {
+    if (path === 'approvals/pending') return { data: { total: 0, items: [] } };
+    if (path === 'approvals/initiated')
+      return {
+        data: {
+          total: 1,
+          items: [
+            {
+              id: 'instance',
+              entityId: 'overtime',
+              domain: 'overtime',
+              code: 'OT-1',
+              title: 'Shift handoff',
+              status: 'approved',
+              canOpenDetail: false,
+              detailUrl: '/functions/production/overtime',
+              overtime: {
+                businessDate: '2026-12-20',
+                hours: '2.50',
+                type: 'weekend',
+                compensation: 'comp_off',
+              },
+            },
+          ],
+        },
+      };
+  });
+  expect(await screen.findByText('Weekend overtime')).toBeVisible();
+  expect(screen.getByText('Time off in lieu')).toBeVisible();
+  expect(screen.getByText('2.50 h')).toBeVisible();
+  expect(screen.getByText('2026-12-20')).toBeVisible();
+  expect(screen.getByText(enterprise.inbox.toggleTimeline)).toBeVisible();
+  expect(screen.queryByText(enterprise.inbox.openDetail)).toBeNull();
+});
+
 it("lists the plugin's messages as notifications and marks one read when it is opened", async () => {
   await renderInbox();
   expect(
@@ -94,7 +133,14 @@ it("lists the plugin's messages as notifications and marks one read when it is o
   );
 });
 
-it.each(['countersign', 'advance', 'approve', 'reject', 'proxy', 'legacy'] as const)(
+it.each([
+  'countersign',
+  'advance',
+  'approve',
+  'reject',
+  'proxy',
+  'legacy',
+] as const)(
   'sends one decision for a period reopen from the inbox (%s)',
   async (step) => {
     const endpoint = 'finance/periods/period-1/reopen-decision';
@@ -119,31 +165,52 @@ it.each(['countersign', 'advance', 'approve', 'reject', 'proxy', 'legacy'] as co
         needsProxyDecision: step === 'proxy',
       },
     };
-    const view = await renderInbox('/inbox?tab=approvals&domain=period_reopen', (request) => {
-      if (request.path === 'approvals/pending') {
-        const items = calls.length ? [] : [task];
-        return { data: { total: items.length, items, countsByDomain: { period_reopen: items.length } } };
-      }
-      if (request.method === 'POST' && (request.path.startsWith('approvals/') || request.path === endpoint)) {
-        calls.push(request);
-        return {
-          data: {
-            completed: step === 'approve' || step === 'reject' || step === 'legacy',
-            stageAdvanced: step === 'advance',
-            nextStageName: step === 'advance' ? 'Director' : null,
-            status: step === 'reject' ? 'closed' : step === 'approve' || step === 'legacy' ? 'open' : 'reopen_pending',
-          },
-        };
-      }
-    });
+    const view = await renderInbox(
+      '/inbox?tab=approvals&domain=period_reopen',
+      (request) => {
+        if (request.path === 'approvals/pending') {
+          const items = calls.length ? [] : [task];
+          return {
+            data: {
+              total: items.length,
+              items,
+              countsByDomain: { period_reopen: items.length },
+            },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          (request.path.startsWith('approvals/') || request.path === endpoint)
+        ) {
+          calls.push(request);
+          return {
+            data: {
+              completed:
+                step === 'approve' || step === 'reject' || step === 'legacy',
+              stageAdvanced: step === 'advance',
+              nextStageName: step === 'advance' ? 'Director' : null,
+              status:
+                step === 'reject'
+                  ? 'closed'
+                  : step === 'approve' || step === 'legacy'
+                    ? 'open'
+                    : 'reopen_pending',
+            },
+          };
+        }
+      },
+    );
     const copy = enterprise.inbox;
     const reject = step === 'reject';
     const label = reject ? copy.rejectOne : copy.approveOne;
     fireEvent.click(await screen.findByRole('button', { name: label }));
     if (reject) {
-      fireEvent.change(await screen.findByPlaceholderText(copy.rejectReasonPlaceholder), {
-        target: { value: 'Required document missing' },
-      });
+      fireEvent.change(
+        await screen.findByPlaceholderText(copy.rejectReasonPlaceholder),
+        {
+          target: { value: 'Required document missing' },
+        },
+      );
       fireEvent.click(screen.getByRole('button', { name: copy.confirmReject }));
     }
     await waitFor(() => expect(view.toasts()).toHaveLength(1));
@@ -153,10 +220,13 @@ it.each(['countersign', 'advance', 'approve', 'reject', 'proxy', 'legacy'] as co
       method: 'POST',
       json: {
         decision: reject ? 'reject' : 'approve',
-        ...(step === 'legacy' ? {} : { expectedStageIndex: task.workflow.currentStageIndex }),
+        ...(step === 'legacy'
+          ? {}
+          : { expectedStageIndex: task.workflow.currentStageIndex }),
       },
     });
-    if (step === 'legacy') expect(calls[0]?.json).not.toHaveProperty('expectedStageIndex');
+    if (step === 'legacy')
+      expect(calls[0]?.json).not.toHaveProperty('expectedStageIndex');
     const title = {
       countersign: copy.reopenCountersigned,
       proxy: copy.reopenCountersigned,
@@ -166,6 +236,297 @@ it.each(['countersign', 'advance', 'approve', 'reject', 'proxy', 'legacy'] as co
       reject: copy.rejectedDone,
     }[step];
     expect(view.toasts()[0]).toMatchObject({ type: 'success', title });
-    await waitFor(() => expect(screen.queryByText(task.title)).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByText(task.title)).not.toBeInTheDocument(),
+    );
   },
 );
+
+it.each([true, false])(
+  'records one vote and respects document row access for a partial countersign (proxy %s)',
+  async (proxy) => {
+    const calls: ApiCall[] = [];
+    const task = {
+      id: 'order-1',
+      domain: 'po',
+      code: 'PO-1',
+      title: 'Order to countersign',
+      companyName: 'Plant A',
+      detailUrl: '/functions/procurement/orders/order-1',
+      canOpenDetail: !proxy,
+      approveEndpoint: 'procurement/orders/order-1/approve',
+      approveBodyKind: 'execution',
+      workflow: {
+        instanceId: 'instance-1',
+        stageId: 'vote-1',
+        totalStages: 2,
+        currentStageIndex: 0,
+        currentStageName: 'Warehouse',
+        hasNextStage: true,
+        needsProxyDecision: proxy,
+      },
+    };
+    const view = await renderInbox('/inbox?tab=approvals', (request) => {
+      if (request.path === 'approvals/pending') {
+        const items = calls.length ? [] : [task];
+        return {
+          data: {
+            total: items.length,
+            items,
+            countsByDomain: { po: items.length },
+          },
+        };
+      }
+      if (request.method === 'POST') {
+        calls.push(request);
+        return {
+          data: {
+            completed: false,
+            stageAdvanced: false,
+            readyForFinalApprove: false,
+          },
+        };
+      }
+    });
+    const copy = enterprise.inbox;
+    const approve = await screen.findByRole('button', {
+      name: copy.approveOne,
+    });
+    expect(Boolean(screen.queryByText(copy.openDetail))).toBe(!proxy);
+    fireEvent.click(approve);
+    await waitFor(() => expect(view.toasts()).toHaveLength(1));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      path: proxy ? 'approvals/proxy-decision' : 'approvals/stage-advance',
+      json: { expectedStageId: task.workflow.stageId },
+    });
+    expect(view.toasts()[0]).toMatchObject({
+      type: 'success',
+      title: copy.waitingForSigners,
+    });
+  },
+);
+
+it('keeps batches scoped to document type and requires an explanation for returns', async () => {
+  const calls: ApiCall[] = [];
+  const items = ['pr', 'requisition'].map((domain) => ({
+    id: 'same-id',
+    domain,
+    code: domain.toUpperCase(),
+    title: domain,
+    companyName: 'Plant',
+    detailUrl: '/',
+    approveBodyKind: 'demand',
+    approveEndpoint: domain + '/approve',
+    rejectEndpoint: domain + '/return',
+  }));
+  await renderInbox('/inbox?tab=approvals', (request) => {
+    if (request.path === 'approvals/pending')
+      return { data: { items, total: 2, countsByDomain: {} } };
+    if (request.method === 'POST') {
+      calls.push(request);
+      return { data: {} };
+    }
+  });
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'PR' }));
+  expect(
+    screen.getByRole('checkbox', { name: 'REQUISITION' }),
+  ).not.toBeChecked();
+  const reject = screen.getByRole('button', {
+    name: enterprise.inbox.batchReject.replace('{{count}}', '1'),
+  });
+  expect(reject).toBeDisabled();
+  fireEvent.change(
+    screen.getByPlaceholderText(enterprise.inbox.batchReasonLabel),
+    { target: { value: 'Missing quantity' } },
+  );
+  fireEvent.click(reject);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({
+    path: 'pr/return',
+    json: { reason: 'Missing quantity' },
+  });
+});
+
+it('confirms a mobile decision in context and keeps rule editing out of the inbox', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+  try {
+    const calls: ApiCall[] = [];
+    const item = {
+      id: 'r',
+      code: 'PR-8',
+      domain: 'pr',
+      title: 'Parts',
+      companyName: 'Plant A',
+      detailUrl: '/functions/procurement/requests/r',
+      approveBodyKind: 'demand',
+      approveEndpoint: 'pr/approve',
+    };
+    await renderInbox('/inbox?tab=approvals', (request) => {
+      if (request.path === 'approvals/pending')
+        return { data: { items: [item], total: 1, countsByDomain: { pr: 1 } } };
+      if (request.method === 'POST') {
+        calls.push(request);
+        return { data: {} };
+      }
+    });
+    const approve = await screen.findByRole('button', {
+      name: enterprise.inbox.approveOne,
+    });
+    expect(screen.queryByText(enterprise.inbox.tabRules)).toBeNull();
+    expect(screen.queryByText(enterprise.inbox.tabDelegations)).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(approve);
+    expect(calls).toHaveLength(0);
+    const confirm = await screen.findByRole('button', {
+      name: enterprise.mobileNav.confirm,
+    });
+    expect(screen.getByRole('dialog')).toHaveTextContent('PR-8');
+    fireEvent.click(confirm);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({
+      path: 'pr/approve',
+      json: { reason: enterprise.inbox.approveOne },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('offers the remaining work when a home shortcut now points to an empty queue', async () => {
+  const item = {
+    id: 'remaining',
+    domain: 'requisition',
+    code: 'IR-20',
+    title: 'Shift supplies',
+    companyName: 'Plant',
+    detailUrl: '/',
+    approveBodyKind: 'demand',
+    approveEndpoint: 'requisition/approve',
+  };
+  await renderInbox('/inbox?tab=approvals&domain=pr', (request) => {
+    if (request.path === 'approvals/pending') {
+      return {
+        data: { items: [item], total: 1, countsByDomain: { requisition: 1 } },
+      };
+    }
+  });
+  const button = await screen.findByRole('button', {
+    name: enterprise.inbox.showRemaining,
+  });
+  expect(screen.queryByText(enterprise.inbox.noPending)).toBeNull();
+  fireEvent.click(button);
+  expect(await screen.findByText(item.title)).toBeVisible();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(
+    screen.getByRole('button', { name: enterprise.inbox.approveOne }),
+  ).toBeVisible();
+});
+
+it('never presents a mixed order as a single stock or price even from a legacy response', async () => {
+  const items = [1, 2].map((lineCount) => ({
+    id: String(lineCount),
+    code: 'PR-' + lineCount,
+    title: 'Order ' + lineCount,
+    domain: 'pr',
+    detailUrl: '/',
+    companyName: 'Plant',
+    context: {
+      lineCount,
+      onHandQty: lineCount === 2 ? '8.90' : '8.00',
+      lastPoUnitPrice: '3.50',
+    },
+  }));
+  await renderInbox('/inbox?tab=approvals', ({ path }) => {
+    if (path === 'approvals/pending')
+      return { data: { total: 2, items, countsByDomain: { pr: 2 } } };
+  });
+  expect(await screen.findByText(/8\.00/)).toBeVisible();
+  expect(screen.queryByText(/8\.90/)).toBeNull();
+  expect(screen.getAllByText(/3\.50/)).toHaveLength(1);
+});
+
+it('offers only the decisions a preliminary co-signer can actually complete', async () => {
+  const task = {
+    id: 'step-1',
+    domain: 'pr',
+    code: 'PRE-1',
+    title: 'Inspection kit',
+    companyName: 'Plant A',
+    detailUrl: '/',
+    approveBodyKind: 'demand',
+    approveEndpoint: 'pr/approve',
+    rejectEndpoint: 'pr/return',
+    workflow: {
+      needsProxyDecision: true,
+      canReturn: false,
+      hasNextStage: true,
+      currentStageIndex: 0,
+      totalStages: 2,
+      currentStageName: 'Preliminary check',
+    },
+  };
+  await renderInbox('/inbox?tab=approvals', ({ path }) => {
+    if (path === 'approvals/pending')
+      return {
+        data: {
+          items: [
+            task,
+            { ...task, id: 'step-2', code: 'PRE-2', title: 'Inspection tools' },
+          ],
+          total: 2,
+          countsByDomain: { pr: 2 },
+        },
+      };
+  });
+  expect(await screen.findByText(task.title)).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: enterprise.inbox.approveOne })[0],
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: enterprise.inbox.rejectOne }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox', { name: task.code }));
+  expect(
+    screen.getByRole('button', {
+      name: enterprise.inbox.batchReject.replace('{{count}}', '0'),
+    }),
+  ).toBeDisabled();
+});
+it('keeps handoff on the warehouse document when its business reviewer is fixed', async () => {
+  const task = {
+    id: 'stock-id',
+    domain: 'inbound',
+    code: 'WH-11',
+    title: 'Bearing return',
+    companyName: 'Plant',
+    detailUrl: '/',
+    approveBodyKind: 'execution',
+    approveEndpoint: 'wh/approve',
+    rejectEndpoint: 'wh/return',
+    workflow: {
+      useBusinessHandoff: true,
+      currentStageIndex: 0,
+      totalStages: 1,
+    },
+  };
+  await renderInbox('/inbox?tab=approvals', ({ path }) => {
+    if (path === 'approvals/pending')
+      return {
+        data: { items: [task], total: 1, countsByDomain: { inbound: 1 } },
+      };
+  });
+  expect(await screen.findByText(task.title)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: enterprise.inbox.transfer }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('button', { name: enterprise.inbox.addSigner }),
+  ).toBeVisible();
+});

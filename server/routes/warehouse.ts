@@ -40,7 +40,13 @@ import {
   stockCountServiceToken,
 } from '../providers/execution.js';
 import { supplyChainMaterialServiceToken } from '../providers/supply-chain.js';
+import {
+  executionSubmission,
+  stockDirection,
+} from '../providers/execution-approval.js';
 import { executionResourceIds } from '../providers/execution-resources.js';
+import { withExecutionCompanyCheck } from '../providers/execution-company-check.js';
+import { warehouseTypeActions } from '../providers/warehouse-service.js';
 import { executionCapabilities } from '../providers/execution-capabilities.js';
 import {
   warehouseSources,
@@ -124,37 +130,38 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
     router.onError((error, c) => apiErrorHandler(executionApiError(error), c));
     const allowed = (kind: Kind, action: string) =>
       createMiddleware<Env>(async (c, next) => {
-        const decision = await c.get('authz').authorize({
-          resource: { type: 'composite', id: executionResourceIds[kind] },
-          action,
-        });
+        const decision = await withExecutionCompanyCheck(() =>
+          c.get('authz').authorize({
+            resource: { type: 'composite', id: executionResourceIds[kind] },
+            action,
+          }),
+        );
         if (decision.effect === 'deny' || !decision.conditions?.database)
           return fail('STOCK_FORBIDDEN');
         c.set('executionPolicies', decision.conditions.database);
         await next();
       });
-    const access = async (c: Context<Env>) => {
+    const access = async (c: Context<Env>, documentKind: unknown) => {
       const types: Record<string, MaterialPolicies | null> = {};
-      for (const action of [
-        'initial',
-        'loss',
-        'productionReceipt',
-        'productionIssue',
-        'quality',
-        'reverse',
-        'dispatch',
-        'receive',
-        'discrepancy',
-      ]) {
-        const decision = await c.get('authz').authorize({
-          resource: {
-            type: 'composite',
-            id: ['dispatch', 'receive', 'discrepancy'].includes(action)
-              ? 'warehouse.transfers'
-              : 'warehouse.documents',
-          },
-          action,
-        });
+      // Only prefetch the relevant policy. The service checks the actual kind
+      // inside the transaction and fails closed if its policy is absent.
+      const actions =
+        typeof documentKind === 'string'
+          ? [warehouseTypeActions[documentKind]]
+          : Object.values(warehouseTypeActions);
+      for (const action of actions) {
+        if (!action) continue;
+        const decision = await withExecutionCompanyCheck(() =>
+          c.get('authz').authorize({
+            resource: {
+              type: 'composite',
+              id: ['dispatch', 'receive', 'discrepancy'].includes(action)
+                ? 'warehouse.transfers'
+                : 'warehouse.documents',
+            },
+            action,
+          }),
+        );
         types[action] =
           decision.effect !== 'deny' && decision.conditions?.database
             ? decision.conditions.database
@@ -182,16 +189,19 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
       c: Context<Env>,
       copyFrom?: string,
     ) => {
-      if (kind === 'stockDocuments')
-        return warehouse.save(
-          id,
+      if (kind === 'stockDocuments') {
+        const input =
           id || copyFrom
             ? warehouseUpdate.parse(raw)
-            : warehouseCreate.parse(raw),
+            : warehouseCreate.parse(raw);
+        return warehouse.save(
+          id,
+          input,
           actor(c),
-          await access(c),
+          await access(c, input.content.kind),
           copyFrom,
         );
+      }
       if (kind === 'stockTransfers')
         return transfers.save(
           id,
@@ -519,12 +529,14 @@ const warehousePageKeys = (
               ? ['dispatch', 'receive', 'discrepancy']
               : []),
           ]) {
-            const value = await c.get('authz').authorize({
-              resource: { type: 'composite', id: executionResourceIds[kind] },
-              action: ['approve', 'return'].includes(action)
-                ? 'review'
-                : action,
-            });
+            const value = await withExecutionCompanyCheck(() =>
+              c.get('authz').authorize({
+                resource: { type: 'composite', id: executionResourceIds[kind] },
+                action: ['approve', 'return'].includes(action)
+                  ? 'review'
+                  : action,
+              }),
+            );
             decisions[action] =
               value.effect !== 'deny' && value.conditions?.database
                 ? value.conditions.database
@@ -722,7 +734,21 @@ const warehousePageKeys = (
               id: null,
               name: null,
             };
-            if (action === 'approve') {
+            // Older outbound documents were submitted under inbound. Keep the
+            // existing stage gate for such records, even when the URL is corrected.
+            const existingStockApproval =
+              kind === 'stockDocuments' &&
+              ['approve', 'return', 'withdraw', 'cancel'].includes(action)
+                ? await db.repository('erpApprovalInstances').findOne({
+                    filter: { entityId: id, status: 'pending' },
+                  })
+                : null;
+            const stockDomain =
+              existingStockApproval?.domain === 'inbound' ||
+              existingStockApproval?.domain === 'outbound'
+                ? existingStockApproval.domain
+                : undefined;
+            if (action === 'approve' || action === 'return') {
               let gateDomain =
                 kind === 'stockTransfers'
                   ? 'transfer'
@@ -734,9 +760,11 @@ const warehousePageKeys = (
                   .repository('stockDocuments')
                   .findOne({ filter: { id } })
                   .catch(() => null)) as Record<string, unknown> | null;
-                if (docRow?.direction === 'outbound') gateDomain = 'outbound';
+                gateDomain = stockDomain ?? stockDirection(docRow?.kind);
               }
               const gate = await enforceDirectApproveStageGate(db, {
+                decision: action === 'return' ? 'reject' : 'approve',
+                expectedStageId: c.req.header('x-approval-stage'),
                 domain: gateDomain,
                 entityId: id,
                 actorUserId: String(authUser.id),
@@ -769,9 +797,18 @@ const warehousePageKeys = (
             }
             let data: unknown;
             if (kind === 'stockDocuments') {
+              const kindCheck = action === 'post' || action === 'submit';
+              const document = kindCheck
+                ? await repo(db.connection(), 'stockDocuments', p(c)).findOne({
+                    filter: { id },
+                  })
+                : null;
+              const permissions = kindCheck
+                ? await access(c, document?.kind)
+                : { policies: p(c), types: {} };
               data =
                 action === 'post'
-                  ? await warehouse.post(id, input, actor(c), await access(c))
+                  ? await warehouse.post(id, input, actor(c), permissions)
                   : await warehouse.fire(
                       id,
                       action as
@@ -784,7 +821,7 @@ const warehousePageKeys = (
                         | 'reassign',
                       input,
                       actor(c),
-                      await access(c),
+                      permissions,
                     );
             } else if (kind === 'stockTransfers') {
               data = await transfers.fire(
@@ -818,22 +855,27 @@ const warehousePageKeys = (
               );
             }
             const rec = (data ?? {}) as Record<string, unknown>;
-            const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
-            const isOut = rec.direction === 'outbound';
+            const submission =
+              action === 'submit'
+                ? await executionSubmission(db, kind, id, rec.revision)
+                : null;
+            const sid =
+              submission?.subjectId ??
+              (typeof rec.subjectId === 'string' ? rec.subjectId : null);
+            const isOut =
+              stockDirection(submission?.stockKind ?? rec.kind) === 'outbound';
             const domain =
               kind === 'stockDocuments'
-                ? isOut
-                  ? 'outbound'
-                  : 'inbound'
+                ? (stockDomain ?? (isOut ? 'outbound' : 'inbound'))
                 : kind === 'stockTransfers'
                   ? 'transfer'
                   : 'count';
             const code =
-              typeof rec.code === 'string' && rec.code
+              submission?.code ||
+              (typeof rec.code === 'string' && rec.code
                 ? rec.code
-                : id.slice(0, 8);
-            const title =
-              (typeof rec.notes === 'string' && rec.notes) || code;
+                : id.slice(0, 8));
+            const title = (typeof rec.notes === 'string' && rec.notes) || code;
             const suffix = sid ? `?subjectId=${encodeURIComponent(sid)}` : '';
             const detailUrl =
               kind === 'stockDocuments'
@@ -841,8 +883,10 @@ const warehousePageKeys = (
                 : kind === 'stockTransfers'
                   ? `/functions/warehouse/transfers/${id}${suffix}`
                   : `/functions/warehouse/counts/${id}${suffix}`;
-            if (action === 'submit') {
+            if (action === 'submit' && submission) {
               await onApprovalSubmitted(db, {
+                explicitApproverIds: submission.explicitApproverIds,
+                executionReviewTaskId: submission.executionReviewTaskId,
                 domain,
                 entityId: id,
                 subjectId: sid,

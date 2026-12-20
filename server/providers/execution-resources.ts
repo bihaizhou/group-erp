@@ -7,7 +7,7 @@ import {
   defineDatabasePermission,
 } from '@nocobase/app-plugin-authorization/server';
 import type { DatabaseManager } from '@nocobase/db';
-import { currentCompanyForUser } from './company-identity.js';
+import { executionCompanyForCheck } from './execution-company-check.js';
 import { businessMaterialColumns } from './supply-chain-resources.js';
 import {
   supplierIdentityColumns,
@@ -577,6 +577,20 @@ export const executionResources: CompositeResource[] = (
           {
             ...executionReferences,
             ...executionSourceReferences,
+            // Only the purchase order picker needs delivery and supplier hints.
+            ...(kind === 'purchaseOrders' && action === 'read'
+              ? {
+                  purchaseRequests: [
+                    ...executionSourceReferences.purchaseRequests,
+                    'neededOn',
+                    'suggestedSupplierId',
+                  ],
+                  purchaseRequestLines: [
+                    ...executionSourceReferences.purchaseRequestLines,
+                    'supplierId',
+                  ],
+                }
+              : {}),
             ...extra,
             executionVersions: executionColumns.executionVersions,
             executionReviewTasks: executionColumns.executionReviewTasks,
@@ -721,7 +735,7 @@ export function executionOwnCompanyAccess(
       .title(title('ownCompany'))
       .collections(...executionCompanyCollections)
       .resolver(async ({ principal, collection }) => {
-        const company = await currentCompanyForUser(db, timeZone, principal);
+        const company = await executionCompanyForCheck(db, timeZone, principal);
         return company
           ? condition(
               collection === 'orgSubjects' ? 'id' : 'subjectId',

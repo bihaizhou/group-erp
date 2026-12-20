@@ -1,3 +1,4 @@
+import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -51,6 +52,7 @@ const downtimeStatusTone = (status: DowntimeStatus) =>
 
 export default function ProductionDowntimePage() {
   const { t } = useTranslation();
+  const mobile = useMobileWorkspace();
   const api = useApiClient();
   const toaster = useToaster();
   const queryClient = useQueryClient();
@@ -250,12 +252,12 @@ export default function ProductionDowntimePage() {
       {units.length === 0 ? (
         <p className='rounded-md border p-3 text-sm text-muted-foreground'>
           {t('production.downtimeNoUnits')}{' '}
-          <Link
+          {!mobile && <Link
             className='underline underline-offset-4'
             to='/functions/production/setup'
           >
             {t('production.goProductionSetup')}
-          </Link>
+          </Link>}
         </p>
       ) : null}
 

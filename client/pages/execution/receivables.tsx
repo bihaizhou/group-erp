@@ -23,6 +23,7 @@ import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import { StatusBadge } from '#components/status-badge';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { useDocumentAccess } from '#hooks/use-document-access';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import {
@@ -312,6 +313,8 @@ export default function ReceivablesPage() {
     }
   };
   const pageFields = usePageFieldVisibility('sales-receivables');
+  const canViewShipment = useDocumentAccess('outbounds');
+  const canViewOrder = useDocumentAccess('salesOrders');
   const showField = (field: string) =>
     pageFields.visible('sales.receivable', field);
   const isOverdue = (row: Receivable) =>
@@ -322,10 +325,23 @@ export default function ReceivablesPage() {
         Number(row.outstanding) > 0 &&
         row.dueDate < today,
     );
-  const documentUrl = (documentId: string) =>
-    `/functions/warehouse/outbounds/${encodeURIComponent(documentId)}?subjectId=${encodeURIComponent(subjectId)}`;
-  const orderUrl = (orderId: string) =>
-    `/functions/sales/orders/${encodeURIComponent(orderId)}?subjectId=${encodeURIComponent(subjectId)}`;
+  const sourceNumber = (row: Receivable, kind: 'document' | 'order') => {
+    const code = row[kind]?.code;
+    const shipment = kind === 'document';
+    const id = shipment ? row.documentId : row.orderId;
+    if (!code || !showField(shipment ? 'documentId' : 'orderId')) return '—';
+    if (!id || !subjectId || !(shipment ? canViewShipment : canViewOrder))
+      return code;
+    const route = shipment ? 'warehouse/outbounds' : 'sales/orders';
+    return (
+      <Link
+        to={`/functions/${route}/${encodeURIComponent(id)}?subjectId=${encodeURIComponent(subjectId)}`}
+        className='font-medium text-primary underline-offset-4 hover:underline'
+      >
+        {code}
+      </Link>
+    );
+  };
   const fetchAllReceivables = async (): Promise<Receivable[]> => {
     const all: Receivable[] = [];
     let currentPage = 1;
@@ -577,7 +593,9 @@ export default function ReceivablesPage() {
                     </TableHead>
                   )}
                   <TableHead className='sticky right-0 z-10 bg-hover text-right shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]'>
-                    <span className='sr-only'>{t(ui('receivables.detail'))}</span>
+                    <span className='sr-only'>
+                      {t(ui('receivables.detail'))}
+                    </span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -587,24 +605,14 @@ export default function ReceivablesPage() {
                     {showField('documentId') && (
                       <TableCell
                         className='max-w-36 truncate font-mono text-xs'
-                        title={row.document?.code ?? row.order?.code ?? undefined}
+                        title={
+                          row.document?.code ||
+                          (showField('orderId') ? row.order?.code : undefined)
+                        }
                       >
-                        {row.document?.code ? (
-                          <Link
-                            to={documentUrl(row.documentId)}
-                            className='font-medium text-primary underline-offset-4 hover:underline'
-                          >
-                            {row.document.code}
-                          </Link>
-                        ) : row.order?.code ? (
-                          <Link
-                            to={orderUrl(row.orderId)}
-                            className='font-medium text-primary underline-offset-4 hover:underline'
-                          >
-                            {row.order.code}
-                          </Link>
-                        ) : (
-                          '—'
+                        {sourceNumber(
+                          row,
+                          row.document?.code ? 'document' : 'order',
                         )}
                       </TableCell>
                     )}
@@ -725,16 +733,7 @@ export default function ReceivablesPage() {
                     {t(ui('receivables.document'))}
                   </div>
                   <div className='font-mono text-xs'>
-                    {detail.data.data.document?.code ? (
-                      <Link
-                        to={documentUrl(detail.data.data.documentId)}
-                        className='font-medium text-primary underline-offset-4 hover:underline'
-                      >
-                        {detail.data.data.document.code}
-                      </Link>
-                    ) : (
-                      '—'
-                    )}
+                    {sourceNumber(detail.data.data, 'document')}
                   </div>
                 </div>
                 <div>
@@ -742,16 +741,7 @@ export default function ReceivablesPage() {
                     {t(ui('receivables.order'))}
                   </div>
                   <div className='font-mono text-xs'>
-                    {detail.data.data.order?.code ? (
-                      <Link
-                        to={orderUrl(detail.data.data.orderId)}
-                        className='font-medium text-primary underline-offset-4 hover:underline'
-                      >
-                        {detail.data.data.order.code}
-                      </Link>
-                    ) : (
-                      '—'
-                    )}
+                    {sourceNumber(detail.data.data, 'order')}
                   </div>
                 </div>
                 <div>
@@ -833,8 +823,13 @@ export default function ReceivablesPage() {
                     ) : null}
                     {canWrite &&
                     detail.data.data.status !== 'void' &&
-                    detail.data.data.priced && Number(detail.data.data.outstanding) > 0 ? (
-                      <Button size='sm' disabled={pending || detail.isFetching} onClick={openPayment}>
+                    detail.data.data.priced &&
+                    Number(detail.data.data.outstanding) > 0 ? (
+                      <Button
+                        size='sm'
+                        disabled={pending || detail.isFetching}
+                        onClick={openPayment}
+                      >
                         {t(ui('receivables.registerPayment'))}
                       </Button>
                     ) : null}
@@ -846,62 +841,79 @@ export default function ReceivablesPage() {
                   </p>
                 ) : (
                   <>
-                  <ul className='grid gap-2 sm:hidden'>
-                    {detail.data.data.payments.map(payment => (
-                      <li key={payment.id} className='rounded-lg border p-3 text-sm'>
-                        <div className='flex flex-wrap justify-between gap-1 tabular-nums'>
-                          <span>{payment.paidAt}</span>
-                          <strong>{formatAmount(payment.amount, i18n.language)} {row?.currency}</strong>
-                        </div>
-                        <div className='mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]'>
-                          {['bank_transfer', 'cash', 'other'].includes(payment.method)
-                            ? t(ui(`receivables.methods.${payment.method}`)) : payment.method}
-                          {payment.reference && ` · ${payment.reference}`}
-                        </div>
-                        <div className='mt-1 select-text text-xs text-muted-foreground [overflow-wrap:anywhere]'>
-                          {t(ui('receivables.receipt'), { id: payment.id })}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className='hidden sm:block'>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t(ui('receivables.paidAt'))}</TableHead>
-                        <TableHead>{t(ui('receivables.method'))}</TableHead>
-                        <TableHead className='text-right'>
-                          {t(ui('receivables.paymentAmount'))}
-                        </TableHead>
-                        <TableHead>{t(ui('receivables.reference'))}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
+                    <ul className='grid gap-2 sm:hidden'>
                       {detail.data.data.payments.map((payment) => (
-                        <TableRow key={payment.id}>
-                          <TableCell>{payment.paidAt}</TableCell>
-                          <TableCell>
+                        <li
+                          key={payment.id}
+                          className='rounded-lg border p-3 text-sm'
+                        >
+                          <div className='flex flex-wrap justify-between gap-1 tabular-nums'>
+                            <span>{payment.paidAt}</span>
+                            <strong>
+                              {formatAmount(payment.amount, i18n.language)}{' '}
+                              {row?.currency}
+                            </strong>
+                          </div>
+                          <div className='mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]'>
                             {['bank_transfer', 'cash', 'other'].includes(
                               payment.method,
                             )
                               ? t(ui(`receivables.methods.${payment.method}`))
                               : payment.method}
-                          </TableCell>
-                          <TableCell className='text-right tabular-nums'>
-                            {formatAmount(payment.amount, i18n.language)}{' '}
-                            {detail.data?.data.currency}
-                          </TableCell>
-                          <TableCell className='max-w-60 select-text whitespace-normal [overflow-wrap:anywhere]'>
-                            {payment.reference ?? '—'}
-                            <div className='text-xs text-muted-foreground'>
-                              {t(ui('receivables.receipt'), { id: payment.id })}
-                            </div>
-                          </TableCell>
-                        </TableRow>
+                            {payment.reference && ` · ${payment.reference}`}
+                          </div>
+                          <div className='mt-1 select-text text-xs text-muted-foreground [overflow-wrap:anywhere]'>
+                            {t(ui('receivables.receipt'), { id: payment.id })}
+                          </div>
+                        </li>
                       ))}
-                    </TableBody>
-                  </Table>
-                  </div>
+                    </ul>
+                    <div className='hidden sm:block'>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t(ui('receivables.paidAt'))}</TableHead>
+                            <TableHead>{t(ui('receivables.method'))}</TableHead>
+                            <TableHead className='text-right'>
+                              {t(ui('receivables.paymentAmount'))}
+                            </TableHead>
+                            <TableHead>
+                              {t(ui('receivables.reference'))}
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {detail.data.data.payments.map((payment) => (
+                            <TableRow key={payment.id}>
+                              <TableCell>{payment.paidAt}</TableCell>
+                              <TableCell>
+                                {['bank_transfer', 'cash', 'other'].includes(
+                                  payment.method,
+                                )
+                                  ? t(
+                                      ui(
+                                        `receivables.methods.${payment.method}`,
+                                      ),
+                                    )
+                                  : payment.method}
+                              </TableCell>
+                              <TableCell className='text-right tabular-nums'>
+                                {formatAmount(payment.amount, i18n.language)}{' '}
+                                {detail.data?.data.currency}
+                              </TableCell>
+                              <TableCell className='max-w-60 select-text whitespace-normal [overflow-wrap:anywhere]'>
+                                {payment.reference ?? '—'}
+                                <div className='text-xs text-muted-foreground'>
+                                  {t(ui('receivables.receipt'), {
+                                    id: payment.id,
+                                  })}
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   </>
                 )}
               </div>

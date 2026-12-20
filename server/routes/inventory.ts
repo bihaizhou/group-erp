@@ -48,6 +48,7 @@ import {
 } from '../providers/execution-access.js';
 import { inventoryError as fail } from '../providers/inventory-quantity.js';
 import { warehouseSources } from '../providers/warehouse-sources.js';
+import { withExecutionCompanyCheck } from '../providers/execution-company-check.js';
 type Env = AuthEnv &
   AuthorizationEnv & { Variables: { executionPolicies: MaterialPolicies } };
 export const inventoryRoutes: AppApiRouteContribution<Application> =
@@ -69,10 +70,12 @@ export const inventoryRoutes: AppApiRouteContribution<Application> =
       },
       allowed = (action: string) =>
         createMiddleware<Env>(async (c, next) => {
-          const decision = await c.get('authz').authorize({
-            resource: { type: 'composite', id: 'warehouse.inventory' },
-            action,
-          });
+          const decision = await withExecutionCompanyCheck(() =>
+            c.get('authz').authorize({
+              resource: { type: 'composite', id: 'warehouse.inventory' },
+              action,
+            }),
+          );
           if (decision.effect === 'deny' || !decision.conditions?.database)
             return fail('STOCK_FORBIDDEN');
           c.set('executionPolicies', decision.conditions.database);

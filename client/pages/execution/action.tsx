@@ -1,3 +1,7 @@
+import {
+  useDocumentReview,
+  executionDomain,
+} from '#components/document-review';
 import { useRef, useState } from 'react';
 import {
   useLocation,
@@ -9,9 +13,15 @@ import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { RouteDialog } from '#components/route-dialog';
+import {
+  approvalDialogClass,
+  ApprovalOpinion,
+  MobileApprovalSummary,
+} from '#components/approval-timeline-mobile';
+import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { useIsMobile } from '#hooks/use-mobile';
 import { ActionConfirmation } from '#components/action-confirmation';
 import { Button } from '#components/ui/button';
-import { Textarea } from '#components/ui/textarea';
 import { Input } from '#components/ui/input';
 import { Field, FieldLabel, FieldError } from '#components/ui/field';
 import { Spinner } from '#components/ui/spinner';
@@ -26,6 +36,7 @@ import {
 import { Loading, ErrorNotice, EmptyState } from './controls.js';
 import {
   pageFor,
+  isOrder,
   lineFacts,
   type ExecutionRecord,
   type Capabilities,
@@ -66,10 +77,33 @@ export default function ExecutionAction() {
     lockRef = useRef(false),
     row = record.data?.data,
     actionLabel = t(ui(`actions.${action}`)),
+    mobile = useIsMobile(),
+    review = mobile && (action === 'approve' || action === 'return'),
+    fields = usePageFieldVisibility(
+      review
+        ? `${config.page}-${documentId ? 'execution-document' : 'detail'}`
+        : '',
+    ),
+    show = (field: string) =>
+      !fields.loading && fields.visible('execution.document', field),
+    showLine = (field: string) =>
+      !fields.loading && fields.visible('execution.document.line', field),
+    showAmount =
+      isOrder(config) &&
+      !row?.linesRestricted &&
+      show('currency') &&
+      show('totalAmount') &&
+      showLine('unitPrice') &&
+      showLine('amount'),
+    warehouse =
+      review && !show('warehouse') ? '—' : row?.display.warehouse?.name,
     routine = ['submit', 'approve', 'post', 'start'].includes(action),
-    defaultReason = routine
-      ? row?.reason?.trim() || actionLabel
-      : '',
+    defaultReason =
+      review && action === 'approve'
+        ? t('enterprise.inbox.action.approve')
+        : routine
+          ? row?.reason?.trim() || actionLabel
+          : '',
     reason = reasonDraft ?? defaultReason,
     defaultQuantities =
       action === 'closeRemainder' && row
@@ -86,11 +120,7 @@ export default function ExecutionAction() {
               ),
           )
         : {};
-  if (
-    action === 'closeRemainder' &&
-    row &&
-    prefilledCloseId !== row.id
-  ) {
+  if (action === 'closeRemainder' && row && prefilledCloseId !== row.id) {
     setPrefilledCloseId(row.id);
     setQuantities(defaultQuantities);
   }
@@ -98,12 +128,13 @@ export default function ExecutionAction() {
       !committed &&
         Boolean(
           (reasonDraft !== null && reasonDraft !== defaultReason) ||
-            JSON.stringify(quantities) !== JSON.stringify(defaultQuantities),
+          JSON.stringify(quantities) !== JSON.stringify(defaultQuantities),
         ),
       busy,
       ownPath,
     ),
-    cap = caps.data?.data.actions[action],
+    workflow = useDocumentReview(executionDomain(config.kind), id, action),
+    cap = workflow.capability(action, caps.data?.data.actions[action]),
     allowed = cap?.visible && cap.enabled,
     back = { pathname: '..', search: location.search },
     danger = ['cancel', 'closeRemainder'].includes(action);
@@ -143,30 +174,41 @@ export default function ExecutionAction() {
         : {}),
     };
     try {
-      const result = await api.request<{
-        data: Partial<ExecutionRecord> & {
-          id: string;
-          stageAdvanced?: boolean;
-          nextStageName?: string | null;
-        };
-      }>({
-        path: `${config.api}/${id}/${action}`,
-        method: 'POST',
-        json: { ...body, requestKey: key.for(body) },
-      });
+      const stageMessage = workflow.intermediate
+        ? await workflow.advance(body.reason)
+        : undefined;
+      const result = workflow.intermediate
+        ? undefined
+        : await api.request<{
+            data: Partial<ExecutionRecord> & {
+              id: string;
+              stageAdvanced?: boolean;
+              nextStageName?: string | null;
+            };
+          }>({
+            path: `${config.api}/${id}/${action}`,
+            method: 'POST',
+            headers: workflow.headers,
+            json: { ...body, requestKey: key.for(body) },
+          });
       setCommitted(true);
+      workflow.invalidate();
       setConfirm(false);
-      cache.setQueryData<{ data: ExecutionRecord }>(
-        ['execution', `${config.api}/${id}`, {}],
-        (old) => (old ? { data: { ...old.data, ...result.data } } : undefined),
-      );
+      if (result)
+        cache.setQueryData<{ data: ExecutionRecord }>(
+          ['execution', `${config.api}/${id}`, {}],
+          (old) =>
+            old ? { data: { ...old.data, ...result.data } } : undefined,
+        );
       toast.show({
         type: 'success',
-        title: result.data.stageAdvanced
-          ? t('enterprise.inbox.stageAdvanced', {
-              stage: result.data.nextStageName ?? '',
-            })
-          : t(ui('actionSucceeded'), { action: actionLabel }),
+        title:
+          stageMessage ??
+          (result?.data.stageAdvanced
+            ? t('enterprise.inbox.stageAdvanced', {
+                stage: result.data.nextStageName ?? '',
+              })
+            : t(ui('actionSucceeded'), { action: actionLabel })),
       });
       try {
         await completeRead();
@@ -177,6 +219,7 @@ export default function ExecutionAction() {
     } catch (writeError) {
       setError(writeError);
       if (writeError instanceof ApiClientError && writeError.status === 409) {
+        workflow.invalidate();
         setConflicted(true);
         setConfirm(false);
       }
@@ -215,11 +258,21 @@ export default function ExecutionAction() {
     }
     setConfirm(true);
   };
+  const amount = (value: string) =>
+    [value, row?.currency].filter(Boolean).join(' ');
+  const quantity = (value?: string | null, unit?: string) =>
+    value == null
+      ? '—'
+      : [formatStockQuantity(value, i18n.language), unit]
+          .filter(Boolean)
+          .join(' ');
+  const partner = config.kind === 'purchaseOrders' ? 'supplier' : 'customer';
   return (
     <>
       <RouteDialog
         title={row ? `${actionLabel} · ${row.code}` : actionLabel}
-        description={row?.display.warehouse?.name ?? t(ui('loading'))}
+        className={approvalDialogClass}
+        description={review ? undefined : (warehouse ?? t(ui('loading')))}
         beforeClose={() => !lockRef.current && guard.leave()}
         closeTo={back}
         footer={
@@ -265,10 +318,78 @@ export default function ExecutionAction() {
               void caps.refetch();
             }}
           />
+        ) : workflow.note && !cap?.visible ? (
+          workflow.note
+        ) : workflow.waiting ? (
+          <div role='status'>{t(ui('loading'))}</div>
         ) : !row || !cap?.visible ? (
           <EmptyState type='restricted' />
         ) : (
           <div className='flex flex-col gap-5'>
+            {!committed && workflow.note}
+            {review && !committed && !fields.loading && (
+              <MobileApprovalSummary
+                total={
+                  showAmount && row.totalAmount
+                    ? `${t(ui('totalAmount'))} ${amount(row.totalAmount)}`
+                    : undefined
+                }
+                fields={[
+                  [
+                    t(ui(partner)),
+                    isOrder(config) && show(partner)
+                      ? row.display.partner?.name
+                      : undefined,
+                  ],
+                  [
+                    t(ui('warehouse')),
+                    show('warehouse') ? warehouse : undefined,
+                  ],
+                  [
+                    t(ui('destinationWarehouse')),
+                    config.kind === 'stockTransfers' &&
+                    show('destinationWarehouse')
+                      ? row.display.destinationWarehouse?.name
+                      : undefined,
+                  ],
+                  [
+                    t(ui('occurredOn')),
+                    show('occurredOn') ? row.occurredOn : undefined,
+                  ],
+                  [t(ui('reason')), show('reason') ? row.reason : undefined],
+                ]}
+                lines={
+                  row.linesRestricted
+                    ? []
+                    : row.lines.map((line) => {
+                        const material = line.materialSnapshot;
+                        const count = config.kind === 'stockCounts';
+                        const baseUnit = material.baseUnitName;
+                        return {
+                          id: line.id,
+                          name: showLine('material')
+                            ? (material.name ?? '—')
+                            : '—',
+                          quantity: count
+                            ? showLine('countedQuantity')
+                              ? `${t(ui('countedQuantity'))} ${quantity(line.actualQuantity, baseUnit)}`
+                              : undefined
+                            : showLine('quantity')
+                              ? quantity(line.quantity, material.unitName)
+                              : showLine('baseQuantity')
+                                ? quantity(line.baseQuantity, baseUnit)
+                                : undefined,
+                          note:
+                            count && showLine('baselineQuantity')
+                              ? `${t(ui('baselineQuantity'))} ${quantity(line.baselineQuantity, baseUnit)}`
+                              : showAmount && line.amount
+                                ? amount(line.amount)
+                                : undefined,
+                        };
+                      })
+                }
+              />
+            )}
             {!allowed && !committed && (
               <p className='text-sm text-muted-foreground'>
                 {t(
@@ -355,21 +476,18 @@ export default function ExecutionAction() {
                       </Field>
                     );
                   })}
-                <Field data-invalid={attempted && !reason.trim()}>
-                  <FieldLabel htmlFor='execution-action-reason'>
-                    {t(ui('reason'))} *
-                  </FieldLabel>
-                  <Textarea
-                    id='execution-action-reason'
-                    value={reason}
-                    disabled={busy || !allowed}
-                    maxLength={3000}
-                    onChange={(event) => setReasonDraft(event.target.value)}
-                  />
-                  {attempted && !reason.trim() && (
-                    <FieldError>{t(ui('required'))}</FieldError>
-                  )}
-                </Field>
+                <ApprovalOpinion
+                  id='execution-action-reason'
+                  label={t(ui('reason'))}
+                  mobileAction={mobile ? action : undefined}
+                  value={reason}
+                  disabled={busy || !allowed}
+                  maxLength={3000}
+                  onChange={setReasonDraft}
+                  error={
+                    attempted && !reason.trim() ? t(ui('required')) : undefined
+                  }
+                />
               </>
             )}
           </div>
@@ -388,7 +506,7 @@ export default function ExecutionAction() {
                 name: row?.code,
                 warehouse: row?.display.warehouse?.name,
               })
-            : t(ui('actionHint'), { warehouse: row?.display.warehouse?.name })
+            : t(ui('actionHint'), { warehouse })
         }
         confirmLabel={actionLabel}
         destructive={danger}

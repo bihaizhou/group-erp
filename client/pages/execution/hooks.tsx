@@ -1,3 +1,4 @@
+import { refreshApprovals } from '#lib/approval-refresh';
 import { ApiClientError, useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -58,8 +59,10 @@ export function useExecutionQuery<T>(
 }
 export function useExecutionRefresh() {
   const cache = useQueryClient();
-  return () =>
-    cache.invalidateQueries({ queryKey: ['execution'], refetchType: 'active' });
+  return () => {
+    refreshApprovals(cache);
+    return cache.invalidateQueries({ queryKey: ['execution'], refetchType: 'active' });
+  };
 }
 const messages: Record<string, string> = {
   SALES_PRICE_LIST_OVERLAP: 'priceListOverlap',

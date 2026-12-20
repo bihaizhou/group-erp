@@ -1,3 +1,4 @@
+import { useDocumentReview } from '#components/document-review';
 import { useRef, useState, type FormEvent } from 'react';
 import {
   useLocation,
@@ -8,14 +9,13 @@ import {
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { RouteDialog } from '#components/route-dialog';
-import { Button } from '#components/ui/button';
-import { Textarea } from '#components/ui/textarea';
 import {
-  Field,
-  FieldLabel,
-  FieldError,
-  FieldDescription,
-} from '#components/ui/field';
+  approvalDialogClass,
+  ApprovalOpinion,
+  MobileRequestSummary,
+} from '#components/approval-timeline-mobile';
+import { useIsMobile } from '#hooks/use-mobile';
+import { Button } from '#components/ui/button';
 import { Spinner } from '#components/ui/spinner';
 import { LongText } from '#components/long-text';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -117,16 +117,33 @@ function ActionBody({
   const busyRef = useRef(false),
     guard = useLeaveGuard(!!reason.trim(), busy, path),
     cap = useCapabilities(initial.id),
-    allowed = cap.data?.data.actions[transition];
+    workflow = useDocumentReview('requisition', initial.id, transition),
+    allowed = workflow.capability(
+      transition,
+      cap.data?.data.actions[transition],
+    );
   const sameVersion =
     cap.data?.data.recordRevision === row.revision &&
     cap.data?.data.lifecycleVersion === row.lifecycleVersion;
   const terminal =
     error instanceof ApiClientError && [401, 403, 404].includes(error.status);
-  const title = t(
-      ui(`${transition === 'cancel' ? 'cancelRequest' : transition}Title`),
-      { code: row.code },
-    ),
+  const mobile = useIsMobile();
+  const review =
+    mobile && (transition === 'approve' || transition === 'return');
+  const reviewFields = usePageFieldVisibility(
+    review ? 'requisitions-requests-detail' : '',
+  );
+  const loadingFields = pageFields.loading || reviewFields.loading;
+  const show = (field: string) =>
+    !pageFields.loading && pageFields.visible('issue.request', field);
+  const action = transition === 'cancel' ? 'cancelRequest' : transition;
+  const actionLabel = t(
+    ui(transition === 'cancel' ? 'cancelThisRequest' : action),
+  );
+  const title =
+      !mobile && show('code')
+        ? t(ui(`${action}Title`), { code: row.code })
+        : actionLabel,
     snapshot = row.versions.find((v) => v.id === row.submittedVersionId);
   const back = () =>
     void navigate(
@@ -140,6 +157,7 @@ function ActionBody({
     e.preventDefault();
     if (
       busyRef.current ||
+      loadingFields ||
       !allowed?.enabled ||
       !!cap.error ||
       !sameVersion ||
@@ -174,22 +192,33 @@ function ActionBody({
       reason: reason.trim(),
     };
     try {
-      await api.request<{ data: IssueRequest }>({
-        path: `requisitions/requests/${row.id}/${transition}`,
-        method: 'POST',
-        json: { ...values, requestKey: key.for(values) },
-      });
+      const stageMessage = workflow.intermediate
+        ? await workflow.advance(values.reason)
+        : undefined;
+      if (!workflow.intermediate) {
+        await api.request<{ data: IssueRequest }>({
+          path: `requisitions/requests/${row.id}/${transition}`,
+          method: 'POST',
+          headers: workflow.headers,
+          json: { ...values, requestKey: key.for(values) },
+        });
+      }
+      workflow.invalidate();
       guard.complete();
       void refresh();
       toaster.show({
         type: 'success',
-        title: t(
-          ui(`${transition === 'cancel' ? 'cancelRequest' : transition}Done`),
-          { code: row.code },
-        ),
+        title:
+          stageMessage ??
+          t(
+            ui(`${transition === 'cancel' ? 'cancelRequest' : transition}Done`),
+            { code: row.code },
+          ),
       });
       back();
     } catch (e) {
+      if (e instanceof ApiClientError && e.status === 409)
+        workflow.invalidate();
       setError(e);
       if (e instanceof ApiClientError && [403, 404].includes(e.status))
         void refresh();
@@ -212,11 +241,17 @@ function ActionBody({
       setBusy(false);
     }
   };
+  if (loadingFields)
+    return (
+      <RouteDialog title={title} beforeClose={() => guard.leave()}>
+        <Loading />
+      </RouteDialog>
+    );
   return (
     <>
       <RouteDialog
         title={title}
-        className='sm:max-w-md'
+        className={`md:max-w-md ${approvalDialogClass}`}
         beforeClose={() => guard.leave()}
         footer={
           <>
@@ -225,7 +260,7 @@ function ActionBody({
               disabled={busy}
               onClick={() => void close()}
             >
-              {t(ui('cancel'))}
+              {t(ui(transition === 'cancel' ? 'backToRequest' : 'cancel'))}
             </Button>
             <Button
               form='issue-action-form'
@@ -239,7 +274,7 @@ function ActionBody({
               }
             >
               {busy && <Spinner />}
-              {t(ui(transition === 'cancel' ? 'cancelRequest' : transition))}
+              {actionLabel}
             </Button>
           </>
         }
@@ -250,18 +285,64 @@ function ActionBody({
           noValidate
           onSubmit={(e) => void submit(e)}
         >
-          <IssueStatus state={row.status} />
-          <p className='text-sm'>
-            {row.code} · {row.display.requester?.name ?? t(ui('unavailable'))}
-          </p>
-          {pageFields.visible('issue.request', 'usage') && (
-            <LongText>{snapshot?.payload.head.usage ?? row.usage}</LongText>
+          {show('status') && <IssueStatus state={row.status} />}
+          {mobile && show('code') && (
+            <p className='font-mono text-xs tracking-tight break-all text-muted-foreground select-all'>
+              {row.code}
+            </p>
+          )}
+          {workflow.note}
+          {review ? (
+            <MobileRequestSummary
+              domain='requisitions'
+              fields={reviewFields}
+              ui={ui}
+              requester={
+                snapshot
+                  ? snapshot.payload.requester?.name
+                  : row.display.requester?.name
+              }
+              neededOn={
+                snapshot ? snapshot.payload.head.neededOn : row.neededOn
+              }
+              usage={
+                show('usage')
+                  ? (snapshot?.payload.head.usage ?? row.usage)
+                  : undefined
+              }
+              lines={snapshot?.payload.lines}
+            />
+          ) : (
+            <>
+              {show('requester') && (
+                <p className='text-sm'>
+                  {row.display.requester?.name ?? t(ui('unavailable'))}
+                </p>
+              )}
+              {show('usage') && (
+                <LongText>{snapshot?.payload.head.usage ?? row.usage}</LongText>
+              )}
+            </>
           )}
           {snapshot && (
             <Collapsible>
               <CollapsibleTrigger
-                render={<Button variant='outline' type='button' />}
+                render={
+                  <Button
+                    variant='outline'
+                    type='button'
+                    className='max-md:min-h-11 max-md:w-full max-md:whitespace-normal'
+                  />
+                }
               >
+                {review && (
+                  <>
+                    {t('enterprise.inbox.showLines', {
+                      total: snapshot.payload.lines.length,
+                    })}{' '}
+                    ·{' '}
+                  </>
+                )}
                 {t(ui('version'))} {snapshot.contentVersion}
               </CollapsibleTrigger>
               <CollapsibleContent className='mt-3'>
@@ -293,12 +374,16 @@ function ActionBody({
             <div className='flex flex-col gap-4 rounded-lg border p-4'>
               <p>{t(ui('conflict'))}</p>
               <p>
-                {latest.code} · {t(ui(latest.status))}
+                {show('code') && latest.code}{' '}
+                {show('status') && t(ui(latest.status))}
               </p>
-              <LongText>
-                {latest.versions.find((v) => v.id === latest.submittedVersionId)
-                  ?.payload.head.usage ?? latest.usage}
-              </LongText>
+              {show('usage') && (
+                <LongText>
+                  {latest.versions.find(
+                    (v) => v.id === latest.submittedVersionId,
+                  )?.payload.head.usage ?? latest.usage}
+                </LongText>
+              )}
               <Button
                 type='button'
                 variant='outline'
@@ -318,29 +403,20 @@ function ActionBody({
               {t(ui('actionUnavailable'))}
             </p>
           )}
-          <Field
-            data-invalid={
+          <ApprovalOpinion
+            id='issue-action-reason'
+            label={t(ui('actionReason'))}
+            mobileAction={mobile ? transition : undefined}
+            description={t(ui('reasonHint'))}
+            value={reason}
+            disabled={busy || !!terminal}
+            onChange={setReason}
+            error={
               invalid && (!reason.trim() || reason.trim().length > 3000)
+                ? t(ui('reasonLength'))
+                : undefined
             }
-          >
-            <FieldLabel htmlFor='issue-action-reason'>
-              {t(ui('actionReason'))} *
-            </FieldLabel>
-            <Textarea
-              id='issue-action-reason'
-              value={reason}
-              disabled={busy || !!terminal}
-              aria-required='true'
-              aria-invalid={
-                invalid && (!reason.trim() || reason.trim().length > 3000)
-              }
-              onChange={(e) => setReason(e.target.value)}
-            />
-            <FieldDescription>{t(ui('reasonHint'))}</FieldDescription>
-            {invalid && (!reason.trim() || reason.trim().length > 3000) && (
-              <FieldError>{t(ui('reasonLength'))}</FieldError>
-            )}
-          </Field>
+          />
         </form>
       </RouteDialog>
       {guard.dialog}

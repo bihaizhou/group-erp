@@ -8,7 +8,7 @@ import {
   executionText as text,
   executionWrite,
 } from './execution-access.js';
-import { inventoryError as fail } from './inventory-quantity.js';
+import { inventoryError as fail, stockMicros } from './inventory-quantity.js';
 import { executionRules } from './execution-workflow.js';
 import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
 
@@ -66,6 +66,7 @@ export async function executionCapabilities(
     kind === 'stockDocuments'
       ? await stockDocumentRequiresReview(c, head)
       : false;
+  let lines: Awaited<ReturnType<ExecutionRecords['lines']>> | undefined;
   for (const [action, permission] of Object.entries(decisions)) {
     if (!permission) {
       actions[action] = { visible: false, enabled: false };
@@ -87,12 +88,60 @@ export async function executionCapabilities(
         reason: 'STOCK_ACTION_UNAVAILABLE',
       };
       if (!states[action]?.includes(text(head.status))) continue;
+      if (action === 'copy') {
+        if (
+          (kind === 'stockTransfers' || kind === 'stockCounts') &&
+          head.status !== 'cancelled'
+        )
+          return fail('STOCK_COPY_NOT_CANCELLED');
+        if (kind === 'stockDocuments' && head.kind === 'countAdjustment')
+          continue;
+      }
       if (
         kind === 'stockCounts' &&
         action === 'submit' &&
         head.status !== 'counting'
       )
         continue;
+      if (kind === 'stockCounts' && action === 'submit') {
+        lines ??= await records.lines(c, kind, id);
+        for (const line of lines) {
+          if (line.actualQuantity === null || !line.countedBy)
+            return fail('STOCK_COUNT_INCOMPLETE');
+          if (
+            stockMicros(text(line.actualQuantity)) !==
+              stockMicros(text(line.baselineQuantity)) &&
+            !text(line.reason).trim()
+          )
+            return fail('STOCK_COUNT_REASON_REQUIRED');
+        }
+      }
+      if (
+        kind === 'stockTransfers' &&
+        head.status === 'approved' &&
+        ['dispatch', 'receive', 'discrepancy', 'cancel', 'revise'].includes(action)
+      ) {
+        lines ??= await records.lines(c, kind, id);
+        const inTransit = lines.some(
+          (line) =>
+            stockMicros(text(line.dispatchedQuantity)) >
+            stockMicros(text(line.receivedQuantity)) +
+              stockMicros(text(line.discrepancyQuantity)),
+        );
+        if (inTransit && ['cancel', 'revise'].includes(action))
+          return fail('STOCK_TRANSFER_IN_TRANSIT');
+        if (!inTransit && ['receive', 'discrepancy'].includes(action))
+          return fail('STOCK_SOURCE_REMAINING_EXCEEDED');
+        if (
+          action === 'dispatch' &&
+          !lines.some(
+            (line) =>
+              stockMicros(text(line.baseQuantity)) >
+              stockMicros(text(line.dispatchedQuantity)),
+          )
+        )
+          return fail('STOCK_SOURCE_REMAINING_EXCEEDED');
+      }
       if (kind === 'stockDocuments') {
         if (
           [
@@ -138,27 +187,8 @@ export async function executionCapabilities(
         if (!executionRules.safeParse(settings.values).success)
           return fail('STOCK_REVIEW_NOT_CONFIGURED');
       }
-      if (action === 'reassign' && head.status === 'pending') {
-        const task = await c.repository('executionReviewTasks').findOne({
-          filter: {
-            kind,
-            documentId: id,
-            status: 'pending',
-            round: Number(head.reviewRound),
-          },
-        });
-        if (!task) returnUnavailable();
-        for (const candidate of task.candidates as string[])
-          if (
-            await reviews.reviewers.eligible(
-              c,
-              candidate,
-              text(head.subjectId),
-              task.excludedActors as string[],
-            )
-          )
-            return fail('STOCK_REVIEWERS_STILL_AVAILABLE');
-      }
+      if (action === 'reassign')
+        await reviews.requireVacantReview(c, kind, head);
       actions[action] = { visible: true, enabled: true };
     } catch (error) {
       if (error instanceof ApiError)
@@ -170,9 +200,22 @@ export async function executionCapabilities(
       else throw error;
     }
   }
+  const posting =
+    kind === 'stockDocuments' && head.status === 'posted'
+      ? await c.repository('stockPostings').findOne({
+          filter: { documentId: id, subjectId: text(head.subjectId) },
+        })
+      : null;
   return {
     recordRevision: Number(head.revision),
     lifecycleVersion: Number(head.lifecycleVersion),
+    ...(posting
+      ? {
+          alreadyReversed: await c.repository('stockPostings').exists({
+            filter: { reversesPostingId: text(posting.id) },
+          }),
+        }
+      : {}),
     actions,
   };
   function returnUnavailable(): never {

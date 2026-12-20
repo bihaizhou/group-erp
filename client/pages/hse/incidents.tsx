@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Plus, ShieldAlert } from 'lucide-react';
@@ -169,6 +170,10 @@ export default function HseIncidentsPage() {
   const canManage = options.data?.data.permissions.manage ?? false;
   const canApprove = options.data?.data.permissions.approve ?? false;
   const canReport = options.data?.data.permissions.report ?? false;
+  const { can: canOpenActions } = useCan({
+    resource: { type: 'page', id: 'hse-actions' },
+    action: 'access',
+  });
   const activeCompany = (options.data?.data.subjects ?? []).find(
     (s) => s.id === (form.subjectId || subjectId),
   );
@@ -249,6 +254,9 @@ export default function HseIncidentsPage() {
     setDueAt(row.dueAt ?? '');
     setTransition({ row, action });
   };
+  const lastStep = transition?.row.history?.at(-1);
+  const deciding =
+    transition?.action === 'verify' || transition?.action === 'return';
   const lastAction = (row: HseIncident) => {
     const entry = row.history?.at(-1);
     if (!entry) return '—';
@@ -331,10 +339,12 @@ export default function HseIncidentsPage() {
           </>
         }
       />
-      <ReadOnlyNotice
-        canManage={canManage || canReport}
-        canApprove={canApprove}
-      />
+      {options.isSuccess && (
+        <ReadOnlyNotice
+          canManage={canManage || canReport}
+          canApprove={canApprove}
+        />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>
@@ -484,7 +494,9 @@ export default function HseIncidentsPage() {
                         scopeId={row.id}
                         canWrite={canManage || canReport}
                       />
-                      {row.status !== 'closed' && (canManage || canReport) ? (
+                      {row.status !== 'closed' &&
+                      canOpenActions &&
+                      (canManage || canReport) ? (
                         <Button
                           size='sm'
                           variant='ghost'
@@ -602,7 +614,9 @@ export default function HseIncidentsPage() {
           <DialogHeader>
             <DialogTitle>{t('hse.createIncident')}</DialogTitle>
             <DialogDescription className='space-y-1.5'>
-              <span className='block'>{t('hse.createIncidentDescription')}</span>
+              <span className='block'>
+                {t('hse.createIncidentDescription')}
+              </span>
               {activeCompany ? (
                 <StatusBadge tone='info' size='sm'>
                   {activeCompany.name}
@@ -762,6 +776,44 @@ export default function HseIncidentsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-3'>
+            {transition && (
+              <div className='grid gap-1.5 rounded-md bg-muted/50 p-3 text-sm whitespace-pre-wrap wrap-anywhere'>
+                {showField('location') && (
+                  <p className='text-muted-foreground'>
+                    {transition.row.location}
+                  </p>
+                )}
+                {showField('description') && (
+                  <p className='font-medium'>{transition.row.description}</p>
+                )}
+                {deciding && showField('actions') && (
+                  <div>
+                    <span className='text-muted-foreground'>
+                      {t('hse.fields.correctiveActions')}
+                    </span>
+                    <p>{transition.row.actions || '—'}</p>
+                  </div>
+                )}
+                {deciding &&
+                  showField('actions') &&
+                  lastStep?.note &&
+                  lastStep.note.trim() !== transition.row.actions?.trim() && (
+                    <p>
+                      {t('hse.fields.note')} · {lastStep.note}
+                    </p>
+                  )}
+                {transition.action === 'submit' &&
+                  lastStep?.action === 'return' &&
+                  lastStep.note && (
+                    <div>
+                      <span className='text-muted-foreground'>
+                        {t('hse.returnReason')}
+                      </span>
+                      <p>{lastStep.note}</p>
+                    </div>
+                  )}
+              </div>
+            )}
             {transition?.action === 'rectify' ? (
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.rootCause')}</span>

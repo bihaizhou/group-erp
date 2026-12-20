@@ -1,0 +1,36 @@
+diff --git a/dist/core/composite.js b/dist/core/composite.js
+--- a/dist/core/composite.js
++++ b/dist/core/composite.js
+@@ -431,6 +431,22 @@
+         });
+         return { ...grant, origin: { ...grant.origin, constraints: branch } };
+     }));
++    // Reuse only the request-bound permission set provider's stable promise.
++    // Direct grants, per-target policy checks and identity scopes remain separate.
++    const expansions = new WeakMap();
++    const expandForRequest = (input) => {
++        const source = provider.resolveAll(input);
++        const expandSource = async () => expand((await source).filter((grant) => grant.resource.type === COMPOSITE_RESOURCE_TYPE), input);
++        if (!(source instanceof Promise))
++            return expandSource();
++        let pending = expansions.get(source);
++        if (!pending) {
++            pending = expandSource();
++            expansions.set(source, pending);
++            pending.catch(() => expansions.delete(source));
++        }
++        return pending;
++    };
+     return {
+         resolveAll: async (input) => expand(await provider.resolveAll(input), input),
+         resolve: async (input) => {
+@@ -446,8 +462,7 @@
+             }
+             if (!registry.size)
+                 return direct;
+-            const composites = (await provider.resolveAll(input)).filter((grant) => grant.resource.type === COMPOSITE_RESOURCE_TYPE);
+-            const composed = (await expand(composites, input)).filter((grant) => grant.resource.type === input.resource.type &&
++            const composed = (await expandForRequest(input)).filter((grant) => grant.resource.type === input.resource.type &&
+                 (grant.resource.id === '*' ||
+                     grant.resource.id === input.resource.id) &&
+                 grant.action === input.action);

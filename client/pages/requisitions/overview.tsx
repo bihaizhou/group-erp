@@ -47,13 +47,6 @@ export default function RequisitionsOverviewPage() {
   });
   const enabled = Boolean(subjectId);
 
-  const requestCount = useDashboardCount(
-    'requisitions',
-    'requests',
-    'requisitions/requests',
-    { subjectId },
-    enabled && requests.can,
-  );
   const pendingCount = useDashboardCount(
     'requisitions',
     'pending',
@@ -97,8 +90,8 @@ export default function RequisitionsOverviewPage() {
         {requests.can ? (
           <DashboardMetric
             label={t('dashboard.requisitions.metrics.requests')}
-            value={requestCount.data}
-            isLoading={requestCount.isPending}
+            value={recentRequests.total}
+            isLoading={recentRequests.isPending}
             icon={ClipboardCheck}
             to={withCompany('/functions/requisitions/requests')}
           />

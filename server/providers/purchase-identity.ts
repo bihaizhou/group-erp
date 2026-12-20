@@ -1,3 +1,4 @@
+import { readIdentityOnce } from './read-identity-scope.js';
 import { ApiError } from '@nocobase/app-server/router';
 import type {
   DatabaseConnection,
@@ -232,7 +233,7 @@ export async function resolvePurchaseIdentity(
  * Every active company the caller can act for through an effective employment.
  * Authorization scopes use this lighter path; the form also needs departments.
  */
-export async function currentCompaniesForUser(
+export const currentCompaniesForUser = readIdentityOnce(async function (
   database: DatabaseManager,
   timeZone: string,
   principal: IdentityPrincipal,
@@ -255,4 +256,4 @@ export async function currentCompaniesForUser(
         .filter(Boolean),
     ),
   ];
-}
+});

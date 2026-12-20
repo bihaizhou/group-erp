@@ -57,20 +57,6 @@ export default function WarehouseOverviewPage() {
   const enabled = Boolean(subjectId);
   const draftCountsEnabled = enabled && documents.can && documentsCreate.can;
 
-  const inboundCount = useDashboardCount(
-    'warehouse',
-    'inboundDocuments',
-    'warehouse/documents',
-    { subjectId, direction: 'inbound', projection: 'links' },
-    enabled && documents.can,
-  );
-  const outboundCount = useDashboardCount(
-    'warehouse',
-    'outboundDocuments',
-    'warehouse/documents',
-    { subjectId, direction: 'outbound', projection: 'links' },
-    enabled && documents.can,
-  );
   const inventoryCount = useDashboardCount(
     'warehouse',
     'inventoryItems',
@@ -128,8 +114,8 @@ export default function WarehouseOverviewPage() {
         {documents.can ? (
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.inboundDocuments')}
-            value={inboundCount.data}
-            isLoading={inboundCount.isLoading}
+            value={recentInbounds.total}
+            isLoading={recentInbounds.isLoading}
             icon={ArrowDownToLine}
             to={withCompany('/functions/warehouse/inbounds')}
           />
@@ -137,8 +123,8 @@ export default function WarehouseOverviewPage() {
         {documents.can ? (
           <DashboardMetric
             label={t('dashboard.warehouse.metrics.outboundDocuments')}
-            value={outboundCount.data}
-            isLoading={outboundCount.isLoading}
+            value={recentOutbounds.total}
+            isLoading={recentOutbounds.isLoading}
             icon={ArrowUpFromLine}
             to={withCompany('/functions/warehouse/outbounds')}
           />

@@ -1,3 +1,5 @@
+import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
+import { refreshApprovals } from '#lib/approval-refresh';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -81,6 +83,7 @@ const overtimeStatusTone = (status: OvertimeStatus) =>
 
 export default function ProductionOvertimePage() {
   const { t } = useTranslation();
+  const mobile = useMobileWorkspace();
   const api = useApiClient();
   const toaster = useToaster();
   const queryClient = useQueryClient();
@@ -92,16 +95,19 @@ export default function ProductionOvertimePage() {
   const [activeTab, setActiveTab] = useState<'overtime' | 'summary'>(
     'overtime',
   );
-  const [unitId, setUnitId] = useState('');
-  const [businessDate, setBusinessDate] = useState('');
+  const [params] = useSearchParams();
+  const [unitId, setUnitId] = useState(() => params.get('unitId') ?? '');
+  const [businessDate, setBusinessDate] = useState(() => {
+    const date = params.get('businessDate') ?? '';
+    return /^\d{4}-\d{2}-\d{2}$/u.test(date) ? date : '';
+  });
   const [summaryMonth, setSummaryMonth] = useState(() =>
-    currentBusinessDate().slice(0, 7),
+    (businessDate || currentBusinessDate()).slice(0, 7),
   );
   const [status, setStatus] = useState<OvertimeStatus | ''>('');
   const [rejectingId, setRejectingId] = useState('');
   const [rejectReason, setRejectReason] = useState('');
 
-  const [params] = useSearchParams();
   const urlSubjectId = params.get('subjectId') ?? '';
   const options = useQuery({
     retry: false,
@@ -152,7 +158,13 @@ export default function ProductionOvertimePage() {
   const approved = records.filter((row) => row.status === 'approved').length;
   const rejected = records.filter((row) => row.status === 'rejected').length;
 
+  const activeQuery = activeTab === 'summary' ? summary : overtime;
+  const pending =
+    options.isPending || (Boolean(selectedUnit) && activeQuery.isPending);
+  const failed =
+    options.isError || (Boolean(selectedUnit) && activeQuery.isError);
   const refresh = () => {
+    if (options.isError || !selectedUnit) void options.refetch();
     void queryClient.invalidateQueries({ queryKey: ['production-overtime'] });
     void queryClient.invalidateQueries({
       queryKey: ['production-attendance-summary'],
@@ -188,7 +200,15 @@ export default function ProductionOvertimePage() {
       version: number;
       reason?: string;
     }) =>
-      api.request<{ data: ProductionOvertime }>({
+      api.request<{
+        data:
+          | ProductionOvertime
+          | {
+              status: 'pending';
+              stageAdvanced: boolean;
+              nextStageName?: string;
+            };
+      }>({
         path: `production/overtime/${input.id}/decision`,
         method: 'POST',
         json: {
@@ -197,16 +217,23 @@ export default function ProductionOvertimePage() {
           reason: input.reason ?? null,
         },
       }),
-    onSuccess: (_result, variables) => {
+    onSuccess: ({ data }, variables) => {
       setRejectingId('');
       setRejectReason('');
       toaster.show({
         type: 'success',
         title:
-          variables.decision === 'approve'
-            ? t('production.overtimeApproved')
-            : t('production.overtimeRejected'),
+          data.status === 'pending'
+            ? data.stageAdvanced
+              ? t('enterprise.inbox.stageAdvanced', {
+                  stage: data.nextStageName ?? '',
+                })
+              : t('enterprise.inbox.waitingForSigners')
+            : variables.decision === 'approve'
+              ? t('production.overtimeApproved')
+              : t('production.overtimeRejected'),
       });
+      refreshApprovals(queryClient);
       refresh();
     },
     onError: (error) =>
@@ -231,14 +258,18 @@ export default function ProductionOvertimePage() {
             {activeTab === 'summary' ? (
               <Button
                 variant='outline'
-                disabled={!summaryRows.length}
+                disabled={pending || failed || !summaryRows.length}
                 onClick={exportSummaryCsv}
               >
                 <Download className='mr-1 size-4' />
                 {t('production.attendanceSummaryExport')}
               </Button>
             ) : null}
-            <Button variant='outline' onClick={refresh}>
+            <Button
+              variant='outline'
+              onClick={refresh}
+              disabled={options.isFetching || activeQuery.isFetching}
+            >
               <RefreshCw className='mr-1 size-4' />
               {t('production.refresh')}
             </Button>
@@ -249,7 +280,8 @@ export default function ProductionOvertimePage() {
         className='inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border bg-muted/40 p-1'
         role='tablist'
       >
-        <button
+        <Button
+          variant='ghost'
           type='button'
           role='tab'
           aria-selected={activeTab === 'overtime'}
@@ -262,8 +294,9 @@ export default function ProductionOvertimePage() {
         >
           <Timer className='size-4' />
           {t('production.overtimeTabApproval')}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
           type='button'
           role='tab'
           aria-selected={activeTab === 'summary'}
@@ -276,7 +309,7 @@ export default function ProductionOvertimePage() {
         >
           <CalendarCheck2 className='size-4' />
           {t('production.overtimeTabSummary')}
-        </button>
+        </Button>
       </div>
       <ReadOnlyNotice
         canManage={access.canManage}
@@ -351,19 +384,37 @@ export default function ProductionOvertimePage() {
           </label>
         )}
       </div>
-      {units.length === 0 ? (
+      {failed ? (
+        <div
+          role='alert'
+          className='flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm'
+        >
+          {t('enterprise.mobileNav.failed')}
+          <Button
+            variant='outline'
+            onClick={refresh}
+            disabled={options.isFetching || activeQuery.isFetching}
+          >
+            {t('enterprise.mobileNav.retry')}
+          </Button>
+        </div>
+      ) : pending ? (
+        <p role='status' className='p-3 text-sm'>
+          {t('production.loading')}
+        </p>
+      ) : units.length === 0 ? (
         <p className='rounded-md border p-3 text-sm text-muted-foreground'>
           {t('production.overtimeNoUnits')}{' '}
-          <Link
-            className='underline underline-offset-4'
-            to='/functions/production/setup'
-          >
-            {t('production.goProductionSetup')}
-          </Link>
+          {!mobile && (
+            <Link
+              className='underline underline-offset-4'
+              to='/functions/production/setup'
+            >
+              {t('production.goProductionSetup')}
+            </Link>
+          )}
         </p>
-      ) : null}
-
-      {activeTab === 'summary' ? (
+      ) : activeTab === 'summary' ? (
         <>
           <div className='mb-4 grid gap-3 sm:grid-cols-4'>
             <div className='rounded-md border p-3'>
@@ -415,12 +466,24 @@ export default function ProductionOvertimePage() {
                     <TableRow>
                       <TableHead>{t('production.person')}</TableHead>
                       <TableHead>{t('production.position')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryPresent')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryAbsent')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryLeave')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryRest')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryApprovedOt')}</TableHead>
-                      <TableHead>{t('production.attendanceSummaryPendingOt')}</TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryPresent')}
+                      </TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryAbsent')}
+                      </TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryLeave')}
+                      </TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryRest')}
+                      </TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryApprovedOt')}
+                      </TableHead>
+                      <TableHead>
+                        {t('production.attendanceSummaryPendingOt')}
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -464,166 +527,169 @@ export default function ProductionOvertimePage() {
           </Card>
         </>
       ) : (
-      <>
-      <div className='mb-4 grid gap-3 sm:grid-cols-3'>
-        <div className='rounded-md border p-3'>
-          <div className='text-sm text-muted-foreground'>
-            {t('production.overtimePending')}
+        <>
+          <div className='mb-4 grid gap-3 sm:grid-cols-3'>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.overtimePending')}
+              </div>
+              <div className='text-2xl font-semibold'>{submitted}</div>
+            </div>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.overtimeStatus_approved')}
+              </div>
+              <div className='text-2xl font-semibold'>{approved}</div>
+            </div>
+            <div className='rounded-md border p-3'>
+              <div className='text-sm text-muted-foreground'>
+                {t('production.overtimeStatus_rejected')}
+              </div>
+              <div className='text-2xl font-semibold'>{rejected}</div>
+            </div>
           </div>
-          <div className='text-2xl font-semibold'>{submitted}</div>
-        </div>
-        <div className='rounded-md border p-3'>
-          <div className='text-sm text-muted-foreground'>
-            {t('production.overtimeStatus_approved')}
-          </div>
-          <div className='text-2xl font-semibold'>{approved}</div>
-        </div>
-        <div className='rounded-md border p-3'>
-          <div className='text-sm text-muted-foreground'>
-            {t('production.overtimeStatus_rejected')}
-          </div>
-          <div className='text-2xl font-semibold'>{rejected}</div>
-        </div>
-      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('production.overtimeListTitle')}</CardTitle>
-          <CardDescription>{t('production.overtimeListHint')}</CardDescription>
-        </CardHeader>
-        <div className='space-y-3 px-6 pb-6'>
-          {records.map((record) => (
-            <div key={record.id} className='rounded-md border p-3 text-sm'>
-              <div className='flex flex-wrap items-center justify-between gap-2'>
-                <div>
-                  <span className='font-medium'>{record.personName}</span>
-                  <span className='ml-2 text-muted-foreground'>
-                    {record.positionName} · {record.unitName}
-                  </span>
-                </div>
-                {showField('status') ? (
-                  <StatusBadge
-                    tone={overtimeStatusTone(record.status)}
-                    size='sm'
-                  >
-                    {t(`production.overtimeStatus_${record.status}`)}
-                  </StatusBadge>
-                ) : null}
-              </div>
-              <div className='mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
-                {showField('businessDate') ? (
-                  <span>{record.businessDate}</span>
-                ) : null}
-                {showField('hours') ? (
-                  <span>
-                    {record.hours}
-                    {t('production.overtimeHourUnit')}
-                  </span>
-                ) : null}
-                {showField('type') ? (
-                  <span>{t(`production.overtimeType_${record.type}`)}</span>
-                ) : null}
-                {showField('compensation') ? (
-                  <span>
-                    {t(
-                      `production.overtimeCompensation_${record.compensation}`,
-                    )}
-                  </span>
-                ) : null}
-                {showField('requestNo') ? (
-                  <span>{record.requestNo}</span>
-                ) : null}
-              </div>
-              {showField('reason') ? (
-                <p className='mt-1'>{record.reason}</p>
-              ) : null}
-              {record.rejectReason ? (
-                <p className='mt-1 text-destructive'>
-                  {t('production.overtimeRejectReason')}: {record.rejectReason}
-                </p>
-              ) : null}
-              {record.status === 'submitted' && canApprove ? (
-                <div className='mt-2 flex flex-wrap items-center gap-2'>
-                  <Button
-                    size='sm'
-                    disabled={decide.isPending}
-                    onClick={() =>
-                      decide.mutate({
-                        id: record.id,
-                        decision: 'approve',
-                        version: record.version,
-                      })
-                    }
-                  >
-                    {t('production.overtimeApprove')}
-                  </Button>
-                  {rejectingId === record.id ? (
-                    <>
-                      <Input
-                        className='w-64'
-                        placeholder={t('production.overtimeRejectReason')}
-                        value={rejectReason}
-                        onChange={(event) =>
-                          setRejectReason(event.target.value)
-                        }
-                      />
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('production.overtimeListTitle')}</CardTitle>
+              <CardDescription>
+                {t('production.overtimeListHint')}
+              </CardDescription>
+            </CardHeader>
+            <div className='space-y-3 px-6 pb-6'>
+              {records.map((record) => (
+                <div key={record.id} className='rounded-md border p-3 text-sm'>
+                  <div className='flex flex-wrap items-center justify-between gap-2'>
+                    <div>
+                      <span className='font-medium'>{record.personName}</span>
+                      <span className='ml-2 text-muted-foreground'>
+                        {record.positionName} · {record.unitName}
+                      </span>
+                    </div>
+                    {showField('status') ? (
+                      <StatusBadge
+                        tone={overtimeStatusTone(record.status)}
+                        size='sm'
+                      >
+                        {t(`production.overtimeStatus_${record.status}`)}
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+                  <div className='mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
+                    {showField('businessDate') ? (
+                      <span>{record.businessDate}</span>
+                    ) : null}
+                    {showField('hours') ? (
+                      <span>
+                        {record.hours}
+                        {t('production.overtimeHourUnit')}
+                      </span>
+                    ) : null}
+                    {showField('type') ? (
+                      <span>{t(`production.overtimeType_${record.type}`)}</span>
+                    ) : null}
+                    {showField('compensation') ? (
+                      <span>
+                        {t(
+                          `production.overtimeCompensation_${record.compensation}`,
+                        )}
+                      </span>
+                    ) : null}
+                    {showField('requestNo') ? (
+                      <span>{record.requestNo}</span>
+                    ) : null}
+                  </div>
+                  {showField('reason') ? (
+                    <p className='mt-1'>{record.reason}</p>
+                  ) : null}
+                  {record.rejectReason ? (
+                    <p className='mt-1 text-destructive'>
+                      {t('production.overtimeRejectReason')}:{' '}
+                      {record.rejectReason}
+                    </p>
+                  ) : null}
+                  {record.status === 'submitted' && canApprove ? (
+                    <div className='mt-2 flex flex-wrap items-center gap-2'>
                       <Button
                         size='sm'
-                        variant='destructive'
-                        disabled={!rejectReason.trim() || decide.isPending}
+                        disabled={decide.isPending}
                         onClick={() =>
                           decide.mutate({
                             id: record.id,
-                            decision: 'reject',
+                            decision: 'approve',
                             version: record.version,
-                            reason: rejectReason.trim(),
                           })
                         }
                       >
-                        {t('production.overtimeConfirmReject')}
+                        {t('production.overtimeApprove')}
                       </Button>
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        onClick={() => {
-                          setRejectingId('');
-                          setRejectReason('');
-                        }}
-                      >
-                        {t('production.overtimeCancel')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => {
-                        setRejectingId(record.id);
-                        setRejectReason('');
-                      }}
-                    >
-                      {t('production.overtimeReject')}
-                    </Button>
-                  )}
+                      {rejectingId === record.id ? (
+                        <>
+                          <Input
+                            className='w-64'
+                            placeholder={t('production.overtimeRejectReason')}
+                            value={rejectReason}
+                            onChange={(event) =>
+                              setRejectReason(event.target.value)
+                            }
+                          />
+                          <Button
+                            size='sm'
+                            variant='destructive'
+                            disabled={!rejectReason.trim() || decide.isPending}
+                            onClick={() =>
+                              decide.mutate({
+                                id: record.id,
+                                decision: 'reject',
+                                version: record.version,
+                                reason: rejectReason.trim(),
+                              })
+                            }
+                          >
+                            {t('production.overtimeConfirmReject')}
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            onClick={() => {
+                              setRejectingId('');
+                              setRejectReason('');
+                            }}
+                          >
+                            {t('production.overtimeCancel')}
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => {
+                            setRejectingId(record.id);
+                            setRejectReason('');
+                          }}
+                        >
+                          {t('production.overtimeReject')}
+                        </Button>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
+              ))}
+              {records.length === 0 ? (
+                <Empty className='min-h-32 border border-dashed'>
+                  <EmptyHeader>
+                    <EmptyMedia variant='icon'>
+                      <Timer />
+                    </EmptyMedia>
+                    <EmptyDescription>
+                      {t('production.overtimeEmpty')}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               ) : null}
             </div>
-          ))}
-          {records.length === 0 ? (
-            <Empty className='min-h-32 border border-dashed'>
-              <EmptyHeader>
-                <EmptyMedia variant='icon'>
-                  <Timer />
-                </EmptyMedia>
-                <EmptyDescription>
-                  {t('production.overtimeEmpty')}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : null}
-        </div>
-      </Card>
-      </>
+          </Card>
+        </>
       )}
     </PageContainer>
   );

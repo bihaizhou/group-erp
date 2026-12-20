@@ -506,7 +506,7 @@ export const people = {
     PEOPLE_TOO_MANY_RECORDS: '数据超过当前处理范围，请联系管理员缩小范围。',
     PEOPLE_INVALID_TRANSITION: '当前状态不支持此操作。',
     PEOPLE_PHOTO_TYPE: '请选择有效的JPEG、PNG或WebP照片。',
-    PEOPLE_ASSETS_OUTSTANDING: '该员工名下仍有在用资产，须先归还或调拨后方可离职。',
+    PEOPLE_ASSETS_OUTSTANDING: '该员工仍保管在用或维修中的资产。请先办理归还或调拨，再重试离职。',
     CONFLICT: '资料已被修改，请加载最新版本后重新处理。',
     INVALID_STATE: '状态已变化，请刷新后再办理。',
     GUARD_REJECTED: '不满足办理条件或没有此项权限。',

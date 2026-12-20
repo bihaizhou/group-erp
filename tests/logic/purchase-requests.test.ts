@@ -23,6 +23,7 @@ import { supplyChainMaterialServiceToken } from '../../server/providers/supply-c
 import type { PurchaseContent } from '../../server/providers/purchase-request-model.js';
 import type { MaterialPolicies } from '../../server/providers/material-service.js';
 import { recordLifecycleToken } from '../../server/providers/record-lifecycle.js';
+import { lockOrgMutation } from '../../server/providers/organization-service.js';
 import { purchaseReadColumns } from '../../server/providers/purchase-request-resources.js';
 import defaults from '../../database/main/seeds/202610180001_purchase_request_defaults.js';
 import pageDefaults from '../../database/main/seeds/202610180002_purchase_request_page_defaults.js';
@@ -134,6 +135,45 @@ test('persists source provenance fields on the request and rejects malformed per
     },
   );
   expect(bad.status).toBe(400);
+});
+
+test('checks the effective business date on creation, copy and editing without changing the source', async ({
+  testApp,
+  database,
+}) => {
+  const f = await fixture(testApp, database);
+  const content = {
+    ...f.content(),
+    businessDate: '2026-12-20',
+    neededOn: '2026-12-20',
+  };
+  const row = await f.draft(content);
+  const path = '/procurement/requests';
+  const bad = { ...content, businessDate: null, neededOn: '2000-01-01' };
+  for (const [suffix, method] of [
+    ['', 'POST'],
+    [`/${row.id}/copy`, 'POST'],
+    [`/${row.id}`, 'PATCH'],
+  ] as const) {
+    const result = await send(
+      f.applicant.session,
+      path + suffix,
+      {
+        ...(suffix ? mutation(row) : { requestKey: randomUUID() }),
+        content: bad,
+      },
+      method,
+    );
+    expect(result.status).toBe(400);
+    expect((await result.json()).error.reason).toBe(
+      'PURCHASE_NEEDED_BEFORE_BUSINESS_DATE',
+    );
+  }
+  const stored = await database
+    .repository('purchaseRequests')
+    .findOne({ filter: { id: row.id } });
+  expect(stored?.revision).toBe(row.revision);
+  expect(stored?.neededOn).toBe(content.neededOn);
 });
 
 test('saves incomplete drafts without configured reviewers, while formal submission explains missing requirements', async ({
@@ -711,6 +751,56 @@ test('a reviewer retry after returning a purchase request confirms the original 
       filter: { recordId: row.id, operation: 'return' },
     }),
   ).toBe(1);
+});
+
+test('PostgreSQL: a concurrent purchase waits for organization changes and validates the committed company state', async ({
+  testApp,
+  database,
+  skip,
+}) => {
+  if (database.connection().dialect !== 'postgres') skip();
+  const f = await fixture(testApp, database);
+  const body = { content: f.content(), requestKey: randomUUID() };
+  const before = await database.repository('purchaseRequests').count({});
+  let pending: Promise<Response> | undefined;
+  const waited = await database.transaction(async (tx) => {
+    await lockOrgMutation(tx);
+    await tx.repository('orgSubjects').updateOne({
+      filter: { id: f.a.id },
+      values: { status: 'inactive' },
+    });
+    // The separate applicant cannot see the deactivation until this commits.
+    pending = send(f.applicant.session, '/procurement/requests', body);
+    const client = await tx.client<{
+      raw(sql: string): Promise<{ rows: { blocked: boolean }[] }>;
+    }>();
+    const limit = Date.now() + 30000;
+    while (Date.now() < limit) {
+      // PostgreSQL retains the first activity snapshot for this transaction.
+      await client.raw('select pg_stat_clear_snapshot()');
+      const { rows } = await client.raw(
+        `select exists (
+          select 1 from pg_stat_activity
+          where datname = current_database()
+            and pg_backend_pid() = any(pg_blocking_pids(pid))
+            and query like '%org_mutation_lock%'
+        ) as blocked`,
+      );
+      if (rows[0].blocked) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  });
+  const response = await pending!;
+  expect(waited).toBe(true);
+  expect(response.status).toBe(400);
+  expect((await response.json()).error.reason).toBe('PURCHASE_COMPANY_UNAVAILABLE');
+  expect(await database.repository('purchaseRequests').count({})).toBe(before);
+  expect(
+    await database.repository('supplyChainActionRequests').count({
+      filter: { requestKey: body.requestKey },
+    }),
+  ).toBe(0);
 });
 
 test('PostgreSQL: competing decisions overlap on distinct backend connections and commit one complete outcome', async ({

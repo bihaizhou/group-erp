@@ -9,6 +9,11 @@ import {
   sourceIsExhausted,
   exactSourceQuantity,
   exceedsReleaseBalance,
+  reservationQuantityError,
+  recordDraft,
+  requestContent,
+  validateDraft,
+  type ExecutionRecord,
   executionPages,
   executionDetailCovered,
   pageFor,
@@ -19,6 +24,28 @@ const approved = { status: 'approved' };
 const operations = ['receipts', 'shipments', 'dispatch', 'receive', 'discrepancy', 'returns', 'reversal'];
 
 describe('document entry points', () => {
+  it('saves a reversal without validating quantities on its read-only posting lines', () => {
+    const page = pageFor('/functions/warehouse/inbounds');
+    const row = {
+      id: 'reversal', kind: 'reversal', status: 'draft', code: 'REV-001',
+      warehouseId: 'warehouse', subjectId: 'plant', occurredOn: '2026-12-16',
+      originalDocumentId: 'loss', originalPostingId: 'posting',
+      evidence: 'Stock check', reason: 'Correct the posting', notes: '',
+      lines: [{ id: 'stored', selectionInput: { originalLineId: 'loss-line' } }],
+    } as ExecutionRecord;
+    const draft = recordDraft(row);
+    expect(row.lines).toHaveLength(1);
+    expect(draft.lines).toEqual([]);
+    expect(validateDraft(page, draft, 'Reviewed')).toEqual({});
+    expect(requestContent(page, draft)).toMatchObject({
+      originalDocumentId: 'loss', originalPostingId: 'posting',
+    });
+    expect(requestContent(page, draft)).not.toHaveProperty('lines');
+    expect(validateDraft(page, { ...draft, evidence: '' }, 'Reviewed')).toMatchObject({
+      evidence: 'required',
+    });
+  });
+
   it('keeps copied prices, leaves demand on the original order and reuses quantities only once', () => {
     const allocation = {
       requestId: 'r1', requestLineId: 'l1', requestVersionId: 'v1', baseQuantity: '10',
@@ -94,6 +121,15 @@ describe('document entry points', () => {
     expect(exceedsReleaseBalance('0.100000', '0.1')).toBe(false);
     expect(exceedsReleaseBalance('0.100001', '0.1')).toBe(true);
     expect(exceedsReleaseBalance('999999999999999999.000001', '999999999999999999')).toBe(true);
+  });
+
+  it('checks the remaining source and reservation before confirming quantities', () => {
+    expect(reservationQuantityError('1', '0', false)).toBe('reserveOverBalance');
+    expect(reservationQuantityError('0.100001', '0.1', false)).toBe('reserveOverBalance');
+    expect(reservationQuantityError('0.100000', '0.1', false)).toBeUndefined();
+    expect(reservationQuantityError('1', '0.9', true)).toBe('releaseOverBalance');
+    expect(reservationQuantityError('0.000000', '0.9', true)).toBe('quantityInvalid');
+    expect(reservationQuantityError('0.0000001', '0.9', false)).toBe('quantityInvalid');
   });
 
   for (const page of executionPages) {

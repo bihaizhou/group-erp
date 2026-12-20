@@ -161,6 +161,19 @@ test('starts and tracks the change handout checklist', async ({ testApp }) => {
   );
   expect(missing.status).toBe(404);
 
+  // A cancelled change keeps its handover history, even for stale open forms.
+  await fire(change, 'cancel');
+  const cancelled = await detail(created.id);
+  expect(cancelled.status).toBe('cancelled');
+  const stale = await request(
+    `/people/changes/${created.id}/checklist/${change.checklist.items[0].id}`,
+    'POST',
+    { done: true, note: 'Late edit after cancellation' },
+  );
+  expect(stale.ok).toBe(false);
+  expect((await stale.json()).error.reason).toBe('PEOPLE_INVALID_TRANSITION');
+  expect((await detail(created.id)).checklist).toEqual(cancelled.checklist);
+
   // The checklist template is configurable; a custom entry list is used by the
   // next submission, and an asset-aware item without assets keeps one row.
   const settingsResponse = await request('/people/approval-settings'),

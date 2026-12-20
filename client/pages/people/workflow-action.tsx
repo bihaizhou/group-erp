@@ -5,6 +5,13 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient, useToaster, ApiClientError } from '@nocobase/app-client';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { RouteDialog } from '#components/route-dialog';
+import {
+  approvalDialogClass,
+  ApprovalOpinion,
+  MobileApprovalSummary,
+} from '#components/approval-timeline-mobile';
+import { usePageFieldVisibility } from '#components/page-field-visibility';
+import { useIsMobile } from '#hooks/use-mobile';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -57,9 +64,18 @@ export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
     location = useLocation();
   const { actions } = useAvailableActions(kind, row);
   if (!actions.length) return null;
+  const reviewing = actions.some((a) =>
+    ['approve', 'return', 'confirm', 'companyConfirm'].includes(a.name),
+  );
   return (
-    <Card>
-      <CardHeader>
+    <Card
+      className={
+        reviewing
+          ? 'max-md:sticky max-md:bottom-0 max-md:z-10 max-md:order-last max-md:py-2'
+          : undefined
+      }
+    >
+      <CardHeader className={reviewing ? 'max-md:hidden' : undefined}>
         <CardTitle>{t('people.availableActions')}</CardTitle>
       </CardHeader>
       <CardContent className='flex flex-wrap gap-2'>
@@ -67,6 +83,11 @@ export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
           <Button
             key={a.name}
             variant='outline'
+            className={
+              ['approve', 'confirm', 'companyConfirm'].includes(a.name)
+                ? 'max-md:order-last max-md:min-h-11 max-md:flex-1 max-md:border-primary max-md:bg-primary max-md:text-primary-foreground'
+                : 'max-md:min-h-11 max-md:flex-1'
+            }
             nativeButton={false}
             render={
               <Link
@@ -143,8 +164,7 @@ function ActionForm({
     ),
     [result, setResult] = useState(() => textValue(row.data.result ?? '')),
     [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(),
-    [invalid, setInvalid] = useState(false);
+    [error, setError] = useState<unknown>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const fieldError = (id: string) =>
     fieldErrors[id] ? (
@@ -170,6 +190,35 @@ function ActionForm({
     })),
   );
   const options = usePeopleOptions(kind);
+  const mobile = useIsMobile();
+  const review =
+    mobile &&
+    ['approve', 'return', 'confirm', 'companyConfirm'].includes(transition);
+  const revising =
+    (transition === 'submit' &&
+      (kind === 'changes' || kind === 'workforcePlans')) ||
+    (kind === 'evaluations' && transition === 'selfAssess');
+  const previousScores =
+    kind === 'evaluations' &&
+    (transition === 'managerAssess' || transition === 'confirm');
+  const fields = usePageFieldVisibility(
+    !review && !revising && !previousScores
+      ? ''
+      : kind === 'evaluations' && location.pathname.includes('/profiles/')
+        ? 'people-profiles-evaluation'
+        : `people-${kind}-detail`,
+  );
+  const resource =
+    kind === 'changes'
+      ? 'people.change'
+      : kind === 'evaluations'
+        ? 'people.evaluation'
+        : 'people.workforcePlan';
+  const show = (field: string) =>
+    !fields.loading && fields.visible(resource, field);
+  const employee = options.data?.data.employees?.rows.find(
+    (r) => r.id === row.personId,
+  );
   const [tasks, setTasks] = useState<Data[]>(() =>
     ((row.data.items as Data[] | undefined) ?? []).map((item) => {
       const previous = (
@@ -186,6 +235,15 @@ function ActionForm({
       );
     }),
   );
+  const lastStep = row.workflow?.history
+    ?.filter((entry) => entry.transition !== 'edit')
+    .at(-1);
+  const returnReason =
+    revising &&
+    lastStep?.transition === 'return' &&
+    show('reason')
+      ? textValue(lastStep.input?.reason)
+      : '';
   const planProgress = kind === 'workforcePlans' && transition === 'progress';
   const [key] = useState(requestId);
   const scores =
@@ -250,7 +308,6 @@ function ActionForm({
       });
     if (!reason.trim()) errors['people-action-reason'] = t('people.required');
     setFieldErrors(errors);
-    setInvalid(Boolean(errors['people-action-reason']));
     if (Object.keys(errors).length) {
       document.getElementById(Object.keys(errors)[0])?.focus();
       return;
@@ -359,6 +416,47 @@ function ActionForm({
           <AlertDescription>{errorText(error)}</AlertDescription>
         </Alert>
       ) : null}
+      {returnReason && (
+        <Alert>
+          <AlertDescription className='whitespace-pre-wrap wrap-anywhere'>
+            {t('people.transitions.return')} · {returnReason}
+          </AlertDescription>
+        </Alert>
+      )}
+      {review && (
+        <MobileApprovalSummary
+          fields={[
+            [
+              t('people.fields.personId'),
+              show('personId') ? employee?.name : undefined,
+            ],
+            [
+              t('people.fields.type'),
+              kind === 'changes' && show('type') && row.data.type
+                ? t(`people.values.${textValue(row.data.type)}`)
+                : undefined,
+            ],
+            [
+              t('people.fields.effectiveDate'),
+              show('effectiveDate')
+                ? textValue(row.data.effectiveDate)
+                : undefined,
+            ],
+            [
+              t('people.fields.period'),
+              show('period') ? textValue(row.data.period) : undefined,
+            ],
+            [
+              t('people.fields.explanation'),
+              show('explanation') ? textValue(row.data.explanation) : undefined,
+            ],
+            [
+              t('people.fields.basis'),
+              show('basis') ? textValue(row.data.basis) : undefined,
+            ],
+          ]}
+        />
+      )}
       {scores ? (
         <>
           <p className='text-sm text-muted-foreground'>
@@ -376,20 +474,54 @@ function ActionForm({
                 <p className='text-sm font-medium'>
                   {textValue(dimension?.name ?? '—')}
                 </p>
+                {previousScores && show('ratings') && (
+                  <div className='flex flex-col gap-1 text-sm wrap-anywhere'>
+                    {['selfScore', 'managerScore'].map((field) => {
+                      if (
+                        !show(field) ||
+                        (field === 'managerScore' && transition !== 'confirm')
+                      )
+                        return null;
+                      const previous = (row.data.ratings as Data[])[index];
+                      const score = previous[field];
+                      const evidence = `${field}Evidence`;
+                      return (
+                        <div key={field}>
+                          <span className='font-medium'>
+                            {t(`people.fields.${field}`)} ·{' '}
+                            {typeof score === 'number'
+                              ? score.toFixed(1)
+                              : t('people.unrated')}
+                          </span>
+                          {show(evidence) && !!previous[evidence] && (
+                            <p className='text-muted-foreground'>
+                              {textValue(previous[evidence])}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 <PeopleSelect
                   id={`people-score-${index}`}
                   invalid={Boolean(fieldErrors[`people-score-${index}`])}
                   label={t(`people.fields.${scoreField}`)}
                   value={textValue(rating.score ?? '')}
-                  onChange={(v) =>
+                  onChange={(v) => {
+                    if (v !== '')
+                      setFieldErrors((old) => ({
+                        ...old,
+                        'people-score-0': '',
+                      }));
                     setRatings((old) =>
                       old.map((r, i) =>
                         i === index
                           ? { ...r, score: v === '' ? null : Number(v) }
                           : r,
                       ),
-                    )
-                  }
+                    );
+                  }}
                   disabled={pending}
                   items={[
                     { value: '', label: t('people.unrated') },
@@ -403,9 +535,11 @@ function ActionForm({
                 <Field>
                   <FieldLabel htmlFor={`people-rating-${index}`}>
                     {t('people.fields.evidence')}
+                    {rating.score !== null ? ' *' : ''}
                   </FieldLabel>
                   <Textarea
                     id={`people-rating-${index}`}
+                    required={rating.score !== null}
                     value={textValue(rating.evidence)}
                     disabled={pending}
                     maxLength={6000}
@@ -458,6 +592,8 @@ function ActionForm({
                 <Input
                   id={`people-approved-${index}`}
                   type='number'
+                  inputMode='numeric'
+                  className='max-md:min-h-11'
                   min={0}
                   step={1}
                   value={textValue(item.approved)}
@@ -618,9 +754,11 @@ function ActionForm({
             <Field>
               <FieldLabel htmlFor='people-result'>
                 {t('people.fields.result')}
+                {transition === 'complete' ? ' *' : ''}
               </FieldLabel>
               <Textarea
                 id='people-result'
+                required={transition === 'complete'}
                 aria-invalid={Boolean(fieldErrors['people-result'])}
                 value={result}
                 disabled={pending}
@@ -638,25 +776,19 @@ function ActionForm({
         id={row.id}
         busy={pending}
       />
-      <Field data-invalid={invalid}>
-        <FieldLabel htmlFor='people-action-reason'>
-          {t('people.fields.reason')} *
-        </FieldLabel>
-        <Textarea
-          id='people-action-reason'
-          value={reason}
-          disabled={pending}
-          maxLength={1000}
-          aria-invalid={invalid}
-          onChange={(e) => {
-            setReason(e.target.value);
-            setInvalid(false);
-          }}
-        />
-        {invalid ? (
-          <p className='text-sm text-destructive'>{t('people.required')}</p>
-        ) : null}
-      </Field>
+      <ApprovalOpinion
+        id='people-action-reason'
+        label={t('people.fields.reason')}
+        mobileAction={mobile ? transition : undefined}
+        value={reason}
+        disabled={pending}
+        maxLength={1000}
+        onChange={(value) => {
+          setReason(value);
+          setFieldErrors((old) => ({ ...old, 'people-action-reason': '' }));
+        }}
+        error={fieldErrors['people-action-reason']}
+      />
     </form>
   );
   if (transition === 'cancel')
@@ -683,6 +815,7 @@ function ActionForm({
     );
   return (
     <RouteDialog
+      className={approvalDialogClass}
       title={t('people.actionTitle', {
         action: t(`people.transitions.${transition}`),
         name: row.name,

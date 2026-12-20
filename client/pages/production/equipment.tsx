@@ -128,7 +128,6 @@ export default function ProductionEquipmentPage() {
   const [priority, setPriority] = useState<'high' | 'normal' | 'low'>('normal');
   const [description, setDescription] = useState(() => urlDescription);
   const [assigneeName, setAssigneeName] = useState('');
-  const [assigneeTouched, setAssigneeTouched] = useState(false);
   const [editingEquipment, setEditingEquipment] =
     useState<ProductionEquipment | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -154,25 +153,6 @@ export default function ProductionEquipmentPage() {
   const [completeSolution, setCompleteSolution] = useState('');
   const [completeDowntimeMinutes, setCompleteDowntimeMinutes] = useState('0');
 
-  const accountContext = useQuery({
-    retry: false,
-    staleTime: 300_000,
-    queryKey: ['account-context-self'],
-    queryFn: ({ signal }) =>
-      api.request<{
-        data?: {
-          employee?: { name?: string | null } | null;
-          user?: { name?: string | null } | null;
-        };
-      }>({ path: 'account/context', signal }),
-  });
-  const defaultAssigneeName =
-    accountContext.data?.data?.employee?.name ||
-    accountContext.data?.data?.user?.name ||
-    '';
-  const effectiveAssigneeName = assigneeTouched
-    ? assigneeName
-    : assigneeName || defaultAssigneeName;
   const options = useQuery({
     retry: false,
     queryKey: ['production-options'],
@@ -189,7 +169,11 @@ export default function ProductionEquipmentPage() {
     units.find((u) => u.id === selectedUnit)?.subjectId ?? urlSubjectId;
   const assets = useQuery({
     retry: false,
-    enabled: Boolean(selectedUnitSubjectId) && canViewAssets,
+    enabled:
+      Boolean(selectedUnitSubjectId) &&
+      canViewAssets &&
+      access.canManage &&
+      (activeTab === 'equipment' || !!editingEquipment),
     queryKey: ['production-equipment-assets', selectedUnitSubjectId],
     queryFn: async ({ signal }) => {
       try {
@@ -269,7 +253,10 @@ export default function ProductionEquipmentPage() {
       setName('');
       setCategory('');
       setAssetId('');
-      toaster.show({ type: 'success', title: t('production.equipmentCreated') });
+      toaster.show({
+        type: 'success',
+        title: t('production.equipmentCreated'),
+      });
       refresh();
     },
     onError: (error) =>
@@ -298,7 +285,10 @@ export default function ProductionEquipmentPage() {
       }),
     onSuccess: () => {
       setEditingEquipment(null);
-      toaster.show({ type: 'success', title: t('production.equipmentUpdated') });
+      toaster.show({
+        type: 'success',
+        title: t('production.equipmentUpdated'),
+      });
       refresh();
     },
     onError: (error) =>
@@ -320,13 +310,12 @@ export default function ProductionEquipmentPage() {
           type: orderType,
           priority,
           description: description.trim(),
-          assigneeName: effectiveAssigneeName.trim() || null,
+          assigneeName: assigneeName.trim() || null,
         },
       }),
     onSuccess: () => {
       setDescription('');
       setAssigneeName('');
-      setAssigneeTouched(false);
       toaster.show({ type: 'success', title: t('production.orderCreated') });
       refresh();
     },
@@ -753,11 +742,8 @@ export default function ProductionEquipmentPage() {
                 <label className='space-y-1 text-sm'>
                   <span>{t('production.assignee')}</span>
                   <Input
-                    value={effectiveAssigneeName}
-                    onChange={(event) => {
-                      setAssigneeTouched(true);
-                      setAssigneeName(event.target.value);
-                    }}
+                    value={assigneeName}
+                    onChange={(event) => setAssigneeName(event.target.value)}
                   />
                 </label>
                 <label className='space-y-1 text-sm sm:col-span-2 lg:col-span-4'>
@@ -835,7 +821,9 @@ export default function ProductionEquipmentPage() {
                           <Button
                             size='sm'
                             variant='outline'
-                            disabled={!access.canManage || updateOrder.isPending}
+                            disabled={
+                              !access.canManage || updateOrder.isPending
+                            }
                             onClick={() =>
                               updateOrder.mutate({
                                 order,
@@ -849,7 +837,9 @@ export default function ProductionEquipmentPage() {
                         {order.status === 'in_progress' ? (
                           <Button
                             size='sm'
-                            disabled={!access.canManage || updateOrder.isPending}
+                            disabled={
+                              !access.canManage || updateOrder.isPending
+                            }
                             onClick={() => openCompleteOrder(order)}
                           >
                             {t('production.completeRepair')}
@@ -1008,10 +998,7 @@ export default function ProductionEquipmentPage() {
             </label>
           </div>
           <DialogFooter>
-            <Button
-              variant='outline'
-              onClick={() => setEditingEquipment(null)}
-            >
+            <Button variant='outline' onClick={() => setEditingEquipment(null)}>
               {t('production.cancel')}
             </Button>
             <Button
@@ -1077,10 +1064,7 @@ export default function ProductionEquipmentPage() {
             </label>
           </div>
           <DialogFooter>
-            <Button
-              variant='outline'
-              onClick={() => setCompletingOrder(null)}
-            >
+            <Button variant='outline' onClick={() => setCompletingOrder(null)}>
               {t('production.cancel')}
             </Button>
             <Button

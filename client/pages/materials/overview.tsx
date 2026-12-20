@@ -80,8 +80,8 @@ export default function MaterialsOverviewPage() {
     'materials',
     'activeSkus',
     materialPath,
-    catalogOnly ? {} : { status: 'active' },
-    canListMaterials,
+    { status: 'active' },
+    skusRead.can,
   );
   const nameCount = useDashboardCount(
     'materials',
@@ -134,8 +134,8 @@ export default function MaterialsOverviewPage() {
         {canListMaterials ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.activeSkus')}
-            value={skuCount.data}
-            isLoading={skuCount.isPending}
+            value={catalogOnly ? recentSkus.total : skuCount.data}
+            isLoading={catalogOnly ? recentSkus.isPending : skuCount.isPending}
             icon={PackageOpen}
             to={
               catalogOnly

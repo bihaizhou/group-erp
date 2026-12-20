@@ -32,7 +32,7 @@ import {
   EmptyState,
 } from './controls.js';
 import type { Choice, ExecutionRecord, Source, Page } from './model.js';
-import { exceedsReleaseBalance, exactSourceQuantity } from './model.js';
+import { exactSourceQuantity, reservationQuantityError } from './model.js';
 import type { InventoryRow } from './inventory.js';
 const base = 'warehouse/inventory';
 export default function InventoryReservation() {
@@ -140,8 +140,14 @@ export default function InventoryReservation() {
     guard.complete();
     void navigate(back, { relative: 'route', replace: true });
   };
+  const quantityError = reservationQuantityError(quantity, available, release);
   const post = async () => {
     if (lockRef.current || committed || conflicted) return false;
+    if (quantityError) {
+      setAttempted(true);
+      setConfirm(false);
+      return false;
+    }
     lockRef.current = true;
     setBusy(true);
     setError(undefined);
@@ -194,10 +200,7 @@ export default function InventoryReservation() {
       setBusy(false);
     }
   };
-  const overBalance = release && exceedsReleaseBalance(quantity, available),
-    valid =
-      /^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(quantity) &&
-      /[1-9]/u.test(quantity) && !overBalance,
+  const valid = !quantityError,
     ready = release
       ? !!reservation.data
       : !!current && current.available !== false && !!line;
@@ -479,9 +482,9 @@ export default function InventoryReservation() {
                     aria-invalid={attempted && !valid}
                     onChange={(event) => setEnteredQuantity(event.target.value)}
                   />
-                  {attempted && !valid && (
+                  {attempted && quantityError && (
                     <FieldError>
-                      {t(ui(overBalance ? 'releaseOverBalance' : 'quantityInvalid'))}
+                      {t(ui(quantityError))}
                     </FieldError>
                   )}
                 </Field>

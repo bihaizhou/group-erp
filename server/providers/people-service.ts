@@ -1336,6 +1336,7 @@ export class PeopleService {
         filter: { id },
       });
       if (!row) return fail('PEOPLE_NOT_FOUND');
+      if (row.status === 'cancelled') return fail('PEOPLE_INVALID_TRANSITION');
       const checklist = await this.checklist.set(c, id, itemId, input, actor);
       await this.audit(
         c,
@@ -1580,7 +1581,11 @@ export class PeopleService {
     transition: string,
   ) {
     if (transition === 'edit') return true;
-    if (actor.system) return ['apply', 'supersede'].includes(transition);
+    if (actor.system)
+      return (
+        ['apply', 'supersede'].includes(transition) ||
+        (kind === 'changes' && transition === 'cancel')
+      );
     if (transition === 'companyConfirm') return actor.companyReview === true;
     if (kind === 'changes' && ['approve', 'return'].includes(transition)) {
       const task = await this.approval.current(c, scalar(row.id));
@@ -1912,7 +1917,7 @@ export class PeopleService {
       });
     }
     if (kind === 'changes' && entry.transition === 'apply')
-      await this.applyChange(c, record, actor);
+      await this.applyChange(c, record, actor, tx);
     if (
       kind === 'workforcePlans' &&
       entry.transition === 'approve' &&
@@ -1998,6 +2003,7 @@ export class PeopleService {
     c: DatabaseConnection,
     row: PeopleRow,
     actor: PeopleActor,
+    tx: PeopleWorkflowContext['tx'],
   ) {
     const d = row.data as ChangeData;
     const person = asRow(
@@ -2296,36 +2302,12 @@ export class PeopleService {
       for (const other of pendingChanges) {
         const otherId = scalar(other.id);
         if (otherId === row.id) continue;
-        await this.approval.close(
-          c,
-          otherId,
-          'cancelled',
-          actor,
-          `员工已办理离职（${row.code}）`,
-        );
-        const nextOther = {
-          ...other,
-          status: 'cancelled',
-          revision: Number(other.revision) + 1,
-          updatedAt: new Date(),
-        };
-        await c.repository('personnelChanges').updateOne({
-          filter: { id: otherId },
-          values: {
-            status: nextOther.status,
-            revision: nextOther.revision,
-            updatedAt: nextOther.updatedAt,
-          },
+        // Keep history, approval tasks and the lifecycle version in sync.
+        await tx.fire('personnelChanges', otherId, 'cancel', {
+          actor: SYSTEM_ACTOR,
+          input: { reason: `员工已办理离职（${row.code}）` },
+          requestId: `exit-cancel-${row.id}-${otherId}`,
         });
-        await this.audit(
-          c,
-          'changes',
-          asRow(other),
-          nextOther as unknown as PeopleRow,
-          actor,
-          `员工已办理离职（${row.code}）`,
-          'cancel',
-        );
       }
       await this.closeEmployee(c, person, actor, `change ${row.code}`);
       const card = await c

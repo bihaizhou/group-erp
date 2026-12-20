@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useReadIdentity } from '#hooks/use-read-identity';
 import { useApiClient } from '@nocobase/app-client';
 import { canonicalPageKey } from '../pages/settings/page-keys.js';
 import { pageFieldVisibilityInheritedFrom } from '../pages/settings/page-field-visibility-fallback.js';
@@ -13,12 +14,6 @@ interface EffectiveVisibility {
     visible: boolean;
     writable: boolean;
   }[];
-}
-
-interface PageState {
-  pageKey: string;
-  visibility?: EffectiveVisibility;
-  failed?: boolean;
 }
 
 /**
@@ -41,44 +36,41 @@ export function usePageFieldVisibility(
   fallbackPageKey = pageFieldVisibilityInheritedFrom(pageKey),
 ): PageFieldVisibility {
   const api = useApiClient();
-  const [state, setState] = useState<PageState>();
+  const { identity, ready } = useReadIdentity();
   const key = canonicalPageKey(pageKey);
   const fallback = fallbackPageKey ? canonicalPageKey(fallbackPageKey) : undefined;
 
-  useEffect(() => {
-    if (!key) return;
-    const controller = new AbortController();
-    void api
-      .request<{ data: EffectiveVisibility }>({
+  // The header, form and line editor can mount together. Share the pending
+  // lookup only within this identity, page and inherited permission scope.
+  const result = useQuery({
+    queryKey: ['pageFieldVisibility', identity, key, fallback ?? null],
+    enabled: ready && Boolean(key),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: ({ signal }) =>
+      api.request<{ data: EffectiveVisibility }>({
         path: 'page-field-visibility/effective',
         query: {
           pageKey: key,
           ...(fallback ? { fallbackPageKey: fallback } : {}),
         },
-        signal: controller.signal,
-      })
-      .then((response) => {
-        if (controller.signal.aborted) return;
-        setState({ pageKey: key, visibility: response.data });
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        // A failed lookup must not blank out a working form.
-        setState({ pageKey: key, failed: true });
-      });
-    return () => controller.abort();
-  }, [api, key, fallback]);
-
-  const current = state?.pageKey === key ? state : undefined;
-  const configured = current?.visibility?.configured === true;
+        signal,
+      }),
+  });
+  // A failed lookup must not blank out a working form.
+  const visibility = result.isError ? undefined : result.data?.data;
+  const configured = visibility?.configured === true;
   const rows = new Map(
-    (current?.visibility?.fields ?? []).map((row) => [
+    (visibility?.fields ?? []).map((row) => [
       keyOf(row.resource, row.field),
       row,
     ]),
   );
   return {
-    loading: key ? !current : false,
+    loading: Boolean(key) && result.isPending,
     configured,
     visible: (resource, field) =>
       !configured || (rows.get(keyOf(resource, field))?.visible ?? true),

@@ -52,13 +52,6 @@ export default function SalesOverviewPage() {
   });
   const enabled = Boolean(subjectId);
 
-  const orderCount = useDashboardCount(
-    'sales',
-    'orders',
-    'sales/orders',
-    { subjectId, projection: 'links' },
-    enabled && orders.can,
-  );
   const pendingOrders = useDashboardCount(
     'sales',
     'pendingOrders',
@@ -102,8 +95,8 @@ export default function SalesOverviewPage() {
         {orders.can ? (
           <DashboardMetric
             label={t('dashboard.sales.metrics.orders')}
-            value={orderCount.data}
-            isLoading={orderCount.isPending}
+            value={recentOrders.total}
+            isLoading={recentOrders.isPending}
             icon={Handshake}
             to={withCompany('/functions/sales/orders')}
           />

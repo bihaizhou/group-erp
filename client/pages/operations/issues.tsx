@@ -120,6 +120,7 @@ export default function OperationsIssuesPage() {
   });
   const options = useQuery({
     retry: false,
+    enabled: open || Boolean(editing),
     queryKey: ['operations-options'],
     queryFn: ({ signal }) =>
       api.request<{ data: OperationsOptions }>({
@@ -130,6 +131,23 @@ export default function OperationsIssuesPage() {
   const positions = (options.data?.data.positions ?? []).filter(
     (position) => position.subjectId === subjectId,
   );
+  const ownerPlaceholder = options.isFetching
+    ? t('operations.loading')
+    : options.isError
+      ? t('operations.loadFailed')
+      : positions.length
+        ? t('operations.issueOwnerPlaceholder')
+        : t('operations.issueOwnerEmpty');
+  const retryOwners = options.isError ? (
+    <Button
+      type='button'
+      variant='outline'
+      disabled={options.isFetching}
+      onClick={() => void options.refetch()}
+    >
+      {t('operations.retry')}
+    </Button>
+  ) : null;
   const effectiveOwnerId =
     form.ownerId || (positions.length > 0 ? positions[0].id : '');
   const effectiveOwnerName =
@@ -545,6 +563,7 @@ export default function OperationsIssuesPage() {
                 <span>{t('operations.issueOwner')}</span>
                 <select
                   className={nativeSelectClass}
+                  disabled={options.isFetching || options.isError}
                   value={effectiveOwnerId}
                   onChange={(event) => {
                     const position = positions.find(
@@ -557,11 +576,7 @@ export default function OperationsIssuesPage() {
                     });
                   }}
                 >
-                  <option value=''>
-                    {positions.length
-                      ? t('operations.issueOwnerPlaceholder')
-                      : t('operations.issueOwnerEmpty')}
-                  </option>
+                  <option value=''>{ownerPlaceholder}</option>
                   {positions.map((position) => (
                     <option key={position.id} value={position.id}>
                       {position.name}
@@ -569,6 +584,7 @@ export default function OperationsIssuesPage() {
                   ))}
                 </select>
               </label>
+              {retryOwners}
               {showField('businessDate') ? (
                 <label className='grid gap-1 text-sm'>
                   <span>{t('operations.issueBusinessDate')}</span>
@@ -602,6 +618,8 @@ export default function OperationsIssuesPage() {
             <Button
               disabled={
                 create.isPending ||
+                options.isFetching ||
+                options.isError ||
                 !subjectId ||
                 !form.title.trim() ||
                 !form.description.trim() ||
@@ -629,6 +647,7 @@ export default function OperationsIssuesPage() {
               <span>{t('operations.issueOwner')}</span>
               <select
                 className={nativeSelectClass}
+                disabled={options.isFetching || options.isError}
                 value={editForm.ownerId}
                 onChange={(event) => {
                   const position = positions.find(
@@ -641,11 +660,7 @@ export default function OperationsIssuesPage() {
                   });
                 }}
               >
-                <option value=''>
-                  {positions.length
-                    ? t('operations.issueOwnerPlaceholder')
-                    : t('operations.issueOwnerEmpty')}
-                </option>
+                <option value=''>{ownerPlaceholder}</option>
                 {positions.map((position) => (
                   <option key={position.id} value={position.id}>
                     {position.name}
@@ -653,6 +668,7 @@ export default function OperationsIssuesPage() {
                 ))}
               </select>
             </label>
+            {retryOwners}
             {showField('severity') || showField('dueAt') ? (
               <div className='grid gap-3 sm:grid-cols-2'>
                 {showField('severity') ? (

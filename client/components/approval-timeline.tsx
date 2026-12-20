@@ -1,6 +1,5 @@
-import { useApiClient } from '@nocobase/app-client';
+import { useApprovalTimeline } from '#components/use-approval-timeline';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useQuery } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Clock,
@@ -11,50 +10,6 @@ import {
 import { Button } from '#components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
 import { StatusBadge } from '#components/status-badge';
-
-interface TimelineStage {
-  stageIndex: number;
-  name: string;
-  mode: 'any' | 'all';
-  status: 'pending' | 'waiting' | 'approved' | 'rejected' | 'returned';
-  approvers: { id: string; name: string }[];
-  decisions: {
-    userId: string;
-    userName: string;
-    action: string;
-    comment?: string;
-    at: string;
-    onBehalfOfName?: string;
-  }[];
-}
-
-interface TimelineHistoryRow {
-  id: string;
-  stageIndex: number;
-  stageName: string;
-  action: string;
-  actorName: string;
-  onBehalfOfName: string | null;
-  comment: string | null;
-  createdAt: string;
-}
-
-interface TimelinePayload {
-  data: {
-    instance: {
-      id: string;
-      status: string;
-      currentStageIndex: number;
-      totalStages: number;
-      initiatorName: string | null;
-      slaDueAt: string | null;
-      escalatedAt: string | null;
-      completedAt: string | null;
-    } | null;
-    stages: TimelineStage[];
-    history: TimelineHistoryRow[];
-  };
-}
 
 /**
  * Reusable visual approval flow stepper + immutable audit timeline for any ERP
@@ -70,20 +25,7 @@ export function ApprovalTimeline({
   compact?: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const api = useApiClient();
-
-  const query = useQuery({
-    retry: false,
-    enabled: Boolean(domain && entityId),
-    queryKey: ['approval-timeline', domain, entityId],
-    queryFn: ({ signal }) =>
-      api.request<TimelinePayload>({
-        path: 'approvals/timeline',
-        query: { domain, entityId },
-        signal,
-      }),
-  });
-
+  const query = useApprovalTimeline(domain, entityId);
   const data = query.data?.data;
   const instance = data?.instance ?? null;
   const stages = data?.stages ?? [];
@@ -92,13 +34,13 @@ export function ApprovalTimeline({
   if (query.isLoading) return null;
 
   const content = (
-    <div className='space-y-4'>
+    <div className='min-w-0 space-y-4 max-md:wrap-anywhere'>
       {stages.length > 0 ? (
-        <div className='flex flex-wrap items-start gap-2'>
+        <div className='flex flex-wrap items-start gap-2 max-md:flex-col max-md:items-stretch'>
           {instance?.initiatorName ? (
             <div className='flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs'>
               <CheckCircle2 className='size-4 shrink-0 text-primary' />
-              <div>
+              <div className='min-w-0'>
                 <div className='font-medium'>
                   {t('enterprise.inbox.timeline.initiator')}
                 </div>
@@ -117,9 +59,7 @@ export function ApprovalTimeline({
               <div
                 key={`${st.stageIndex}-${st.name}`}
                 className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-                  isPending
-                    ? 'border-primary/50 bg-primary/5'
-                    : 'bg-muted/20'
+                  isPending ? 'border-primary/50 bg-primary/5' : 'bg-muted/20'
                 }`}
               >
                 {isApproved ? (
@@ -130,9 +70,12 @@ export function ApprovalTimeline({
                   <Clock className='size-4 shrink-0 text-muted-foreground' />
                 )}
                 <div className='min-w-0'>
-                  <div className='flex items-center gap-1.5 font-medium'>
+                  <div className='flex items-center gap-1.5 font-medium max-md:flex-wrap'>
                     <span>{st.name}</span>
-                    <StatusBadge tone={isPending ? 'info' : 'neutral'} size='sm'>
+                    <StatusBadge
+                      tone={isPending ? 'info' : 'neutral'}
+                      size='sm'
+                    >
                       {t(
                         st.mode === 'all'
                           ? 'enterprise.inbox.timeline.modeAll'
@@ -140,7 +83,7 @@ export function ApprovalTimeline({
                       )}
                     </StatusBadge>
                   </div>
-                  <div className='truncate text-muted-foreground'>
+                  <div className='text-muted-foreground md:truncate'>
                     {st.approvers.map((a) => a.name).join('、') || '—'}
                   </div>
                 </div>
@@ -168,7 +111,7 @@ export function ApprovalTimeline({
       {history.length > 0 ? (
         <ol className='space-y-2 border-l pl-4'>
           {history.map((h) => (
-            <li key={h.id} className='relative text-xs'>
+            <li key={h.id} className='relative text-xs max-md:py-1'>
               <span className='bg-primary absolute -left-[21px] top-1 size-2.5 rounded-full' />
               <div className='flex flex-wrap items-center gap-1.5'>
                 <span className='font-medium text-foreground'>
@@ -208,7 +151,9 @@ export function ApprovalTimeline({
                 </span>
               </div>
               {h.comment ? (
-                <p className='mt-1 text-muted-foreground'>{h.comment}</p>
+                <p className='mt-1 text-muted-foreground max-md:text-sm max-md:whitespace-pre-line'>
+                  {h.comment}
+                </p>
               ) : null}
             </li>
           ))}
@@ -274,30 +219,33 @@ export function MobileApprovalBar({
   const { t } = useTranslation();
   if (!visible || (!onApprove && !onReject)) return null;
   return (
-    <div className='fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t bg-background/95 p-3 shadow-lg backdrop-blur sm:hidden'>
-      {onReject ? (
-        <Button
-          type='button'
-          variant='outline'
-          disabled={busy}
-          onClick={onReject}
-          className='min-h-11 flex-1 border-destructive/40 text-destructive'
-        >
-          <XCircle className='size-4' />
-          {t('enterprise.inbox.rejectOne')}
-        </Button>
-      ) : null}
-      {onApprove ? (
-        <Button
-          type='button'
-          disabled={busy}
-          onClick={onApprove}
-          className='min-h-11 flex-1'
-        >
-          <CheckCircle2 className='size-4' />
-          {t('enterprise.inbox.approveOne')}
-        </Button>
-      ) : null}
+    <div className='h-16 shrink-0 md:hidden'>
+      {/* Leave room in the detail scroller. A child dialog owns its own footer. */}
+      <div className='fixed inset-x-0 bottom-[var(--erp-mobile-nav-height,0px)] z-30 flex h-16 items-center gap-3 border-t bg-background px-4 in-[[inert]]:hidden [body:has([data-slot=route-overlay-content])_&]:hidden'>
+        {onReject ? (
+          <Button
+            type='button'
+            variant='outline'
+            disabled={busy}
+            onClick={onReject}
+            className='h-11 flex-1 border-destructive/40 text-destructive'
+          >
+            <XCircle className='size-4' />
+            {t('enterprise.inbox.returnOne')}
+          </Button>
+        ) : null}
+        {onApprove ? (
+          <Button
+            type='button'
+            disabled={busy}
+            onClick={onApprove}
+            className='h-11 flex-1'
+          >
+            <CheckCircle2 className='size-4' />
+            {t('enterprise.inbox.approveOne')}
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }

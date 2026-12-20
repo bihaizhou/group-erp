@@ -1,3 +1,5 @@
+import { IssueNumber } from '../requisitions/requests/issue-number.js';
+import { IssueSourceOption } from './issue-source-option.js';
 import { useRef, useState, type FormEvent } from 'react';
 import {
   useLocation,
@@ -116,9 +118,11 @@ function readRememberedWarehouse(
 ): string {
   if (typeof window === 'undefined' || !subjectId) return '';
   try {
-    return window.localStorage.getItem(
-      warehouseMemoryKey(subjectId, pageKind, docKind),
-    ) ?? '';
+    return (
+      window.localStorage.getItem(
+        warehouseMemoryKey(subjectId, pageKind, docKind),
+      ) ?? ''
+    );
   } catch {
     return '';
   }
@@ -199,7 +203,8 @@ export default function ExecutionForm() {
     clock = useExecutionQuery<Page<Choice>>(
       `${config.api}/companies`,
       { page: 1, pageSize: 1 },
-      create.can || (mode !== 'new' && !!id),
+      // Edited and copied documents keep their recorded business date.
+      mode === 'new' && create.can,
     ),
     { t } = useTranslation(),
     [opened, setOpened] = useState<{
@@ -246,14 +251,16 @@ export default function ExecutionForm() {
   return (
     <RouteChildPage>
       <PageContainer>
-        {mode === 'copy' && sourceRecord.data &&
+        {mode === 'copy' &&
+        sourceRecord.data &&
         !canCopyExecution(parent, sourceRecord.data.data.status) ? (
           <>
             <BackButton />
             <p role='status'>{t(ui('copyCancelledOnly'))}</p>
           </>
-        ) : nested && sourceRecord.data &&
-        !canStartDocument(parent, nested, sourceRecord.data.data) ? (
+        ) : nested &&
+          sourceRecord.data &&
+          !canStartDocument(parent, nested, sourceRecord.data.data) ? (
           <>
             <BackButton />
             <EmptyState type='inapplicable' />
@@ -269,7 +276,9 @@ export default function ExecutionForm() {
             date={clock.data?.meta.businessDate ?? ''}
             pageKey={pageKey}
           />
-        ) : sourceRecord.error || capabilities.error || clock.error ? (
+        ) : sourceRecord.error ||
+          capabilities.error ||
+          (mode === 'new' && clock.error) ? (
           <>
             <BackButton />
             <ErrorNotice
@@ -277,14 +286,14 @@ export default function ExecutionForm() {
               retry={() => {
                 void sourceRecord.refetch();
                 void capabilities.refetch();
-                void clock.refetch();
+                if (mode === 'new') void clock.refetch();
               }}
             />
           </>
         ) : create.isPending ||
           sourceRecord.isFetching ||
           capabilities.isFetching ||
-          clock.isFetching ||
+          (mode === 'new' && clock.isFetching) ||
           (!opened && allowed) ? (
           <Loading kind='form' />
         ) : (
@@ -459,8 +468,8 @@ function FormBody({
       },
       Boolean(
         config.kind === 'purchaseOrders' &&
-          draft.subjectId &&
-          (prRequestKey || draft.demandMode === 'request'),
+        draft.subjectId &&
+        (prRequestKey || draft.demandMode === 'request'),
       ),
     ),
     source = useExecutionQuery<Page<Source>>(
@@ -557,7 +566,9 @@ function FormBody({
                 item.denominatorSnapshot,
               )
             : undefined;
-        const usePackaged = Boolean(converted && item.unitRuleId && item.unitId);
+        const usePackaged = Boolean(
+          converted && item.unitRuleId && item.unitId,
+        );
         const unitId = usePackaged ? item.unitId! : item.baseUnitId!;
         const unitRuleId = usePackaged ? item.unitRuleId! : undefined;
         const qty = usePackaged ? converted! : item.remainingQuantity;
@@ -600,11 +611,7 @@ function FormBody({
         .sort();
       const earliestNeededOn = neededDates[0] ?? '';
       const supplierIds = [
-        ...new Set(
-          matchingItems
-            .map((item) => item.suggestedSupplierId ?? '')
-            .filter(Boolean),
-        ),
+        ...new Set(matchingItems.map((item) => item.suggestedSupplierId ?? '')),
       ];
       const commonSupplierId = supplierIds.length === 1 ? supplierIds[0] : '';
       if (openLines.length > 0) {
@@ -723,14 +730,20 @@ function FormBody({
       value: string,
     ) => {
       if (draft[field] === value) return;
+      // Approved purchase demand belongs to the company, not a destination
+      // warehouse. Choosing a receiving location must preserve its allocations.
+      if (field === 'warehouseId' && config.kind === 'purchaseOrders') {
+        setField(field, value);
+        return;
+      }
       const hasFilledLines = draft.lines.some((line) =>
         Boolean(
           line.selection?.skuId ||
-            line.skuId ||
-            line.quantity?.trim() ||
-            line.unitPrice?.trim() ||
-            line.notes?.trim() ||
-            line.allocations?.length,
+          line.skuId ||
+          line.quantity?.trim() ||
+          line.unitPrice?.trim() ||
+          line.notes?.trim() ||
+          line.allocations?.length,
         ),
       );
       const keepSource = field === 'warehouseId' && draft.kind === 'issue';
@@ -994,7 +1007,9 @@ function FormBody({
           <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
             <span>
               {t('enterprise.draft.found', {
-                time: new Date(autoDraft.savedDraft.savedAt).toLocaleTimeString(),
+                time: new Date(
+                  autoDraft.savedDraft.savedAt,
+                ).toLocaleTimeString(),
               })}
             </span>
             <span className='flex items-center gap-2'>
@@ -1181,7 +1196,9 @@ function FormBody({
                   company={
                     scope.id === draft.subjectId
                       ? scope
-                      : (company.data?.data ?? initial?.display.company ?? scope)
+                      : (company.data?.data ??
+                        initial?.display.company ??
+                        scope)
                   }
                   hint={t('companyScope.fromIdentity')}
                 />
@@ -1191,6 +1208,7 @@ function FormBody({
                   label={`${t(ui('company'))} *`}
                   queryPath={`${config.api}/companies`}
                   value={draft.subjectId}
+                  selectionLoading={company.isFetching}
                   selected={company.data?.data ?? initial?.display.company}
                   disabled={mode === 'edit' || !!nested || busy}
                   error={errors.subjectId ? t(ui(errors.subjectId)) : undefined}
@@ -1203,6 +1221,7 @@ function FormBody({
                 queryPath={`${config.api}/warehouses`}
                 query={{ subjectId: draft.subjectId }}
                 value={draft.warehouseId}
+                selectionLoading={warehouse.isFetching}
                 selected={warehouse.data?.data ?? initial?.display.warehouse}
                 disabled={
                   !draft.subjectId ||
@@ -1223,6 +1242,7 @@ function FormBody({
                     queryPath={`${config.api}/partnerOptions`}
                     query={{ subjectId: draft.subjectId }}
                     value={draft.partnerId}
+                    selectionLoading={partner.isFetching}
                     selected={partner.data?.data ?? initial?.display.partner}
                     disabled={!draft.subjectId || busy}
                     error={
@@ -1259,6 +1279,7 @@ function FormBody({
                   queryPath={`${config.api}/warehouses`}
                   query={{ subjectId: draft.subjectId }}
                   value={draft.destinationWarehouseId}
+                  selectionLoading={destination.isFetching}
                   selected={
                     destination.data?.data ??
                     initial?.display.destinationWarehouse
@@ -1337,6 +1358,7 @@ function FormBody({
                         kind: draft.kind,
                       }}
                       value={draft.sourceId}
+                      selectionLoading={source.isFetching}
                       selected={
                         selectedSource ??
                         (initial?.lines[0]?.sourceSnapshot
@@ -1352,16 +1374,32 @@ function FormBody({
                             }
                           : undefined)
                       }
-                      selectedLabel={(item) => item.code}
-                      isOptionDisabled={(item) => item.available === false}
-                      renderOption={(item) => (
-                        <span>
-                          {item.code}
-                          <span className='block text-xs text-muted-foreground'>
-                            {t(ui('sourceLines'), { count: item.lines.length })}
+                      selectedLabel={(item) =>
+                        draft.kind === 'issue' && item.code ? (
+                          <IssueNumber code={item.code} compact />
+                        ) : (
+                          item.code
+                        )
+                      }
+                      isOptionDisabled={(item) =>
+                        item.available === false ||
+                        ((draft.kind === 'issue' || draft.kind === 'purchaseReceipt') &&
+                          (!item.lines.length || sourceIsExhausted(item.lines)))
+                      }
+                      renderOption={(item) =>
+                        draft.kind === 'issue' || draft.kind === 'purchaseReceipt' ? (
+                          <IssueSourceOption item={item} />
+                        ) : (
+                          <span>
+                            {item.code}
+                            <span className='block text-xs text-muted-foreground'>
+                              {t(ui('sourceLines'), {
+                                count: item.lines.length,
+                              })}
+                            </span>
                           </span>
-                        </span>
-                      )}
+                        )
+                      }
                       disabled={
                         !draft.subjectId ||
                         !draft.warehouseId ||
@@ -1509,9 +1547,13 @@ function FormBody({
               </CardHeader>
               <CardContent className='grid gap-4'>
                 <p className='text-sm text-muted-foreground'>
-                  {t(ui(mode === 'copy' && initial?.demandMode === 'request'
-                    ? 'copyDemandHint'
-                    : 'demandSourceHint'))}
+                  {t(
+                    ui(
+                      mode === 'copy' && initial?.demandMode === 'request'
+                        ? 'copyDemandHint'
+                        : 'demandSourceHint',
+                    ),
+                  )}
                 </p>
                 <RadioGroup
                   value={draft.demandMode || ''}
@@ -1555,7 +1597,8 @@ function FormBody({
                 {errors.demandMode && (
                   <FieldError>{t(ui(errors.demandMode))}</FieldError>
                 )}
-                {draft.demandMode === 'request' && draft.subjectId && (
+                {draft.demandMode === 'request' &&
+                  draft.subjectId &&
                   (() => {
                     const allocatedIds = new Set(
                       draft.lines.flatMap((line) =>
@@ -1583,9 +1626,7 @@ function FormBody({
                           if (!earliestNeededOn || d < earliestNeededOn)
                             earliestNeededOn = d;
                         }
-                        if (item.suggestedSupplierId) {
-                          supplierIds.add(item.suggestedSupplierId);
-                        }
+                        supplierIds.add(item.suggestedSupplierId ?? '');
                         const converted =
                           item.unitRuleId && item.unitId
                             ? exactSourceQuantity(
@@ -1664,7 +1705,9 @@ function FormBody({
                         ...(!draft.deliveryOn && earliestNeededOn
                           ? { deliveryOn: earliestNeededOn }
                           : {}),
-                        ...(commonSupplier ? { partnerId: commonSupplier } : {}),
+                        ...(commonSupplier
+                          ? { partnerId: commonSupplier }
+                          : {}),
                       });
                     };
                     return (
@@ -1747,8 +1790,7 @@ function FormBody({
                         )}
                       </div>
                     );
-                  })()
-                )}
+                  })()}
                 {draft.demandMode === 'temporary' &&
                   draft.lines.some(
                     (line) => (line.allocations?.length ?? 0) > 0,

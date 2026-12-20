@@ -1499,41 +1499,32 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         const actorName =
           (typeof authUser.name === 'string' && authUser.name) ||
           (typeof authUser.email === 'string' ? authUser.email : '');
-        let delegatedFrom: { id: string | null; name: string | null } = {
-          id: null,
-          name: null,
-        };
-        if (body.decision === 'approve') {
-          const gate = await enforceDirectApproveStageGate(database, {
-            domain: 'overtime',
-            entityId: id,
-            actorUserId: String(authUser.id),
-            actorName,
-            comment: body.reason ?? null,
-            inAppStore,
-          });
-          if (gate.intercepted) {
-            if (gate.denied) {
-              throw new ApiError({
-                status: 'FAILED_PRECONDITION',
-                domain: 'approvals',
-                reason: 'STAGE_NOT_ASSIGNED',
-                message: gate.message,
-              });
-            }
-            return c.json({
-              data: {
-                id,
-                status: 'pending',
-                stageAdvanced: gate.stageAdvanced,
-                nextStageName: gate.nextStageName,
-              },
+        const gate = await enforceDirectApproveStageGate(database, {
+          domain: 'overtime',
+          decision: body.decision,
+          entityId: id,
+          actorUserId: String(authUser.id),
+          actorName,
+          comment: body.reason ?? null,
+          inAppStore,
+        });
+        if (gate.intercepted) {
+          if (gate.denied) {
+            throw new ApiError({
+              status: 'FAILED_PRECONDITION',
+              domain: 'approvals',
+              reason: 'STAGE_NOT_ASSIGNED',
+              message: gate.message,
             });
           }
-          delegatedFrom = {
-            id: gate.onBehalfOfUserId,
-            name: gate.onBehalfOfName,
-          };
+          return c.json({
+            data: {
+              id,
+              status: 'pending',
+              stageAdvanced: gate.stageAdvanced,
+              nextStageName: gate.nextStageName,
+            },
+          });
         }
         const decided = await service.decideOvertime(
           actor(c),
@@ -1556,8 +1547,8 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           action: body.decision === 'approve' ? 'approve' : 'reject',
           actorUserId: String(authUser.id),
           actorName,
-          onBehalfOfUserId: delegatedFrom.id,
-          onBehalfOfName: delegatedFrom.name,
+          onBehalfOfUserId: gate.onBehalfOfUserId,
+          onBehalfOfName: gate.onBehalfOfName,
           comment: body.reason ?? null,
           detailUrl: `/functions/production/overtime${sid ? `?subjectId=${encodeURIComponent(sid)}` : ''}`,
           initiatorUserId:

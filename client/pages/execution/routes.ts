@@ -108,6 +108,11 @@ export const executionRoutes: Route[] = executionPages.map((config) => ({
               componentLoader: () => import('./form.js'),
             },
             {
+              name: `${config.page}-execution-document-copy`,
+              path: 'copy',
+              componentLoader: () => import('./form.js'),
+            },
+            {
               name: `${config.page}-execution-document-action`,
               path: 'actions/:action',
               componentLoader: () => import('./action.js'),

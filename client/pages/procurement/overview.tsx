@@ -94,13 +94,6 @@ export default function ProcurementOverviewPage() {
   const newRequest = requests.can && requestsCreate.can;
   const newOrder = orders.can && ordersCreate.can;
 
-  const orderCount = useDashboardCount(
-    'procurement',
-    'orders',
-    'procurement/orders',
-    { subjectId, projection: 'links' },
-    enabled && orders.can,
-  );
   const pendingRequests = useDashboardCount(
     'procurement',
     'pendingRequests',
@@ -151,8 +144,8 @@ export default function ProcurementOverviewPage() {
         {orders.can ? (
           <DashboardMetric
             label={t('dashboard.procurement.metrics.orders')}
-            value={orderCount.data}
-            isLoading={orderCount.isPending}
+            value={recentOrders.total}
+            isLoading={recentOrders.isPending}
             icon={FileText}
             to={withCompany('/functions/procurement/orders')}
           />
@@ -190,7 +183,7 @@ export default function ProcurementOverviewPage() {
         canOrders={orders.can}
         pendingPr={pendingRequests.data}
         approvedPr={approvedRequests.data}
-        totalPo={orderCount.data}
+        totalPo={recentOrders.total}
       />
       <div className='grid gap-4 2xl:grid-cols-2'>
         {orders.can ? (

@@ -1,10 +1,13 @@
 export const execution = {
   missingVersion: 'This review version is unavailable',
-  missingVersionHint: 'Return to the document and select an available version. A document exempt from review may have no versions.',
+  missingVersionHint:
+    'Return to the document and select an available version. A document exempt from review may have no versions.',
   inapplicable: 'This operation is unavailable for the document',
-  inapplicableHint: 'Check the document type and status. Return to the details to see available actions.',
+  inapplicableHint:
+    'Check the document type and status. Return to the details to see available actions.',
   noSourceRecord: 'No source details to display',
-  noSourceRecordHint: 'Return to the document and check its linked records and source lines.',
+  noSourceRecordHint:
+    'Return to the document and check its linked records and source lines.',
   customerActions: {
     read: 'Read customers',
     create: 'Create customer',
@@ -138,6 +141,15 @@ export const execution = {
   allStates: 'All statuses',
   clearFilters: 'Clear filters',
   empty: 'No documents yet',
+  reviewListHint:
+    'Open a pending document to review its details. Only current candidates can review it.',
+  reassignListHint:
+    'Open a pending document to reassign the review if none of the original reviewers can act.',
+  reviewAndReassignHint:
+    'Open a pending document to review it or reassign the review as allowed.',
+  readListHint:
+    'Find a document by status, date or number to check its progress.',
+  emptyViewHint: 'No documents are available to view for this company.',
   emptyHint: 'Create a document when its business source is ready.',
   chooseCompany: 'Choose a company to view documents',
   chooseCompanyHint: 'Choose an authorized company above.',
@@ -155,7 +167,8 @@ export const execution = {
     'Starting freezes the whole warehouse and loads its book quantities so you can record actual counts.',
   noSelection: 'No lines selected yet',
   noRemaining: 'No quantity remains on this source',
-  noRemainingHint: 'Return to the source and check completed lines and linked warehouse documents.',
+  noRemainingHint:
+    'Return to the source and check completed lines and linked warehouse documents.',
   noSelectionHint:
     'Tick the available materials above, or add a confirmed material.',
   noHistory: 'No history yet',
@@ -187,10 +200,8 @@ export const execution = {
     'The action succeeded. The latest view could not be loaded. Read it again to continue.',
   priceListOverlap:
     'An active price already exists for this customer and material in an overlapping date range. Disable or adjust the dates first.',
-  paymentExceeds:
-    'Payment amount exceeds the outstanding receivable balance.',
-  receivableVoid:
-    'This receivable is void and cannot be edited or collected.',
+  paymentExceeds: 'Payment amount exceeds the outstanding receivable balance.',
+  receivableVoid: 'This receivable is void and cannot be edited or collected.',
   periodClosed:
     'The accounting period for this date is closed. Contact finance before continuing.',
   formErrorsCount:
@@ -227,8 +238,12 @@ export const execution = {
   precision: 'Use the decimal precision allowed by the selected unit.',
   overflow: 'This quantity exceeds the supported range.',
   quantityInvalid: 'Enter a valid exact quantity.',
-  releaseOverBalance: 'The release quantity cannot exceed the remaining reservation shown above.',
-  copyCancelledOnly: 'Only cancelled stock counts and transfers can be copied. Return to the list and select a cancelled record or create a new one.',
+  releaseOverBalance:
+    'The release quantity cannot exceed the remaining reservation shown above.',
+  reserveOverBalance:
+    'The reservation cannot exceed the remaining source quantity. Check the quantity or select another source.',
+  copyCancelledOnly:
+    'Only cancelled stock counts and transfers can be copied. Return to the list and select a cancelled record or create a new one.',
   referenceQuantityRequired:
     'This unit uses a reference conversion. Enter the counted quantity in the base unit.',
   varianceExceeded:
@@ -239,6 +254,8 @@ export const execution = {
     'A reference receipt cannot also carry a rejected quantity. Use inspection or a quality adjustment.',
   noReviewer:
     'Independent reviewers are not configured or available. Ask an administrator to check review settings.',
+  reviewAssignedElsewhere:
+    'This review is assigned to another reviewer. You can view the details.',
   reviewersAvailable: 'The original reviewers are still available.',
   notReviewer: 'Only an eligible independent reviewer can perform this action.',
   typeForbidden:

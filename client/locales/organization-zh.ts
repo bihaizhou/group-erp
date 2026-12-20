@@ -164,17 +164,21 @@ export const org = {
     approved: '已通过，将于生效日期自动应用。',
     awaitingApproval: '待审核',
     ready: '待生效',
+    failed: '生效失败',
   },
   statusTitle: '{{action}}“{{name}}”？',
   disableConsequence:
     '停用后不能用于新业务，历史资料保留。请先处理启用中的下级和引用关系。',
   enableConsequence: '启用后可用于新业务，关联组织必须处于启用状态。',
-  reasonHint: '请说明本次组织资料调整的原因；如需未来生效，可在下方指定生效日期。',
-  createHint: '选择上级归属后将自动固定编码前缀，仅需补充本级编码后缀即可创建。',
+  reasonHint:
+    '请说明本次组织资料调整的原因；如需未来生效，可在下方指定生效日期。',
+  createHint:
+    '选择上级归属后将自动固定编码前缀，仅需补充本级编码后缀即可创建。',
   required: '请填写或选择此项。',
   invalid: '请检查此项后重试。',
   codePrefixHint: '编码前缀“{{prefix}}-”已自动带出，请在后面填写本级编码。',
-  codePrefixLockedHint: '已按上级组织自动锁定前缀“{{prefix}}-”，只需输入本级编码后缀。',
+  codePrefixLockedHint:
+    '已按上级组织自动锁定前缀“{{prefix}}-”，只需输入本级编码后缀。',
   codeSuffixPlaceholder: '请输入本级后缀，如 QA / PROD',
   codePrefixRequired: '编码必须以“{{prefix}}-”开头。',
   error: '组织资料加载失败，请重试。',
@@ -332,8 +336,11 @@ export const erp = {
   noModulesTitle: '当前账号尚未开通业务模块',
   noModulesDescription:
     '您当前为普通员工账号，尚未分配岗位业务菜单。如需使用生产、仓储、采购或安环等模块，请联系本厂人事专员或系统管理员为您开通对应岗位权限。',
+  dailyTasks: '常用业务',
+  approvalsFailed: '待办加载失败，暂时无法确认审批数量。',
   quickActionsTitle: '高频工作快捷入口',
-  quickActionsDescription: '按您的岗位权限自动汇总每日最常用的业务入口，点击直达。',
+  quickActionsDescription:
+    '按您的岗位权限自动汇总每日最常用的业务入口，点击直达。',
   approvalsTitle: '待我审批与核对中心',
   approvalsDescription: '统一汇集您有审核权限的业务模块，无需逐个菜单翻找。',
   settingsTitle: '系统设置',
@@ -346,6 +353,10 @@ export const erp = {
     shiftReview: '班报审核与台账',
     productionSetup: '生产单元档案',
     equipment: '设备维修',
+    inbounds: '入库单',
+    outbounds: '出库单',
+    downtime: '停机记录',
+    materialRequests: '物料申请',
     draftInbounds: '待过账入库草稿',
     draftOutbounds: '待过账出库草稿',
     inventory: '库存台账',

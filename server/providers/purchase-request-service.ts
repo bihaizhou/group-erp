@@ -1,4 +1,6 @@
+import { purchaseAllocationBasis } from './purchase-allocation-basis.js';
 import { lockDemandHeader } from './inventory-db.js';
+import { prepareTransactionCollections } from './transaction-collections.js';
 import { guardDemandExecution } from './demand-execution-guards.js';
 import type {
   DemandFileHooks,
@@ -377,12 +379,30 @@ export class PurchaseRequestService {
       const key = text(allocation.orderLineId);
       byOrderLine.set(key, [...(byOrderLine.get(key) ?? []), allocation]);
     }
+    // Closing replacement units may leave more active demand than base minus
+    // closed. Use the same order line's commitments across all requests only
+    // for that denominator. Never return peers or use them as numerators.
+    const adjustedIds = orderLines
+      .filter((line) => stockMicros(text(line.closedQuantity)) > 0n)
+      .map((line) => text(line.id));
+    const peers = adjustedIds.length
+      ? await c.repository('purchaseAllocations').findMany({
+          filter: (f) =>
+            f.and([
+              materialIdFilter(f, 'orderLineId', adjustedIds),
+              f.string('status').eq('active'),
+            ]),
+          limit: 10001,
+        })
+      : [];
+    if (peers.length > 10000) return purchaseError('PURCHASE_HISTORY_TOO_LARGE');
+    const basis = purchaseAllocationBasis(peers);
     // Derive net received from purchaseOrderLines (fulfilledQuantity - returnedQuantity),
     // which atomically excludes reversed receipts and deducts purchase returns.
     const received = new Map<string, bigint>();
     for (const orderLine of orderLines) {
       const orderLineId = text(orderLine.id),
-        base = stockMicros(text(orderLine.baseQuantity)),
+        base = basis(orderLine),
         fulfilled = stockMicros(text(orderLine.fulfilledQuantity)),
         returned = stockMicros(text(orderLine.returnedQuantity)),
         net = fulfilled > returned ? fulfilled - returned : 0n;
@@ -491,10 +511,16 @@ export class PurchaseRequestService {
       }),
       repo.count({ filter }),
     ]);
+    // A list shares the same connection, principal and field policies. Resolve
+    // repeated display references only once, including concurrent row reads.
+    const references = new Map<
+      string,
+      ReturnType<PurchaseRequestService['reference']>
+    >();
     return {
       data: await Promise.all(
         data.map(async (row) =>
-          json({ ...row, display: await this.display(c, row, p) }),
+          json({ ...row, display: await this.display(c, row, p, false, references) }),
         ),
       ),
       meta: { page: query.page, pageSize: query.pageSize, total },
@@ -669,15 +695,28 @@ export class PurchaseRequestService {
     row: Row,
     p: MaterialPolicies,
     detail = false,
+    references?: Map<string, ReturnType<PurchaseRequestService['reference']>>,
   ) {
+    const resolve = (table: string, id: unknown) => {
+      if (!id) return null;
+      const key = JSON.stringify([table, id]);
+      const existing = references?.get(key);
+      if (existing) return existing;
+      const value =
+        table === 'account'
+          ? this.accountReference(c, id, p)
+          : this.reference(c, table, id, p);
+      references?.set(key, value);
+      return value;
+    };
     const [company, requester, unit, supplier, creator, submitter] =
       await Promise.all([
-        this.reference(c, 'orgSubjects', row.subjectId, p),
-        this.reference(c, 'personnelEmployees', row.requesterEmployeeId, p),
-        this.reference(c, 'orgUnits', row.requestingUnitId, p),
-        this.reference(c, 'businessPartners', row.suggestedSupplierId, p),
-        this.accountReference(c, row.createdBy, p),
-        this.accountReference(c, row.submittedBy, p),
+        resolve('orgSubjects', row.subjectId),
+        resolve('personnelEmployees', row.requesterEmployeeId),
+        resolve('orgUnits', row.requestingUnitId),
+        resolve('businessPartners', row.suggestedSupplierId),
+        resolve('account', row.createdBy),
+        resolve('account', row.submittedBy),
       ]);
     const relatedRequests: { id: string; code: string; relation: string }[] =
       [];
@@ -847,13 +886,50 @@ export class PurchaseRequestService {
   }
   private async action(
     operation: string,
-    input: { requestKey: string },
+    input: PurchaseCreate | PurchaseUpdate | PurchaseAction,
     actor: LifecycleActor,
     access: PurchaseAccess,
     run: (c: DatabaseConnection) => Promise<JsonObject>,
     replayWrite: 'create' | 'update' = 'update',
   ) {
     return this.db.transaction(async (c) => {
+      // Submission validates the stored selections under the demand lock.
+      // Prepare only schema metadata here; never inspect a draft to predict
+      // what its lines will contain when that lock is acquired.
+      const submit = 'transition' in input && input.transition === 'submit';
+      const catalog =
+        submit ||
+        ('content' in input &&
+          input.content.lines.some((line) => line.selection.kind === 'known'));
+      await prepareTransactionCollections(c, [
+        'supplyChainMutationLock',
+        'supplyChainActionRequests',
+        'purchaseRequests',
+        'purchaseRequestLines',
+        'orgSubjects',
+        'orgUnits',
+        'orgPositions',
+        'personnelEmployees',
+        'personnelEmployments',
+        'personnelAssignments',
+        'supplyChainRequestVersions',
+        'supplyChainReviewTasks',
+        'supplyChainAudit',
+        ...('content' in input || submit
+          ? ['authorizationPermissionSetAssignments', 'supplyChainFileLinks']
+          : []),
+        ...(catalog
+          ? [
+              'materialMutationLock',
+              'materialSkus',
+              'materialNames',
+              'measureUnits',
+              'materialUnitRules',
+              'materialTagLinks',
+              'materialReferences',
+            ]
+          : []),
+      ]);
       await this.lock(c);
       const id = hash([actor.id, input.requestKey]),
         fingerprint = hash([operation, input]);
@@ -1142,6 +1218,16 @@ export class PurchaseRequestService {
         'INVALID_ARGUMENT',
         'requestingUnitId',
       );
+    if (
+      content.neededOn &&
+      content.businessDate &&
+      content.neededOn < content.businessDate
+    )
+      return purchaseError(
+        'PURCHASE_NEEDED_BEFORE_BUSINESS_DATE',
+        'INVALID_ARGUMENT',
+        'neededOn',
+      );
     if (formal)
       for (const key of [
         'requesterEmployeeId',
@@ -1414,13 +1500,20 @@ export class PurchaseRequestService {
     supersedesId: string | null = null,
     copyReason?: string,
   ) {
-    const values = await this.contentValues(c, content, actor, access);
+    const values = await this.contentValues(
+      c,
+      {
+        ...content,
+        businessDate: content.businessDate ?? businessDate(this.timeZone),
+      },
+      actor,
+      access,
+    );
     const id = randomUUID(),
       now = new Date();
     const next: Row = {
       ...values,
       id,
-      businessDate: content.businessDate ?? businessDate(this.timeZone),
       sourceChannel: content.sourceChannel,
       code: `PR-${businessDate(this.timeZone, now).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
       revision: 1,
@@ -1551,8 +1644,16 @@ export class PurchaseRequestService {
           );
         await this.applicant(c, before, actor, access);
         const values = {
-          ...(await this.contentValues(c, input.content, actor, access)),
-          businessDate: input.content.businessDate ?? text(before.businessDate),
+          ...(await this.contentValues(
+            c,
+            {
+              ...input.content,
+              businessDate:
+                input.content.businessDate ?? text(before.businessDate),
+            },
+            actor,
+            access,
+          )),
           sourceChannel: text(before.sourceChannel) || 'manual',
           contentVersion: Number(before.contentVersion) + 1,
           lineCount: input.content.lines.length,
@@ -1827,6 +1928,16 @@ export class PurchaseRequestService {
       ? normalizeParameterValues(purchaseRuleGroup, current.values)
       : json(purchaseRuleDefaults);
   }
+  private async checkCancellation(c: DatabaseConnection, id: string) {
+    // A revision can return an allocated request to draft. Check all versions,
+    // including commitments retained after a receipt has been posted.
+    if (
+      await c
+        .repository('purchaseAllocations')
+        .exists({ filter: { requestId: id, status: 'active' } })
+    )
+      return purchaseError('PURCHASE_ALREADY_ORDERED', 'FAILED_PRECONDITION');
+  }
   async capabilities(
     id: string,
     actor: LifecycleActor,
@@ -1904,6 +2015,7 @@ export class PurchaseRequestService {
             id,
           );
         }
+        if (action === 'cancel') await this.checkCancellation(c, id);
         if (action === 'submit') {
           await this.validateSubmission(c, row, actor, grant, true);
           await this.sourceHooks?.checkSubmission(
@@ -2115,6 +2227,8 @@ export class PurchaseRequestService {
       });
       return { reviewRound: Number(record.reviewRound) + 1 };
     }
+    if (operation === 'cancel')
+      await this.checkCancellation(c, text(record.id));
     if (record.status === 'pending') {
       const task = await this.currentTask(c, record);
       if (operation === 'approve' || operation === 'return') {

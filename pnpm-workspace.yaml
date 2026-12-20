@@ -54,3 +54,8 @@ minimumReleaseAgeExclude:
   - '@nocobase/authorization@1.0.0-beta.16'
   - '@nocobase/concurrency@0.1.0-beta.1'
   - '@nocobase/realtime@1.0.0-beta.0'
+
+# Within a single authz.for(identity), reuse the expansion of the same grants promise.
+patchedDependencies:
+  '@nocobase/authorization@1.0.0-beta.16': patches/nocobase-authorization-1.0.0-beta.16.patch
+  '@nocobase/app-plugin-authorization@1.0.0-beta.34': patches/nocobase-app-plugin-authorization-1.0.0-beta.34.patch

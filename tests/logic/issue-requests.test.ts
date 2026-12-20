@@ -705,6 +705,18 @@ test('only the designated recipient can acknowledge issued quantities, and histo
   ).json();
   expect(detail.data.fulfillmentStatus).toBe('issued');
   expect(detail.data.lines[0].issuedQuantity).toBe(line.baseQuantity);
+  const capabilities = async () => {
+    const response = await f.applicant.session.fetch(
+      `/requisitions/requests/${row.id}/capabilities`,
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).data.actions;
+  };
+  expect((await capabilities()).cancel).toMatchObject({
+    visible: true,
+    enabled: false,
+    reason: 'ISSUE_ALREADY_ISSUED',
+  });
   const cancel = await send(
     f.applicant.session,
     `/requisitions/requests/${row.id}/cancel`,
@@ -718,6 +730,25 @@ test('only the designated recipient can acknowledge issued quantities, and histo
     { version: row.revision, note: 'not mine' },
   );
   expect(denied.status).toBe(403);
+  // A second warehouse posting after the dialog opened need not bump the
+  // request revision. A changed quantity or a different line must not be signed.
+  for (const expectedLines of [
+    [{ id: line.id, quantity: '0' }],
+    [{ id: randomUUID(), quantity: line.baseQuantity }],
+    Array(2).fill({ id: line.id, quantity: line.baseQuantity }),
+  ]) {
+    const stale = await send(
+      f.applicant.session,
+      `/requisitions/requests/${row.id}/receive`,
+      { version: row.revision, expectedLines },
+    );
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error.reason).toBe('ISSUE_VERSION_CONFLICT');
+    const stored = await database.repository('stockIssueFulfillments').findOne({
+      filter: { id: line.id },
+    });
+    expect(stored?.receivedQuantity).toBe('0');
+  }
   const received = await send(
     f.applicant.session,
     `/requisitions/requests/${row.id}/receive`,
@@ -728,6 +759,7 @@ test('only the designated recipient can acknowledge issued quantities, and histo
   expect(body.fulfillmentStatus).toBe('received');
   expect(body.receivedBy).toBe(f.applicant.user.id);
   expect(body.lines[0].receivedQuantity).toBe(line.baseQuantity);
+  expect((await capabilities()).cancel.enabled).toBe(false);
   const again = await send(
     f.applicant.session,
     `/requisitions/requests/${row.id}/receive`,
@@ -735,4 +767,67 @@ test('only the designated recipient can acknowledge issued quantities, and histo
   );
   expect(again.status).toBe(400);
   expect((await again.json()).error.reason).toBe('ISSUE_NOTHING_TO_RECEIVE');
+  await database.repository('stockIssueFulfillments').updateOne({
+    filter: { id: line.id },
+    values: { returnedQuantity: line.baseQuantity },
+  });
+  expect((await capabilities()).cancel.enabled).toBe(true);
+});
+
+test('a second issue before confirmation invalidates the receipt even without a new request revision', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database),
+    m = await purchaseMaterial(f as never, database);
+  await f.rules();
+  let row = await f.draft({ ...f.content(), lines: m.content.lines });
+  row = await f.fire(row, 'submit');
+  row = await f.fire(row, 'approve', f.reviewer.session);
+  const line = row.lines[0],
+    balances = database.repository('stockIssueFulfillments'),
+    path = `/requisitions/requests/${row.id}`,
+    confirm = (version: number, quantity: string) =>
+      send(f.applicant.session, `${path}/receive`, {
+        version,
+        expectedLines: [{ id: line.id, quantity }],
+      });
+  await balances.createOne({
+    values: {
+      id: line.id,
+      issueRequestId: row.id,
+      subjectId: f.a.id,
+      skuId: line.skuId,
+      baseUnitId: line.baseUnitId,
+      issuedQuantity: '1',
+      returnedQuantity: '0',
+      receivedQuantity: '0',
+      revision: 1,
+      nonce: randomUUID(),
+    },
+  });
+  const shown = (await (await f.applicant.session.fetch(path)).json()).data;
+  await balances.updateOne({
+    filter: { id: line.id },
+    values: { issuedQuantity: '2', revision: 2 },
+  });
+  const stale = await confirm(shown.revision, shown.lines[0].issuedQuantity);
+  expect(stale.status).toBe(409);
+  const latest = (await (await f.applicant.session.fetch(path)).json()).data;
+  expect(latest.revision).toBe(shown.revision);
+  expect(latest.lines[0].receivedQuantity).toBe('0');
+  const first = await confirm(latest.revision, '2');
+  expect(first.status).toBe(200);
+  const partial = (await first.json()).data;
+  expect(partial.lines[0].receivedQuantity).toBe('2');
+  expect(partial.fulfillmentStatus).toBe('partial');
+  await balances.updateOne({
+    filter: { id: line.id },
+    values: { issuedQuantity: '5', returnedQuantity: '1', revision: 4 },
+  });
+  expect((await confirm(partial.revision, '5')).status).toBe(409);
+  const second = await confirm(partial.revision, '2');
+  expect(second.status).toBe(200);
+  expect((await second.json()).data.lines[0].receivedQuantity).toBe('4');
+  expect((await confirm(partial.revision, '2')).status).toBe(409);
 });

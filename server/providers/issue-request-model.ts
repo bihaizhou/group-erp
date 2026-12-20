@@ -1,5 +1,6 @@
 import { attachmentInput } from './supply-chain-file-model.js';
 import { z } from 'zod';
+import { decimalText } from './material-model.js';
 import { materialSelectionInput } from './supply-chain-model.js';
 
 const id = z.string().uuid();
@@ -73,6 +74,11 @@ export const issueAction = issueMutation.extend({
   transition: z.enum(issueTransitions),
 });
 export const issueReceive = z.strictObject({
+  expectedLines: z
+    .array(z.strictObject({ id, quantity: decimalText }))
+    .min(1)
+    .max(100)
+    .optional(),
   version: z.number().int().min(1),
   note,
 });

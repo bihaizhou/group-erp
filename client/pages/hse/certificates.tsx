@@ -49,9 +49,7 @@ import {
 function addYearsYmd(ymd: string, years: number): string {
   const parts = ymd.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
-  const date = new Date(
-    Date.UTC(parts[0] + years, parts[1] - 1, parts[2]),
-  );
+  const date = new Date(Date.UTC(parts[0] + years, parts[1] - 1, parts[2]));
   return date.toISOString().slice(0, 10);
 }
 
@@ -269,7 +267,9 @@ export default function HseCertificatesPage() {
           </>
         }
       />
-      <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      {options.isSuccess && (
+        <ReadOnlyNotice canManage={canManage} canApprove={canApprove} />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='grid w-full gap-1 text-sm sm:w-36'>
           <span>{t('hse.fields.status')}</span>

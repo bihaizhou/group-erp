@@ -516,3 +516,21 @@ export interface PurchaseProgress {
     receivedBaseQuantity: string;
   };
 }
+
+/** The detail and progress requests can resolve on different route revisions. */
+export function hasOpenPurchaseLine(
+  row: Pick<PurchaseRequest, 'id' | 'status'> & {
+    lines: Pick<StoredLine, 'id' | 'status'>[];
+  },
+  progress?: PurchaseProgress,
+) {
+  if (row.status !== 'approved' || progress?.requestId !== row.id) return false;
+  const active = new Set(
+    row.lines.filter((line) => line.status === 'active').map((line) => line.id),
+  );
+  return progress.lines.some(
+    (line) =>
+      active.has(line.lineId) &&
+      Number(line.baseQuantity) > Number(line.orderedBaseQuantity),
+  );
+}

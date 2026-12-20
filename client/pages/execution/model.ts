@@ -423,6 +423,18 @@ export function exceedsReleaseBalance(quantity: string, remaining?: string) {
   return entered !== undefined && balance !== undefined && entered > balance;
 }
 
+export function reservationQuantityError(
+  quantity: string,
+  remaining: string | undefined,
+  release: boolean,
+) {
+  if (!/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(quantity) || !/[1-9]/u.test(quantity))
+    return 'quantityInvalid';
+  if (exceedsReleaseBalance(quantity, remaining))
+    return release ? 'releaseOverBalance' : 'reserveOverBalance';
+  return undefined;
+}
+
 export function quantityDifference(
   actual: string | null | undefined,
   baseline: string | undefined,
@@ -535,6 +547,7 @@ export interface Capability {
 export interface Capabilities {
   recordRevision: number;
   lifecycleVersion: number;
+  alreadyReversed?: boolean;
   actions: Record<string, Capability>;
 }
 export interface SourceLine {
@@ -605,6 +618,9 @@ export const blankDraft = (subjectId = '', date = ''): Draft => ({
   lines: [],
 });
 export function recordDraft(row: ExecutionRecord): Draft {
+  // A reversal references the original posting as a whole. Its stored rows
+  // contain originalLineId only and have no editable quantity.
+  const editableLines = row.kind === 'reversal' ? [] : row.lines;
   const value = {
     ...blankDraft(row.subjectId, row.occurredOn),
     ...Object.fromEntries(
@@ -633,7 +649,7 @@ export function recordDraft(row: ExecutionRecord): Draft {
         .filter((key) => row[key as keyof ExecutionRecord] != null)
         .map((key) => [key, row[key as keyof ExecutionRecord]]),
     ),
-    lines: row.lines.map((line) =>
+    lines: editableLines.map((line) =>
       line.baselineQuantity !== undefined
         ? {
             id: line.id,

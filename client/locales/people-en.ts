@@ -560,7 +560,7 @@ export const people = {
       'This action is unavailable in the current state.',
     PEOPLE_PHOTO_TYPE: 'Choose a valid JPEG, PNG or WebP photo.',
     PEOPLE_ASSETS_OUTSTANDING:
-      'This employee still holds assigned assets. Return or transfer them before the exit takes effect.',
+      'This employee holds assets in use or under maintenance. Return or transfer the assets, then retry the exit.',
     CONFLICT: 'This record changed. Load the latest version before proceeding.',
     INVALID_STATE: 'The state changed. Refresh before proceeding.',
     GUARD_REJECTED: 'Processing conditions or permissions are not satisfied.',

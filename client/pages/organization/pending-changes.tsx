@@ -125,6 +125,8 @@ export function OrganizationPendingChanges({
             {rows.map((row) => {
               const payload = row.payload ?? {};
               const keys = Object.keys(payload);
+              const failed = row.status === 'failed';
+              const canCancel = canWrite && !failed;
               return (
                 <li
                   key={row.id}
@@ -140,11 +142,23 @@ export function OrganizationPendingChanges({
                       <p className='text-xs text-muted-foreground'>
                         {t('org.pending.effectiveFrom')} · {row.effectiveFrom}
                       </p>
-                      <p className='text-xs text-muted-foreground'>
-                        {row.status === 'awaiting_approval'
-                          ? t('org.pending.awaitingApproval')
-                          : t('org.pending.ready')}
-                      </p>
+                      {failed ? (
+                        <p className='text-xs text-destructive'>
+                          {t('org.pending.failed')}{' '}
+                          {row.errorReason &&
+                          /^ORG_[A-Z_]+$/.test(row.errorReason)
+                            ? t(`org.errors.${row.errorReason}`, {
+                                defaultValue: '',
+                              })
+                            : ''}
+                        </p>
+                      ) : (
+                        <p className='text-xs text-muted-foreground'>
+                          {row.status === 'awaiting_approval'
+                            ? t('org.pending.awaitingApproval')
+                            : t('org.pending.ready')}
+                        </p>
+                      )}
                     </div>
                     {canApprove && row.status === 'awaiting_approval' ? (
                       <Button
@@ -159,7 +173,7 @@ export function OrganizationPendingChanges({
                         {t('org.pending.approve')}
                       </Button>
                     ) : null}
-                    {canWrite && cancelling !== row.id ? (
+                    {canCancel && cancelling !== row.id ? (
                       <Button
                         type='button'
                         variant='outline'
@@ -214,7 +228,7 @@ export function OrganizationPendingChanges({
                       </div>
                     ) : null}
                   </dl>
-                  {cancelling === row.id ? (
+                  {canCancel && cancelling === row.id ? (
                     <div className='flex flex-col gap-2 border-t pt-3'>
                       <Input
                         value={reason}
@@ -251,7 +265,9 @@ export function OrganizationPendingChanges({
                       </div>
                     </div>
                   ) : null}
-                  {approving === row.id ? (
+                  {canApprove &&
+                  row.status === 'awaiting_approval' &&
+                  approving === row.id ? (
                     <div className='flex flex-col gap-2 border-t pt-3'>
                       <Input
                         value={reason}

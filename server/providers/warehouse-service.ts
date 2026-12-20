@@ -17,6 +17,7 @@ import type { IssueRequestService } from './issue-request-service.js';
 import type { SupplierService } from './supplier-service.js';
 import { warehouseSourceLines } from './warehouse-source-lines.js';
 import { warehousePosting } from './warehouse-posting.js';
+import { prepareTransactionCollections } from './transaction-collections.js';
 import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
 import {
   warehouseCreate,
@@ -39,7 +40,7 @@ export interface WarehouseAccess {
   policies: MaterialPolicies;
   types: Record<string, MaterialPolicies | null>;
 }
-const typeAction: Record<string, string> = {
+export const warehouseTypeActions: Readonly<Record<string, string>> = {
   initial: 'initial',
   loss: 'loss',
   productionReceipt: 'productionReceipt',
@@ -114,7 +115,7 @@ export class WarehouseService {
     actor: LifecycleActor,
     access: WarehouseAccess,
   ) {
-    const action = typeAction[text(head.kind)];
+    const action = warehouseTypeActions[text(head.kind)];
     if (!action) return;
     const p = access.types[action];
     if (!p) return fail('STOCK_TYPE_FORBIDDEN');
@@ -324,6 +325,7 @@ export class WarehouseService {
     actor: LifecycleActor,
     access: WarehouseAccess,
     copyFrom?: string,
+    linkDraft?: (tx: DatabaseConnection, documentId: string) => Promise<void>,
   ) {
     const input =
         id || copyFrom
@@ -332,6 +334,20 @@ export class WarehouseService {
       content = input.content,
       p = access.policies;
     return this.records.db.transaction(async (c) => {
+      await prepareTransactionCollections(c, [
+        'supplyChainMutationLock',
+        'materialMutationLock',
+        'executionActionRequests',
+        'stockDocuments',
+        'stockDocumentLines',
+        'orgSubjects',
+        'warehouses',
+        'materialSkus',
+        'materialNames',
+        'measureUnits',
+        'executionReviewTasks',
+        'supplyChainAudit',
+      ]);
       await this.records.masterLock(c);
       const read = (resultId: string) =>
         this.records.view(c, 'stockDocuments', resultId, p);
@@ -472,6 +488,7 @@ export class WarehouseService {
               ),
             },
           );
+          if (!id && linkDraft) await linkDraft(c, text(head.id));
           return { id: text(head.id), data: await read(text(head.id)) };
         },
         read,

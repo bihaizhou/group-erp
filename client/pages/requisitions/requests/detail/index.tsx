@@ -1,3 +1,12 @@
+import { useDocumentReview } from '#components/document-review';
+import { pendingReceipts } from '../receipt.js';
+import { formatStockQuantity } from '#lib/stock-quantity';
+import { IssueNumber } from '../issue-number.js';
+import { currentReturn } from '../../../procurement/requests/current-return.js';
+import {
+  RequestReturnNote,
+  ReturnedStatus,
+} from '../../../procurement/requests/request-return.js';
 import { DemandAttachments } from '#components/demand-attachments/index';
 import {
   DemandGovernance,
@@ -68,7 +77,7 @@ export interface DetailContext {
   readonly: boolean;
 }
 export default function RequestDetail() {
-  const { t } = useTranslation(),
+  const { t, i18n } = useTranslation(),
     { requestId, relatedId } = useParams(),
     ownPath = useResolvedPath('.').pathname,
     related = ownPath.includes('/related/'),
@@ -91,14 +100,19 @@ export default function RequestDetail() {
     source = useRequest(related ? requestId : undefined),
     linked =
       !related ||
-      (!source.error && !!source.data?.data.display.relatedRequests.some(
-        (r) => r.id === relatedId,
-      )),
+      (!source.error &&
+        !!source.data?.data.display.relatedRequests.some(
+          (r) => r.id === relatedId,
+        )),
     id = related ? relatedId : requestId;
   useIssueReturnFocus(ownPath, `issue-detail-title-${id}`);
   const data = useRequest(!covered && linked ? id : undefined),
     caps = useCapabilities(!covered && !related ? id : undefined),
     row = data.data?.data;
+  const workflow = useDocumentReview(
+    'requisition',
+    !covered && row?.status === 'pending' ? row.id : undefined,
+  );
   const terminal =
     data.error instanceof ApiClientError &&
     [401, 403, 404].includes(data.error.status);
@@ -110,7 +124,11 @@ export default function RequestDetail() {
         ? 'cancelRequest'
         : action;
   const capsFor = (action: Action) => {
-    const cap = caps.data?.data.actions[action];
+    const cap = workflow.capability(action, caps.data?.data.actions[action]);
+    // A scoped action can be unavailable for this row even when the user
+    // has the general grant. Do not advertise another applicant's controls.
+    if (cap?.reason === 'ISSUE_NOT_FOUND')
+      return { cap: undefined, enabled: false, hint: undefined };
     const current =
       !!row &&
       caps.data?.data.recordRevision === row.revision &&
@@ -133,6 +151,9 @@ export default function RequestDetail() {
         : undefined;
     return { cap, enabled, hint };
   };
+  const returned = currentReturn(row);
+  const prioritizeEdit =
+    !!returned && capsFor('update').enabled && !!capsFor('update').cap?.visible;
   const operation = (action: Action) => {
     const { cap, enabled, hint } = capsFor(action);
     if (!cap?.visible) return null;
@@ -143,12 +164,24 @@ export default function RequestDetail() {
           ? 'copy'
           : `actions/${action}`;
     return (
-      <div key={action} className='flex min-w-0 flex-col gap-1'>
+      <div
+        key={action}
+        className={
+          row?.status === 'pending' &&
+          (action === 'approve' || action === 'return')
+            ? 'hidden min-w-0 flex-col gap-1 md:flex'
+            : 'flex min-w-0 flex-col gap-1'
+        }
+      >
         <Button
+          className='max-md:min-h-10'
           disabled={!enabled}
           title={hint}
           variant={
-            enabled && (action === 'submit' || action === 'approve')
+            enabled &&
+            (prioritizeEdit
+              ? action === 'update'
+              : action === 'submit' || action === 'approve')
               ? 'default'
               : 'outline'
           }
@@ -175,6 +208,10 @@ export default function RequestDetail() {
       : [
           ...new Set(
             (['update', ...transitions, 'copy'] as Action[])
+              .filter(
+                (action) =>
+                  capsFor(action).cap?.reason !== 'ISSUE_ACTION_UNAVAILABLE',
+              )
               .map((action) => capsFor(action).hint)
               .filter((hint): hint is string => !!hint),
           ),
@@ -183,13 +220,7 @@ export default function RequestDetail() {
     resource: { type: 'composite', id: 'warehouse.documents' },
     action: 'create',
   });
-  const outstanding =
-      !!row &&
-      row.lines.some(
-        (line) =>
-          Number(line.issuedQuantity ?? 0) - Number(line.returnedQuantity ?? 0) >
-          Number(line.receivedQuantity ?? 0),
-      ),
+  const outstanding = pendingReceipts(row?.lines ?? []),
     canCreateIssueOutbound =
       !related &&
       !!row &&
@@ -201,14 +232,36 @@ export default function RequestDetail() {
       !!row &&
       row.status === 'approved' &&
       row.recipientAccountId === session?.user.id &&
-      outstanding,
+      outstanding.length > 0,
     receive = async () => {
-      if (!row) return;
+      if (!row || !canReceive || receiving) return;
       if (
         !(await confirm.ask(
           t(ui('receiveTitle')),
-          t(ui('receiveHint')),
+          <>
+            {t(ui('receiveHint'))}
+            <span className='mt-2 block max-h-[35dvh] divide-y overflow-y-auto rounded-md border text-left text-foreground'>
+              {outstanding.map(({ line, quantity }) => (
+                <span
+                  key={line.id}
+                  className='flex flex-wrap items-center justify-between gap-2 p-3'
+                >
+                  <span className='min-w-0 flex-1 basis-36 wrap-anywhere'>
+                    {line.materialSnapshot?.name ?? line.originalName}
+                    <span className='block text-xs text-muted-foreground'>
+                      {line.materialSnapshot?.code}
+                    </span>
+                  </span>
+                  <strong className='wrap-anywhere tabular-nums'>
+                    {formatStockQuantity(quantity, i18n.language)}{' '}
+                    {line.materialSnapshot?.baseUnitName}
+                  </strong>
+                </span>
+              ))}
+            </span>
+          </>,
           t(ui('receive')),
+          { cancel: t(ui('cancel')), variant: 'default' },
         ))
       )
         return;
@@ -218,12 +271,22 @@ export default function RequestDetail() {
         await api.request({
           path: `requisitions/requests/${row.id}/receive`,
           method: 'POST',
-          json: { version: row.revision, note: t(ui('receiveNote')) },
+          json: {
+            version: row.revision,
+            note: t(ui('receiveNote')),
+            expectedLines: outstanding.map(({ line, quantity }) => ({
+              id: line.id,
+              quantity,
+            })),
+          },
         });
         toast.show({ type: 'success', title: t(ui('receiveDone')) });
         await refresh();
       } catch (error) {
-        setReceiveError(error);
+        if (error instanceof ApiClientError && error.status === 409) {
+          await refresh();
+          toast.show({ type: 'error', title: t(ui('receiptChanged')) });
+        } else setReceiveError(error);
       } finally {
         setReceiving(false);
       }
@@ -233,9 +296,8 @@ export default function RequestDetail() {
     ),
     enabledActions = actionList.filter((action) => capsFor(action).enabled),
     disabledActions = actionList.filter((action) => !capsFor(action).enabled),
-    showActions =
-      !related &&
-      (enabledActions.length > 0 || caps.isFetching || !!caps.error);
+    // A background permission refresh alone must not open a disabled-only menu.
+    showActions = !related && enabledActions.length > 0;
   const title = t(ui('title'));
   return (
     <RouteChildPage>
@@ -246,15 +308,19 @@ export default function RequestDetail() {
             <span
               id={`issue-detail-title-${id}`}
               tabIndex={-1}
-              className='focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]'
+              className='[overflow-wrap:anywhere] max-md:outline-none md:focus-visible:ring-2 md:focus-visible:ring-ring'
             >
               {title}
             </span>
           }
           description={
             row ? (
-              <span className='font-mono text-xs text-muted-foreground'>
-                {row.code}
+              <span className='font-mono text-xs break-all text-muted-foreground max-md:tracking-tight max-md:select-all'>
+                {row.status === 'approved' ? (
+                  <IssueNumber code={row.code} />
+                ) : (
+                  row.code
+                )}
               </span>
             ) : undefined
           }
@@ -282,9 +348,18 @@ export default function RequestDetail() {
         ) : !row && !error && (!covered || !linked) ? (
           <Loading kind='detail' />
         ) : row && !terminal ? (
-          <div className='flex flex-col gap-6'>
+          <div className='flex flex-col gap-4 md:gap-6'>
             {(showActions || canCreateIssueOutbound) && (
-              <div className='flex flex-wrap items-center gap-2'>
+              <div
+                className={
+                  !canCreateIssueOutbound &&
+                  !disabledActions.length &&
+                  row.status === 'pending' &&
+                  enabledActions.every((a) => a === 'approve' || a === 'return')
+                    ? 'hidden flex-wrap items-center gap-2 md:flex'
+                    : 'flex flex-wrap items-center gap-2'
+                }
+              >
                 {enabledActions.map(operation)}
                 {canCreateIssueOutbound && row ? (
                   <Button
@@ -300,20 +375,29 @@ export default function RequestDetail() {
                 ) : null}
                 {disabledActions.length > 0 && (
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant='outline' />}>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button variant='outline' className='max-md:min-h-10' />
+                      }
+                    >
                       {t(ui('more'))}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align='start'
-                      className='w-auto min-w-48'
+                      className='w-72 max-w-[calc(100vw-2rem)]'
                     >
                       {disabledActions.map((action) => (
                         <DropdownMenuItem
                           key={action}
                           disabled
-                          title={capsFor(action).hint}
+                          className='flex-col items-start gap-1 whitespace-normal py-2 data-disabled:opacity-100'
                         >
-                          {t(ui(actionKey(action)))}
+                          <span className='font-medium'>
+                            {t(ui(actionKey(action)))}
+                          </span>
+                          <span className='text-xs text-muted-foreground'>
+                            {capsFor(action).hint}
+                          </span>
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
@@ -321,6 +405,7 @@ export default function RequestDetail() {
                 )}
               </div>
             )}
+            {workflow.note}
             {actionHints.length > 0 && (
               <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
                 {actionHints.map((hint) => (
@@ -329,7 +414,11 @@ export default function RequestDetail() {
               </ul>
             )}
             <div className='flex flex-wrap items-center gap-3'>
-              <IssueStatus state={row.status} />
+              {returned ? (
+                <ReturnedStatus />
+              ) : (
+                <IssueStatus state={row.status} />
+              )}
               <Identification
                 value={row.identificationStatus}
                 lineCount={row.lines.length}
@@ -357,18 +446,17 @@ export default function RequestDetail() {
             {receiveError ? (
               <ErrorNotice error={receiveError} retry={() => void receive()} />
             ) : null}
+            <RequestReturnNote decision={returned} />
             {related && (
               <p className='text-sm text-muted-foreground'>
                 {t(ui('relatedReadOnly'))}
               </p>
             )}
-            <section className='flex flex-col gap-4'>
+            <section className='flex flex-col gap-4 max-md:rounded-xl max-md:border max-md:bg-card max-md:p-4'>
               <h2 className='text-base font-medium'>{t(ui('detail'))}</h2>
               <RequestInformation
                 row={row}
-                visible={(field) =>
-                  pageFields.visible('issue.request', field)
-                }
+                visible={(field) => pageFields.visible('issue.request', field)}
               />
             </section>
             <section className='flex flex-col gap-4'>
@@ -500,7 +588,7 @@ export function RequestInformation({
         }
       : row.display;
   return (
-    <dl className='flex flex-col gap-4'>
+    <dl className='flex flex-col gap-3 md:gap-4'>
       {[
         ['company', refs.company?.name],
         ['requester', refs.requester?.name],
@@ -525,24 +613,25 @@ export function RequestInformation({
       ]
         .filter(([key]) => visible?.(key!) ?? true)
         .map(([key, value]) => (
-        <div
-          key={key}
-          className='grid min-w-0 gap-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4'
-        >
-          <dt className='text-sm text-muted-foreground'>{t(ui(key!))}</dt>
-          <dd className='text-sm break-words'>
-            {value ? (
-              <LongText>{String(value)}</LongText>
-            ) : snapshot &&
-              (['company', 'requester', 'recipient', 'unit'].includes(key!) ||
-                (key === 'purpose' && head.purposeId)) ? (
-              t(ui('nameNotRecorded'))
-            ) : (
-              '—'
-            )}
-          </dd>
-        </div>
-      ))}
+          <div
+            key={key}
+            data-empty={!snapshot && !value ? true : undefined}
+            className='grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] gap-2 max-md:data-empty:hidden sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4'
+          >
+            <dt className='text-sm text-muted-foreground'>{t(ui(key!))}</dt>
+            <dd className='text-sm break-words'>
+              {value ? (
+                <LongText>{String(value)}</LongText>
+              ) : snapshot &&
+                (['company', 'requester', 'recipient', 'unit'].includes(key!) ||
+                  (key === 'purpose' && head.purposeId)) ? (
+                t(ui('nameNotRecorded'))
+              ) : (
+                '—'
+              )}
+            </dd>
+          </div>
+        ))}
     </dl>
   );
 }

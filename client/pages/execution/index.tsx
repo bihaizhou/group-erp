@@ -52,10 +52,13 @@ export default function ExecutionList() {
     location = useLocation(),
     listPath = useResolvedPath('.').pathname,
     config = pageFor(listPath),
-    listVisible = location.pathname.replace(/\/$/u, '') === listPath.replace(/\/$/u, ''),
+    listVisible =
+      location.pathname.replace(/\/$/u, '') === listPath.replace(/\/$/u, ''),
     read = useExecutionCan(config.resource, 'read'),
     create = useExecutionCan(config.resource, 'create'),
     edit = useExecutionCan(config.resource, 'update'),
+    review = useExecutionCan(config.resource, 'review'),
+    reassign = useExecutionCan(config.resource, 'reassign'),
     pageFields = usePageFieldVisibility(config.page),
     showColumn = (field: string) =>
       pageFields.visible('execution.document', field);
@@ -266,18 +269,32 @@ export default function ExecutionList() {
                 (lineFacts(line).remaining ??
                   lineFacts(line).transferRemaining) === '0',
           ).length;
-        return row.original.linesRestricted
-          ? t(ui('restricted'))
-          : <div className='max-w-64 space-y-1 whitespace-normal'>
-            {lines.slice(0,2).map(line=>{
-              const snapshot=line.materialSnapshot;
-              const remaining=lineFacts(line).remaining;
-              return <div key={line.id} className='font-medium'>{snapshot?.name || snapshot?.code} {line.quantity} {snapshot?.unitName}
-                {isOrder(config) && remaining && Number(remaining)>0 && <div className='text-xs text-muted-foreground'>{t('handoff.remaining',{qty:remaining+(snapshot?.baseUnitName??'')})}</div>}
-              </div>;
+        return row.original.linesRestricted ? (
+          t(ui('restricted'))
+        ) : (
+          <div className='max-w-64 space-y-1 whitespace-normal'>
+            {lines.slice(0, 2).map((line) => {
+              const snapshot = line.materialSnapshot;
+              const remaining = lineFacts(line).remaining;
+              return (
+                <div key={line.id} className='font-medium'>
+                  {snapshot?.name || snapshot?.code} {line.quantity}{' '}
+                  {snapshot?.unitName}
+                  {isOrder(config) && remaining && Number(remaining) > 0 && (
+                    <div className='text-xs text-muted-foreground'>
+                      {t('handoff.remaining', {
+                        qty: remaining + (snapshot?.baseUnitName ?? ''),
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
             })}
-            <span className='text-xs text-muted-foreground'>{t(ui('completedLines'), { completed, total: lines.length })}</span>
-          </div>;
+            <span className='text-xs text-muted-foreground'>
+              {t(ui('completedLines'), { completed, total: lines.length })}
+            </span>
+          </div>
+        );
       },
     },
     {
@@ -296,12 +313,28 @@ export default function ExecutionList() {
         ),
       ),
       enableSorting: true,
-      cell: ({ getValue,row }) => {
+      cell: ({ getValue, row }) => {
         const value = getValue<string | null>();
-        if(isOrder(config) && value && row.original.status==='approved' && value<businessDate() &&
-          !row.original.linesRestricted && row.original.lines?.some(l=>Number(lineFacts(l).remaining)>0)){
-          const days=Math.floor((Date.parse(businessDate())-Date.parse(value.slice(0,10)))/86400000);
-          return <div>{value}<div className='text-xs text-destructive'>{t('handoff.overdue',{days})}</div></div>;
+        if (
+          isOrder(config) &&
+          value &&
+          row.original.status === 'approved' &&
+          value < businessDate() &&
+          !row.original.linesRestricted &&
+          row.original.lines?.some((l) => Number(lineFacts(l).remaining) > 0)
+        ) {
+          const days = Math.floor(
+            (Date.parse(businessDate()) - Date.parse(value.slice(0, 10))) /
+              86400000,
+          );
+          return (
+            <div>
+              {value}
+              <div className='text-xs text-destructive'>
+                {t('handoff.overdue', { days })}
+              </div>
+            </div>
+          );
         }
         return value
           ? new Date(
@@ -421,10 +454,7 @@ export default function ExecutionList() {
           : []),
         { key: 'notes', label: t('enterprise.print.notes') },
       ]);
-      downloadCsvFile(
-        `${config.page}-${businessDate()}.csv`,
-        csv,
-      );
+      downloadCsvFile(`${config.page}-${businessDate()}.csv`, csv);
     } catch (err) {
       toast.show({
         type: 'error',
@@ -447,7 +477,17 @@ export default function ExecutionList() {
       <PageContainer>
         <PageHeader
           title={t(ui(`titles.${config.kind}`))}
-          description={t(ui(`descriptions.${config.kind}`))}
+          description={
+            create.can || edit.can
+              ? t(ui(`descriptions.${config.kind}`))
+              : review.can && reassign.can
+                ? t(ui('reviewAndReassignHint'))
+                : review.can
+                  ? t(ui('reviewListHint'))
+                  : reassign.can
+                    ? t(ui('reassignListHint'))
+                    : t(ui('readListHint'))
+          }
           actions={
             <>
               <RefreshButton
@@ -471,7 +511,11 @@ export default function ExecutionList() {
             </>
           }
         />
-        {read.can && <ReadOnlyNotice canManage={create.can} />}
+        {read.can && (
+          <ReadOnlyNotice
+            canManage={create.can || edit.can || review.can || reassign.can}
+          />
+        )}
         {read.isPending ? (
           <Loading kind='table' />
         ) : !read.can ? (
@@ -596,15 +640,14 @@ export default function ExecutionList() {
                       }}
                       busy={result.isFetching}
                       empty={
-                        <EmptyState type={hasFilters ? 'noMatches' : 'empty'}>
-                          {hasFilters ? (
-                            <Button variant='outline' onClick={reset}>
-                              {t(ui('clearFilters'))}
-                            </Button>
-                          ) : create.can ? (
-                            newButton
-                          ) : null}
-                        </EmptyState>
+                        <EmptyState
+                          type={hasFilters ? 'noMatches' : 'empty'}
+                          hint={
+                            hasFilters || create.can
+                              ? undefined
+                              : t(ui('emptyViewHint'))
+                          }
+                        />
                       }
                     />
                     <Pagination

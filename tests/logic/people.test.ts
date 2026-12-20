@@ -1274,6 +1274,24 @@ test('blocks a departure while the employee still holds a maintenance asset', as
       explanation: 'Departure approved',
     },
   });
+  const related = await fire(
+    await create('/people/changes', {
+      code: `MAINT-REG-${randomUUID().slice(0, 6)}`,
+      name: 'Scheduled regularization',
+      personId: employee.id,
+      data: {
+        type: 'regularize',
+        effectiveDate: businessDate(),
+        explanation: 'Pending when the employee leaves',
+      },
+    }),
+    'submit',
+  );
+  const readRelated = async () => {
+    const response = await admin.fetch(`/people/changes/${related.id}`);
+    expect(response.status).toBe(200);
+    return (await response.json()).data;
+  };
   const submitted = await fire(exit, 'submit');
   const blocked = await fireResponse(submitted);
   expect(blocked.status).toBe(400);
@@ -1288,6 +1306,10 @@ test('blocks a departure while the employee still holds a maintenance asset', as
     )?.status,
   ).toBe('active');
 
+  expect(await readRelated()).toMatchObject({
+    status: 'pending',
+    lifecycleVersion: related.lifecycleVersion,
+  });
   // Returning the asset clears the blocker and the same departure can proceed.
   await database.repository('assets').updateOne({
     filter: { id: assetId },
@@ -1300,6 +1322,15 @@ test('blocks a departure while the employee still holds a maintenance asset', as
   });
   const applied = await fireResponse(submitted);
   expect(applied.status).toBe(200);
+  const linked = await readRelated();
+  expect(linked).toMatchObject({
+    status: 'cancelled',
+    lifecycleVersion: related.lifecycleVersion + 1,
+  });
+  expect(linked.workflow.history.at(-1)).toMatchObject({
+    transition: 'cancel',
+    input: { reason: expect.stringContaining(exit.code) },
+  });
   expect(((await applied.json()) as { data: { status: string } }).data.status).toBe(
     'effective',
   );

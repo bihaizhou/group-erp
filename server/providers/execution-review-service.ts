@@ -14,6 +14,7 @@ import {
 } from '@nocobase/lifecycle';
 import type { UserAdministrationService } from '@nocobase/app-plugin-authentication';
 import { issueParameterCollections } from './issue-request-workflow.js';
+import { syncExecutionReview } from './execution-approval.js';
 import { ExecutionReviewers } from './execution-reviewers.js';
 import {
   executionLifecycle,
@@ -123,6 +124,25 @@ export class ExecutionReviewService {
         task.excludedActors as string[],
       ))
     );
+  }
+  async requireVacantReview(
+    c: DatabaseConnection,
+    kind: ExecutionKind,
+    head: RepositoryRecord,
+  ) {
+    const task = await this.task(c, kind, head);
+    for (const id of task.candidates as string[]) {
+      if (
+        await this.reviewers.eligible(
+          c,
+          id,
+          text(head.subjectId),
+          task.excludedActors as string[],
+        )
+      )
+        return fail('STOCK_REVIEWERS_STILL_AVAILABLE');
+    }
+    return task;
   }
   async prepare(
     c: DatabaseConnection,
@@ -255,17 +275,7 @@ export class ExecutionReviewService {
       };
     }
     if (operation === 'reassign') {
-      const task = await this.task(c, kind, head);
-      for (const id of task.candidates as string[])
-        if (
-          await this.reviewers.eligible(
-            c,
-            id,
-            subjectId,
-            task.excludedActors as string[],
-          )
-        )
-          return fail('STOCK_REVIEWERS_STILL_AVAILABLE');
+      const task = await this.requireVacantReview(c, kind, head);
       const excludedActors = [
           ...new Set([
             ...(task.excludedActors as string[]),
@@ -282,6 +292,7 @@ export class ExecutionReviewService {
         filter: { id: text(task.id), status: 'pending' },
         values: { candidates, excludedActors },
       });
+      await syncExecutionReview(c, task, candidates);
       await c.repository('supplyChainAudit').createOne({
         values: {
           id: randomUUID(),
