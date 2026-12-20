@@ -5,7 +5,7 @@ import {
 } from '@nocobase/app-plugin-authorization/client';
 import { answerApi } from '@nocobase/app-testing/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import en from '../../client/locales/en-US.js';
@@ -42,7 +42,9 @@ async function renderDashboard(grants: Record<string, string[]>) {
           };
         reads.push(`${method} ${path}`);
         return {
-          meta: { total: 8 },
+          meta: {
+            total: path === 'materials/catalog' && reads.length > 1 ? 9 : 8,
+          },
           data: [
             {
               id: 'material-1',
@@ -68,11 +70,10 @@ it('loads and refreshes the active catalog without any SKU maintenance access', 
     screen.getByRole('link', { name: en.materials.catalog }),
   ).toHaveAttribute('href', '/functions/warehouse/materials');
   expect(screen.queryByText(en.dashboard.materials.todo.newSku)).toBeNull();
-  expect(reads).toEqual(Array(2).fill('GET materials/catalog'));
+  expect(reads).toEqual(['GET materials/catalog']);
   await user.click(screen.getByRole('button', { name: en.dashboard.refresh }));
-  await waitFor(() =>
-    expect(reads).toEqual(Array(4).fill('GET materials/catalog')),
-  );
+  expect(await screen.findByText('9')).toBeVisible();
+  expect(reads).toEqual(['GET materials/catalog', 'GET materials/catalog']);
 });
 
 it.each([true, false])(
