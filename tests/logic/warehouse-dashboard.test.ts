@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   create: false,
   subjectId: 'warehouse-a',
   count: vi.fn(() => ({})),
+  list: vi.fn(() => ({})),
 }));
 
 vi.mock('@nocobase/i18n/client', () => ({
@@ -25,7 +26,7 @@ vi.mock('#components/page-container', () => ({ PageContainer: () => null }));
 vi.mock('#components/module-dashboard/index', () => ({
   useDashboardCount: state.count,
   useDashboardRefresh: () => ({}),
-  useDashboardList: () => ({}),
+  useDashboardList: state.list,
   DashboardMetricGrid: () => null,
   DashboardMetric: () => null,
   DashboardRefresh: () => null,
@@ -47,14 +48,23 @@ it('fetches both warehouse draft counts only for a selected company and a docume
   ] as const) {
     Object.assign(state, { read, create, subjectId });
     state.count.mockClear();
+    state.list.mockClear();
     renderToStaticMarkup(createElement(WarehouseOverviewPage));
     for (const direction of ['inbound', 'outbound']) {
-      expect(state.count).toHaveBeenCalledWith(
+      expect(state.list).toHaveBeenCalledWith(
+        'warehouse',
+        direction === 'inbound' ? 'recentInbounds' : 'recentOutbounds',
+        'warehouse/documents',
+        { subjectId, direction, projection: 'list' },
+        Boolean(subjectId) && read,
+      );
+      // The recent list already returns the total. Only drafts need a separate count.
+      expect(state.count).not.toHaveBeenCalledWith(
         'warehouse',
         direction + 'Documents',
         'warehouse/documents',
-        { subjectId, direction, projection: 'links' },
-        Boolean(subjectId) && read,
+        expect.anything(),
+        expect.anything(),
       );
       expect(state.count).toHaveBeenCalledWith(
         'warehouse',

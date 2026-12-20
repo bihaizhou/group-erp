@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildDingtalkOAuthUrl,
   maskSecret,
@@ -57,8 +57,10 @@ describe('Enterprise UX & DingTalk integration utilities', () => {
         .ok,
     ).toBe(false);
     expect(
-      validateSafeWebhookUrl('https://169.254.169.254/latest/meta-data', 'dingtalk')
-        .ok,
+      validateSafeWebhookUrl(
+        'https://169.254.169.254/latest/meta-data',
+        'dingtalk',
+      ).ok,
     ).toBe(false);
     expect(
       validateSafeWebhookUrl('https://127.0.0.1:8080/hook', 'dingtalk').ok,
@@ -231,7 +233,13 @@ describe('Enterprise UX & DingTalk integration utilities', () => {
   });
 
   it('prevents transitive delegation chaining and empty-approver delegation fallback', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    // It is already the next business day in Shanghai, even on a UTC runner.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.setSystemTime(new Date('2026-12-20T16:05:00Z'));
+    const today = '2026-12-21';
     const grants = [
       {
         id: 'd1',
