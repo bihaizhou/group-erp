@@ -1,0 +1,51 @@
+import { useApiClient } from '@nocobase/app-client';
+import { useQuery } from '@tanstack/react-query';
+
+type Mapping = {
+  skuId: string;
+  code: string;
+  name: string;
+  symbol: string | null;
+  version: number;
+};
+export type Config = { symbols: string[]; mappings: Mapping[] };
+type Quotes = { monthly: Record<string, number>; lastDate: string };
+
+export function useSalesFutures(
+  subjectId: string,
+  skuId: string,
+  enabled: boolean,
+) {
+  const api = useApiClient();
+  const config = useQuery({
+    queryKey: ['moduleDashboard', 'sales', 'futures', subjectId],
+    enabled,
+    queryFn: ({ signal }) =>
+      api.request<{ data: Config }>({
+        path: 'sales/futures',
+        query: { subjectId },
+        signal,
+      }),
+  });
+  const settings = config.data?.data;
+  const symbol = settings?.mappings.find((m) => m.skuId === skuId)?.symbol;
+  const prices = useQuery({
+    queryKey: ['moduleDashboard', 'sales', 'quotes', symbol],
+    enabled: enabled && !!symbol,
+    retry: false,
+    staleTime: 300000,
+    queryFn: ({ signal }) =>
+      api.request<{ data: { quotes: Quotes | null } }>({
+        path: 'sales/futures/quotes',
+        query: { symbol: symbol! },
+        signal,
+      }),
+  });
+  return {
+    settings,
+    symbol,
+    quotes: prices.data?.data.quotes,
+    loading: prices.isPending,
+    error: config.isError,
+  };
+}

@@ -37,7 +37,13 @@ import {
   redactRows,
 } from '../providers/field-access.js';
 import { businessDate } from '../providers/business-date.js';
-import { executionRepo } from '../providers/execution-access.js';
+import { randomUUID } from 'node:crypto';
+import { symbols, futuresQuotes } from '../providers/sales-futures.js';
+import {
+  executionCompany,
+  executionRepo,
+  executionText,
+} from '../providers/execution-access.js';
 import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
 import { resourceFieldNames } from '../providers/field-catalog.js';
 import {
@@ -203,10 +209,133 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       '/sales/price-lists',
       '/sales/receivables',
       '/sales/analytics',
+      '/sales/futures',
     ]) {
       router.use(base, auth.required(), authz.middleware());
       router.use(`${base}/*`, auth.required(), authz.middleware());
     }
+
+    router.get(
+      '/sales/futures',
+      allowed('read'),
+      describe(
+        'salesFuturesList',
+        'Company product futures mappings',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', z.object({ subjectId: z.string().uuid() })),
+      async (c) => {
+        const { subjectId } = c.req.valid('query');
+        const conn = database.connection();
+        await executionCompany(conn, subjectId, policies(c));
+        const mappings = [];
+        for (let offset = 0; ; offset += 100) {
+          const rows = await conn.repository('salesFutures').findMany({
+            filter: { subjectId },
+            sort: (s) => [s.field('id').asc()],
+            limit: 100,
+            offset,
+          });
+          if (!rows.length) break;
+          const skus = await conn.repository('materialSkus').findMany({
+            filter: (f) =>
+              f.or(rows.map((row) => f.string('id').eq(executionText(row.skuId)))),
+            limit: 100,
+          });
+          for (const row of rows) {
+            const sku = skus.find((item) => item.id === row.skuId);
+            mappings.push({
+              skuId: row.skuId,
+              code: sku?.code,
+              name: sku?.name,
+              symbol: row.symbol,
+              version: row.version,
+            });
+          }
+          if (rows.length < 100) break;
+        }
+        return c.json({ data: { symbols, mappings } });
+      },
+    );
+    router.put(
+      '/sales/futures',
+      allowed('update'),
+      limit,
+      describe(
+        'salesFuturesSet',
+        'Set or clear a company product futures mapping',
+        dataResponse(executionProjection),
+      ),
+      apiValidator(
+        'json',
+        z.object({
+          subjectId: z.string().uuid(),
+          skuId: z.string().uuid(),
+          symbol: z.enum(symbols).nullable(),
+          version: z.number().int().nonnegative(),
+        }),
+      ),
+      async (c) => {
+        const { subjectId, skuId, symbol, version } = c.req.valid('json');
+        const conn = database.connection();
+        await executionCompany(conn, subjectId, policies(c));
+        if (
+          symbol &&
+          !(await conn
+            .repository('materialSkus')
+            .findOne({
+              filter: { id: skuId, status: 'active', managementMode: 'stock' },
+            }))
+        )
+          return fail('STOCK_MATERIAL_UNAVAILABLE', 'skuId');
+        const repo = conn.repository('salesFutures');
+        const filter = { subjectId, skuId };
+        const old = await repo.findOne({ filter });
+        if (Number(old?.version ?? 0) !== version || (!old && !symbol))
+          return fail('STOCK_VERSION_CONFLICT');
+        const values = {
+          symbol,
+          version: version + 1,
+          updatedBy: actor(c).id,
+          updatedAt: new Date(),
+        };
+        const id = old ? executionText(old.id) : randomUUID();
+        if (old) {
+          const result = await repo.updateOne({
+            filter: { id, version },
+            values,
+          });
+          if (!result.record) return fail('STOCK_VERSION_CONFLICT');
+        } else {
+          await repo.createOne({ values: { id, ...filter, ...values } });
+        }
+        await recordSystemAudit(database, {
+          subjectId,
+          module: 'sales',
+          entityType: 'salesFutures',
+          entityId: id,
+          action: old ? 'update' : 'create',
+          actorId: actor(c).id,
+          summary: 'Sales futures mapping',
+          after: { skuId, symbol },
+        });
+        return c.json({ data: { skuId, symbol, version: values.version } });
+      },
+    );
+    router.get(
+      '/sales/futures/quotes',
+      allowed('read'),
+      describe(
+        'salesFuturesQuotes',
+        'Monthly futures closing price averages',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', z.object({ symbol: z.enum(symbols) })),
+      async (c) =>
+        c.json({
+          data: { quotes: await futuresQuotes(c.req.valid('query').symbol) },
+        }),
+    );
 
     router.get(
       '/sales/analytics',

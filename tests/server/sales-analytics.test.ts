@@ -1,10 +1,25 @@
 // @vitest-environment node
 import { randomBytes, randomUUID } from 'node:crypto';
-import { expect } from 'vitest';
+import { expect, test as unitTest } from 'vitest';
+import { monthlyCloses } from '../../server/providers/sales-futures.js';
 import { createAppTest } from '@nocobase/app-testing/server';
 import { createStandaloneServer } from '../../server/standalone.js';
 import { businessDate } from '../../server/providers/business-date.js';
 import { executionFixture } from '../helpers/execution.js';
+
+unitTest(
+  'daily closes are averaged once per trading day and missing months stay empty',
+  () => {
+    const quotes = monthlyCloses(
+      'callback([{"d":"2026-01-03","c":"10"},{"d":"2026-01-03","c":"10"},{"d":"2026-01-04","c":"13"},{"d":"2026-02-01","c":null},{"d":"2026-03-02","c":"17"}]);',
+    );
+    expect(quotes).toEqual({
+      monthly: { '2026-01': 11.5, '2026-03': 17 },
+      lastDate: '2026-03-02',
+    });
+    expect(() => monthlyCloses('callback([])')).toThrow();
+  },
+);
 
 const test = createAppTest({
   createServer: createStandaloneServer,
@@ -206,6 +221,28 @@ test('GET /sales/analytics computes longitudinal price/volume trends, cross-comp
 }) => {
   const { f, skuId } = await seedSalesAnalytics(testApp, database);
 
+  const mapping = { subjectId: f.a.id, skuId, symbol: 'CU0', version: 0 };
+  const save = (values: unknown) =>
+    f.admin.fetch('/sales/futures', jsonPut(values));
+  expect((await save(mapping)).status).toBe(200);
+  expect((await save(mapping)).status).toBe(409);
+  expect(
+    (await save({ ...mapping, symbol: 'unknown' })).status,
+  ).toBeGreaterThanOrEqual(400);
+  const list = async (id: unknown) =>
+    (await (await f.admin.fetch(`/sales/futures?subjectId=${id}`)).json()).data
+      .mappings;
+  expect(await list(f.a.id)).toMatchObject([
+    { skuId, symbol: 'CU0', version: 1 },
+  ]);
+  expect(await list(f.b.id)).toEqual([]);
+  expect((await save({ ...mapping, version: 1, symbol: null })).status).toBe(
+    200,
+  );
+  expect(await list(f.a.id)).toMatchObject([
+    { skuId, symbol: null, version: 2 },
+  ]);
+
   // 1. Admin query for Company A, 3-month window, filtered by SKU
   const res = await f.admin.fetch(
     `/sales/analytics?subjectId=${f.a.id}&months=3&skuId=${skuId}`,
@@ -330,6 +367,10 @@ test('GET /sales/analytics limits comparisons, filters and group totals to autho
   await f.grant(f.reviewer.user.id, 'sales.orders', ['read'], [f.a.id]);
   await f.grant(f.agent.user.id, 'sales.orders', ['read'], [f.a.id, f.b.id]);
   await f.grant(f.applicant.user.id, 'sales.orders', ['read'], [f.b.id]);
+  const deniedWrite=await f.reviewer.session.fetch('/sales/futures',jsonPut({subjectId:f.a.id,skuId,symbol:'CU0',version:0}));
+  expect(deniedWrite.status).toBe(403);
+  const outside=await f.reviewer.session.fetch(`/sales/futures?subjectId=${f.b.id}`);
+  expect([400,403,404,412]).toContain(outside.status);
   const query = `/sales/analytics?months=3&skuId=${skuId}`;
   const company = async (session: typeof f.reviewer.session, id: string) => {
     const response = await session.fetch(`${query}&subjectId=${id}`);

@@ -1,3 +1,5 @@
+import { FuturesSettings } from './sales-futures.js';
+import { useSalesFutures } from './use-sales-futures.js';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useApiClient } from '@nocobase/app-client';
@@ -207,6 +209,26 @@ export function SalesAnalyticsPanel({
 
   const data = query.data?.data;
   const priceMasked = data?.priceMasked ?? false;
+  const companyPrices =
+    enabled && !!subjectId && data?.scope === 'company' && !priceMasked;
+  const futures = useSalesFutures(subjectId, skuId, companyPrices);
+  const symbol = companyPrices ? futures.symbol : null;
+  const linkedSymbols = useMemo(
+    () =>
+      new Map(
+        companyPrices
+          ? futures.settings?.mappings.map((m) => [m.skuId, m.symbol])
+          : [],
+      ),
+    [companyPrices, futures.settings],
+  );
+  const quotes = symbol ? futures.quotes : null;
+  const futureLabel = symbol
+    ? t('enterprise.salesAnalytics.futuresLabel', {
+        name: t('enterprise.salesAnalytics.' + symbol),
+        symbol,
+      })
+    : '';
   const unitSuffix = data?.summary.unitName ? ` ${data.summary.unitName}` : '';
 
   const fmtNum = (val: number | null | undefined, digits = 2) => {
@@ -225,6 +247,9 @@ export function SalesAnalyticsPanel({
     () => data?.monthlyTrend ?? [],
     [data?.monthlyTrend],
   );
+  const benchmark = monthlyTrend.some((m) => quotes?.monthly[m.month] != null)
+    ? quotes
+    : null;
   const companyComparison = useMemo(
     () => data?.companyComparison ?? [],
     [data?.companyComparison],
@@ -245,15 +270,20 @@ export function SalesAnalyticsPanel({
     const yAxes: EChartsOption['yAxis'] = priceMasked
       ? {
           type: 'value',
-          name: data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
+          name:
+            data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
           nameTextStyle: { color: tokens.mutedColor, fontSize: 11 },
           axisLabel: { color: tokens.mutedColor, fontSize: 11 },
-          splitLine: { lineStyle: { color: tokens.borderColor, opacity: 0.35 } },
+          splitLine: {
+            lineStyle: { color: tokens.borderColor, opacity: 0.35 },
+          },
         }
       : [
           {
             type: 'value',
-            name: data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
+            name:
+              data?.summary.unitName ||
+              t('enterprise.salesAnalytics.seriesQty'),
             nameTextStyle: { color: tokens.mutedColor, fontSize: 11 },
             axisLabel: { color: tokens.mutedColor, fontSize: 11 },
             splitLine: {
@@ -269,6 +299,18 @@ export function SalesAnalyticsPanel({
           },
         ];
 
+    if (benchmark && Array.isArray(yAxes)) {
+      yAxes.push({
+        type: 'value',
+        position: 'right',
+        offset: 68,
+        scale: true,
+        name: t('enterprise.salesAnalytics.perTon'),
+        nameTextStyle: { color: tokens.palette[4], fontSize: 11 },
+        axisLabel: { color: tokens.palette[4], fontSize: 11 },
+        splitLine: { show: false },
+      });
+    }
     const series: EChartsOption['series'] = [
       {
         name: t('enterprise.salesAnalytics.seriesQty'),
@@ -308,16 +350,40 @@ export function SalesAnalyticsPanel({
             },
           ]
         : []),
+      ...(benchmark
+        ? [
+            {
+              type: 'line' as const,
+              name: futureLabel,
+              yAxisIndex: 2,
+              symbol: 'diamond',
+              symbolSize: 8,
+              connectNulls: false,
+              data: monthlyTrend.map((m) => benchmark.monthly[m.month] ?? null),
+            },
+          ]
+        : []),
     ];
 
     return {
-      color: [tokens.palette[1], tokens.palette[0], tokens.palette[2]],
+      color: [
+        tokens.palette[1],
+        tokens.palette[0],
+        tokens.palette[2],
+        tokens.palette[4],
+      ],
       tooltip: { trigger: 'axis' },
       legend: {
         bottom: 0,
         textStyle: { color: tokens.mutedColor, fontSize: 11 },
       },
-      grid: { top: 28, left: 12, right: 16, bottom: 38, containLabel: true },
+      grid: {
+        top: 28,
+        left: 12,
+        right: benchmark ? 82 : 16,
+        bottom: benchmark ? 62 : 38,
+        containLabel: true,
+      },
       xAxis: {
         type: 'category',
         data: monthlyTrend.map((m) => m.month),
@@ -327,7 +393,15 @@ export function SalesAnalyticsPanel({
       yAxis: yAxes,
       series,
     };
-  }, [data?.summary.unitName, monthlyTrend, priceMasked, t, themeVersion]);
+  }, [
+    benchmark,
+    futureLabel,
+    data?.summary.unitName,
+    monthlyTrend,
+    priceMasked,
+    t,
+    themeVersion,
+  ]);
 
   const horizontalOption: EChartsOption = useMemo(() => {
     void themeVersion;
@@ -453,6 +527,7 @@ export function SalesAnalyticsPanel({
               },
             ]
           : []),
+        ...(benchmark ? [{ key: 'futures', label: futureLabel }] : []),
       ],
       rows: monthlyTrend.map((m) => ({
         month: m.month,
@@ -460,9 +535,10 @@ export function SalesAnalyticsPanel({
         amount: m.amount ?? '',
         avgUnitPrice: m.avgUnitPrice ?? '',
         groupAvgUnitPrice: m.groupAvgUnitPrice ?? '',
+        futures: benchmark?.monthly[m.month] ?? '',
       })),
     }),
-    [months, monthlyTrend, priceMasked, t],
+    [benchmark, futureLabel, months, monthlyTrend, priceMasked, t],
   );
 
   const horizontalCsv = useMemo(
@@ -591,6 +667,7 @@ export function SalesAnalyticsPanel({
                 <option key={s.id} value={s.id}>
                   {[s.code, s.name, s.specification].filter(Boolean).join(' · ')}
                   {s.unitName ? ` (${s.unitName})` : ''}
+                  {linkedSymbols.get(s.id) ? ' · ' + t('enterprise.salesAnalytics.' + linkedSymbols.get(s.id)) : ''}
                 </option>
               ))}
             </select>
@@ -609,6 +686,21 @@ export function SalesAnalyticsPanel({
                 </option>
               ))}
             </select>
+            {companyPrices && futures.settings && (
+              <FuturesSettings
+                key={subjectId}
+                subjectId={subjectId}
+                settings={futures.settings}
+                onCompare={(id) => {
+                  if (data?.skuOptions.some((s) => s.id === id)) setSkuId(id);
+                }}
+              />
+            )}
+            {companyPrices && futures.error && (
+              <span role='alert' className='text-sm'>
+                {t('enterprise.salesAnalytics.configError')}
+              </span>
+            )}
             {skuId ? (
               <Button
                 type='button'
@@ -748,12 +840,24 @@ export function SalesAnalyticsPanel({
                 </CardTitle>
                 <CardDescription className='text-xs'>
                   {t('enterprise.salesAnalytics.longitudinalDesc')}
+                  {symbol && (
+                    <span className='mt-1 block'>
+                      {futureLabel} ·{' '}
+                      {benchmark
+                        ? t('enterprise.salesAnalytics.quoteSource', {
+                            date: benchmark.lastDate,
+                          })
+                        : t(futures.loading
+                            ? 'enterprise.salesAnalytics.loadingQuotes'
+                            : 'enterprise.salesAnalytics.noQuotes')}
+                    </span>
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <EChartBox
                   option={longitudinalOption}
-                  height={265}
+                  height={benchmark ? 325 : 265}
                   loading={query.isPending}
                   empty={!query.isPending && !hasLongitudinalData}
                   exportFileName={`sales-longitudinal-${months}m`}
