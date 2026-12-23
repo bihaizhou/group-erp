@@ -54,6 +54,9 @@ export function FuturesSettings({
       await client.invalidateQueries({
         queryKey: ['moduleDashboard', 'sales', 'futures', subjectId],
       });
+      await client.invalidateQueries({
+        queryKey: ['moduleDashboard', 'sales', 'price-volume-analytics'],
+      });
       if (symbol) onCompare(sku!.id);
       setOpen(false);
     },

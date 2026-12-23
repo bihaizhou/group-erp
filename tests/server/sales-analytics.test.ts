@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, test as unitTest } from 'vitest';
+import { salesProjectCards } from '../../server/providers/sales-project-cards.js';
 import { monthlyCloses } from '../../server/providers/sales-futures.js';
 import { createAppTest } from '@nocobase/app-testing/server';
 import { createStandaloneServer } from '../../server/standalone.js';
@@ -20,6 +21,32 @@ unitTest(
     expect(() => monthlyCloses('callback([])')).toThrow();
   },
 );
+
+unitTest('product trends respect company scope, priced volumes and confirmed production', () => {
+  const projects = ['a', 'b', 'c'].map(id => ({id, code:id, name:id}));
+  const months = ['2026-01','2026-02'];
+  const base = {orderId:'o',skuId:'s',skuCode:'M',skuName:'S',unitName:'t',month:months[0]};
+  const lines = [
+    {...base,subjectId:'a',qty:2,amount:60},
+    {...base,subjectId:'a',qty:8,amount:null},
+    {...base,subjectId:'a',qty:1,amount:200,skuId:'other'},
+    {...base,subjectId:'b',qty:6,amount:300},
+    {...base,subjectId:'d',qty:50,amount:1},
+  ];
+  const inputs = {
+    production:new Map([['a',new Map([[months[0],{tons:40,output:new Map([['s',4]])}]])]]),
+    links:new Map([['a/s','CU0']]),
+  };
+  const [a,b,c] = salesProjectCards(projects,months,lines,false,inputs);
+  expect(a.products[0].symbol).toBe('CU0');
+  expect(a.products[0].trend[0]).toMatchObject({price:30,amount:60,qty:10,avg:45,perTon:3});
+  expect(a.products[0].trend[1]).toMatchObject({price:null,avg:null,perTon:null});
+  expect(b.products[0].trend[0]).toMatchObject({price:50,avg:45,perTon:null});
+  expect(c.orderCount).toBe(0);
+  expect(salesProjectCards(projects,months,lines,true,inputs)[0]).toMatchObject({
+    amount:null,avgUnitPrice:null,products:[],
+  });
+});
 
 const test = createAppTest({
   createServer: createStandaloneServer,
@@ -54,6 +81,12 @@ async function seedSalesAnalytics(
   database: Parameters<typeof executionFixture>[1],
 ) {
   const f = await executionFixture(testApp, database);
+  for (const id of [f.a.id, f.b.id]) {
+    await database.repository('orgSubjects').updateOne({
+      filter: { id },
+      values: { type: 'company' },
+    });
+  }
   const now = new Date();
   const skuId = String(f.m.sku.id);
   const baseUnitId = String(f.m.each.id);
@@ -332,6 +365,19 @@ test('GET /sales/analytics computes longitudinal price/volume trends, cross-comp
   );
   expect(policyRes.status).toBe(200);
 
+  const maskedCards = await maskedUser.session.fetch(
+    `/sales/analytics?subjectId=${f.a.id}&months=3`,
+  );
+  const maskedProjects = (await maskedCards.json()).data.projectCards;
+  expect(maskedProjects.length).toBeGreaterThan(0);
+  for (const project of maskedProjects) {
+    expect(project.amount).toBeNull();
+    expect(project.avgUnitPrice).toBeNull();
+    for (const month of project.monthly) {
+      expect(month.amount).toBeNull();
+      expect(month.avgUnitPrice).toBeNull();
+    }
+  }
   const maskedRes = await maskedUser.session.fetch(
     `/sales/analytics?subjectId=${f.a.id}&months=3&skuId=${skuId}`,
   );
@@ -377,6 +423,61 @@ test('GET /sales/analytics limits comparisons, filters and group totals to autho
     expect(response.status).toBe(200);
     return (await response.json()).data;
   };
+  await database.repository('orgSubjects').updateOne({
+    filter: { id: other.id },
+    values: { type: 'company' },
+  });
+  const unit = await f.create('/organization/units', {
+    code: 'SALES-PRD', name: 'Production', type: 'department', subjectId: f.a.id,
+  });
+  const now = new Date();
+  const common = {
+    subjectId: f.a.id, unitId: unit.id, createdBy: 'test', updatedBy: 'test',
+    createdAt: now, updatedAt: now,
+  };
+  for (const [shift, status] of [['day', 'confirmed'], ['night', 'draft']]) {
+    const reportId = randomUUID();
+    await database.repository('prdShiftReports').createOne({
+      values: { ...common, id: reportId, shift, reportDate: businessDate('Asia/Shanghai'),
+        status, processedQuantity: '100' },
+    });
+    await database.repository('prdShiftReportMaterials').createOne({
+      values: { ...common, id: randomUUID(), reportId, skuId, role: 'product',
+        quantity: status === 'confirmed' ? '10' : '80' },
+    });
+  }
+  const cards = async (session: typeof f.reviewer.session) => {
+    const res = await session.fetch(`/sales/analytics?months=3&subjectId=${f.a.id}`);
+    expect(res.status).toBe(200);
+    return (await res.json()).data.projectCards as {
+      id: string;
+      products: { trend: { avg: number | null; perTon: number | null }[] }[];
+      monthly: { orderCount: number; amount: number | null }[];
+    }[];
+  };
+  const single = await cards(f.reviewer.session);
+  expect(single).toMatchObject([
+    { id: f.a.id, orderCount: 2, amount: 134000, avgUnitPrice: 536 },
+  ]);
+  expect(single[0].monthly).toMatchObject([
+    { orderCount: 0, amount: null },
+    { orderCount: 1, amount: 50000 },
+    { orderCount: 1, amount: 84000 },
+  ]);
+  expect(single[0].products[0].trend[2]).toMatchObject({avg:560, perTon:null});
+  const multiple = await cards(f.agent.session);
+  expect(multiple).toHaveLength(2);
+  expect(multiple.find((item) => item.id === f.b.id)).toMatchObject({
+    orderCount: 1, amount: 150000, avgUnitPrice: 600,
+  });
+  const adminCards = await cards(f.admin);
+  expect(adminCards.find(item => item.id === f.a.id)?.products[0].trend[2])
+    .toMatchObject({avg:585, perTon:56});
+  const ops = await f.admin.fetch('/sales/analytics?scope=company&months=3');
+  expect((await ops.json()).data.projectCards).toHaveLength(adminCards.length);
+  expect(adminCards.find((item) => item.id === other.id)).toMatchObject({
+    orderCount: 0, amount: null, avgUnitPrice: null,
+  });
   const restricted = await company(f.reviewer.session, f.a.id);
   expect(restricted.canCompareAllCompanies).toBe(false);
   expect(restricted.companyComparison).toHaveLength(1);

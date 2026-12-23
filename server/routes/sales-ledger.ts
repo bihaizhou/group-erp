@@ -38,6 +38,7 @@ import {
 } from '../providers/field-access.js';
 import { businessDate } from '../providers/business-date.js';
 import { randomUUID } from 'node:crypto';
+import { loadProjectInputs, salesProjectCards } from '../providers/sales-project-cards.js';
 import { symbols, futuresQuotes } from '../providers/sales-futures.js';
 import {
   executionCompany,
@@ -389,8 +390,11 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         const findAll = async (
           collection: string,
           filter?: Record<string, unknown>,
+          restrictToSales = false,
         ): Promise<Record<string, unknown>[]> => {
-          const repo = analyticsRepo(collection);
+          const repo = restrictToSales
+            ? executionRepo(conn, collection, policies(c))
+            : analyticsRepo(collection);
           const rows: Record<string, unknown>[] = [];
           const chunk = 500;
           for (let offset = 0; offset < 20_000; offset += chunk) {
@@ -1009,8 +1013,38 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
             };
           });
 
+        // Cards lead to order pages. Broader financial/operational benchmark
+        // permissions must not turn into additional sales company choices.
+        const showCards = query.scope !== 'group' && !query.skuId &&
+          !query.customerId && query.metricMode === 'ordered';
+        const projects = showCards
+          ? (readAll ? await findAll('orgSubjects', { status: 'active' }, true) : scopedCompanies)
+              .filter(co => co.type === 'company' && accessibleCompanyIds.has(textOf(co.id)))
+              .map(co => ({id: textOf(co.id), name: textOf(co.name), code: textOf(co.code)}))
+          : [];
+
+        const projectIds = projects.map(project=>project.id);
+        let productionIds:string[]=[];
+        if(projectIds.length && !priceMasked) {
+          const [prodAll,prodRead,opsRead,prodFields,shiftFields,opsFields] = await Promise.all([
+            c.get('authz').can({resource:{type:'settings',id:'production'},action:'readAll'}),
+            c.get('authz').can({resource:{type:'settings',id:'production'},action:'read'}),
+            c.get('authz').can({resource:{type:'settings',id:'operations'},action:'read'}),
+            pageFieldPoliciesFor(database,userPrincipal,'production-report'),
+            pageFieldPoliciesFor(database,userPrincipal,'production-shift-reports'),
+            pageFieldPoliciesFor(database,userPrincipal,'operations-overview'),
+          ]);
+          const quantitiesVisible=accessFor(prodFields,'production.report.material','quantity')!=='hidden'
+            && accessFor(shiftFields,'production.shiftReport','processedQuantity')!=='hidden'
+            && ['processed','metal','sand'].every(key=>accessFor(opsFields,'operations.overview',key)!=='hidden');
+          if(quantitiesVisible && (superAdmin||prodRead||opsRead)){
+            productionIds = projectIds.filter(id=>superAdmin||prodAll||opsReadAll||id===ownCompany);
+          }
+        }
+        const inputs = await loadProjectInputs(conn,priceMasked?[]:projectIds,productionIds,monthKeys[0]+'-01',todayBiz);
         return c.json({
           data: {
+            projectCards: showCards ? salesProjectCards(projects,monthKeys,normLines,priceMasked,inputs) : [],
             months: query.months,
             scope: effectiveScope,
             subjectId: effectiveSubjectId,

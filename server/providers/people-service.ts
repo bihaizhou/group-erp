@@ -1461,7 +1461,7 @@ export class PeopleService {
    * Active employments whose contract ends within the reminder window, oldest
    * first. Contracts without an end date (open-ended) never appear.
    */
-  async contractExpiries(days: number, policies: PeoplePolicies) {
+  async contractExpiries(days: number, policies: PeoplePolicies, subjectId?: string) {
     const c = this.db.connection(),
       today = this.businessDate(),
       horizon = new Date(`${today}T00:00:00Z`);
@@ -1470,6 +1470,7 @@ export class PeopleService {
       day = (value: string) =>
         Math.floor(Date.parse(`${value}T00:00:00Z`) / 86_400_000);
     const rows = await this.repo(c, 'employments', policies).findMany({
+      ...(subjectId ? { filter: { subjectId } } : {}),
       limit: 5000,
     });
     const items = rows

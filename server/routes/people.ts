@@ -957,6 +957,7 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         'query',
         z.object({
           days: z.coerce.number().int().min(1).max(365).default(90),
+          subjectId: z.string().uuid().optional(),
           page: z.coerce.number().int().min(1).max(100000).optional(),
           pageSize: z.coerce.number().int().min(1).max(100).optional(),
         }),
@@ -965,6 +966,7 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         const result = await service.contractExpiries(
           c.req.valid('query').days,
           c.get('peoplePolicies'),
+          c.req.valid('query').subjectId,
         );
         return c.json({
           data: result.items,

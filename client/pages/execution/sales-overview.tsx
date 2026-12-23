@@ -19,6 +19,8 @@ import {
 } from '#components/module-dashboard/index';
 import { TableCell, TableRow } from '#components/ui/table';
 import { SalesOverviewCharts } from '#components/module-charts';
+import { useCurrentCompany } from '../../company/use-company-scope.js';
+import { SalesProjectCards } from './sales-project-cards.js';
 import { SalesAnalyticsPanel } from './sales-analytics-panel.js';
 
 type OrderRow = {
@@ -33,6 +35,7 @@ export default function SalesOverviewPage() {
   const { t, i18n } = useTranslation();
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
+  const current = useCurrentCompany();
   const { refresh, busy } = useDashboardRefresh();
   const orders = useCan({
     resource: { type: 'composite', id: 'sales.orders' },
@@ -91,6 +94,18 @@ export default function SalesOverviewPage() {
         description={t('dashboard.sales.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
+      {orders.can && <SalesProjectCards subjectId={subjectId} />}
+      <h2
+        id='sales-company-detail'
+        className='scroll-mt-20 text-base font-semibold'
+      >
+        {t('dashboard.sales.projects.detail', {
+          name:
+            current?.name ||
+            current?.code ||
+            t('dashboard.sales.projects.current'),
+        })}
+      </h2>
       <DashboardMetricGrid>
         {orders.can ? (
           <DashboardMetric
@@ -129,7 +144,15 @@ export default function SalesOverviewPage() {
           />
         ) : null}
       </DashboardMetricGrid>
-      <SalesAnalyticsPanel subjectId={subjectId} enabled={orders.can} />
+      <SalesAnalyticsPanel
+        key={JSON.stringify([
+          subjectId,
+          params.get('skuId'),
+          params.get('customerId'),
+        ])}
+        subjectId={subjectId}
+        enabled={orders.can}
+      />
       <SalesOverviewCharts subjectId={subjectId} canOrders={orders.can} />
       {orders.can ? (
         <DashboardTableCard

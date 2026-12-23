@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router';
+import { usePeopleOptions } from './hooks.js';
+import { PeopleSelect } from './controls.js';
+import type { Kind } from './model.js';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import {
@@ -51,6 +55,32 @@ type ContractRow = {
   daysLeft: number;
 };
 
+function ProjectFilter({ kind }: { kind: Kind }) {
+  const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const options = usePeopleOptions(kind);
+  return (
+    <div className='w-full sm:w-56'>
+      <PeopleSelect
+        label={t('people.fields.subjectId')}
+        value={params.get('subjectId') ?? ''}
+        onChange={(id) => {
+          const next = new URLSearchParams(params);
+          if (id) next.set('subjectId', id);
+          else next.delete('subjectId');
+          setParams(next, { replace: true });
+        }}
+        items={[
+          { value: '', label: t('people.allCompanies') },
+          ...(options.data?.data.orgSubjects?.rows ?? []).map(v => ({
+            value: v.id, label: v.name,
+          })),
+        ]}
+      />
+    </div>
+  );
+}
+
 export default function PersonnelOverviewPage() {
   const { t, i18n } = useTranslation();
   const { refresh, busy } = useDashboardRefresh();
@@ -71,53 +101,63 @@ export default function PersonnelOverviewPage() {
     action: 'read',
   });
 
+  const [params] = useSearchParams();
+  const subjectId = params.get('subjectId');
+  const scope: Record<string, string> = subjectId ? { subjectId } : {};
+  const detail = (path: string) =>
+    subjectId
+      ? path + (path.includes('?') ? '&' : '?') + 'subjectId=' + encodeURIComponent(subjectId)
+      : path;
+  const filterKind = employees.can ? 'employees' : employments.can ? 'employments'
+    : assignments.can ? 'assignments' : changes.can ? 'changes' : null;
+
   const activeEmployees = useDashboardCount(
     'people',
     'activeEmployees',
     'people/employees',
-    { status: 'active' },
+    { ...scope, status: 'active' },
     employees.can,
   );
   const pendingChanges = useDashboardCount(
     'people',
     'pendingChanges',
     'people/changes',
-    { status: 'pending' },
+    { ...scope, status: 'pending' },
     changes.can,
   );
   const employmentCount = useDashboardCount(
     'people',
     'employments',
     'people/employments',
-    {},
+    scope,
     employments.can,
   );
   const assignmentCount = useDashboardCount(
     'people',
     'assignments',
     'people/assignments',
-    {},
+    scope,
     assignments.can,
   );
   const recentContracts = useDashboardList<ContractRow>(
     'people',
     'recentContracts',
     'people/contract-expiries',
-    { days: 90 },
+    { ...scope, days: 90 },
     employments.can,
   );
   const recentEmployees = useDashboardList<EmployeeRow>(
     'people',
     'recentEmployees',
     'people/employees',
-    {},
+    scope,
     employees.can,
   );
   const recentChanges = useDashboardList<ChangeRow>(
     'people',
     'recentChanges',
     'people/changes',
-    {},
+    scope,
     changes.can,
   );
 
@@ -128,6 +168,7 @@ export default function PersonnelOverviewPage() {
         description={t('dashboard.people.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
+      {filterKind && <ProjectFilter kind={filterKind} />}
       <DashboardMetricGrid className='grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5'>
         {employees.can ? (
           <DashboardMetric
@@ -135,7 +176,7 @@ export default function PersonnelOverviewPage() {
             value={activeEmployees.data}
             isLoading={activeEmployees.isLoading}
             icon={Contact}
-            to='/functions/personnel/employees?status=active'
+            to={detail('/functions/personnel/employees?status=active')}
           />
         ) : null}
         {changes.can ? (
@@ -144,7 +185,7 @@ export default function PersonnelOverviewPage() {
             value={pendingChanges.data}
             isLoading={pendingChanges.isLoading}
             icon={ArrowLeftRight}
-            to='/functions/personnel/changes?status=pending'
+            to={detail('/functions/personnel/changes?status=pending')}
           />
         ) : null}
         {employments.can ? (
@@ -153,7 +194,7 @@ export default function PersonnelOverviewPage() {
             value={employmentCount.data}
             isLoading={employmentCount.isLoading}
             icon={FileUser}
-            to='/functions/personnel/employments'
+            to={detail('/functions/personnel/employments')}
           />
         ) : null}
         {assignments.can ? (
@@ -162,7 +203,7 @@ export default function PersonnelOverviewPage() {
             value={assignmentCount.data}
             isLoading={assignmentCount.isLoading}
             icon={BriefcaseBusiness}
-            to='/functions/personnel/assignments'
+            to={detail('/functions/personnel/assignments')}
           />
         ) : null}
         {employments.can ? (
@@ -171,12 +212,13 @@ export default function PersonnelOverviewPage() {
             value={recentContracts.total}
             isLoading={recentContracts.isLoading}
             icon={CalendarClock}
-            to='/functions/personnel/employments'
+            to={detail('/functions/personnel/employments')}
           />
         ) : null}
       </DashboardMetricGrid>
       {employments.can ? (
         <PersonnelContractChart
+          detailUrl={detail('/functions/personnel/employments')}
           contracts={recentContracts.data ?? []}
           loading={recentContracts.isLoading}
         />
@@ -195,7 +237,7 @@ export default function PersonnelOverviewPage() {
           onRetry={() => void recentContracts.refetch()}
           isEmpty={recentContracts.data?.length === 0}
           footer={
-            <DashboardViewAll to='/functions/personnel/employments'>
+            <DashboardViewAll to={detail('/functions/personnel/employments')}>
               {t('dashboard.viewAll')}
             </DashboardViewAll>
           }
@@ -240,7 +282,7 @@ export default function PersonnelOverviewPage() {
             onRetry={() => void recentEmployees.refetch()}
             isEmpty={recentEmployees.data?.length === 0}
             footer={
-              <DashboardViewAll to='/functions/personnel/employees'>
+              <DashboardViewAll to={detail('/functions/personnel/employees')}>
                 {t('dashboard.viewAll')}
               </DashboardViewAll>
             }
@@ -274,7 +316,7 @@ export default function PersonnelOverviewPage() {
             onRetry={() => void recentChanges.refetch()}
             isEmpty={recentChanges.data?.length === 0}
             footer={
-              <DashboardViewAll to='/functions/personnel/changes'>
+              <DashboardViewAll to={detail('/functions/personnel/changes')}>
                 {t('dashboard.viewAll')}
               </DashboardViewAll>
             }
@@ -302,7 +344,7 @@ export default function PersonnelOverviewPage() {
             ? [
                 {
                   label: t('dashboard.people.todo.employees'),
-                  to: '/functions/personnel/employees',
+                  to: detail('/functions/personnel/employees'),
                   icon: Contact,
                   count: activeEmployees.data,
                 },
@@ -312,7 +354,7 @@ export default function PersonnelOverviewPage() {
             ? [
                 {
                   label: t('dashboard.people.todo.pending'),
-                  to: '/functions/personnel/changes?status=pending',
+                  to: detail('/functions/personnel/changes?status=pending'),
                   icon: ArrowLeftRight,
                   count: pendingChanges.data,
                 },
@@ -322,7 +364,7 @@ export default function PersonnelOverviewPage() {
             ? [
                 {
                   label: t('dashboard.people.todo.employments'),
-                  to: '/functions/personnel/employments',
+                  to: detail('/functions/personnel/employments'),
                   icon: FileUser,
                 },
               ]
@@ -331,7 +373,7 @@ export default function PersonnelOverviewPage() {
             ? [
                 {
                   label: t('dashboard.people.todo.assignments'),
-                  to: '/functions/personnel/assignments',
+                  to: detail('/functions/personnel/assignments'),
                   icon: BriefcaseBusiness,
                 },
               ]

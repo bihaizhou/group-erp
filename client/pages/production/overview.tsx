@@ -109,6 +109,8 @@ export default function ProductionOverviewPage() {
     pageFields.visible('production.overview', field);
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
+  const productionLink = (page: string) =>
+    `/functions/production/${page}?subjectId=${encodeURIComponent(subjectId)}`;
   const { refresh, busy } = useDashboardRefresh();
   const [selectedUnitId, setSelectedUnitId] = useState('');
   const setup = useQuery({
@@ -279,7 +281,7 @@ export default function ProductionOverviewPage() {
             isEmpty={recentReports.data?.length === 0}
             footer={
               canShiftReports.can ? (
-                <DashboardViewAll to='/functions/production/shift-reports'>
+                <DashboardViewAll to={productionLink('shift-reports')}>
                   {t('dashboard.viewAll')}
                 </DashboardViewAll>
               ) : undefined
@@ -313,7 +315,7 @@ export default function ProductionOverviewPage() {
                 ? [
                     {
                       label: t('dashboard.production.todo.report'),
-                      to: '/functions/production/report',
+                      to: productionLink('report'),
                       icon: ClipboardCheck,
                     },
                   ]
@@ -322,7 +324,7 @@ export default function ProductionOverviewPage() {
                 ? [
                     {
                       label: t('production.shiftReports'),
-                      to: '/functions/production/shift-reports',
+                      to: productionLink('shift-reports'),
                       icon: FileText,
                     },
                   ]
@@ -331,7 +333,7 @@ export default function ProductionOverviewPage() {
                 ? [
                     {
                       label: t('dashboard.production.todo.schedules'),
-                      to: '/functions/production/schedules',
+                      to: productionLink('schedules'),
                       icon: CalendarDays,
                     },
                   ]
@@ -340,7 +342,7 @@ export default function ProductionOverviewPage() {
                 ? [
                     {
                       label: t('production.setup'),
-                      to: '/functions/production/setup',
+                      to: productionLink('setup'),
                       icon: Settings2,
                     },
                   ]

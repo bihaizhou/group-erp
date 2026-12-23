@@ -1112,9 +1112,11 @@ export function PeopleCompanyHeadcountChart({
 
 /** Personnel Overview: Contract Expiry Horizon Histogram */
 export function PersonnelContractChart({
+  detailUrl,
   contracts,
   loading = false,
 }: {
+  detailUrl: string;
   contracts: { daysLeft: number }[];
   loading?: boolean;
 }) {
@@ -1190,7 +1192,7 @@ export function PersonnelContractChart({
           height={210}
           loading={loading}
           exportFileName='personnel-contract-expiry'
-          onItemClick={() => void navigate('/functions/personnel/employments')}
+          onItemClick={() => void navigate(detailUrl)}
         />
       </CardContent>
     </Card>

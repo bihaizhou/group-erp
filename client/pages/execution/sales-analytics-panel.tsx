@@ -2,9 +2,8 @@ import { FuturesSettings } from './sales-futures.js';
 import { useSalesFutures } from './use-sales-futures.js';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useApiClient } from '@nocobase/app-client';
+import { useSalesAnalytics } from './use-sales-analytics.js';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useQuery } from '@tanstack/react-query';
 import type { EChartsOption } from 'echarts';
 import {
   Building2,
@@ -35,91 +34,6 @@ import { StatusBadge } from '#components/status-badge';
 import { nativeSelectClass } from '#components/native-controls';
 import { EChartBox } from '#components/echart-box';
 import { resolveChartTokens, useChartThemeVersion } from '#lib/chart-tokens';
-
-interface SalesAnalyticsResponse {
-  months: number;
-  scope: 'company' | 'group';
-  subjectId: string | null;
-  metricMode: 'ordered' | 'shipped';
-  priceMasked: boolean;
-  canCompareAllCompanies: boolean;
-  selectedSku: {
-    id: string;
-    code: string;
-    name: string;
-    unitName: string;
-  } | null;
-  skuOptions: {
-    id: string;
-    code: string;
-    name: string;
-    specification: string;
-    unitName: string;
-    totalQty: number;
-    orderCount: number;
-  }[];
-  customerOptions: {
-    id: string;
-    name: string;
-    orderCount: number;
-  }[];
-  summary: {
-    totalQty: number;
-    prevPeriodQty: number;
-    qtyChangePct: number | null;
-    totalAmount: number | null;
-    prevPeriodAmount: number | null;
-    amountChangePct: number | null;
-    avgUnitPrice: number | null;
-    prevAvgUnitPrice: number | null;
-    priceChangePct: number | null;
-    minUnitPrice: number | null;
-    maxUnitPrice: number | null;
-    orderCount: number;
-    groupAvgUnitPrice: number | null;
-    vsGroupPricePct: number | null;
-    unitName: string;
-  };
-  monthlyTrend: {
-    month: string;
-    quantity: number;
-    amount: number | null;
-    avgUnitPrice: number | null;
-    minUnitPrice: number | null;
-    maxUnitPrice: number | null;
-    orderCount: number;
-    groupAvgUnitPrice: number | null;
-  }[];
-  companyComparison: {
-    subjectId: string;
-    companyName: string;
-    isCurrentCompany: boolean;
-    canDrillDown: boolean;
-    orderCount: number;
-    quantity: number;
-    amount: number | null;
-    avgUnitPrice: number | null;
-    minUnitPrice: number | null;
-    maxUnitPrice: number | null;
-    vsGroupPriceDiff: number | null;
-    vsGroupPricePct: number | null;
-    shareOfGroupQtyPct: number;
-  }[];
-  skuBreakdown: {
-    skuId: string;
-    skuCode: string;
-    skuName: string;
-    unitName: string;
-    quantity: number;
-    amount: number | null;
-    avgUnitPrice: number | null;
-    groupAvgUnitPrice: number | null;
-    vsGroupPricePct: number | null;
-    orderCount: number;
-    latestUnitPrice: number | null;
-    priceTrendPct: number | null;
-  }[];
-}
 
 function DeltaBadge({
   pct,
@@ -162,7 +76,6 @@ export function SalesAnalyticsPanel({
   enabled?: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const api = useApiClient();
   const navigate = useNavigate();
   const [urlParams] = useSearchParams();
   const themeVersion = useChartThemeVersion();
@@ -177,36 +90,9 @@ export function SalesAnalyticsPanel({
     () => urlParams.get('customerId') ?? '',
   );
 
-  const query = useQuery({
-    retry: false,
-    staleTime: 60_000,
-    enabled: enabled && Boolean(subjectId),
-    queryKey: [
-      'moduleDashboard',
-      'sales',
-      'price-volume-analytics',
-      subjectId,
-      groupMode ? 'group' : 'company',
-      months,
-      metricMode,
-      skuId,
-      customerId,
-    ],
-    queryFn: ({ signal }) =>
-      api.request<{ data: SalesAnalyticsResponse }>({
-        path: 'sales/analytics',
-        query: {
-          ...(subjectId ? { subjectId } : {}),
-          scope: groupMode ? 'group' : 'company',
-          months,
-          metricMode,
-          ...(skuId ? { skuId } : {}),
-          ...(customerId ? { customerId } : {}),
-        },
-        signal,
-      }),
-  });
-
+  const query = useSalesAnalytics(
+    subjectId, enabled, months, metricMode, groupMode, skuId, customerId,
+  );
   const data = query.data?.data;
   const priceMasked = data?.priceMasked ?? false;
   const companyPrices =

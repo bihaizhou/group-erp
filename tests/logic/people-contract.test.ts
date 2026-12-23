@@ -107,9 +107,9 @@ test('reminds on contracts that end soon and records a new end date', async ({
     .findOne({ filter: { personId: employee.id } });
   expect(employment?.data).toMatchObject({ contractEnd: day(30) });
 
-  const expiries = async (days: number) => {
+  const expiries = async (days: number, subjectId?: string) => {
     const response = await admin.fetch(
-      `/people/contract-expiries?days=${days}`,
+      `/people/contract-expiries?days=${days}${subjectId ? '&subjectId=' + subjectId : ''}`,
     );
     expect(response.status).toBe(200);
     return (await response.json()) as {
@@ -119,6 +119,8 @@ test('reminds on contracts that end soon and records a new end date', async ({
   };
   const soon = await expiries(90);
   expect(soon.meta.total).toBe(1);
+  expect((await expiries(90, subject.id)).meta.total).toBe(1);
+  expect((await expiries(90, randomUUID())).meta.total).toBe(0);
   expect(soon.data[0]).toMatchObject({
     id: employment!.id,
     contractEnd: day(30),

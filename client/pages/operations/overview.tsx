@@ -3,6 +3,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SalesProjectCards } from '../execution/sales-project-cards.js';
 import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
@@ -1563,14 +1564,18 @@ export default function OperationsOverviewPage() {
     pageFields.visible('operations.overview', field);
   const [params, setParams] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
-  const [view, setView] = useState<'summary' | 'companies'>('summary');
+  const salesPage = useCan({ resource: {type:'page',id:'sales-overview'},action:'access' });
+  const salesOrders = useCan({ resource: {type:'composite',id:'sales.orders'},action:'read' });
+  const canCompareSales = salesPage.can && salesOrders.can && showField('salesOpen');
+  const [view, setView] = useState<'summary' | 'companies' | 'sales'>('summary');
   const [drilledFromCards, setDrilledFromCards] = useState(false);
   const todayStr = businessDate();
   const yesterdayStr = shiftDate(todayStr, -1);
   const [date, setDate] = useState(() => todayStr);
-  const overview = useQuery({
+  const overview = useQuery<{ data: OperationsOverview }>({
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      query?.queryKey[1] === subjectId ? previous : undefined,
     queryKey: ['operations-overview', subjectId, date],
     queryFn: ({ signal }) =>
       api.request<{ data: OperationsOverview }>({
@@ -1614,6 +1619,7 @@ export default function OperationsOverviewPage() {
     void overview.refetch();
     void queryClient.invalidateQueries({ queryKey: ['slag-trends'] });
     if (view === 'companies') void companies.refetch();
+    if (view === 'sales') void queryClient.invalidateQueries({queryKey:['moduleDashboard','sales']});
   };
   const selectCompany = (id: string) => {
     setParams(
@@ -1652,11 +1658,11 @@ export default function OperationsOverviewPage() {
         className='gap-4'
         value={view}
         onValueChange={(value) =>
-          setView(value === 'companies' ? 'companies' : 'summary')
+          setView(value === 'sales' ? 'sales' : value === 'companies' ? 'companies' : 'summary')
         }
       >
         <div className='flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'>
-          <div className='flex flex-wrap items-center gap-2'>
+          {view !== 'sales' && <div className='flex flex-wrap items-center gap-2'>
             <div className='w-full sm:w-40'>
               <DatePicker
                 value={date}
@@ -1684,7 +1690,7 @@ export default function OperationsOverviewPage() {
                 {t('operations.today')}
               </Button>
             </div>
-          </div>
+          </div>}
           <TabsList
             className='w-full sm:w-fit'
             aria-label={t('operations.viewLabel')}
@@ -1695,9 +1701,13 @@ export default function OperationsOverviewPage() {
             <TabsTrigger value='companies'>
               {t('operations.viewCompanies')}
             </TabsTrigger>
+            {canCompareSales && <TabsTrigger value='sales'>{t('dashboard.sales.projects.operations')}</TabsTrigger>}
           </TabsList>
         </div>
 
+        {canCompareSales && <TabsContent value='sales'>
+          {view==='sales' && <SalesProjectCards subjectId={subjectId} compact/>}
+        </TabsContent>}
         <TabsContent value='summary' className='space-y-4'>
           {drilledFromCards && overview.data?.data.subjectName ? (
             <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-sm'>
@@ -1752,7 +1762,7 @@ export default function OperationsOverviewPage() {
           )}
         </TabsContent>
       </Tabs>
-      {hasLoadedView || truncated ? (
+      {view !== 'sales' && (hasLoadedView || truncated) ? (
         <DataNote truncated={truncated} scoped={scoped} />
       ) : null}
     </PageContainer>

@@ -1380,7 +1380,7 @@ export function FinanceOverviewPage(): ReactElement {
         onOpenChange={setTrendOpen}
       >
         <CollapsibleTrigger render={<Button variant='outline'/>}>{t('handoff.trend')}</CollapsibleTrigger>
-        <CollapsibleContent><FinanceExecutiveAnalytics subjectId={subjectId} /></CollapsibleContent>
+        <CollapsibleContent><FinanceExecutiveAnalytics key={subjectId} subjectId={subjectId} /></CollapsibleContent>
       </Collapsible>
 
       <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>

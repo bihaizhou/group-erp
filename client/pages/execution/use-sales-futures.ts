@@ -1,3 +1,4 @@
+import { useReadIdentity } from '#hooks/use-read-identity';
 import { useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
 
@@ -17,9 +18,10 @@ export function useSalesFutures(
   enabled: boolean,
 ) {
   const api = useApiClient();
+  const { identity, ready } = useReadIdentity();
   const config = useQuery({
-    queryKey: ['moduleDashboard', 'sales', 'futures', subjectId],
-    enabled,
+    queryKey: ['moduleDashboard', 'sales', 'futures', subjectId, identity],
+    enabled: enabled && ready,
     queryFn: ({ signal }) =>
       api.request<{ data: Config }>({
         path: 'sales/futures',
