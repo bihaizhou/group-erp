@@ -1,3 +1,4 @@
+import { useProjectNames } from '../../company/company-labels.js';
 import { useQueries } from '@tanstack/react-query';
 import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -19,6 +20,7 @@ export function ProjectPriceChart({
   compact?: boolean;
 }) {
   const api = useApiClient();
+  const projectNames = useProjectNames();
   const { t, i18n } = useTranslation();
   useChartThemeVersion();
   const tokens = resolveChartTokens();
@@ -33,7 +35,7 @@ export function ProjectPriceChart({
     const repeated = projects.some((p) => p.id !== co.id && p.name === co.name);
     const name =
       repeated && co.name ? co.name + ' (' + co.code + ')' : co.name || co.code;
-    return [{ name, sku }];
+    return [{ name, sku, caption: projectNames.get(co.id) }];
   });
   const first = rows[0]?.sku;
   const overlay = metric === 'price' && view.futures;
@@ -71,6 +73,14 @@ export function ProjectPriceChart({
       : metric === 'qty'
         ? [t(k + 'qty'), first.unit].join(' ')
         : t(k + 'metric_' + metric);
+  // The full series key is also the CSV column. Only shorten display text.
+  const labels = new Map(
+    compact
+      ? []
+      : rows.flatMap(({ name, caption }) =>
+          caption ? [[name + ' · ' + label, caption] as const] : [],
+        ),
+  );
   const lines: LineSeriesOption[] = [];
   const dataRows: (number | null)[][] = [];
   const add = (
@@ -166,7 +176,14 @@ export function ProjectPriceChart({
         ),
       ].map((l) => String(l.name)),
       formatter: (name: string) =>
-        name.endsWith(' · ' + label) ? name.slice(0, -label.length - 3) : name,
+        labels.get(name)?.label ??
+        (name.endsWith(' · ' + label)
+          ? name.slice(0, -label.length - 3)
+          : name),
+      tooltip: {
+        show: labels.size > 0,
+        formatter: ({ name }) => labels.get(name)?.full || name,
+      },
       bottom: 0,
       textStyle: { fontSize: 11, color: tokens.mutedColor },
     },
@@ -262,8 +279,12 @@ export function ProjectPriceChart({
                     key={String(line.name)}
                     className='border-b last:border-0'
                   >
-                    <th className='p-2 text-left font-medium'>
-                      {String(line.name)}
+                    <th
+                      className='p-2 text-left font-medium'
+                      title={labels.get(String(line.name))?.full}
+                    >
+                      {labels.get(String(line.name))?.label ??
+                        String(line.name)}
                     </th>
                     {dataRows[index].map((value, i) => (
                       <td key={months[i]} className='p-2'>

@@ -16,7 +16,7 @@ export function DashboardBanner({
   actions,
 }: {
   title: string;
-  scope?: string;
+  scope?: ReactNode;
   metrics: BannerMetric[];
   actions: ReactNode;
 }) {

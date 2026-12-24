@@ -5,7 +5,8 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentCompany } from '../../company/use-company-scope.js';
 import { useReadIdentity } from '#hooks/use-read-identity';
-import { nativeSelectClass } from '#components/native-controls';
+import { useProjectNames } from '../../company/company-labels.js';
+import { CompanyName, CompanySelect } from '../../company/company-names.js';
 import { ProductBoard, ProjectProducts } from './product-board.js';
 import type { Horizon, PerformanceReport } from '../../../shared/operations.js';
 import {
@@ -331,9 +332,7 @@ function RiskCard({
         .slice(0, 3)
         .map((e) => ({
           ...e,
-          company: !data.subjectId
-            ? projects.find((p) => p.id === e.subjectId)?.name
-            : undefined,
+          companyId: !data.subjectId ? e.subjectId : undefined,
           to: withSubject('/functions/operations/issues', e.subjectId),
         }));
     },
@@ -524,8 +523,7 @@ function UnitOutputCard({
   canOpenShiftReports: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const projects = useCurrentCompany()?.projects ?? [];
-  const names = new Map(projects.map((c) => [c.id, c.name || c.code]));
+  const names = useProjectNames();
   const units = data.units
     .filter((unit) => unit.reports > 0)
     .sort((a, b) => Number(b.processed) - Number(a.processed))
@@ -573,7 +571,7 @@ function UnitOutputCard({
                         unit.subjectId &&
                         names.get(unit.subjectId) && (
                           <span className='mr-2 text-xs text-muted-foreground'>
-                            {names.get(unit.subjectId)}
+                            <CompanyName caption={names.get(unit.subjectId)} />
                           </span>
                         )}
                       {unit.unitName}
@@ -993,6 +991,7 @@ function CompanyComparison({
   const { t, i18n } = useTranslation();
   const language = i18n.language;
   const snapshot = useProductSnapshot(date);
+  const names = useProjectNames();
   const items = projectRows(data, subjectId);
   const [group, setGroup] = useState<CardGroup>('outputMetrics');
   const groups = new Set(
@@ -1087,8 +1086,11 @@ function CompanyComparison({
                 (item.hse?.incidentsOpen ?? 0);
               const overdueRisks =
                 item.issues.overdue + (item.hse?.hazardsOverdue ?? 0);
+              const caption = names.get(item.subjectId ?? '');
               const companyName =
-                item.subjectName ?? t('operations.allCompanies');
+                caption?.label ||
+                item.subjectName ||
+                t('operations.allCompanies');
 
               const primaryCells: ReactNode[] = [];
               if (item.production !== null && showField('processed')) {
@@ -1212,10 +1214,13 @@ function CompanyComparison({
                       </span>
                       <div className='min-w-0'>
                         <h3 className='truncate text-base font-semibold tracking-tight transition-colors group-hover:text-primary'>
-                          {companyName}
+                          <CompanyName
+                            caption={caption}
+                            fallback={companyName}
+                          />
                         </h3>
                         <div className='mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
-                          {item.subjectCode ? (
+                          {!caption && item.subjectCode ? (
                             <span className='font-mono'>
                               {item.subjectCode}
                             </span>
@@ -1370,6 +1375,7 @@ export default function OperationsOverviewPage() {
   const { identity } = useReadIdentity();
   const current = useCurrentCompany();
   const projects = current?.projects ?? [];
+  const names = useProjectNames();
   const canOpenShifts = useCan({
     resource: { type: 'page', id: 'production-shift-reports' },
     action: 'access',
@@ -1608,9 +1614,16 @@ export default function OperationsOverviewPage() {
       },
     );
   }
-  const scope = subjectId
-    ? current?.name || current?.code || overview.data?.data.subjectName
-    : t('operations.allProjects');
+  const scope = subjectId ? (
+    <CompanyName
+      caption={names.get(subjectId)}
+      fallback={
+        current?.name || current?.code || overview.data?.data.subjectName
+      }
+    />
+  ) : (
+    t('operations.allProjects')
+  );
   return (
     <PageContainer
       className='performance-board space-y-4'
@@ -1618,7 +1631,11 @@ export default function OperationsOverviewPage() {
     >
       <DashboardBanner
         title={t('operations.overview')}
-        scope={[scope, date].filter(Boolean).join(' · ')}
+        scope={
+          <>
+            {scope} · {date}
+          </>
+        }
         metrics={report ? [] : metrics}
         actions={
           <div className='flex flex-wrap items-center gap-2'>
@@ -1666,38 +1683,27 @@ export default function OperationsOverviewPage() {
         <div className='board-controls flex flex-wrap items-center justify-between gap-3'>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
             {projects.length > 0 && (
-              <label className='board-project inline-flex max-w-full items-center gap-2 text-sm font-medium'>
+              <div className='board-project inline-flex min-w-0 max-w-full items-center gap-2 text-sm font-medium'>
                 <Building2 className='size-4 shrink-0 text-muted-foreground' />
                 <span className='shrink-0'>
                   {t('operations.board.company')}
                 </span>
-                <select
-                  className={cn(
-                    nativeSelectClass,
-                    'w-auto max-w-64 bg-card font-medium',
-                  )}
-                  aria-label={t('operations.board.company')}
+                <CompanySelect
+                  label={t('operations.board.company')}
                   value={subjectId}
-                  onChange={(e) => {
+                  items={projects}
+                  allLabel={
+                    projects.length > 1
+                      ? t('operations.allProjects')
+                      : undefined
+                  }
+                  onChange={(id) => {
                     setReturnScope(null);
-                    setPicked(
-                      view === 'companies' && e.target.value
-                        ? [e.target.value]
-                        : [],
-                    );
-                    switchProject(e.target.value);
+                    setPicked(view === 'companies' && id ? [id] : []);
+                    switchProject(id);
                   }}
-                >
-                  {projects.length > 1 && (
-                    <option value=''>{t('operations.allProjects')}</option>
-                  )}
-                  {projects.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name || c.code}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
             )}
             <>
               <div className='ops-date w-full sm:w-40'>

@@ -36,6 +36,7 @@ export type Item = {
   active: boolean;
 };
 export type Company = {
+  shortName?: string;
   id: string;
   code: string;
   name: string;

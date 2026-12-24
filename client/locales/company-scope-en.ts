@@ -2,6 +2,7 @@ export const companyScope = {
   label: 'Company',
   chooseReference: 'Select a company',
   currentSelection: 'Current selection',
+  searchCompany: 'Search by short name, full name or code',
   searchReference: 'Search by name or code',
   noReferenceOptions: 'No matching records',
   clearSelection: 'Clear selection',

@@ -533,6 +533,13 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         c.json({ data: await service.options(actor(c), await scoped(c)) }),
     );
 
+    // Only expose the optional display name through authorized directories.
+    const canShowShortName = async (c: Context<Env>) =>
+      accessFor(
+        await pageFieldPoliciesFor(db, actor(c), 'organization-subjects'),
+        'organization.subject',
+        'shortName',
+      ) !== 'hidden';
     router.get(
       '/projects',
       allowed,
@@ -544,6 +551,8 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         const projects = await service.boardCompanies(
           actor(c),
           await scoped(c),
+          undefined,
+          await canShowShortName(c),
         );
         return c.json({ data: projects, meta: { total: projects.length } });
       },
@@ -560,6 +569,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
             actor(c),
             c.req.valid('query'),
             await scoped(c),
+            await canShowShortName(c),
           ),
         ),
     );

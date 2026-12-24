@@ -1,22 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Building2, Check } from 'lucide-react';
+import { Building2 } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router';
-import { Button } from '#components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '#components/ui/dropdown-menu';
+import { companyNames } from '../../company/company-labels.js';
+import { CompanyName, CompanySelect } from '../../company/company-names.js';
+import type { CompanyReference } from '../../company/use-company-scope.js';
 import { COMPANY_QUERY_PARAM } from '#lib/company-scope';
 import {
   useCompanyLock,
   useCompanyScopeEndpoint,
 } from '../../company/company-route-scope.js';
-
-type Company = { id: string; code?: string; name?: string };
 
 /**
  * The header shows the company the current page works in. Its list is the
@@ -41,7 +35,7 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
     companies = useQuery({
       queryKey: ['companyGate', endpoint],
       queryFn: ({ signal }) =>
-        api.request<{ data: Company[]; meta: { total: number } }>({
+        api.request<{ data: CompanyReference[]; meta: { total: number } }>({
           path: endpoint,
           query: { page: 1, pageSize: 100, q: '' },
           signal,
@@ -49,14 +43,7 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
       staleTime: 30_000,
     });
   if (companies.isPending || companies.error) return null;
-  const items = companies.data?.data ?? [],
-    current = items.find((item) => item.id === subjectId),
-    fullLabel = current
-      ? [current.code, current.name].filter(Boolean).join(' · ')
-      : t('companyScope.chooseReference'),
-    label = current
-      ? current.name || current.code || fullLabel
-      : t('companyScope.chooseReference');
+  const items = companies.data?.data ?? [];
   const select = (id: string) =>
     setParams(
       () => {
@@ -72,47 +59,24 @@ function CompanySwitcherMenu({ endpoint }: { endpoint: string }) {
     );
   if (items.length <= 1) {
     return (
-      <div
-        className='flex min-w-0 max-w-44 shrink items-center gap-1.5 px-2 py-1 text-sm font-medium text-muted-foreground lg:max-w-56 sm:gap-2'
-        title={fullLabel}
-      >
+      <div className='flex min-w-0 max-w-44 shrink items-center gap-1.5 px-2 py-1 text-sm font-medium text-muted-foreground lg:max-w-56 sm:gap-2'>
         <Building2 className='size-4 shrink-0' />
-        <span className='truncate'>{label}</span>
+        <span className='truncate'>
+          <CompanyName
+            caption={companyNames(items).get(subjectId)}
+            fallback={t('companyScope.chooseReference')}
+          />
+        </span>
       </div>
     );
   }
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant='ghost'
-            className='min-w-0 max-w-44 shrink gap-1.5 lg:max-w-56 sm:gap-2'
-            title={fullLabel}
-            aria-label={t('companyScope.switchCompany')}
-          >
-            <Building2 className='shrink-0' />
-            <span className='truncate'>{label}</span>
-          </Button>
-        }
-      />
-      <DropdownMenuContent
-        align='start'
-        className='max-h-80 w-80 overflow-y-auto'
-      >
-        {items.map((item) => (
-          <DropdownMenuItem
-            key={item.id}
-            onClick={() => select(item.id)}
-            className='justify-between gap-3'
-          >
-            <span className='truncate'>
-              {[item.code, item.name].filter(Boolean).join(' · ')}
-            </span>
-            {item.id === subjectId && <Check />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <CompanySelect
+      header
+      items={items}
+      value={subjectId}
+      onChange={select}
+      label={t('companyScope.switchCompany')}
+    />
   );
 }

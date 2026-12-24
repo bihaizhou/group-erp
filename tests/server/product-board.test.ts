@@ -22,9 +22,13 @@ test('product board scopes, validates and shares versioned product and metric la
 }) => {
   const f = await executionFixture(testApp, database);
   for (const id of [f.a.id, f.b.id])
-    await database
-      .repository('orgSubjects')
-      .updateOne({ filter: { id }, values: { type: 'company' } });
+    await database.repository('orgSubjects').updateOne({
+      filter: { id },
+      values: {
+        type: 'company',
+        shortName: id === f.a.id ? 'River Plant' : null,
+      },
+    });
   const path = '/operations/product-board',
     query = path + '?date=2026-12-23&months=12';
   const sku = String(f.m.sku.id),
@@ -43,6 +47,15 @@ test('product board scopes, validates and shares versioned product and metric la
     expect.arrayContaining([id, f.b.id]),
   );
   expect(directory.meta.total).toBe(directory.data.length);
+  expect(directory.data).toContainEqual(
+    expect.objectContaining({ id, shortName: 'River Plant' }),
+  );
+  const found = await f.admin.fetch(
+    '/operations/companies?q=river%20plant&page=1&pageSize=20',
+  );
+  expect((await found.json()).data.map((p: { id: string }) => p.id)).toEqual([
+    id,
+  ]);
   const options = await f.admin.fetch(path + '/catalog?subjectId=' + id);
   expect(options.status).toBe(200);
   expect(

@@ -195,6 +195,7 @@ export function CompanyGate({
         ...(portfolio ? { projects: companies } : {}),
         code: current?.code,
         name: current?.name,
+        shortName: current?.shortName,
       }}
     >
       {children}

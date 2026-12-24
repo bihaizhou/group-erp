@@ -238,6 +238,7 @@ export class OperationsService {
     principal: OperationsPrincipal,
     scope: OperationsScope,
     target?: string,
+    includeShortName = false,
   ) {
     const company = await this.resolveSubject(
       principal,
@@ -260,6 +261,7 @@ export class OperationsService {
       id: text(r.id),
       name: text(r.name),
       code: text(r.code),
+      ...(includeShortName && r.shortName ? { shortName: text(r.shortName) } : {}),
     }));
   }
 
@@ -267,6 +269,7 @@ export class OperationsService {
     principal: OperationsPrincipal,
     query: OperationsCompanyQuery,
     scope: OperationsScope,
+    includeShortName = false,
   ) {
     const company = await this.resolveSubject(principal, undefined, scope);
     const rows = await this.database.repository('orgSubjects').findMany({
@@ -283,9 +286,18 @@ export class OperationsService {
         id: text(row.id),
         code: text(row.code),
         name: text(row.name),
+        ...(includeShortName && row.shortName
+          ? { shortName: text(row.shortName) }
+          : {}),
       }))
       .filter(
-        (row) => !q || `${row.code} ${row.name}`.toLowerCase().includes(q),
+        (row) =>
+          !q ||
+          [row.code, row.name, row.shortName]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q),
       );
     const start = (query.page - 1) * query.pageSize;
     return {

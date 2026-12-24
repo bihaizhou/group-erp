@@ -453,6 +453,10 @@ function RecordForm({
       cache.setQueryData(['org', kind, result.data.id], result);
       void cache.invalidateQueries({ queryKey: ['org-list'] });
       void cache.invalidateQueries({ queryKey: ['org-options'] });
+      if (kind === 'subjects') {
+        void cache.invalidateQueries({ queryKey: ['companyGate'] });
+        void cache.invalidateQueries({ queryKey: ['companyScope'] });
+      }
       void cache.invalidateQueries({ queryKey: ['org-history'] });
       toaster.show({
         type: 'success',

@@ -1,3 +1,5 @@
+import { useProjectNames } from '../../company/company-labels.js';
+import { CompanyName } from '../../company/company-names.js';
 import { useState } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { cn } from 'cn';
@@ -306,6 +308,7 @@ export function ProductBoard({
   const { t, i18n } = useTranslation();
   const tr = (k: string) => t(prefix + k);
   useChartThemeVersion();
+  const names = useProjectNames();
   const tokens = resolveChartTokens();
   const [category, setCategory] = useState('');
   const [chart, setChart] = useState(false);
@@ -362,7 +365,11 @@ export function ProductBoard({
     return (
       <Card className='min-w-0 gap-3 p-4' data-product-editor=''>
         <h3 className='font-semibold'>
-          {tr('settings')} · {editor.company.name}
+          {tr('settings')} ·{' '}
+          <CompanyName
+            caption={names.get(editor.company.id)}
+            fallback={editor.company.name}
+          />
         </h3>
         <ProductEditor
           {...editor}
@@ -415,7 +422,7 @@ export function ProductBoard({
           })
           .map((c) => ({
             id: c.id,
-            name: c.name,
+            name: names.get(c.id)?.label || c.name,
             points: periods.map((month) =>
               valuesFor(c, sale(c.id), item, month, current, quotes),
             ),
@@ -633,7 +640,7 @@ export function ProductBoard({
                       )
                     }
                   />
-                  {s.name}
+                  <CompanyName caption={names.get(s.id)} fallback={s.name} />
                 </label>
               ))}
           </div>
@@ -651,6 +658,15 @@ export function ProductBoard({
               legend: {
                 bottom: 0,
                 type: 'scroll',
+                tooltip: {
+                  show: true,
+                  formatter: (params) => {
+                    const company = shown.find((s) => s.name === params.name);
+                    return (
+                      (company && names.get(company.id)?.full) || params.name
+                    );
+                  },
+                },
                 textStyle: { color: tokens.mutedColor },
               },
               grid: {
@@ -709,7 +725,12 @@ export function ProductBoard({
                 <tbody>
                   {shown.map((s) => (
                     <tr key={s.id} className='border-t'>
-                      <th className='p-2 text-left'>{s.name}</th>
+                      <th className='p-2 text-left'>
+                        <CompanyName
+                          caption={names.get(s.id)}
+                          fallback={s.name}
+                        />
+                      </th>
                       {s.values.map((v, i) => (
                         <td key={periods[i]} className='p-2'>
                           {format(v, metric)}

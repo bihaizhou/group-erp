@@ -2,6 +2,7 @@ export const companyScope = {
   label: '公司',
   chooseReference: '选择公司',
   currentSelection: '当前已选',
+  searchCompany: '搜索简称、全称或编码',
   searchReference: '搜索名称或编码',
   noReferenceOptions: '没有匹配记录',
   clearSelection: '清除选择',

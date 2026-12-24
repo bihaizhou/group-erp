@@ -1,3 +1,5 @@
+import { useProjectNames } from '../../company/company-labels.js';
+import { CompanyName } from '../../company/company-names.js';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -303,6 +305,7 @@ export function Matrix({
   picked,
   setPicked,
 }: MatrixProps) {
+  const names = useProjectNames();
   const { n, pct, t, label: l } = useFormat();
   const { projects, date, access, horizon } = report;
   const [sort, setSort] = useState({ key: '', desc: true });
@@ -431,7 +434,10 @@ export function Matrix({
                 )
               }
             >
-              {p.name || p.code}
+              <CompanyName
+                caption={names.get(p.id)}
+                fallback={p.name || p.code}
+              />
             </Button>
           ))}
         </div>
@@ -486,7 +492,10 @@ export function Matrix({
                     aria-current={current === p.id ? 'true' : undefined}
                     onClick={() => onSelect(p.id)}
                   >
-                    <span>{p.name || p.code}</span>
+                    <CompanyName
+                      caption={names.get(p.id)}
+                      fallback={p.name || p.code}
+                    />
                     <ChevronRight aria-hidden />
                   </button>
                 </TableCell>
@@ -612,6 +621,7 @@ export function ProductMix({
   open?: () => void;
   stock: boolean;
 }) {
+  const names = useProjectNames();
   const { n, pct, t, label: l } = useFormat();
   const { priced, missing } = valuation(products, null);
   const [expanded, setExpanded] = useState(false);
@@ -654,7 +664,12 @@ export function ProductMix({
                   <TableRow key={p.project + '/' + p.id}>
                     <TableCell>{p.name}</TableCell>
                     {group && (
-                      <TableCell>{project?.name || project?.code}</TableCell>
+                      <TableCell>
+                        <CompanyName
+                          caption={names.get(p.project)}
+                          fallback={project?.name || project?.code}
+                        />
+                      </TableCell>
                     )}
                     <TableCell>
                       {n(p.output, 3)} {p.unit}
@@ -799,9 +814,10 @@ export function IssueList({
     dueAt: string;
     ownerName: string;
     to: string;
-    company?: string;
+    companyId?: string | null;
   }[];
 }) {
+  const names = useProjectNames();
   const { label: l } = useFormat();
   return entries.length ? (
     <div className='ops-issues'>
@@ -810,9 +826,13 @@ export function IssueList({
         <Link key={e.id} to={e.to}>
           <span>{e.title}</span>
           <small>
-            {[e.company, e.ownerName, e.dueAt?.slice(0, 10)]
-              .filter(Boolean)
-              .join(' · ')}
+            {e.companyId && names.has(e.companyId) && (
+              <>
+                <CompanyName caption={names.get(e.companyId)} />
+                {(e.ownerName || e.dueAt) && ' · '}
+              </>
+            )}
+            {[e.ownerName, e.dueAt?.slice(0, 10)].filter(Boolean).join(' · ')}
           </small>
         </Link>
       ))}
@@ -827,6 +847,7 @@ function Changes({
   products: Contribution[];
   report: PerformanceReport;
 }) {
+  const names = useProjectNames();
   const { label: l, n, t } = useFormat();
   const until = priorMonth(report.date);
   const prior = useProductSnapshot(until);
@@ -872,7 +893,12 @@ function Changes({
                 return (
                   <TableRow key={p.project + '/' + p.id}>
                     <TableCell>{p.name}</TableCell>
-                    <TableCell>{co?.name || co?.code}</TableCell>
+                    <TableCell>
+                      <CompanyName
+                        caption={names.get(p.project)}
+                        fallback={co?.name || co?.code}
+                      />
+                    </TableCell>
                     <TableCell>{signed(p.yieldChange)}</TableCell>
                     <TableCell>{signed(p.priceChange)}</TableCell>
                     <TableCell>{signed(p.difference)}</TableCell>

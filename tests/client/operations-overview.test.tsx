@@ -1,3 +1,4 @@
+import { companyNames } from '../../client/company/company-labels.js';
 import { apiClientToken } from '@nocobase/app-client';
 import {
   AuthorizationClient,
@@ -408,7 +409,8 @@ test('new products, user-defined metrics and filters follow the selected company
       companies: ['One', 'Two'].map((name, i) => ({
         id: name,
         code: name,
-        name,
+        name: 'Project ' + name,
+        shortName: name,
         version: 1,
         layout: {
           categories: ['Class A', 'Class B'],
@@ -442,10 +444,11 @@ test('new products, user-defined metrics and filters follow the selected company
   });
   expect(await screen.findByText('Output per 1,000')).toBeVisible();
   expect(screen.getByText('30.000')).toBeVisible();
-  await user.selectOptions(
-    screen.getByLabelText(en.operations.board.company),
-    'One',
-  );
+  await user.click(screen.getByLabelText(en.operations.board.company));
+  const search = await screen.findByLabelText(en.companyScope.searchCompany);
+  await user.type(search, 'project one');
+  expect(screen.queryByRole('option', { name: 'Two' })).toBeNull();
+  await user.click(await screen.findByRole('option', { name: 'One' }));
   expect(screen.queryByText('Private price')).toBeNull();
   expect(screen.getByText('10.000')).toBeVisible();
   await user.selectOptions(
@@ -454,40 +457,40 @@ test('new products, user-defined metrics and filters follow the selected company
   );
   expect(screen.queryByText('Product A')).toBeNull();
   expect(screen.getByText('20.000')).toBeVisible();
-  await user.selectOptions(
-    screen.getByLabelText(en.operations.board.company),
-    'Two',
-  );
+  await user.click(screen.getByLabelText(en.operations.board.company));
+  await user.click(await screen.findByRole('option', { name: 'Two' }));
   expect(screen.queryByText('Product A')).toBeNull();
   expect(screen.queryByText(en.operations.board.settings)).toBeNull();
   await user.click(
     screen.getByRole('tab', { name: en.operations.viewCompanies }),
   );
-  expect(await screen.findByText('Project Two')).toBeVisible();
-  expect(screen.queryByText('Project One')).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'Two' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'One' })).toBeNull();
   expect(screen.getByText('40.000')).toBeVisible();
-  await user.selectOptions(
-    screen.getByLabelText(en.operations.board.company),
-    '',
+  await user.click(screen.getByLabelText(en.operations.board.company));
+  await user.click(
+    await screen.findByRole('option', { name: en.operations.allProjects }),
   );
-  expect(await screen.findByText('Project One')).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'One' })).toBeVisible();
   expect(screen.getAllByText('Product B')).toHaveLength(2);
   expect(screen.getAllByText('Product A')).toHaveLength(1);
   expect(screen.getByText('20.000')).toBeVisible();
   expect(screen.queryByText(en.operations.metal)).toBeNull();
   expect(screen.queryByText(en.operations.metalRate)).toBeNull();
-  await user.click(
-    screen.getByRole('button', { name: /summary for Project One/ }),
-  );
+  await user.click(screen.getByRole('button', { name: /summary for One/ }));
   expect(
     await screen.findByRole('button', { name: en.operations.backToCompanies }),
   ).toBeVisible();
-  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('One');
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveTextContent(
+    'One',
+  );
   await user.click(
     screen.getByRole('button', { name: en.operations.backToCompanies }),
   );
-  expect(await screen.findByText('Project Two')).toBeVisible();
-  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('');
+  expect(await screen.findByRole('heading', { name: 'Two' })).toBeVisible();
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveTextContent(
+    en.operations.allProjects,
+  );
 });
 
 test('shows the project matrix, line details, period controls and cost basis without losing scope', async () => {
@@ -536,6 +539,7 @@ test('shows the project matrix, line details, period controls and cost basis wit
       companies: companies.map((c) => ({
         id: c.subjectId!,
         name: c.subjectName!,
+        shortName: c.subjectId === 'Two' ? 'North' : undefined,
         code: c.subjectId!,
         version: 0,
         layout: null,
@@ -546,10 +550,24 @@ test('shows the project matrix, line details, period controls and cost basis wit
   const l = en.operations.insights;
   expect(await screen.findByText(l.overview)).toBeVisible();
   expect(screen.getAllByRole('tab')).toHaveLength(5);
-  await user.click(screen.getByRole('button', { name: 'Plant Two' }));
+  const project = screen.getByRole('button', { name: 'North' });
+  await user.hover(screen.getByText('North'));
+  expect(
+    await screen.findByText('Plant Two', {
+      selector: '[data-slot="tooltip-content"]',
+    }),
+  ).toBeVisible();
+  await user.unhover(screen.getByText('North'));
+  expect(screen.getByText('North')).toHaveAttribute(
+    'aria-description',
+    'Plant Two',
+  );
+  await user.click(project);
   expect(await screen.findByText(l.shiftTitle)).toBeVisible();
   expect(screen.getByText('Sorting 1')).toBeVisible();
-  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('Two');
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveTextContent(
+    'North',
+  );
   await user.click(
     screen.getByRole('button', { name: en.operations.allProjects }),
   );
@@ -565,4 +583,19 @@ test('shows the project matrix, line details, period controls and cost basis wit
     'true',
   );
   expect(screen.queryByText(l.target)).toBeNull();
+});
+
+test('company captions keep full names, distinguish duplicate labels and search by code', () => {
+  const map = companyNames([
+    { id: '1', code: 'A01', name: 'One Limited', shortName: '  North ' },
+    { id: '2', code: 'B02', name: 'Two Limited', shortName: 'North' },
+    { id: '3', name: 'Three Limited', shortName: ' ' },
+  ]);
+  expect(map.get('1')).toMatchObject({
+    label: 'North · A01',
+    full: 'One Limited',
+    search: 'north one limited a01',
+  });
+  expect(map.get('2')?.label).toBe('North · B02');
+  expect(map.get('3')?.label).toBe('Three Limited');
 });

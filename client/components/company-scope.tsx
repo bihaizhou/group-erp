@@ -20,6 +20,7 @@ export interface CompanyChoice extends PagedReferenceChoice {
   id: string;
   code?: string;
   name?: string;
+  shortName?: string | null;
 }
 
 export interface CompanyPickerProps {

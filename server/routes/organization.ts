@@ -39,6 +39,9 @@ import {
   type OrgKind,
 } from '../providers/organization-model.js';
 
+// A partial Zod schema still applies the create-time default for sortOrder.
+// Only change the order when an edit explicitly supplies a value.
+const editSortOrder = inputSchemas.subjects.shape.sortOrder.unwrap().optional();
 const params = z.object({ id: z.string().uuid() });
 const query = z.strictObject({
   page: z.coerce.number().int().min(1).max(100000).default(1),
@@ -103,9 +106,10 @@ const scheduleInput = (kind: OrgKind) =>
     effectiveFrom: z.iso.date(),
     // `status` lives on setStatus rather than the create/update schema, but a
     // scheduled enable/disable is a normal pending change.
-    changes: inputSchemas[kind]
-      .partial()
-      .extend({ status: z.enum(['active', 'inactive']).optional() }),
+    changes: inputSchemas[kind].partial().extend({
+      sortOrder: editSortOrder,
+      status: z.enum(['active', 'inactive']).optional(),
+    }),
   });
 const errors = {
   ...apiErrorResponses,
@@ -423,7 +427,9 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
         apiValidator('param', params),
         apiValidator(
           'json',
-          inputSchemas[kind].partial().extend({ version, reason }),
+          inputSchemas[kind]
+            .partial()
+            .extend({ sortOrder: editSortOrder, version, reason }),
         ),
         async (c) => {
           const { user } = c.get('auth')!;
@@ -462,7 +468,10 @@ export const organizationRoutes: AppApiRouteContribution<Application> =
             { canApprove: decision.effect !== 'deny' },
           );
           const rec = data as unknown as Record<string, unknown>;
-          if (typeof rec.id === 'string' && rec.status === 'awaiting_approval') {
+          if (
+            typeof rec.id === 'string' &&
+            rec.status === 'awaiting_approval'
+          ) {
             await onApprovalSubmitted(db, {
               domain: 'org_change',
               entityId: rec.id,

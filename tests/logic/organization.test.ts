@@ -93,13 +93,30 @@ test('maintains organization structure, rejects invalid changes and commits audi
     code: 'TEST-GROUP',
     type: 'group',
   });
-  const company = await create('subjects', {
+  const createdCompany = await create('subjects', {
     name: 'Test company',
     code: 'TEST-CO',
+    sortOrder: 37,
     type: 'company',
     parentId: group.id,
     sectorId: sector.id,
     regionId: '00000000-0000-4000-8000-000000000001',
+  });
+  const edited = await send(
+    `subjects/${createdCompany.id}`,
+    {
+      shortName: 'Plant',
+      version: createdCompany.version,
+      reason: 'Set company short name',
+    },
+    'PATCH',
+  );
+  expect(edited.status).toBe(200);
+  const company = (await edited.json()).data;
+  expect(company).toMatchObject({
+    sortOrder: 37,
+    shortName: 'Plant',
+    name: 'Test company',
   });
   expect(
     (
@@ -355,7 +372,10 @@ test('maintains organization structure, rejects invalid changes and commits audi
   const audit = await (
     await admin.fetch('/organization/history?pageSize=100')
   ).json();
-  expect(audit.data).toHaveLength(8);
+  expect(audit.data).toHaveLength(9);
+  expect(audit.data).toContainEqual(
+    expect.objectContaining({ reason: 'Set company short name' }),
+  );
   expect(
     audit.data.some(
       (row: { reason: string }) => row.reason === 'Cycle attempt',
