@@ -1,4 +1,3 @@
-import { FuturesSettings } from './sales-futures.js';
 import { useSalesFutures } from './use-sales-futures.js';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -597,16 +596,6 @@ export function SalesAnalyticsPanel({
                 </option>
               ))}
             </select>
-            {companyPrices && futures.settings && (
-              <FuturesSettings
-                key={subjectId}
-                subjectId={subjectId}
-                settings={futures.settings}
-                onCompare={(id) => {
-                  if (data?.skuOptions.some((s) => s.id === id)) setSkuId(id);
-                }}
-              />
-            )}
             {companyPrices && futures.error && (
               <span role='alert' className='text-sm'>
                 {t('enterprise.salesAnalytics.configError')}

@@ -37,6 +37,7 @@ import {
 } from '../providers/material-model.js';
 import type { MaterialPolicies } from '../providers/material-service.js';
 import {
+  accessFor,
   assertFieldsWritable,
   redactRecord,
   redactRows,
@@ -377,6 +378,16 @@ export const materialRoutes: AppApiRouteContribution<Application> =
             principal(c),
             materialPageKey(kind),
           );
+          if (
+            c.req.valid('query').futures &&
+            (kind !== 'skus' ||
+              accessFor(
+                policies,
+                MATERIAL_FIELD_RESOURCE[kind],
+                'futuresSymbol',
+              ) === 'hidden')
+          )
+            throw new MaterialError('MATERIAL_FORBIDDEN');
           const result = await service.list(
             kind,
             c.req.valid('query'),

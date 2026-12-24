@@ -1,4 +1,28 @@
 export const materials = {
+  futures: {
+    inheritNew: 'Use name default',
+    setupHint:
+      'Use Tag links to assign the Product tag to a standard name or SKU before choosing a futures benchmark.',
+    product: 'Product',
+    all: 'All benchmark states',
+    unlinked: 'Products without a benchmark',
+    linked: 'Products with a benchmark',
+    conflict: 'Conflicting benchmarks',
+    inherited: 'Inherited',
+    link: 'Link to futures',
+    inherit: 'Use name default ({{name}})',
+    yes: 'Yes, choose a contract',
+    no: 'No benchmark',
+    none: 'Unlinked',
+    select: 'Select a futures contract',
+    skuHelp:
+      'All project companies use this SKU setting. Inherited benchmarks follow changes to the standard name.',
+    nameHelp:
+      'All variants inherit this benchmark unless a SKU has its own setting.',
+    conflictHelp:
+      'Historical company mappings disagree. Select a common contract or unlink. No benchmark is shown until resolved.',
+    edit: 'Set the futures benchmark for {{name}}',
+  },
   workbench: 'Functions workbench',
   warehouse: 'Warehouse',
   center: 'Material center',
@@ -214,6 +238,7 @@ export const materials = {
       'Maintain warehouses using existing organization and position records.',
   },
   fields: {
+    futuresSymbol: 'Futures benchmark',
     name: 'Name',
     code: 'Code',
     notes: 'Notes',

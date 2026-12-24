@@ -4,10 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 
 type Mapping = {
   skuId: string;
-  code: string;
-  name: string;
   symbol: string | null;
-  version: number;
 };
 export type Config = { symbols: string[]; mappings: Mapping[] };
 type Quotes = { monthly: Record<string, number>; lastDate: string };

@@ -20,7 +20,15 @@ export type Attribute = {
   unit?: string;
   options?: string[];
 };
+export type FuturesInfo = {
+  value: string;
+  parent?: string | null;
+  effective: string | null;
+  fromName: boolean;
+};
 export type Row = {
+  futuresSymbol?: FuturesInfo;
+  product?: boolean;
   id: string;
   name: string;
   code: string;

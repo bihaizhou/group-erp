@@ -1,3 +1,4 @@
+import { FuturesLabel } from './futures.js';
 import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
 import { useSourceReason } from '#hooks/use-source-reason';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
@@ -177,6 +178,18 @@ export default function MaterialDetail({
                     </dd>
                   </div>
                 ))}
+              {!catalog &&
+                row.futuresSymbol &&
+                pageFields.visible(fieldResource, 'futuresSymbol') && (
+                  <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
+                    <dt className='text-sm text-muted-foreground'>
+                      {t('materials.fields.futuresSymbol')}
+                    </dt>
+                    <dd>
+                      <FuturesLabel info={row.futuresSymbol} />
+                    </dd>
+                  </div>
+                )}
               <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
                 <dt className='text-sm text-muted-foreground'>
                   {t('materials.fields.status')}

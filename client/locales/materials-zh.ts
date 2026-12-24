@@ -1,4 +1,28 @@
 export const materials = {
+  futures: {
+    inheritNew: '继承标准名称',
+    setupHint:
+      '在「标签关联」中给标准名称或具体规格添加「产品」标签，即可配置对应期货。',
+    product: '产品',
+    all: '全部期货状态',
+    unlinked: '未关联期货的产品',
+    linked: '已关联期货的产品',
+    conflict: '关联冲突，待确认',
+    inherited: '继承',
+    link: '是否关联期货',
+    inherit: '继承标准名称（{{name}}）',
+    yes: '是，指定品种',
+    no: '否，不关联',
+    none: '未关联',
+    select: '请选择期货品种',
+    skuHelp:
+      '本规格的设置供所有项目公司使用。选择继承后，标准名称的变更将自动生效。',
+    nameHelp:
+      '同一标准名称下的各规格默认使用此品种，单独配置的规格保留自己的设置。',
+    conflictHelp:
+      '历史项目公司绑定的品种不同。请确认统一品种或选择不关联，确认前暂停显示期货价。',
+    edit: '设置{{name}}的对应期货',
+  },
   workbench: '职能工作台',
   warehouse: '仓库',
   center: '物料中心',
@@ -184,6 +208,7 @@ export const materials = {
     warehouses: '引用现有组织主体和岗位，维护仓库基础资料。',
   },
   fields: {
+    futuresSymbol: '对应期货',
     name: '名称',
     code: '编码',
     notes: '备注',

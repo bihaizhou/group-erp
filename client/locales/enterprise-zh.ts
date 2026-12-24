@@ -629,14 +629,7 @@ export const enterprise = {
     address: '注册/收发货地址',
   },
   salesAnalytics: {
-    configure: '期货配置',
-    configHelp:
-      '从物料中心选择产品，为当前公司绑定一个主力连续合约。点击已有配置可修改或解除关联。',
     contract: '期货品种',
-    unlinked: '未关联',
-    saveMapping: '保存配置',
-    removeMapping: '解除关联',
-    saveError: '保存失败，请核对最新配置后重试。',
     configError: '期货配置加载失败，请刷新看板。',
     futuresLabel: '{{name}} {{symbol}} 月均价（元/吨）',
     perTon: '元/吨',

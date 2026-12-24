@@ -1,3 +1,4 @@
+import { FuturesLabel } from './futures.js';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
@@ -76,6 +77,8 @@ export default function MaterialList() {
     review = useMaterialCan(kind, 'review'),
     requestMaterial = useMaterialCan('requests'),
     catalog = kind === 'skus' && !read.can;
+  const showFutures =
+    !catalog && (kind === 'skus' || kind === 'names') && show('futuresSymbol');
   const search = useUrlSearch({ resetParams: ['page'] }),
     searchRef = useRef<HTMLInputElement>(null),
     params = search.searchParams;
@@ -95,6 +98,7 @@ export default function MaterialList() {
           'templateId',
           'unitId',
           'tagId',
+          ...(kind === 'skus' && showFutures ? ['futures'] : []),
           'responsiblePositionId',
           'page',
           'orderBy',
@@ -141,7 +145,11 @@ export default function MaterialList() {
       : fields[kind].find((field) => field.type === 'ref' && field.source);
   const relatedValue = relatedField ? (params.get(relatedField.key) ?? '') : '';
   const filtered = Boolean(
-    search.search || params.get('status') || relatedValue || retiredFilter,
+    search.search ||
+    params.get('status') ||
+    params.get('futures') ||
+    relatedValue ||
+    retiredFilter,
   );
   const update = (key: string, value: string) =>
     search.updateParams((p) => {
@@ -156,6 +164,7 @@ export default function MaterialList() {
   const clear = () => {
     search.clear((p) => {
       p.delete('status');
+      p.delete('futures');
       p.delete('categoryId');
       p.delete('parentId');
       for (const key of [
@@ -288,6 +297,11 @@ export default function MaterialList() {
               : undefined
         }
       />
+      {showFutures && write.can && (
+        <p className='text-xs text-muted-foreground'>
+          {t('materials.futures.setupHint')}
+        </p>
+      )}
       {options.isError && !retiredFilter ? (
         <ErrorNotice
           error={options.error}
@@ -337,6 +351,21 @@ export default function MaterialList() {
             />
           </div>
         ) : null}
+        {showFutures && kind === 'skus' && (
+          <div className='w-full sm:w-48'>
+            <MaterialSelect
+              label={t('materials.fields.futuresSymbol')}
+              value={params.get('futures') ?? ''}
+              onChange={(v) => update('futures', v)}
+              items={[
+                { value: '', label: t('materials.futures.all') },
+                { value: 'unlinked', label: t('materials.futures.unlinked') },
+                { value: 'linked', label: t('materials.futures.linked') },
+                { value: 'conflict', label: t('materials.futures.conflict') },
+              ]}
+            />
+          </div>
+        )}
         {filtered ? (
           <Button variant='ghost' onClick={clear}>
             {t('materials.clear')}
@@ -435,6 +464,9 @@ export default function MaterialList() {
                       : 'materials.related',
                   )}
                 </TableHead>
+                {showFutures && (
+                  <TableHead>{t('materials.fields.futuresSymbol')}</TableHead>
+                )}
                 {kind === 'skus' && show('baseUnitId') ? (
                   <TableHead>{t('materials.fields.baseUnitId')}</TableHead>
                 ) : null}
@@ -490,6 +522,11 @@ export default function MaterialList() {
                         text={row.name}
                       />
                     </Link>
+                    {showFutures && row.futuresSymbol && (
+                      <span className='text-xs text-muted-foreground'>
+                        {t('materials.futures.product')}
+                      </span>
+                    )}
                   </TableCell>
                   {show('code') ? (
                     <TableCell className='whitespace-nowrap'>
@@ -506,6 +543,27 @@ export default function MaterialList() {
                       />
                     )}
                   </TableCell>
+                  {showFutures && (
+                    <TableCell>
+                      {row.futuresSymbol ? (
+                        write.can && canEdit(kind, row) ? (
+                          <Link
+                            className='underline-offset-4 hover:underline'
+                            aria-label={t('materials.futures.edit', {
+                              name: row.name,
+                            })}
+                            to={link('edit/' + row.id)}
+                          >
+                            <FuturesLabel info={row.futuresSymbol} />
+                          </Link>
+                        ) : (
+                          <FuturesLabel info={row.futuresSymbol} />
+                        )
+                      ) : (
+                        <span className='text-muted-foreground'>—</span>
+                      )}
+                    </TableCell>
+                  )}
                   {kind === 'skus' && show('baseUnitId') ? (
                     <TableCell className='whitespace-nowrap'>
                       {text(row.baseUnitName) ||

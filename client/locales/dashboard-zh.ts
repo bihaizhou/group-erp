@@ -206,7 +206,7 @@ export const dashboard = {
       futures: '{{name}}（元/吨）',
       onePoint: '只有 1 个成交月份，销售价以圆点显示。',
       noPrice: '该产品暂无有效销售价。',
-      noLink: '尚未关联期货，可在销售详情中配置。',
+      noLink: '尚未关联期货，可在物料中心配置。',
       source: '{{symbol}} 主力连续 · 月均收盘价 · 截至 {{date}} · 新浪财经',
       product: '对比产品',
       title: '项目公司销售看板',

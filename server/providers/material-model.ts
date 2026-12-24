@@ -1,3 +1,4 @@
+import { symbols } from './sales-futures.js';
 import { z } from 'zod';
 
 export const materialKinds = [
@@ -69,14 +70,16 @@ export function normalizeDecimal(value: string): string {
 export function positiveDecimal(value: string): boolean {
   return BigInt(value.replace('.', '')) > 0n;
 }
+const futuresSymbol = z.enum([...symbols, 'NONE', 'INHERIT']).optional();
 export const materialSchemas = {
-  names: z.strictObject({ ...base, templateId: optionalRef }),
+  names: z.strictObject({ ...base, templateId: optionalRef, futuresSymbol }),
   templates: z.strictObject({
     ...base,
     fields: z.array(materialAttribute).max(50),
   }),
   skus: z.strictObject({
     ...base,
+    futuresSymbol,
     materialNameId: ref,
     baseUnitId: ref,
     managementMode: z.enum(['stock', 'nonStock']),
@@ -131,6 +134,7 @@ export const materialSchemas = {
 };
 export const materialQuery = z.strictObject({
   q: z.string().trim().max(200).optional(),
+  futures: z.enum(['unlinked', 'linked', 'conflict']).optional(),
   status: z.string().max(30).optional(),
   subjectId: ref.optional(),
   skuId: ref.optional(),
@@ -172,6 +176,7 @@ export function materialFail(reason: string, field?: string): never {
 export function materialView(row: Record<string, unknown>) {
   const {
     revision,
+    futuresSymbol: _futuresSymbol,
     identityKey: _identityKey,
     searchKey: _searchKey,
     searchText: _searchText,
@@ -211,9 +216,10 @@ export const materialDependencies: Record<MaterialKind, MaterialKind[]> = {
   warehouses: [],
 };
 export const materialColumns: Record<MaterialKind, string[]> = {
-  names: ['templateId'],
+  names: ['templateId', 'futuresSymbol'],
   templates: ['fields'],
   skus: [
+    'futuresSymbol',
     'materialNameId',
     'baseUnitId',
     'managementMode',

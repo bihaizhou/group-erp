@@ -1,3 +1,4 @@
+import { FuturesFields } from './futures.js';
 import { PurchaseReferenceNotice } from '#components/purchase-reference-notice';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -395,6 +396,27 @@ function RecordForm({
     template = options.data?.data.templates?.rows.find(
       (v) => v.id === standard?.templateId,
     );
+  const sameName = record?.materialNameId === values.materialNameId;
+  const product =
+    kind === 'names'
+      ? record?.futuresSymbol
+      : kind === 'skus' && values.managementMode === 'stock'
+        ? sameName
+          ? record?.futuresSymbol
+          : standard?.product
+            ? {
+                value: 'INHERIT',
+                effective: null,
+                fromName: true,
+              }
+            : undefined
+        : undefined;
+  const showFutures =
+    !!product &&
+    pageFields.visible('materials.' + materialResources[kind], 'futuresSymbol');
+  const fieldKey =
+    'benchmark_' + (kind === 'skus' ? text(values.materialNameId) : 'name');
+  const selectedSymbol = text(values[fieldKey]) || product?.value;
   const proposedUnitText = text(sourceRequest?.proposedUnit).trim();
   const unitRows = options.data?.data.units?.rows;
   useEffect(() => {
@@ -459,6 +481,21 @@ function RecordForm({
       setError(undefined);
       try {
         const payload: Record<string, unknown> = {};
+        if (
+          showFutures &&
+          product &&
+          selectedSymbol &&
+          selectedSymbol !== product.value
+        ) {
+          if (selectedSymbol === 'SELECT') {
+            form.setError(fieldKey, {
+              type: 'required',
+              message: t('materials.futures.select'),
+            });
+            return;
+          }
+          payload.futuresSymbol = selectedSymbol;
+        }
         for (const key of [
           'name',
           'code',
@@ -863,6 +900,25 @@ function RecordForm({
               ) : (
                 bound(spec.key, spec.type, spec.required, active)
               ),
+            )}
+            {showFutures && product && selectedSymbol && (
+              <FuturesFields
+                info={product}
+                sku={kind === 'skus'}
+                value={selectedSymbol}
+                change={(v) => {
+                  form.clearErrors(fieldKey);
+                  set(fieldKey, v);
+                }}
+                busy={
+                  busy ||
+                  !pageFields.writable(
+                    'materials.' + materialResources[kind],
+                    'futuresSymbol',
+                  )
+                }
+                error={errorFor(fieldKey)}
+              />
             )}
             {bound('notes', 'textarea')}
             <PurchaseReferenceNotice

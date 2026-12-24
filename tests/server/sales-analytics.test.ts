@@ -293,26 +293,65 @@ test('GET /sales/analytics computes longitudinal price/volume trends, cross-comp
   const { f, skuId } = await seedSalesAnalytics(testApp, database);
 
   const mapping = { subjectId: f.a.id, skuId, symbol: 'CU0', version: 0 };
-  const save = (values: unknown) =>
-    f.admin.fetch('/sales/futures', jsonPut(values));
-  expect((await save(mapping)).status).toBe(200);
-  expect((await save(mapping)).status).toBe(409);
-  expect(
-    (await save({ ...mapping, symbol: 'unknown' })).status,
-  ).toBeGreaterThanOrEqual(400);
-  const list = async (id: unknown) =>
-    (await (await f.admin.fetch(`/sales/futures?subjectId=${id}`)).json()).data
-      .mappings;
-  expect(await list(f.a.id)).toMatchObject([
-    { skuId, symbol: 'CU0', version: 1 },
-  ]);
-  expect(await list(f.b.id)).toEqual([]);
-  expect((await save({ ...mapping, version: 1, symbol: null })).status).toBe(
-    200,
+  // The retired sales endpoint cannot mutate a shared material, even as admin.
+  expect((await f.admin.fetch('/sales/futures', jsonPut(mapping))).status).toBe(
+    404,
   );
-  expect(await list(f.a.id)).toMatchObject([
-    { skuId, symbol: null, version: 2 },
-  ]);
+  const get = async (url: string) =>
+    (await (await f.admin.fetch(url)).json()).data;
+  const list = async (id: unknown) =>
+    (await get('/sales/futures?subjectId=' + id)).mappings;
+  const path = '/materials/skus/' + skuId;
+  const before = await get(path);
+  const standard = '/materials/names/' + before.materialNameId;
+  const patch = async (url: string, futuresSymbol: string, version?: number) =>
+    f.admin.fetch(url, {
+      ...jsonPut({
+        futuresSymbol,
+        version: version ?? (await get(url)).version,
+        reason: 'Benchmark test',
+      }),
+      method: 'PATCH',
+    });
+  expect(before.futuresSymbol).toBeUndefined();
+  expect((await patch(path, 'CU0')).status).toBeGreaterThanOrEqual(400);
+  const tag = (await get('/materials/tags?q=ERP_PRODUCT'))[0];
+  await f.create('/materials/tagLinks', {
+    name: 'Product group',
+    tagId: tag.id,
+    targetKind: 'names',
+    targetId: before.materialNameId,
+  });
+  expect(
+    (await get('/materials/skus?futures=unlinked')).map(
+      (v: { id: string }) => v.id,
+    ),
+  ).toContain(skuId);
+  const rev = (await get(standard)).version;
+  expect((await patch(standard, 'CU0', rev)).status).toBe(200);
+  expect((await patch(standard, 'AL0', rev)).status).toBe(409);
+  expect((await get(path)).futuresSymbol).toMatchObject({
+    value: 'INHERIT',
+    effective: 'CU0',
+  });
+  expect(await list(f.a.id)).toContainEqual({ skuId, symbol: 'CU0' });
+  expect(await list(f.b.id)).toContainEqual({ skuId, symbol: 'CU0' });
+  const shared = (
+    await get('/sales/analytics?subjectId=' + f.a.id + '&months=3')
+  ).projectCards;
+  for (const id of [f.a.id, f.b.id])
+    expect(
+      shared.find((c: { id: string }) => c.id === id).products[0].symbol,
+    ).toBe('CU0');
+  expect((await patch(path, 'invalid')).status).toBeGreaterThanOrEqual(400);
+  expect((await patch(path, 'AL0')).status).toBe(200);
+  expect(await list(f.b.id)).toContainEqual({ skuId, symbol: 'AL0' });
+  expect((await patch(path, 'NONE')).status).toBe(200);
+  expect(await list(f.a.id)).toEqual([]);
+  expect((await patch(path, 'INHERIT')).status).toBe(200);
+  expect(await list(f.b.id)).toContainEqual({ skuId, symbol: 'CU0' });
+  expect((await patch(standard, 'NONE')).status).toBe(200);
+  expect(await list(f.b.id)).toEqual([]);
 
   // 1. Admin query for Company A, 3-month window, filtered by SKU
   const res = await f.admin.fetch(
@@ -455,7 +494,7 @@ test('GET /sales/analytics limits comparisons, filters and group totals to autho
     '/sales/futures',
     jsonPut({ subjectId: f.a.id, skuId, symbol: 'CU0', version: 0 }),
   );
-  expect(deniedWrite.status).toBe(403);
+  expect([403, 404]).toContain(deniedWrite.status);
   const outside = await f.reviewer.session.fetch(
     `/sales/futures?subjectId=${f.b.id}`,
   );

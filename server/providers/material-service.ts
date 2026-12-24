@@ -1,3 +1,4 @@
+import { productIndex, productFutures } from './material-futures.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type {
   DatabaseManager,
@@ -152,6 +153,22 @@ export class MaterialService {
       materialTables[kind],
       policies,
     );
+    const products =
+      kind === 'skus' || kind === 'names'
+        ? await productIndex(this.db.connection())
+        : undefined;
+    const matching =
+      query.futures && kind === 'skus' && products
+        ? [...(await productFutures(this.db.connection(), products)).values()]
+            .filter((item) =>
+              query.futures === 'linked'
+                ? !!item.symbol
+                : query.futures === 'conflict'
+                  ? item.conflict
+                  : !item.symbol,
+            )
+            .map((item) => item.skuId)
+        : undefined;
     let nameCandidates: RepositoryRecord[] = [];
     let aliasSkuIds: string[] = [];
     const tagged =
@@ -216,6 +233,7 @@ export class MaterialService {
     }
     const filter = (f: FilterBuilder) =>
       f.and([
+        ...(matching ? [materialIdFilter(f, 'id', matching)] : []),
         ...(tagged
           ? [
               f.or([
@@ -279,7 +297,10 @@ export class MaterialService {
       repository.count({ filter }),
     ]);
     return {
-      data: records.map(materialView),
+      data: records.map((item) => ({
+        ...materialView(item),
+        ...(products ? { futuresSymbol: products.describe(kind, item) } : {}),
+      })),
       meta: {
         page: query.page,
         pageSize: query.pageSize,
@@ -334,6 +355,14 @@ export class MaterialService {
       linkedSkus,
 
       ...materialView(record),
+      ...(kind === 'names' || kind === 'skus'
+        ? {
+            futuresSymbol: (await productIndex(this.db.connection())).describe(
+              kind,
+              record,
+            ),
+          }
+        : {}),
       ...(kind === 'requests' ? { sourceLinked } : {}),
       workflow: {
         available: sourceLinked
@@ -400,6 +429,8 @@ export class MaterialService {
       }
       return result;
     }
+    const products =
+      kind === 'skus' ? await productIndex(this.db.connection()) : undefined;
     const expandedIds = new Set(selectedIds);
     const result: Record<
       string,
@@ -471,7 +502,12 @@ export class MaterialService {
             if (typeof item[key] === 'string')
               expandedIds.add(scalar(item[key]));
       result[dependency] = {
-        rows: combined.map(materialView),
+        rows: combined.map((item) => ({
+          ...materialView(item),
+          ...(products && dependency === 'names'
+            ? { product: products.names.has(scalar(item.id)) }
+            : {}),
+        })),
         total,
         truncated: total > records.length,
       };
@@ -671,8 +707,10 @@ export class MaterialService {
       return fail('MATERIAL_VERSION_CONFLICT');
     const { version: _version, reason: _reason, ...patch } = input;
     const editable = Object.fromEntries(
-      Object.entries(previous ?? {}).filter(([key]) =>
-        Object.keys(materialSchemas[kind].shape).includes(key),
+      Object.entries(previous ?? {}).filter(
+        ([key]) =>
+          key !== 'futuresSymbol' &&
+          Object.keys(materialSchemas[kind].shape).includes(key),
       ),
     );
     const values = materialSchemas[kind].parse({
@@ -696,7 +734,7 @@ export class MaterialService {
       if (
         previous.status !== 'active' ||
         Object.keys(patch).some(
-          (key) => !['name', 'notes', 'code'].includes(key),
+          (key) => !['name', 'notes', 'code', 'futuresSymbol'].includes(key),
         ) ||
         ('code' in patch && patch.code !== previous.code)
       )
@@ -719,6 +757,25 @@ export class MaterialService {
       updatedAt: new Date(),
     } as unknown as MaterialRow;
     if (kind === 'requests') next.proposedUnit ??= '';
+    if ('futuresSymbol' in patch) {
+      if (
+        !['names', 'skus'].includes(kind) ||
+        (kind === 'names' && next.futuresSymbol === 'INHERIT') ||
+        !(await productIndex(c)).describe(kind, next)
+      )
+        return fail('MATERIAL_INVALID_REFERENCE', 'futuresSymbol');
+      if (
+        next.futuresSymbol === 'INHERIT' ||
+        (kind === 'names' && next.futuresSymbol === 'NONE')
+      )
+        next.futuresSymbol = null;
+    }
+    if (
+      kind === 'tags' &&
+      previous?.code === 'ERP_PRODUCT' &&
+      (next.code !== previous.code || next.appliesTo !== 'both')
+    )
+      return fail('MATERIAL_IMMUTABLE', 'code');
     await this.validate(
       c,
       kind,

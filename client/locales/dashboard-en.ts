@@ -218,7 +218,7 @@ export const dashboard = {
       futures: '{{name}} (CNY/t)',
       onePoint: 'One month with a sale. Its price is shown as a dot.',
       noPrice: 'No priced sales for this product.',
-      noLink: 'No contract linked. Configure one in sales details.',
+      noLink: 'No contract linked. Set a benchmark in the material center.',
       source:
         '{{symbol}} continuous · Mean daily close through {{date}} · Sina Finance',
       product: 'Product to compare',

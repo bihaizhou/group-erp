@@ -134,6 +134,9 @@ export function useMaterialRecord(kind: Kind, id?: string, catalog = false) {
 export function useMaterialRefresh() {
   const cache = useQueryClient();
   return async (row?: Row, kind?: Kind) => {
+    if (kind && ['skus', 'names', 'tags', 'tagLinks'].includes(kind)) {
+      await cache.invalidateQueries({ queryKey: ['moduleDashboard', 'sales'] });
+    }
     if (row && kind) {
       cache.setQueryData(['material-record', kind, row.id], { data: row });
       await cache.invalidateQueries({

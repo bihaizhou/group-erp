@@ -649,14 +649,7 @@ export const enterprise = {
     address: 'Registered / Delivery Address',
   },
   salesAnalytics: {
-    configure: 'Futures settings',
-    configHelp:
-      'Choose a product from the material center and link a continuous contract for this company. Select a mapping to edit or remove it.',
     contract: 'Futures contract',
-    unlinked: 'Unlinked',
-    saveMapping: 'Save mapping',
-    removeMapping: 'Unlink',
-    saveError: 'Could not save. Review the latest mapping and retry.',
     configError: 'Could not load mappings. Refresh the dashboard.',
     futuresLabel: '{{name}} {{symbol}} monthly mean (CNY/t)',
     perTon: 'CNY/t',

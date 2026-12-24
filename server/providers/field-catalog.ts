@@ -1142,8 +1142,9 @@ export const FIELD_CATALOG_RESOURCES: readonly FieldCatalogResource[] = [
     collection: 'materialNames',
     titleKey: 'materials.kinds.names',
     descriptionKey: 'fieldPermission.description',
-    only: ['code', 'name', 'notes', 'status'],
+    only: ['futuresSymbol', 'code', 'name', 'notes', 'status'],
     labels: {
+      futuresSymbol: 'materials.fields.futuresSymbol',
       code: 'materials.fields.code',
       name: 'materials.fields.name',
       notes: 'materials.fields.notes',
@@ -1168,8 +1169,16 @@ export const FIELD_CATALOG_RESOURCES: readonly FieldCatalogResource[] = [
     collection: 'materialSkus',
     titleKey: 'materials.kinds.skus',
     descriptionKey: 'fieldPermission.description',
-    only: ['code', 'name', 'notes', 'status', 'managementMode'],
+    only: [
+      'futuresSymbol',
+      'code',
+      'name',
+      'notes',
+      'status',
+      'managementMode',
+    ],
     labels: {
+      futuresSymbol: 'materials.fields.futuresSymbol',
       code: 'materials.fields.code',
       name: 'materials.fields.name',
       notes: 'materials.fields.notes',

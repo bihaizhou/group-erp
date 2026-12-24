@@ -1,3 +1,4 @@
+import { productFutures } from './material-futures.js';
 import type { DatabaseConnection } from '@nocobase/db';
 import {
   extractSqlRows,
@@ -21,22 +22,11 @@ export async function loadProjectInputs(
   const production: Production = new Map();
   const daily = new Map<string, Map<string, number>>();
   const links = new Map<string, string>();
-  for (let i = 0; i < projectIds.length; i += 80) {
-    const ids = projectIds.slice(i, i + 80);
-    for (let offset = 0; ; offset += 500) {
-      const rows = await conn.repository('salesFutures').findMany({
-        filter: (f) => f.or(ids.map((id) => f.string('subjectId').eq(id))),
-        limit: 500,
-        offset,
-        sort: (s) => [s.field('id').asc()],
-      });
-      for (const row of rows)
-        if (row.symbol)
-          links.set(
-            text(row.subjectId) + '/' + text(row.skuId),
-            text(row.symbol),
-          );
-      if (rows.length < 500) break;
+  if (projectIds.length) {
+    const products = await productFutures(conn);
+    for (const { skuId, symbol } of products.values()) {
+      if (!symbol) continue;
+      for (const id of projectIds) links.set(id + '/' + skuId, symbol);
     }
   }
   if (!productionIds.length) return { links, production, daily };
