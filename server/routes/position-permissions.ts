@@ -764,12 +764,10 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
             },
           });
           const positions = keys
-            ? await connection
-                .repository('orgPositions')
-                .findMany({
-                  filter: { templateId: id, status: 'active' },
-                  limit: 2000,
-                })
+            ? await connection.repository('orgPositions').findMany({
+                filter: { templateId: id, status: 'active' },
+                limit: 2000,
+              })
             : [];
           const accounts = new Set<string>();
           for (const position of positions)

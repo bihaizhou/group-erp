@@ -285,37 +285,33 @@ test('creates employees, applies entry atomically and keeps evaluation standards
     updatedAt: new Date(),
     version: 1,
   };
-  await db
-    .repository('prdShiftReports')
-    .createOne({
-      values: {
-        ...meta,
-        id: randomUUID(),
-        reportDate: date,
-        status: 'confirmed',
-        processedQuantity: '17.5',
-        metalQuantity: '1',
-        sandQuantity: '14',
-        tailingsQuantity: '2.5',
-        runtimeMinutes: 480,
-        downtimeMinutes: 0,
-        notes: '',
-        confirmedBy: 'test',
-        confirmedAt: new Date(),
-      },
-    });
-  await db
-    .repository('prdAttendanceRecords')
-    .createOne({
-      values: {
-        ...meta,
-        id: randomUUID(),
-        personId: employee.id,
-        positionId: position.id,
-        workDate: date,
-        status: 'present',
-      },
-    });
+  await db.repository('prdShiftReports').createOne({
+    values: {
+      ...meta,
+      id: randomUUID(),
+      reportDate: date,
+      status: 'confirmed',
+      processedQuantity: '17.5',
+      metalQuantity: '1',
+      sandQuantity: '14',
+      tailingsQuantity: '2.5',
+      runtimeMinutes: 480,
+      downtimeMinutes: 0,
+      notes: '',
+      confirmedBy: 'test',
+      confirmedAt: new Date(),
+    },
+  });
+  await db.repository('prdAttendanceRecords').createOne({
+    values: {
+      ...meta,
+      id: randomUUID(),
+      personId: employee.id,
+      positionId: position.id,
+      workDate: date,
+      status: 'present',
+    },
+  });
   const access = (allow: boolean) => ({
     production: () => allow,
     attendance: () => allow,

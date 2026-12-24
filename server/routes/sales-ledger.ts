@@ -382,18 +382,14 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
 
         const [superAdmin, opsReadAll, finReadAll] = await Promise.all([
           isSuperAdmin(database, userPrincipal),
-          c
-            .get('authz')
-            .can({
-              resource: { type: 'settings', id: 'operations' },
-              action: 'readAll',
-            }),
-          c
-            .get('authz')
-            .can({
-              resource: { type: 'settings', id: 'finance' },
-              action: 'readAll',
-            }),
+          c.get('authz').can({
+            resource: { type: 'settings', id: 'operations' },
+            action: 'readAll',
+          }),
+          c.get('authz').can({
+            resource: { type: 'settings', id: 'finance' },
+            action: 'readAll',
+          }),
         ]);
 
         const conn = database.connection();
@@ -1105,24 +1101,18 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
             shiftFields,
             opsFields,
           ] = await Promise.all([
-            c
-              .get('authz')
-              .can({
-                resource: { type: 'settings', id: 'production' },
-                action: 'readAll',
-              }),
-            c
-              .get('authz')
-              .can({
-                resource: { type: 'settings', id: 'production' },
-                action: 'read',
-              }),
-            c
-              .get('authz')
-              .can({
-                resource: { type: 'settings', id: 'operations' },
-                action: 'read',
-              }),
+            c.get('authz').can({
+              resource: { type: 'settings', id: 'production' },
+              action: 'readAll',
+            }),
+            c.get('authz').can({
+              resource: { type: 'settings', id: 'production' },
+              action: 'read',
+            }),
+            c.get('authz').can({
+              resource: { type: 'settings', id: 'operations' },
+              action: 'read',
+            }),
             pageFieldPoliciesFor(database, userPrincipal, 'production-report'),
             pageFieldPoliciesFor(
               database,
