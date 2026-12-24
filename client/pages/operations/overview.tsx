@@ -7,6 +7,22 @@ import { useCurrentCompany } from '../../company/use-company-scope.js';
 import { useReadIdentity } from '#hooks/use-read-identity';
 import { nativeSelectClass } from '#components/native-controls';
 import { ProductBoard, ProjectProducts } from './product-board.js';
+import type { Horizon, PerformanceReport } from '../../../shared/operations.js';
+import {
+  IssueList,
+  KeyFigures,
+  LedgerPanel,
+  Matrix,
+  Pace,
+  ProductMix,
+  ShiftPanel,
+} from './performance.js';
+import {
+  productsFor,
+  shiftDate,
+  summarize,
+  trendFor,
+} from './performance-model.js';
 import { cardGroup, type CardGroup } from './product-model.js';
 import { useProductSnapshot } from './use-product-snapshot.js';
 import { SalesProjectCards } from '../execution/sales-project-cards.js';
@@ -77,7 +93,11 @@ import {
   TableRow,
 } from '#components/ui/table';
 import { OperationsTrendChart } from './trend-charts.js';
-import type { OperationsCompanyOverview, OperationsOverview } from './model.js';
+import type {
+  OperationsCompanyOverview,
+  OperationsOverview,
+  OperationsIssuePage,
+} from './model.js';
 
 const displayNumber = (
   value: string | number | null | undefined,
@@ -90,11 +110,7 @@ const displayNumber = (
     : String(value);
 };
 
-const shiftDate = (base: string, days: number): string => {
-  const value = new Date(`${base}T00:00:00.000Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
-};
+type View = 'summary' | 'production' | 'sales' | 'cost' | 'companies';
 
 /**
  * Keeps the current company in the URL when jumping to another module, so the
@@ -278,6 +294,50 @@ function RiskCard({
 }) {
   const { t, i18n } = useTranslation();
   const hasHse = data.hse !== null;
+  const api = useApiClient();
+  const { identity } = useReadIdentity();
+  const projects = useCurrentCompany()?.projects ?? [];
+  const pending = useQuery({
+    enabled: canOpenIssues && data.issues.open > 0,
+    retry: false,
+    queryKey: [
+      'operations-due',
+      data.subjectId,
+      identity,
+      projects.map((p) => p.id),
+    ],
+    queryFn: async ({ signal }) => {
+      const both = await Promise.all(
+        ['open', 'in_progress'].map((status) =>
+          api.request<{ data: OperationsIssuePage }>({
+            path: 'operations/issues',
+            signal,
+            query: {
+              status,
+              pageSize: 5,
+              ...(data.subjectId ? { subjectId: data.subjectId } : {}),
+            },
+          }),
+        ),
+      );
+      return both
+        .flatMap((r) => r.data.items)
+        .filter(
+          (e) =>
+            e.title &&
+            (data.subjectId || projects.some((p) => p.id === e.subjectId)),
+        )
+        .sort((a, b) => (a.dueAt || '').localeCompare(b.dueAt || ''))
+        .slice(0, 3)
+        .map((e) => ({
+          ...e,
+          company: !data.subjectId
+            ? projects.find((p) => p.id === e.subjectId)?.name
+            : undefined,
+          to: withSubject('/functions/operations/issues', e.subjectId),
+        }));
+    },
+  });
   const risks: RiskItem[] = [
     ...(data.issues.open > 0
       ? [
@@ -380,7 +440,7 @@ function RiskCard({
             {risks.map((risk) => {
               const rowContent = (
                 <>
-                  <span className='grid size-8 shrink-0 place-items-center rounded-md bg-destructive/8 text-destructive'>
+                  <span className='grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground'>
                     <risk.icon aria-hidden className='size-4' />
                   </span>
                   <span className='min-w-0 flex-1'>
@@ -388,7 +448,7 @@ function RiskCard({
                       {risk.label}
                     </span>
                     {risk.hint ? (
-                      <span className='block truncate text-xs text-destructive'>
+                      <span className='block truncate text-xs ops-alert'>
                         {risk.hint}
                       </span>
                     ) : null}
@@ -436,6 +496,9 @@ function RiskCard({
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
+        )}
+        {canOpenIssues && data.issues.open > 0 && pending.data && (
+          <IssueList entries={pending.data} />
         )}
         {footerLinks.length > 0 ? (
           <div className='mt-auto flex flex-wrap gap-x-4 gap-y-1 border-t pt-3'>
@@ -623,11 +686,15 @@ function GroupCard({
 }
 
 function SummaryView({
+  chart,
+  after,
   data,
   showField,
 }: {
   data: OperationsOverview;
   showField: ShowField;
+  chart?: ReactNode;
+  after?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.language;
@@ -853,7 +920,12 @@ function SummaryView({
 
   return (
     <div className='space-y-4'>
-      {production !== null ? (
+      {chart ? (
+        <div className='ops-split'>
+          {chart}
+          {riskCard}
+        </div>
+      ) : production !== null ? (
         <div className='grid gap-4 lg:grid-cols-3'>
           <UnitOutputCard
             data={data}
@@ -865,7 +937,8 @@ function SummaryView({
       ) : (
         riskCard
       )}
-      {production && showField('processed') && (
+      {after}
+      {!chart && production && showField('processed') && (
         <details className='rounded-lg border bg-card p-3'>
           <summary className='cursor-pointer text-sm font-medium'>
             {t('operations.rawTrend')}
@@ -1285,9 +1358,14 @@ export default function OperationsOverviewPage() {
   });
   const canCompareSales =
     salesPage.can && salesOrders.can && showField('salesOpen');
-  const [view, setView] = useState<'summary' | 'companies' | 'sales'>(
-    'summary',
-  );
+  const [view, setView] = useState<View>('summary');
+  const [period, setPeriod] = useState<Horizon>('month');
+  const [origin, setOrigin] = useState<View>('companies');
+  const [picked, setPicked] = useState<string[]>([]);
+  const canTargets = useCan({
+    resource: { type: 'page', id: 'operations-targets' },
+    action: 'access',
+  });
   const [returnScope, setReturnScope] = useState<string | null>(null);
   const { identity } = useReadIdentity();
   const current = useCurrentCompany();
@@ -1299,7 +1377,7 @@ export default function OperationsOverviewPage() {
 
   const todayStr = businessDate();
   const yesterdayStr = shiftDate(todayStr, -1);
-  const [date, setDate] = useState(() => todayStr);
+  const [date, setDate] = useState(() => yesterdayStr);
   const overview = useQuery<{ data: OperationsOverview }>({
     retry: false,
     placeholderData: undefined,
@@ -1326,7 +1404,96 @@ export default function OperationsOverviewPage() {
         signal,
       }),
   });
-  const busy = overview.isFetching || companies.isFetching;
+  const horizon =
+    view === 'companies' || view === 'production' ? period : 'month';
+  const project = view === 'companies' ? '' : subjectId;
+  const performance = useQuery({
+    retry: false,
+    staleTime: 60000,
+    placeholderData: undefined,
+    queryKey: ['operations-performance', date, project, horizon, identity],
+    queryFn: ({ signal }) =>
+      api.request<{ data: PerformanceReport }>({
+        path: 'operations/performance',
+        signal,
+        query: { date, horizon, ...(project ? { subjectId: project } : {}) },
+      }),
+  });
+  const snapshot = useProductSnapshot(date);
+  const raw = performance.data?.data;
+  const report =
+    raw?.access.production &&
+    showField('processed') &&
+    showField('metal') &&
+    showField('metalRate') &&
+    showField('sand')
+      ? raw
+      : undefined;
+  const single = !!subjectId || report?.projects.length === 1;
+  const selected = single ? report?.projects[0] : undefined;
+  const totals = report && summarize(report.projects, date, horizon);
+  const canValue = !!(
+    report &&
+    snapshot.data?.access.sales &&
+    snapshot.data.access.production &&
+    snapshot.payload &&
+    !snapshot.payload.priceMasked &&
+    !snapshot.sales.isError
+  );
+  const products =
+    canValue && report ? productsFor(snapshot, report.projects) : [];
+  const canProduct =
+    canCompareSales ||
+    !!(
+      snapshot.data &&
+      (snapshot.data.access.sales ||
+        snapshot.data.access.production ||
+        snapshot.data.access.stock ||
+        snapshot.data.access.manage)
+    );
+  const busy =
+    overview.isFetching ||
+    companies.isFetching ||
+    performance.isFetching ||
+    snapshot.sales.isFetching;
+  const trend = report && (
+    <OperationsTrendChart
+      subjectId={subjectId}
+      date={date}
+      points={trendFor(report.projects, date)}
+    />
+  );
+  const shifts =
+    report?.access.shifts && selected && overview.data && canOpenShifts.can ? (
+      <ShiftPanel
+        project={selected}
+        data={overview.data.data}
+        to={withSubject('/functions/production/shift-reports', selected.id)}
+      />
+    ) : null;
+  const pace = report?.access.targets && totals && horizon === 'month' && (
+    <Pace
+      totals={totals}
+      to={
+        canTargets.can
+          ? withSubject('/functions/operations/targets', subjectId)
+          : undefined
+      }
+    />
+  );
+  const changeView = (v: View) => {
+    if (v === 'companies' && subjectId) setPicked([subjectId]);
+    setReturnScope(null);
+    setView(v);
+  };
+  const mix = report && canValue && !snapshot.sales.isFetching && (
+    <ProductMix
+      products={products}
+      report={report}
+      stock={!!snapshot.data?.access.stock}
+      open={view === 'summary' ? () => changeView('sales') : undefined}
+    />
+  );
   const truncated =
     view === 'summary'
       ? Boolean(overview.data?.data.notes.truncated?.length)
@@ -1344,6 +1511,10 @@ export default function OperationsOverviewPage() {
   const queryClient = useQueryClient();
   const refresh = () => {
     void overview.refetch();
+    void queryClient.invalidateQueries({
+      queryKey: ['operations-performance'],
+    });
+    void queryClient.invalidateQueries({ queryKey: ['operations-due'] });
     void queryClient.invalidateQueries({ queryKey: ['product-board'] });
     void queryClient.invalidateQueries({
       queryKey: ['moduleDashboard', 'sales'],
@@ -1352,15 +1523,40 @@ export default function OperationsOverviewPage() {
     if (view === 'companies') void companies.refetch();
   };
   const switchProject = (id: string) => {
-    const next = new URLSearchParams();
+    const next = new URLSearchParams(params);
+    next.delete('subjectId');
     if (id) next.set('subjectId', id);
     setParams(next, { replace: true });
   };
   const selectCompany = (id: string) => {
+    setOrigin(view);
     setReturnScope(subjectId);
     switchProject(id);
     setView('summary');
   };
+  const matrix = report && (
+    <Matrix
+      report={report}
+      products={products}
+      canValue={canValue}
+      onSelect={selectCompany}
+      mode={
+        view === 'companies'
+          ? 'compare'
+          : view === 'production'
+            ? 'production'
+            : view === 'cost'
+              ? 'cost'
+              : 'overview'
+      }
+      onHorizon={
+        view === 'companies' || view === 'production' ? setPeriod : undefined
+      }
+      picked={picked}
+      setPicked={setPicked}
+      current={subjectId}
+    />
+  );
   const rows =
     view === 'companies'
       ? projectRows(companies.data?.data, subjectId)
@@ -1422,41 +1618,50 @@ export default function OperationsOverviewPage() {
     >
       <DashboardBanner
         title={t('operations.overview')}
-        scope={[
-          scope,
-          view === 'sales' ? t('dashboard.sales.projects.operations') : date,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        metrics={metrics}
+        scope={[scope, date].filter(Boolean).join(' · ')}
+        metrics={report ? [] : metrics}
         actions={
-          <Button
-            type='button'
-            variant='outline'
-            disabled={busy}
-            onClick={refresh}
-          >
-            <RefreshCw
-              aria-hidden
-              className={cn('size-4', busy && 'animate-spin')}
-            />
-            {t('operations.refresh')}
-          </Button>
+          <div className='flex flex-wrap items-center gap-2'>
+            {view === 'summary' && returnScope !== null && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => {
+                  switchProject(returnScope);
+                  setReturnScope(null);
+                  setView(origin);
+                }}
+              >
+                <ArrowLeft aria-hidden />
+                {t(
+                  origin === 'companies'
+                    ? 'operations.backToCompanies'
+                    : origin === 'summary'
+                      ? 'operations.allProjects'
+                      : 'operations.insights.' + origin,
+                )}
+              </Button>
+            )}
+            <Button
+              type='button'
+              variant='outline'
+              disabled={busy}
+              onClick={refresh}
+            >
+              <RefreshCw
+                aria-hidden
+                className={cn('size-4', busy && 'animate-spin')}
+              />
+              {t('operations.refresh')}
+            </Button>
+          </div>
         }
       />
       <Tabs
         className='gap-4'
         value={view}
-        onValueChange={(value) => {
-          setReturnScope(null);
-          setView(
-            value === 'sales'
-              ? 'sales'
-              : value === 'companies'
-                ? 'companies'
-                : 'summary',
-          );
-        }}
+        onValueChange={(value) => changeView(value as View)}
       >
         <div className='board-controls flex flex-wrap items-center justify-between gap-3'>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -1475,6 +1680,11 @@ export default function OperationsOverviewPage() {
                   value={subjectId}
                   onChange={(e) => {
                     setReturnScope(null);
+                    setPicked(
+                      view === 'companies' && e.target.value
+                        ? [e.target.value]
+                        : [],
+                    );
                     switchProject(e.target.value);
                   }}
                 >
@@ -1489,39 +1699,37 @@ export default function OperationsOverviewPage() {
                 </select>
               </label>
             )}
-            {view !== 'sales' && (
-              <>
-                <div className='w-full sm:w-40'>
-                  <DatePicker
-                    value={date}
-                    label={t('operations.date')}
-                    onChange={(next) => {
-                      if (next) setDate(next);
-                    }}
-                  />
-                </div>
-                <div className='inline-flex items-center gap-1'>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant={date === yesterdayStr ? 'secondary' : 'outline'}
-                    aria-pressed={date === yesterdayStr}
-                    onClick={() => setDate(yesterdayStr)}
-                  >
-                    {t('operations.yesterday')}
-                  </Button>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant={date === todayStr ? 'secondary' : 'outline'}
-                    aria-pressed={date === todayStr}
-                    onClick={() => setDate(todayStr)}
-                  >
-                    {t('operations.today')}
-                  </Button>
-                </div>
-              </>
-            )}
+            <>
+              <div className='ops-date w-full sm:w-40'>
+                <DatePicker
+                  value={date}
+                  label={t('operations.date')}
+                  onChange={(next) => {
+                    if (next) setDate(next);
+                  }}
+                />
+              </div>
+              <div className='inline-flex items-center gap-1'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={date === yesterdayStr ? 'secondary' : 'outline'}
+                  aria-pressed={date === yesterdayStr}
+                  onClick={() => setDate(yesterdayStr)}
+                >
+                  {t('operations.yesterday')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={date === todayStr ? 'secondary' : 'outline'}
+                  aria-pressed={date === todayStr}
+                  onClick={() => setDate(todayStr)}
+                >
+                  {t('operations.today')}
+                </Button>
+              </div>
+            </>
           </div>
           <TabsList
             className='w-full sm:w-fit'
@@ -1531,73 +1739,173 @@ export default function OperationsOverviewPage() {
               <PanelsTopLeft aria-hidden />
               {t('operations.viewSummary')}
             </TabsTrigger>
+            {(report || view === 'production') && (
+              <TabsTrigger value='production'>
+                {t('operations.insights.production')}
+              </TabsTrigger>
+            )}
+            {(canProduct || view === 'sales') && (
+              <TabsTrigger value='sales'>
+                <ChartNoAxesCombined aria-hidden />
+                {t(
+                  snapshot.data &&
+                    !snapshot.data.access.sales &&
+                    !canCompareSales
+                    ? 'operations.board.title'
+                    : 'operations.insights.sales',
+                )}
+              </TabsTrigger>
+            )}
+            {(report?.access.ledger || view === 'cost') && (
+              <TabsTrigger value='cost'>
+                {t('operations.insights.cost')}
+              </TabsTrigger>
+            )}
             <TabsTrigger value='companies'>
               <LayoutGrid aria-hidden />
               {t('operations.viewCompanies')}
             </TabsTrigger>
-            {canCompareSales && (
-              <TabsTrigger value='sales'>
-                <ChartNoAxesCombined aria-hidden />
-                {t('dashboard.sales.projects.operations')}
-              </TabsTrigger>
-            )}
           </TabsList>
         </div>
-
-        {canCompareSales && (
-          <TabsContent value='sales'>
-            {view === 'sales' && (
+        {view === 'summary' && snapshot.sales.isError && snapshot.wantSales && (
+          <p role='alert' className='ops-note'>
+            {t('operations.board.salesFailed')}
+          </p>
+        )}
+        {performance.isError &&
+          (overview.data?.data.production ||
+            view === 'production' ||
+            view === 'cost') && (
+            <div role='alert' className='flex items-center gap-2 text-sm'>
+              {t('operations.insights.failed')}
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => void performance.refetch()}
+              >
+                {t('operations.retry')}
+              </Button>
+            </div>
+          )}
+        {performance.isSuccess &&
+          ((view === 'production' && !report) ||
+            (view === 'cost' && !report?.access.ledger)) && (
+            <p role='status'>{t('operations.insights.noData')}</p>
+          )}
+        {performance.isPending &&
+          (view === 'production' || view === 'cost') && <SummarySkeleton />}
+        <TabsContent value='production' className='space-y-4'>
+          {report && (
+            <>
+              {matrix}
+              <div className={pace ? 'ops-split' : ''}>
+                {trend}
+                {pace}
+              </div>
+              {shifts}
+              {overview.data && (
+                <UnitOutputCard
+                  data={overview.data.data}
+                  showField={showField}
+                  canOpenShiftReports={canOpenShifts.can}
+                />
+              )}
+            </>
+          )}
+        </TabsContent>
+        <TabsContent value='sales' className='space-y-4'>
+          {mix}
+          <ProductBoard key={subjectId} subjectId={subjectId} date={date} />
+          {canCompareSales && view === 'sales' && (
+            <>
+              <p className='ops-note'>{t('operations.insights.saleHint')}</p>
               <SalesProjectCards
                 key={subjectId}
                 subjectId={subjectId}
                 compact
               />
-            )}
-          </TabsContent>
-        )}
+            </>
+          )}
+        </TabsContent>
+        <TabsContent value='cost' className='space-y-4'>
+          {totals?.ledger && (
+            <>
+              <LedgerPanel
+                totals={totals}
+                to={withSubject('/functions/finance', subjectId)}
+              />
+              {!single && matrix}
+            </>
+          )}
+        </TabsContent>
         <TabsContent value='summary' className='space-y-4'>
-          {returnScope !== null && overview.data?.data.subjectName ? (
-            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-sm'>
-              <div className='flex items-center gap-2 font-medium'>
-                <Building2 aria-hidden className='size-4 text-primary' />
-                <span>
-                  {t('operations.viewingCompany', {
-                    name: overview.data.data.subjectName,
-                  })}
-                </span>
-              </div>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => {
-                  switchProject(returnScope);
-                  setReturnScope(null);
-                  setView('companies');
-                }}
-              >
-                <ArrowLeft aria-hidden className='size-3.5' />
-                {t('operations.backToCompanies')}
-              </Button>
-            </div>
-          ) : null}
           {overview.isError ? (
             <ErrorNotice
               error={overview.error}
               onRetry={() => void overview.refetch()}
             />
           ) : null}
-          {overview.isPending ? (
+          {overview.isPending || performance.isPending ? (
             <SummarySkeleton />
           ) : overview.data ? (
-            <>
-              <ProductBoard key={subjectId} subjectId={subjectId} date={date} />
-              <SummaryView data={overview.data.data} showField={showField} />
-            </>
+            report && totals ? (
+              <>
+                <KeyFigures
+                  totals={totals}
+                  products={products}
+                  canValue={canValue}
+                  onView={changeView}
+                />
+                {totals.ledger && totals.period.pending > 0 && (
+                  <p className='ops-note'>
+                    {t('operations.insights.pending', {
+                      n: totals.period.pending,
+                    })}
+                  </p>
+                )}
+                {totals.total > 1 && totals.count < totals.total && (
+                  <p className='ops-note'>
+                    {t('operations.insights.partial', {
+                      n: totals.total - totals.count,
+                    })}
+                  </p>
+                )}
+                <div className={pace ? 'ops-split' : ''}>
+                  {single
+                    ? shifts || (
+                        <div>
+                          <UnitOutputCard
+                            data={overview.data.data}
+                            showField={showField}
+                            canOpenShiftReports={canOpenShifts.can}
+                          />
+                        </div>
+                      )
+                    : matrix}
+                  {pace}
+                </div>
+                <SummaryView
+                  data={overview.data.data}
+                  showField={showField}
+                  chart={trend}
+                  after={mix}
+                />
+              </>
+            ) : (
+              <>
+                <ProductBoard
+                  key={subjectId}
+                  subjectId={subjectId}
+                  date={date}
+                />
+                <SummaryView data={overview.data.data} showField={showField} />
+              </>
+            )
           ) : null}
         </TabsContent>
 
         <TabsContent value='companies' className='space-y-4'>
+          {performance.isPending ? <SummarySkeleton /> : matrix}
           {companies.isError ? (
             <ErrorNotice
               error={companies.error}
@@ -1606,8 +1914,17 @@ export default function OperationsOverviewPage() {
           ) : (
             <CompanyComparison
               date={date}
-              subjectId={subjectId}
-              data={companies.data?.data}
+              subjectId={report ? '' : subjectId}
+              data={
+                report && picked.length && companies.data
+                  ? {
+                      ...companies.data.data,
+                      items: companies.data.data.items.filter(
+                        (p) => p.subjectId && picked.includes(p.subjectId),
+                      ),
+                    }
+                  : companies.data?.data
+              }
               loading={companies.isPending}
               onSelect={selectCompany}
               showField={showField}
@@ -1615,7 +1932,8 @@ export default function OperationsOverviewPage() {
           )}
         </TabsContent>
       </Tabs>
-      {view !== 'sales' && (hasLoadedView || truncated) ? (
+      {(view === 'summary' || view === 'companies') &&
+      (hasLoadedView || truncated) ? (
         <DataNote truncated={truncated} scoped={scoped} />
       ) : null}
     </PageContainer>

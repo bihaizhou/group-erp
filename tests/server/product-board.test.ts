@@ -166,18 +166,16 @@ test('project trends count each report once and keep day, material, company and 
     ['2026-12-04', 'confirmed'],
   ]) {
     const reportId = randomUUID();
-    await database
-      .repository('prdShiftReports')
-      .createOne({
-        values: {
-          ...common,
-          id: reportId,
-          reportDate: date,
-          shift: 'day',
-          status,
-          processedQuantity: '100.125',
-        },
-      });
+    await database.repository('prdShiftReports').createOne({
+      values: {
+        ...common,
+        id: reportId,
+        reportDate: date,
+        shift: 'day',
+        status,
+        processedQuantity: '100.125',
+      },
+    });
     if (date === '2026-12-01') continue;
     for (const [skuId, role, qty, subjectId] of [
       [sku, 'product', '1.234', f.a.id],
@@ -185,21 +183,155 @@ test('project trends count each report once and keep day, material, company and 
       [randomUUID(), 'product', '77', f.b.id],
       [randomUUID(), 'input', '400', f.a.id],
     ]) {
-      await database
-        .repository('prdShiftReportMaterials')
-        .createOne({
-          values: {
-            ...common,
-            subjectId,
-            id: randomUUID(),
-            reportId,
-            skuId,
-            role,
-            quantity: qty,
-          },
-        });
+      await database.repository('prdShiftReportMaterials').createOne({
+        values: {
+          ...common,
+          subjectId,
+          id: randomUUID(),
+          reportId,
+          skuId,
+          role,
+          quantity: qty,
+        },
+      });
     }
   }
+  await database
+    .repository('orgSubjects')
+    .updateOne({ filter: { id: f.a.id }, values: { type: 'company' } });
+  await database
+    .repository('orgSubjects')
+    .updateOne({ filter: { id: f.b.id }, values: { type: 'company' } });
+  const path = '/operations/performance?date=2026-12-03&subjectId=' + f.a.id;
+  const headers = {
+    'content-type': 'application/json',
+    origin: 'http://localhost',
+  };
+  const goal = await f.admin.fetch('/operations/targets', {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      subjectId: f.a.id,
+      period: '2026-12',
+      metric: 'processed',
+      targetValue: '2000',
+    }),
+  });
+  expect(goal.status, await goal.clone().text()).toBe(200);
+  for (const [businessDate, subjectId, grossTons] of [
+    ['2026-11-30', f.a.id, 13],
+    ['2026-12-03', f.a.id, 42],
+    ['2026-12-04', f.a.id, 50],
+    ['2026-12-03', f.b.id, 33],
+  ] as const) {
+    const intake = await f.admin.fetch('/slag/weighbills', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        subjectId,
+        businessDate,
+        sourceName: 'Power plant',
+        settlementMode: 'disposal_fee',
+        plateNo: 'A12345',
+        grossTons,
+        tareTons: 12,
+      }),
+    });
+    expect(intake.status, await intake.clone().text()).toBe(201);
+  }
+  expect((await f.reviewer.session.fetch(path)).status).toBe(403);
+  // Finance summary grants and sales order grants are independent.
+  const director = await f.person('Operations finance reader');
+  const grant = async (all: boolean) => {
+    const role = await f.authz.permissionSets.create({
+      key: randomUUID(),
+      title: 'Operations financial scope ' + String(all),
+      grants: [
+        ...['operations-overview', 'finance-overview'].map((id) => ({
+          resource: { type: 'page' as const, id },
+          actions: [{ action: 'access' }],
+        })),
+        {
+          resource: { type: 'settings', id: 'production' },
+          actions: [{ action: 'read' }],
+        },
+        {
+          resource: { type: 'settings', id: 'operations' },
+          actions: [{ action: 'read' }, { action: 'readAll' }],
+        },
+        {
+          resource: { type: 'settings', id: 'finance' },
+          actions: all
+            ? [{ action: 'read' }, { action: 'readAll' }]
+            : [{ action: 'read' }],
+        },
+      ],
+    });
+    await f.authz.permissionSets.assign({
+      permissionSet: role.key,
+      subject: { type: 'user', id: director.user.id },
+    });
+  };
+  await grant(false);
+  const partial = await director.session.fetch(path);
+  expect(partial.status, await partial.clone().text()).toBe(200);
+  expect((await partial.json()).data.projects[0]).toMatchObject({
+    ledger: null,
+    shifts: [],
+    target: null,
+  });
+  await grant(true);
+  const finance = await director.session.fetch(path);
+  expect((await finance.json()).data.projects[0].ledger).toMatchObject({
+    net: 30,
+  });
+  const board = await director.session.fetch(
+    '/operations/product-board?date=2026-12-03',
+  );
+  expect((await board.json()).data.access.sales).toBe(false);
+  const performance = await f.admin.fetch(path);
+  expect(performance.status, await performance.clone().text()).toBe(200);
+  const report = (await performance.json()).data;
+  expect(report.projects).toHaveLength(1);
+  expect(report.access).toEqual({
+    production: true,
+    shifts: true,
+    ledger: true,
+    targets: true,
+  });
+  const project = report.projects[0];
+  expect(project.days.map((d: { date: string }) => d.date).sort()).toEqual([
+    '2026-11-30',
+    '2026-12-01',
+    '2026-12-03',
+  ]);
+  expect(project.shifts).toMatchObject([
+    { unitId: unit.id, shift: 'day', reports: 1, processed: 100.125 },
+  ]);
+  expect(project.target).toBe(2000);
+  expect(project.days).toContainEqual(
+    expect.objectContaining({ date: '2026-12-03', intake: 30, pending: 1 }),
+  );
+  expect(project.ledger).toMatchObject({ shipments: 0, cost: 0, net: 30 });
+  const all = await f.admin.fetch(
+    '/operations/performance?date=2026-12-03&horizon=year',
+  );
+  expect((await all.json()).data.projects).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: f.a.id,
+        ledger: expect.objectContaining({ net: 31 }),
+      }),
+      expect.objectContaining({
+        id: f.b.id,
+        ledger: expect.objectContaining({ net: 21 }),
+      }),
+    ]),
+  );
+  const pending = await f.admin.fetch(path.replace('12-03', '12-02'));
+  expect((await pending.json()).data.projects[0].shifts).toMatchObject([
+    { drafts: 1, reports: 0, processed: 0 },
+  ]);
   const result = await loadProjectInputs(
     database.connection(),
     [],
@@ -234,6 +366,7 @@ test('project trends count each report once and keep day, material, company and 
   const overview = await f.admin.fetch(
     '/operations/overview?scope=projects&date=2026-12-03',
   );
+  expect((await f.admin.fetch(path)).status).toBe(403);
   expect(overview.status).toBe(200);
   expect((await overview.json()).data.production.reports).toBe(0);
 });

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CompanyScopeContext } from '../../client/company/use-company-scope.js';
+import { shiftDate } from '../../client/pages/operations/performance-model.js';
 import { businessDate } from '../../client/hooks/business-date.js';
 import {
   defaultMetric,
@@ -68,11 +69,13 @@ function makeOverview(
 
 async function renderOverview({
   summary,
+  performance = false,
   companies,
   board,
   pages = ['operations-overview', 'operations-issues', 'operations-targets'],
 }: {
   summary: OperationsOverview;
+  performance?: boolean;
   companies: OperationsOverview[];
   pages?: string[];
   board?: Board;
@@ -102,7 +105,56 @@ async function renderOverview({
           new AuthorizationClient(app.container.resolve(apiClientToken)),
         );
       },
-      fetch: answerApi(({ path }) => {
+      fetch: answerApi(({ path, query }) => {
+        if (performance && path === 'operations/performance') {
+          const { date, horizon, subjectId } = query;
+          const projects = companies
+            .filter((p) => !subjectId || p.subjectId === subjectId)
+            .map((p) => {
+              const work = {
+                reports: 2,
+                processed: 100,
+                metal: 3,
+                sand: 40,
+                runtime: 120,
+                stopped: 10,
+              };
+              return {
+                id: p.subjectId,
+                name: p.subjectName,
+                code: p.subjectCode,
+                shifts: [
+                  { ...work, shift: 'day', unitId: 'line-1', drafts: 0 },
+                ],
+                days: [{ date, intake: 140, pending: 0, work }],
+                target: 2000,
+                rateTarget: 3,
+                ledger: {
+                  revenue: 1000,
+                  cost: 100,
+                  shipments: 700,
+                  paid: 550,
+                  disposal: 300,
+                  purchases: 10,
+                  feed: 100,
+                  net: 140,
+                },
+              };
+            });
+          return {
+            data: {
+              date,
+              horizon,
+              projects,
+              access: {
+                production: true,
+                targets: true,
+                ledger: true,
+                shifts: true,
+              },
+            },
+          };
+        }
         requests.push(path);
         if (path === 'authorization/permissions') {
           return {
@@ -323,7 +375,7 @@ describe('OperationsOverviewPage permission-scoped visibility', () => {
 });
 
 test('new products, user-defined metrics and filters follow the selected company', async () => {
-  const date = businessDate();
+  const date = shiftDate(businessDate(), -1);
   const month = date.slice(0, 7);
   const { user } = await renderOverview({
     summary: makeOverview(),
@@ -436,4 +488,81 @@ test('new products, user-defined metrics and filters follow the selected company
   );
   expect(await screen.findByText('Project Two')).toBeVisible();
   expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('');
+});
+
+test('shows the project matrix, line details, period controls and cost basis without losing scope', async () => {
+  const date = shiftDate(businessDate(), -1);
+  const companies = ['One', 'Two'].map((subjectId) =>
+    makeOverview({ subjectId, subjectName: 'Plant ' + subjectId, date }),
+  );
+  const summary = makeOverview({
+    date,
+    subjectId: null,
+    subjectName: null,
+    units: [
+      {
+        unitId: 'line-1',
+        unitName: 'Sorting 1',
+        reports: 1,
+        processed: '100',
+        metal: '3',
+        sand: '40',
+        metalRate: '3',
+      },
+    ],
+    production: {
+      reports: 1,
+      processed: '100',
+      metal: '3',
+      sand: '40',
+      metalRate: '3',
+    },
+  });
+  const { user } = await renderOverview({
+    performance: true,
+    summary,
+    companies,
+    pages: [
+      'operations-overview',
+      'operations-targets',
+      'production-shift-reports',
+      'finance-overview',
+    ],
+    board: {
+      date,
+      periods: [date.slice(0, 7)],
+      access: { production: true, stock: false, sales: false, manage: false },
+      catalog: [],
+      companies: companies.map((c) => ({
+        id: c.subjectId!,
+        name: c.subjectName!,
+        code: c.subjectId!,
+        version: 0,
+        layout: null,
+        products: [],
+      })),
+    },
+  });
+  const l = en.operations.insights;
+  expect(await screen.findByText(l.overview)).toBeVisible();
+  expect(screen.getAllByRole('tab')).toHaveLength(5);
+  await user.click(screen.getByRole('button', { name: 'Plant Two' }));
+  expect(await screen.findByText(l.shiftTitle)).toBeVisible();
+  expect(screen.getByText('Sorting 1')).toBeVisible();
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('Two');
+  await user.click(
+    screen.getByRole('button', { name: en.operations.allProjects }),
+  );
+  expect(await screen.findByText(l.overview)).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: l.cost }));
+  expect(
+    await screen.findByText(l.recognition, { exact: false }),
+  ).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: l.production }));
+  await user.click(await screen.findByRole('button', { name: l.year }));
+  expect(await screen.findByRole('button', { name: l.year })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.queryByText(l.target)).toBeNull();
 });

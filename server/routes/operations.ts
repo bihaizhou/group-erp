@@ -32,6 +32,7 @@ import {
   operationsTargetInput,
   operationsTargetQuery,
 } from '../providers/operations-model.js';
+import { operationsPerformance } from '../providers/operations-performance.js';
 import { peopleTables } from '../providers/people-model.js';
 import {
   OperationsError,
@@ -168,6 +169,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
     const authz = app.container.resolve(authorizationToken);
     const router = new Hono<Env>();
     for (const path of [
+      '/performance',
       '/product-board',
       '/product-board/catalog',
       '/overview',
@@ -320,8 +322,15 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         fields.every(
           (k) => accessFor(ops, 'operations.overview', k) !== 'hidden',
         );
+      const pricesVisible =
+        accessFor(orders, 'execution.document.line', 'unitPrice') !==
+          'hidden' &&
+        accessFor(orders, 'execution.document', 'totalAmount') !== 'hidden';
       return {
         scope,
+        pricesVisible,
+        shift,
+        report,
         access: {
           manage: !!scope.manage,
           production:
@@ -343,12 +352,105 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
               resource: { type: 'composite', id: 'sales.orders' },
               action: 'read',
             })) &&
-            accessFor(orders, 'execution.document.line', 'unitPrice') !==
-              'hidden' &&
-            accessFor(orders, 'execution.document', 'totalAmount') !== 'hidden',
+            pricesVisible,
         },
       };
     };
+    router.get(
+      '/performance',
+      allowed,
+      describe(
+        'operationsPerformance',
+        'Read project production and unit economics through a business date',
+      ),
+      apiValidator(
+        'query',
+        z.object({
+          date: z.iso.date(),
+          horizon: z.enum(['day', 'month', 'year']).default('month'),
+          subjectId: z.string().length(36).optional(),
+        }),
+      ),
+      async (c) => {
+        const { date, horizon, subjectId } = c.req.valid('query');
+        const { scope, access, shift, report, pricesVisible } =
+          await boardAccess(c);
+        const ctx = c.get('authz');
+        const page = (id: string) =>
+          ctx.can({ resource: { type: 'page', id }, action: 'access' });
+        const allowedShift = (fields: string[]) =>
+          fields.every(
+            (key) =>
+              accessFor(shift, 'production.shiftReport', key) !== 'hidden',
+          );
+        const production =
+          access.production &&
+          allowedShift([
+            'status',
+            'reportDate',
+            'metalQuantity',
+            'sandQuantity',
+          ]);
+        const finance = (action: 'read' | 'readAll') =>
+          ctx.can({ resource: { type: 'settings', id: 'finance' }, action });
+        const [
+          companies,
+          targets,
+          canTarget,
+          canShift,
+          canFinance,
+          financeRead,
+          financeScope,
+        ] = await Promise.all([
+          service.boardCompanies(actor(c), scope),
+          pageFieldPoliciesFor(db, actor(c), 'operations-targets'),
+          page('operations-targets'),
+          page('production-shift-reports'),
+          page('finance-overview'),
+          finance('read'),
+          scope.readAll ? finance('readAll') : true,
+        ]);
+        const selected = companies.filter(
+          (p) => !subjectId || p.id === subjectId,
+        );
+        if (subjectId && !selected.length)
+          throw new OperationsError('OPERATIONS_FORBIDDEN');
+        const canReadTargets = [
+          'metric',
+          'period',
+          'targetValue',
+          'actualValue',
+          'achievementPct',
+          'varianceValue',
+        ].every(
+          (field) => accessFor(targets, TARGET_RESOURCE, field) !== 'hidden',
+        );
+        const timeFields = ['runtimeMinutes', 'downtimeMinutes'];
+        // A finance reader can see the authorized ledger without a sales
+        // order grant. This never grants access to SKU prices or stock.
+        return c.json({
+          data: await operationsPerformance(db, selected, date, horizon, {
+            production,
+            targets: production && canTarget && canReadTargets,
+            shifts:
+              production &&
+              canShift &&
+              allowedShift(['shift', ...timeFields]) &&
+              timeFields.every(
+                (key) =>
+                  accessFor(report, 'production.report.shift', key) !==
+                  'hidden',
+              ),
+            ledger:
+              production &&
+              canFinance &&
+              pricesVisible &&
+              financeRead &&
+              financeScope,
+          }),
+        });
+      },
+    );
     router.get(
       '/product-board',
       allowed,

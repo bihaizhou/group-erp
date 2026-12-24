@@ -20,11 +20,11 @@ const EFFECTIVE_ORDER_STATUSES = [
   'closed',
 ] as const;
 
-interface RawClient {
+export interface RawClient {
   raw(sql: string, bindings?: readonly unknown[]): Promise<unknown>;
 }
 
-function extractRows(result: unknown): Row[] {
+export function extractRows(result: unknown): Row[] {
   if (Array.isArray(result)) return result as Row[];
   if (result && typeof result === 'object' && 'rows' in result) {
     const maybeRows = (result as { rows?: unknown }).rows;
@@ -48,7 +48,7 @@ function resolveSqlIdent(
   return { colSql: match[1], tableSql: match[2] };
 }
 
-function resolveTable(c: DatabaseConnection, table: string, fields: string[]) {
+export function resolveTable(c: DatabaseConnection, table: string, fields: string[]) {
   let tableSql = '';
   const cols: Record<string, string> = {};
   for (const field of fields) {
@@ -59,7 +59,7 @@ function resolveTable(c: DatabaseConnection, table: string, fields: string[]) {
   return { tableSql, cols };
 }
 
-function numExpr(dialect: string, colSql: string): string {
+export function numExpr(dialect: string, colSql: string): string {
   const safeVal = `COALESCE(NULLIF(TRIM(CAST(${colSql} AS TEXT)), ''), '0')`;
   if (dialect === 'postgres') {
     return `CAST(${safeVal} AS NUMERIC(18,4))`;
@@ -110,6 +110,26 @@ export async function computeFinanceSummarySql(
   database: DatabaseManager,
   filter: FinanceSummaryFilter,
 ): Promise<FinanceSummaryResult> {
+  const [result] = await financeSummaries(database, filter);
+  return result;
+}
+
+/** Same recognition rules as the finance page, grouped in SQL for the dashboard. */
+export async function projectFinanceSummaries(
+  database: DatabaseManager,
+  ids: string[],
+  dateFrom: string,
+  dateTo: string,
+) {
+  if (!ids.length) return [];
+  return financeSummaries(database, { dateFrom, dateTo }, ids);
+}
+
+async function financeSummaries(
+  database: DatabaseManager,
+  filter: FinanceSummaryFilter,
+  ids?: string[],
+): Promise<FinanceSummaryResult[]> {
   const conn = database.connection();
   const dialect = conn.dialect;
   const client = await conn.client<RawClient>();
@@ -124,7 +144,10 @@ export async function computeFinanceSummarySql(
   ) => {
     const clauses: string[] = [...extraClauses];
     const bindings: unknown[] = [];
-    if (subjectId) {
+    if (ids) {
+      clauses.push(`${subjectCol} IN (${ids.map(() => '?').join(', ')})`);
+      bindings.push(...ids);
+    } else if (subjectId) {
       clauses.push(`${subjectCol} = ?`);
       bindings.push(subjectId);
     }
@@ -304,24 +327,28 @@ export async function computeFinanceSummarySql(
     ${poWhere.whereSql}
   `;
 
-  const [wbRes, srRes, fpRes, recvRes, spRes, soRes, poRes] = await Promise.all([
-    client.raw(wbSql, wbWhere.bindings),
-    client.raw(srSql, srWhere.bindings),
-    client.raw(fpSql, fpWhere.bindings),
-    client.raw(recvSql, recvWhere.bindings),
-    client.raw(spSql, spWhere.bindings),
-    client.raw(soSql, soBindings),
-    client.raw(poSql, poBindings),
+  const read = async (sql: string, bindings: unknown[], column: string) => {
+    const grouped = ids
+      ? sql.replace('SELECT', `SELECT ${column} AS project_id,`) + ` GROUP BY ${column}`
+      : sql;
+    const rows = extractRows(await client.raw(grouped, bindings));
+    return new Map(rows.map(row => [typeof row.project_id === 'string' ? row.project_id : '', row]));
+  };
+  const results = await Promise.all([
+    read(wbSql, wbWhere.bindings, wb.cols.subjectId),
+    read(srSql, srWhere.bindings, 'r.' + sr.cols.subjectId),
+    read(fpSql, fpWhere.bindings, 'ap.' + fp.cols.subjectId),
+    read(recvSql, recvWhere.bindings, 'r.' + recv.cols.subjectId),
+    read(spSql, spWhere.bindings, 'r.' + recv.cols.subjectId),
+    read(soSql, soBindings, so.cols.subjectId),
+    read(poSql, poBindings, po.cols.subjectId),
+    read(returnSql, returnWhere.bindings, credits.cols.subjectId),
   ]);
+  return (ids ?? ['']).map(id => calculateSummary(results.map(rows => rows.get(id) ?? {})));
+}
 
-  const wbRow = extractRows(wbRes)[0] ?? {};
-  const srRow = extractRows(srRes)[0] ?? {};
-  const fpRow = extractRows(fpRes)[0] ?? {};
-  const recvRow = extractRows(recvRes)[0] ?? {};
-  const spRow = extractRows(spRes)[0] ?? {};
-  const soRow = extractRows(soRes)[0] ?? {};
-  const poRow = extractRows(poRes)[0] ?? {};
-
+function calculateSummary(rows: Row[]): FinanceSummaryResult {
+  const [wbRow, srRow, fpRow, recvRow, spRow, soRow, poRow, returned] = rows;
   // All downstream financial arithmetic uses exact fixed-point BigInt math
   const intakeNetTons = toMilliTons(wbRow.net_tons);
   const intakeDryTons = toMilliTons(wbRow.dry_tons);
@@ -348,7 +375,6 @@ export async function computeFinanceSummarySql(
   );
 
   const manualPayableAmount = toCents(fpRow.manual_pay);
-  const returned = extractRows(await client.raw(returnSql, returnWhere.bindings))[0];
   const poPayableAmount = toCents(fpRow.po_pay) - toCents(returned?.handled);
   const manualReceivableAmount = toCents(fpRow.manual_rec);
 

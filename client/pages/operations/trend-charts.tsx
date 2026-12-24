@@ -17,25 +17,27 @@ import { resolveChartTokens, useChartThemeVersion } from '#lib/chart-tokens';
 
 interface TrendPoint {
   date: string;
-  weighbillTons: number;
-  processedTons: number;
+  weighbillTons: number | null;
+  processedTons: number | null;
 }
 
 export function OperationsTrendChart({
   subjectId,
   date,
+  points,
 }: {
+  points?: TrendPoint[];
   date: string;
   subjectId?: string | null;
 }) {
   const { t } = useTranslation();
   const api = useApiClient();
   const { identity, ready } = useReadIdentity();
-  const [days, setDays] = useState<7 | 14 | 30>(14);
+  const [days, setDays] = useState<7 | 14 | 30>(30);
   const themeVersion = useChartThemeVersion();
 
   const query = useQuery({
-    enabled: ready,
+    enabled: ready && !points,
     placeholderData: undefined,
     retry: false,
     staleTime: 60_000,
@@ -53,12 +55,13 @@ export function OperationsTrendChart({
   });
 
   const series = useMemo(
-    () => query.data?.data?.series ?? [],
-    [query.data?.data?.series],
+    () => points?.slice(-days) ?? query.data?.data?.series ?? [],
+    [points, days, query.data?.data?.series],
   );
 
   const hasAnyValues = useMemo(
-    () => series.some((p) => p.weighbillTons > 0 || p.processedTons > 0),
+    () =>
+      series.some((p) => p.weighbillTons != null || p.processedTons != null),
     [series],
   );
 
@@ -66,7 +69,7 @@ export function OperationsTrendChart({
     void themeVersion;
     const tokens = resolveChartTokens();
     return {
-      color: tokens.palette,
+      color: [tokens.mutedColor, tokens.palette[0]],
       tooltip: { trigger: 'axis' },
       legend: {
         bottom: 0,
@@ -95,14 +98,13 @@ export function OperationsTrendChart({
           name: t('enterprise.charts.weighbillTons'),
           type: 'bar',
           barMaxWidth: 16,
-          itemStyle: { borderRadius: [4, 4, 0, 0] },
+          itemStyle: { opacity: 0.36, borderRadius: [3, 3, 0, 0] },
           data: series.map((p) => p.weighbillTons),
         },
         {
           name: t('enterprise.charts.processedTons'),
-          type: 'bar',
-          barMaxWidth: 16,
-          itemStyle: { borderRadius: [4, 4, 0, 0] },
+          type: 'line',
+          symbolSize: 5,
           data: series.map((p) => p.processedTons),
         },
       ],
@@ -153,8 +155,10 @@ export function OperationsTrendChart({
         <EChartBox
           option={option}
           height={265}
-          loading={query.isPending}
-          empty={!query.isPending && (!series.length || !hasAnyValues)}
+          loading={!points && query.isPending}
+          empty={
+            !!(points || !query.isPending) && (!series.length || !hasAnyValues)
+          }
           exportFileName={`operations-trend-${days}d`}
           csvExport={csvExport}
         />
