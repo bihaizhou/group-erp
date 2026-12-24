@@ -156,6 +156,17 @@ export function ProjectPriceChart({
     tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
     legend: {
       type: 'scroll',
+      // Keep the contract and the benchmark on the first legend page.
+      data: [
+        ...lines.filter(
+          (l) => l.yAxisIndex === 1 || l.lineStyle?.type === 'dashed',
+        ),
+        ...lines.filter(
+          (l) => l.yAxisIndex !== 1 && l.lineStyle?.type !== 'dashed',
+        ),
+      ].map((l) => String(l.name)),
+      formatter: (name: string) =>
+        name.endsWith(' · ' + label) ? name.slice(0, -label.length - 3) : name,
       bottom: 0,
       textStyle: { fontSize: 11, color: tokens.mutedColor },
     },
@@ -164,6 +175,12 @@ export function ProjectPriceChart({
     yAxis: [
       {
         type: 'value',
+        name: metric === 'futures' ? '' : label,
+        nameTextStyle: {
+          align: 'left',
+          color: tokens.mutedColor,
+          fontSize: 11,
+        },
         scale: true,
         axisLabel: { fontSize: 10 },
         splitNumber: 4,
@@ -174,6 +191,12 @@ export function ProjectPriceChart({
             {
               type: 'value' as const,
               position: 'right' as const,
+              name: t(k + 'metric_futures'),
+              nameTextStyle: {
+                align: 'right' as const,
+                color: futuresColor,
+                fontSize: 11,
+              },
               scale: true,
               splitNumber: 4,
               axisLabel: { color: futuresColor, fontSize: 10 },

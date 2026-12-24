@@ -34,13 +34,15 @@ test('GET /slag/trends and GET /finance/analytics enforce auth + authz and retur
 
   // 2. Authorized admin receives 200 with expected series structure
   const adminTrends = await f.admin.fetch(
-    `/slag/trends?subjectId=${f.a.id}&days=14`,
+    `/slag/trends?subjectId=${f.a.id}&days=14&date=2026-03-01`,
   );
   expect(adminTrends.status).toBe(200);
   const trendsData = (await adminTrends.json()).data;
   expect(trendsData.days).toBe(14);
   expect(Array.isArray(trendsData.series)).toBe(true);
   expect(trendsData.series).toHaveLength(14);
+  expect(trendsData.series[0].date).toBe('2026-02-16');
+  expect(trendsData.series.at(-1).date).toBe('2026-03-01');
 
   const adminFinance = await f.admin.fetch(
     `/finance/analytics?subjectId=${f.a.id}&months=6`,

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   autoLayout,
+  cardGroup,
   projectSummary,
   projectTotals,
   benchmark,
@@ -157,4 +158,16 @@ test('different SKUs stay separate and hidden products and inconsistent formulas
   expect(all.products.map((p) => p.id)).toEqual(['sku', 'other']);
   expect(all.metrics.some((m) => m.left === 'output')).toBe(false);
   expect(all.metrics.some((m) => m.left === 'day')).toBe(true);
+});
+
+test('company cards group renamed and calculated indicators by their configured inputs', () => {
+  const renamed = defaultMetric('output', 'Sales by name only');
+  expect(cardGroup(renamed)).toBe('outputMetrics');
+  expect(cardGroup({ ...renamed, op: '*', right: 'price' })).toBe(
+    'salesMetrics',
+  );
+  expect(cardGroup({ ...renamed, op: '/', right: 'processed' })).toBe(
+    'outputMetrics',
+  );
+  expect(cardGroup(defaultMetric('perTon', 'Custom'))).toBe('salesMetrics');
 });

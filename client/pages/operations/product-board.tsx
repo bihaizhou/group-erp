@@ -12,6 +12,8 @@ import { useProductSnapshot } from './use-product-snapshot.js';
 import { ProductEditor } from './product-editor.js';
 import {
   autoLayout,
+  cardGroup,
+  type CardGroup,
   projectSummary,
   projectTotals,
   benchmark,
@@ -57,11 +59,13 @@ export function ProjectProducts({
   subjectId,
   category = '',
   compact = false,
+  metricGroup = 'allMetrics',
 }: {
   snapshot: Snapshot;
   subjectId: string;
   category?: string;
   compact?: boolean;
+  metricGroup?: CardGroup;
 }) {
   const { t, i18n } = useTranslation();
   const tr = (k: string) => t(prefix + k);
@@ -101,7 +105,22 @@ export function ProjectProducts({
     (p) => p.visible && catalog.has(p.id),
   );
   const visible = products.filter((p) => !category || p.category === category);
-  const metrics = metricsFor(layout);
+  if (compact)
+    visible.sort(
+      (a, b) =>
+        catalog.get(a.id)!.code.localeCompare(catalog.get(b.id)!.code) ||
+        a.id.localeCompare(b.id),
+    );
+  const allowedMetrics = metricsFor(layout);
+  const metrics = allowedMetrics.filter(
+    (m) => metricGroup === 'allMetrics' || cardGroup(m) === metricGroup,
+  );
+  if (!metrics.length && allowedMetrics.length && products.length)
+    return (
+      <p className='text-sm text-muted-foreground'>
+        {t('operations.noMetricsInGroup')}
+      </p>
+    );
   const unit = (m: Metric, i: Item) => metricUnit(m, i, tr);
   const format = (v: number | null, m: Metric) =>
     formatted(v, m, i18n.language);

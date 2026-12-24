@@ -1,6 +1,12 @@
 export const operations = {
   allProjects: '全部项目公司',
-  rawTrend: '班报趋势 · 进厂量、处理量与综合回收率',
+  rawTrend: '过磅与处理趋势',
+  flowTitle: '截至 {{date}} 的 {{days}} 天',
+  flowHint: '按日对照进厂过磅量和已确认班报处理量。',
+  outputMetrics: '产量与库存',
+  salesMetrics: '销售与产值',
+  allMetrics: '全部指标',
+  noMetricsInGroup: '该公司未配置本组指标。',
   board: {
     participants: '项目数',
     overall: '按产品汇总各项目共同显示的指标，单价和产率按业务量加权。',

@@ -125,7 +125,6 @@ export default function SalesOverviewPage() {
       data-sales-dashboard=''
     >
       <DashboardBanner
-        kind='sales'
         title={t('dashboard.sales.title')}
         scope={
           current?.name ||
@@ -135,14 +134,6 @@ export default function SalesOverviewPage() {
         metrics={metrics}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
-      {orders.can && (
-        <ProductBoard
-          key={subjectId}
-          salesOnly
-          subjectId={subjectId}
-          date={businessDate()}
-        />
-      )}
       {orders.can && <SalesProjectCards subjectId={subjectId} />}
       <h2
         id='sales-company-detail'
@@ -155,6 +146,14 @@ export default function SalesOverviewPage() {
             t('dashboard.sales.projects.current'),
         })}
       </h2>
+      {orders.can && (
+        <ProductBoard
+          key={subjectId}
+          salesOnly
+          subjectId={subjectId}
+          date={businessDate()}
+        />
+      )}
       <SalesAnalyticsPanel
         key={JSON.stringify([
           subjectId,

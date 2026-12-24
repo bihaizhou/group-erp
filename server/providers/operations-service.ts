@@ -775,6 +775,7 @@ export class OperationsService {
       {
         unitId: string;
         unitName: string;
+        subjectId?: string;
         reports: number;
         processed: string;
         metal: string;
@@ -810,6 +811,7 @@ export class OperationsService {
       const reportProcessed = amount(report.processedQuantity);
       const reportMetal = amount(report.metalQuantity);
       const reportSand = amount(report.sandQuantity);
+      current.subjectId = text(report.subjectId);
       current.reports += 1;
       current.processed = decimal(amount(current.processed) + reportProcessed);
       current.metal = decimal(amount(current.metal) + reportMetal);

@@ -1,6 +1,12 @@
 export const operations = {
   allProjects: 'All projects',
-  rawTrend: 'Shift report trends · Intake, throughput and overall recovery',
+  rawTrend: 'Intake and throughput',
+  flowTitle: '{{days}} days ending {{date}}',
+  flowHint: 'Daily weighed intake and confirmed processing volumes.',
+  outputMetrics: 'Output and stock',
+  salesMetrics: 'Sales and value',
+  allMetrics: 'All metrics',
+  noMetricsInGroup: 'This project has no metrics in this group.',
   board: {
     participants: 'Projects',
     overall:

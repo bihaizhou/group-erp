@@ -81,6 +81,14 @@ export const defaultMetric = (left: Source, name: string): Metric => ({
 });
 export const uses = (m: Metric, keys: Source[]) =>
   keys.includes(m.left) || (m.op !== 'value' && keys.includes(m.right));
+export type CardGroup = 'outputMetrics' | 'salesMetrics' | 'allMetrics';
+
+// Classify by the sources in a formula, independent of its display name.
+export const cardGroup = (m: Metric): CardGroup =>
+  uses(m, ['price', 'qty', 'futures', 'amount', 'perTon'])
+    ? 'salesMetrics'
+    : 'outputMetrics';
+
 export function calculate(m: Metric, values: Values) {
   const a = values[m.left],
     b = values[m.right];

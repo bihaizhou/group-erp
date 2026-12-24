@@ -2,6 +2,7 @@ export type OperationsSubject = { id: string; name: string };
 export type OperationsUnit = {
   unitId: string;
   unitName: string;
+  subjectId?: string;
   reports: number;
   processed: string;
   metal: string;

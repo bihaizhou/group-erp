@@ -3799,6 +3799,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         z.object({
           subjectId: z.string().uuid().optional(),
           days: z.coerce.number().int().min(7).max(90).default(14),
+          date: z.iso.date().optional(),
         }),
       ),
       async (c) => {
@@ -3829,7 +3830,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 false,
               );
 
-        const todayBiz = businessDate();
+        const todayBiz = query.date ?? businessDate();
         const todayUtcMs = Date.parse(`${todayBiz}T00:00:00Z`);
         const dateKeys: string[] = [];
         for (let i = query.days - 1; i >= 0; i--) {

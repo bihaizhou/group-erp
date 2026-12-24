@@ -317,7 +317,7 @@ export function SalesProjectCards({
             {t(key + 'period', { months: view.months })}
           </p>
         </div>
-        <div className='flex flex-wrap items-center gap-2'>
+        <div className='board-project-filters flex flex-wrap items-center gap-2'>
           <select
             className={nativeSelectClass + ' h-8 w-auto max-w-32'}
             aria-label={t(key + 'interval')}

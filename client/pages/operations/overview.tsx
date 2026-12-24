@@ -7,6 +7,7 @@ import { useCurrentCompany } from '../../company/use-company-scope.js';
 import { useReadIdentity } from '#hooks/use-read-identity';
 import { nativeSelectClass } from '#components/native-controls';
 import { ProductBoard, ProjectProducts } from './product-board.js';
+import { cardGroup, type CardGroup } from './product-model.js';
 import { useProductSnapshot } from './use-product-snapshot.js';
 import { SalesProjectCards } from '../execution/sales-project-cards.js';
 import { Link, useSearchParams } from 'react-router';
@@ -460,6 +461,8 @@ function UnitOutputCard({
   canOpenShiftReports: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const projects = useCurrentCompany()?.projects ?? [];
+  const names = new Map(projects.map((c) => [c.id, c.name || c.code]));
   const units = data.units
     .filter((unit) => unit.reports > 0)
     .sort((a, b) => Number(b.processed) - Number(a.processed))
@@ -503,6 +506,13 @@ function UnitOutputCard({
                 return (
                   <TableRow key={unit.unitId}>
                     <TableCell className='max-w-56 truncate font-medium'>
+                      {!data.subjectId &&
+                        unit.subjectId &&
+                        names.get(unit.subjectId) && (
+                          <span className='mr-2 text-xs text-muted-foreground'>
+                            {names.get(unit.subjectId)}
+                          </span>
+                        )}
                       {unit.unitName}
                     </TableCell>
                     {showField('processed') ? (
@@ -855,17 +865,16 @@ function SummaryView({
       ) : (
         riskCard
       )}
-      {production &&
-        ['processed', 'metal', 'metalRate', 'sand'].every(showField) && (
-          <details className='rounded-lg border bg-card p-3'>
-            <summary className='cursor-pointer text-sm font-medium'>
-              {t('operations.rawTrend')}
-            </summary>
-            <div className='mt-3'>
-              <OperationsTrendChart subjectId={data.subjectId} />
-            </div>
-          </details>
-        )}
+      {production && showField('processed') && (
+        <details className='rounded-lg border bg-card p-3'>
+          <summary className='cursor-pointer text-sm font-medium'>
+            {t('operations.rawTrend')}
+          </summary>
+          <div className='mt-3'>
+            <OperationsTrendChart subjectId={data.subjectId} date={data.date} />
+          </div>
+        </details>
+      )}
 
       {groupCards.length > 0 ? (
         <div
@@ -912,6 +921,16 @@ function CompanyComparison({
   const language = i18n.language;
   const snapshot = useProductSnapshot(date);
   const items = projectRows(data, subjectId);
+  const [group, setGroup] = useState<CardGroup>('outputMetrics');
+  const groups = new Set(
+    items.flatMap((c) => {
+      const layout = snapshot.layouts.get(c.subjectId ?? '');
+      return layout ? snapshot.metricsFor(layout).map(cardGroup) : [];
+    }),
+  );
+  const split = items.length > 1 && groups.size > 1;
+  const activeGroup = split ? group : 'allMetrics';
+  const fullWidth = split && activeGroup === 'allMetrics';
   const partial = (isNull: (item: OperationsOverview) => boolean) =>
     Boolean(items.length > 1 && items.some(isNull) && !items.every(isNull));
   const totalsPartiallyMasked =
@@ -946,6 +965,28 @@ function CompanyComparison({
               {t('operations.companiesDescription')}
             </p>
           </div>
+          {split && (
+            <div
+              className='board-group-switch'
+              role='group'
+              aria-label={t('operations.board.metrics')}
+            >
+              {(['outputMetrics', 'salesMetrics', 'allMetrics'] as const).map(
+                (k) => (
+                  <Button
+                    key={k}
+                    size='sm'
+                    type='button'
+                    variant='ghost'
+                    aria-pressed={k === activeGroup}
+                    onClick={() => setGroup(k)}
+                  >
+                    {t('operations.' + k)}
+                  </Button>
+                ),
+              )}
+            </div>
+          )}
           {totalsPartiallyMasked ? (
             <span className='text-xs text-muted-foreground'>
               {t('operations.companiesTotalPartial')}
@@ -963,7 +1004,7 @@ function CompanyComparison({
           <div
             className={cn(
               'grid min-w-0 gap-4',
-              items.length > 1 && 'xl:grid-cols-2',
+              items.length > 1 && !fullWidth && 'xl:grid-cols-2',
             )}
           >
             {items.map((item) => {
@@ -988,10 +1029,13 @@ function CompanyComparison({
                         ? t('handoff.noReport')
                         : `${displayNumber(item.production.processed, language)} ${t('operations.unitTon')}`}
                     </div>
-                    <div className='text-[11px] text-muted-foreground'>
-                      {t('operations.reportsCount', {
-                        count: item.production.reports.toLocaleString(language),
-                      })}
+                  </div>,
+                  <div key='reportCount'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('operations.reports')}
+                    </div>
+                    <div className='mt-0.5 tabular-nums'>
+                      {item.production.reports.toLocaleString(language)}
                     </div>
                   </div>,
                 );
@@ -1130,7 +1174,7 @@ function CompanyComparison({
 
                   {/* Primary KPI Panel (only authorized metrics) */}
                   {primaryCells.length > 0 ? (
-                    <div className='company-kpis grid grid-cols-2 gap-3 rounded-lg bg-muted/35 px-3 py-2'>
+                    <div className='company-kpis grid grid-flow-col auto-cols-fr gap-3 rounded-lg bg-muted/35 px-3 py-2'>
                       {primaryCells}
                     </div>
                   ) : null}
@@ -1139,7 +1183,8 @@ function CompanyComparison({
                     <ProjectProducts
                       snapshot={snapshot}
                       subjectId={item.subjectId}
-                      compact
+                      compact={items.length > 1}
+                      metricGroup={activeGroup}
                     />
                   )}
                   {/* Secondary Cross-Module Snapshot (only authorized modules) */}
@@ -1376,7 +1421,6 @@ export default function OperationsOverviewPage() {
       data-operations-dashboard=''
     >
       <DashboardBanner
-        kind='operations'
         title={t('operations.overview')}
         scope={[
           scope,
