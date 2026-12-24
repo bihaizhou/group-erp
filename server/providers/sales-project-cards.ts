@@ -1,4 +1,10 @@
 import type { DatabaseConnection } from '@nocobase/db';
+import {
+  extractSqlRows,
+  numericCastExpr,
+  resolveSqlTable,
+  type RawSqlClient,
+} from './sql-helpers.js';
 import { executionText as text } from './execution-access.js';
 
 type ProductionMonth = { tons: number; output: Map<string, number> };
@@ -33,74 +39,73 @@ export async function loadProjectInputs(
       if (rows.length < 500) break;
     }
   }
+  if (!productionIds.length) return { links, production, daily };
+
+  // Read confirmed reports once. Aggregate throughput independently so a report
+  // with several outputs (or no output) contributes its tonnage exactly once.
+  const client = await conn.client<RawSqlClient>();
+  const report = resolveSqlTable(conn, 'prdShiftReports', [
+    'id',
+    'subjectId',
+    'reportDate',
+    'status',
+    'processedQuantity',
+  ]);
+  const material = resolveSqlTable(conn, 'prdShiftReportMaterials', [
+    'reportId',
+    'subjectId',
+    'role',
+    'skuId',
+    'quantity',
+  ]);
+  const r = report.cols,
+    m = material.cols;
   for (let i = 0; i < productionIds.length; i += 80) {
     const ids = productionIds.slice(i, i + 80);
-    for (let offset = 0; ; offset += 80) {
-      const reports = await conn.repository('prdShiftReports').findMany({
-        filter: (f) =>
-          f.and([
-            f.or(ids.map((id) => f.string('subjectId').eq(id))),
-            f.string('status').eq('confirmed'),
-            f.date('reportDate').notBefore(from),
-            f.date('reportDate').notAfter(to),
-          ]),
-        limit: 80,
-        offset,
-        sort: (s) => [s.field('id').asc()],
-      });
-      if (!reports.length) break;
-      const byId = new Map<
-        string,
-        { subjectId: string; month: ProductionMonth; onDay: boolean }
-      >();
-      for (const r of reports) {
-        const subjectId = text(r.subjectId);
-        const months =
-          production.get(subjectId) ?? new Map<string, ProductionMonth>();
-        const key = text(r.reportDate).slice(0, 7);
-        const month = months.get(key) ?? {
-          tons: 0,
-          output: new Map<string, number>(),
-        };
-        month.tons += Number(r.processedQuantity) || 0;
-        months.set(key, month);
-        production.set(subjectId, months);
-        byId.set(text(r.id), {
-          subjectId,
-          month,
-          onDay: !!day && text(r.reportDate).slice(0, 10) === day,
-        });
+    const sql = `
+      WITH confirmed AS (
+        SELECT ${r.id} AS report_id, ${r.subjectId} AS project,
+               SUBSTR(CAST(${r.reportDate} AS TEXT), 1, 7) AS period,
+               ${r.reportDate} AS work_date,
+               ${numericCastExpr(conn.dialect, r.processedQuantity)} AS tons
+          FROM ${report.tableSql}
+         WHERE ${r.subjectId} IN (${ids.map(() => '?').join(',')})
+           AND ${r.status} = 'confirmed' AND ${r.reportDate} BETWEEN ? AND ?
+      )
+      SELECT project, period, NULL AS sku, SUM(tons) AS total, NULL AS on_day
+        FROM confirmed GROUP BY project, period
+      UNION ALL
+      SELECT c.project, c.period, m.${m.skuId} AS sku,
+             SUM(${numericCastExpr(conn.dialect, 'm.' + m.quantity)}) AS total,
+             SUM(CASE WHEN c.work_date = ? THEN ${numericCastExpr(conn.dialect, 'm.' + m.quantity)} END) AS on_day
+        FROM confirmed c
+        JOIN ${material.tableSql} m ON m.${m.reportId} = c.report_id
+                                AND m.${m.subjectId} = c.project
+       WHERE m.${m.role} IN ('product','byproduct')
+       GROUP BY c.project, c.period, m.${m.skuId}`;
+    const rows = extractSqlRows(
+      await client.raw(sql, [...ids, from, to, day ?? to]),
+    );
+    for (const row of rows) {
+      const id = text(row.project),
+        period = text(row.period);
+      const months = production.get(id) ?? new Map<string, ProductionMonth>();
+      const month = months.get(period) ?? {
+        tons: 0,
+        output: new Map<string, number>(),
+      };
+      production.set(id, months);
+      months.set(period, month);
+      if (row.sku == null) {
+        month.tons = Number(row.total);
+        continue;
       }
-      for (let skip = 0; ; skip += 500) {
-        const mats = await conn.repository('prdShiftReportMaterials').findMany({
-          filter: (f) =>
-            f.or([...byId.keys()].map((id) => f.string('reportId').eq(id))),
-          limit: 500,
-          offset: skip,
-          sort: (s) => [s.field('id').asc()],
-        });
-        for (const row of mats) {
-          const r = byId.get(text(row.reportId));
-          if (
-            !r ||
-            r.subjectId !== row.subjectId ||
-            !['product', 'byproduct'].includes(text(row.role))
-          )
-            continue;
-          const id = text(row.skuId);
-          if (r.onDay) {
-            const totals = daily.get(r.subjectId) ?? new Map<string, number>();
-            totals.set(id, (totals.get(id) ?? 0) + (Number(row.quantity) || 0));
-            daily.set(r.subjectId, totals);
-          }
-          r.month.output.set(
-            id,
-            (r.month.output.get(id) ?? 0) + (Number(row.quantity) || 0),
-          );
-        }
-        if (mats.length < 500) break;
+      month.output.set(text(row.sku), Number(row.total));
+      if (day && row.on_day != null) {
+        const totals = daily.get(id) ?? new Map<string, number>();
+        totals.set(text(row.sku), Number(row.on_day));
+        daily.set(id, totals);
       }
-      if (reports.length < 80) break;
     }
   }
   return { links, production, daily };

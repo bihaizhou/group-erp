@@ -384,10 +384,11 @@ export class OperationsService {
       scope,
     );
     const date = query.date ?? businessDate(this.timeZone);
-    // With no subjectId the overview aggregates across the whole group.
-    // That branch is currently reachable only through the API and through
-    // the CompanyComparison total row — the client's CompanyGate always
-    // injects the current company's subjectId.
+    // The project selector and the company cards exclude headquarters.
+    // Keep the original group-wide API for other clients.
+    const ids = subjectId ? [subjectId] : query.scope === 'projects'
+      ? (await this.boardCompanies(principal,scope)).map(p=>p.id)
+      : null;
     const subject = subjectId
       ? await this.database
           .repository('orgSubjects')
@@ -396,7 +397,7 @@ export class OperationsService {
     if (subjectId && !subject)
       throw new OperationsError('OPERATIONS_INVALID', 'SUBJECT_NOT_FOUND');
     const { tables, positions, truncated } = await this.loadOverviewTables(
-      subjectId ? [subjectId] : null,
+      ids,
       date,
       scope,
     );

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const operationsOverviewQuery = z.object({
+  scope: z.literal('projects').optional(),
   subjectId: z.string().length(36).optional(),
   date: z
     .string()

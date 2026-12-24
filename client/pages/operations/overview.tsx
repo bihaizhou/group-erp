@@ -1308,7 +1308,7 @@ export default function OperationsOverviewPage() {
       api.request<{ data: OperationsOverview }>({
         path: 'operations/overview',
         query: {
-          ...(subjectId ? { subjectId } : {}),
+          ...(subjectId ? { subjectId } : { scope: 'projects' }),
           date,
         },
         signal,
