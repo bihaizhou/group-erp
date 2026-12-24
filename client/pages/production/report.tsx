@@ -870,7 +870,7 @@ export default function ProductionReportPage() {
                         <div className='text-xs text-muted-foreground'>
                           {t('production.yieldMetricRecovery')}
                         </div>
-                        <div className='mt-0.5 text-lg font-semibold text-primary tabular-nums'>
+                        <div className='mt-0.5 text-lg font-semibold tabular-nums'>
                           {recoveryPct !== null ? `${recoveryPct.toFixed(2)}%` : '—'}
                         </div>
                       </div>

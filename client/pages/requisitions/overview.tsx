@@ -80,7 +80,7 @@ export default function RequisitionsOverviewPage() {
     `${path}${path.includes('?') ? '&' : '?'}subjectId=${subjectId}`;
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.requisitions.title')}
         description={t('dashboard.requisitions.description')}

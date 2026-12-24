@@ -634,18 +634,18 @@ export default function ReceivablesPage() {
                       </TableCell>
                     )}
                     {showField('amount') && (
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                         {formatAmount(row.amount, i18n.language)} {row.currency}
                       </TableCell>
                     )}
                     {showField('paid') && (
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                         {formatAmount(row.paidAmount, i18n.language)}{' '}
                         {row.currency}
                       </TableCell>
                     )}
                     {showField('outstanding') && (
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                         {row.shipmentOutstanding != null && <div className='font-semibold text-primary'>
                           {t('handoff.shipment',{amount: formatAmount(row.shipmentOutstanding,i18n.language),currency:row.currency})}
                         </div>}
@@ -897,7 +897,7 @@ export default function ReceivablesPage() {
                                     )
                                   : payment.method}
                               </TableCell>
-                              <TableCell className='text-right tabular-nums'>
+                              <TableCell data-figure='key' className='text-right tabular-nums'>
                                 {formatAmount(payment.amount, i18n.language)}{' '}
                                 {detail.data?.data.currency}
                               </TableCell>

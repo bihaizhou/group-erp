@@ -163,7 +163,7 @@ export default function OperationsTargetsPage() {
   });
   const access = useSettingsAccess('operations');
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('operations.targets')}
         description={t('operations.targetsDescription')}

@@ -17,6 +17,10 @@ import {
 } from '#components/ui/table';
 import { Button } from '#components/ui/button';
 
+function numericColumn(meta: unknown) {
+  return (meta as { numeric?: boolean } | undefined)?.numeric === true;
+}
+
 /** Application composition for real server pagination/sorting in execution pages. */
 export function SupplyChainTable<T extends { id: string }>({
   rows,
@@ -62,6 +66,11 @@ export function SupplyChainTable<T extends { id: string }>({
               {group.headers.map((head) => (
                 <TableHead
                   key={head.id}
+                  className={
+                    numericColumn(head.column.columnDef.meta)
+                      ? 'text-right'
+                      : undefined
+                  }
                   aria-sort={
                     head.column.getCanSort()
                       ? head.column.getIsSorted() === 'asc'
@@ -78,7 +87,11 @@ export function SupplyChainTable<T extends { id: string }>({
                       type='button'
                       variant='ghost'
                       size='sm'
-                      className='-ml-2 h-8 px-2'
+                      className={
+                        numericColumn(head.column.columnDef.meta)
+                          ? '-mr-2 h-8 px-2'
+                          : '-ml-2 h-8 px-2'
+                      }
                       disabled={busy}
                       onClick={head.column.getToggleSortingHandler()}
                     >
@@ -107,7 +120,14 @@ export function SupplyChainTable<T extends { id: string }>({
             table.getRowModel().rows.map((row) => (
               <TableRow key={row.id}>
                 {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id}>
+                  <TableCell
+                    key={cell.id}
+                    className={
+                      numericColumn(cell.column.columnDef.meta)
+                        ? 'text-right tabular-nums'
+                        : undefined
+                    }
+                  >
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </TableCell>
                 ))}

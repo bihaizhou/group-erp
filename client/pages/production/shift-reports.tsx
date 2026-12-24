@@ -509,7 +509,7 @@ export default function ProductionShiftReportsPage() {
                               </span>
                             )}
                             {y.recoveryPct !== null ? (
-                              <span className='rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary'>
+                              <span className='rounded bg-muted px-1.5 py-0.5 font-semibold text-foreground'>
                                 {t('production.yieldMetricRecovery')}{' '}
                                 {y.recoveryPct.toFixed(2)}%
                               </span>
@@ -949,7 +949,7 @@ function ShiftReportDetailDialog({
                   <div className='text-xs text-muted-foreground'>
                     {t('production.yieldMetricRecovery')}
                   </div>
-                  <div className='font-semibold text-primary tabular-nums'>
+                  <div className='font-semibold tabular-nums'>
                     {y.recoveryPct !== null
                       ? `${y.recoveryPct.toFixed(2)}%`
                       : '—'}
@@ -1033,10 +1033,10 @@ function ShiftReportDetailDialog({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t('production.materialName')}</TableHead>
-                    <TableHead>{t('production.materialQuantity')}</TableHead>
-                    <TableHead>{t('production.materialStock')}</TableHead>
-                    <TableHead>{t('production.materialBook')}</TableHead>
-                    <TableHead>{t('production.materialDifference')}</TableHead>
+                    <TableHead className='text-right'>{t('production.materialQuantity')}</TableHead>
+                    <TableHead className='text-right'>{t('production.materialStock')}</TableHead>
+                    <TableHead className='text-right'>{t('production.materialBook')}</TableHead>
+                    <TableHead className='text-right'>{t('production.materialDifference')}</TableHead>
                     <TableHead>{t('production.linkedStockDoc')}</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -1063,14 +1063,14 @@ function ShiftReportDetailDialog({
                             {m.unit}
                           </span>
                         </TableCell>
-                        <TableCell className='font-medium'>
+                        <TableCell className='text-right' data-figure='key'>
                           {m.quantity}
                         </TableCell>
-                        <TableCell>{m.stockQuantity ?? '—'}</TableCell>
-                        <TableCell className='text-muted-foreground'>
+                        <TableCell className='text-right' data-figure='value'>{m.stockQuantity ?? '—'}</TableCell>
+                        <TableCell className='text-right' data-figure='note'>
                           {m.bookQuantity ?? '—'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className='text-right tabular-nums'>
                           {stockDiff(m.stockQuantity, m.bookQuantity)}
                         </TableCell>
                         <TableCell>

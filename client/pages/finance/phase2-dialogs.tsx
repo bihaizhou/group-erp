@@ -317,7 +317,7 @@ export function MovingAverageCostDialog({
                         ¥{formatMoney(r.endingAvgUnitCost)}
                         {r.unitName ? `/${r.unitName}` : ''}
                       </TableCell>
-                      <TableCell className='whitespace-nowrap px-2.5 text-right text-xs font-medium tabular-nums'>
+                      <TableCell data-figure='key' className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
                         ¥{formatMoney(r.endingValue)}
                       </TableCell>
                     </TableRow>

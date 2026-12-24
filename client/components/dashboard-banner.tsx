@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from './page-header.js';
-import './dashboard-banner.css';
 
 export type BannerMetric = {
   label: string;

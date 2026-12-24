@@ -99,28 +99,32 @@ export function ExecutivePulseStrip({ enabled }: { enabled: boolean }) {
       {
         key: 'processed',
         label: t('enterprise.charts.pulseProcessed'),
-        value: `${Math.round(procCurr).toLocaleString(i18n.language)} ${tonUnit}`,
+        value: `${Math.round(procCurr).toLocaleString(i18n.language)}`,
+        unit: tonUnit,
         wow: delta(procCurr, procPrev),
         spark: last7.map((p) => p.processedTons),
       },
       {
         key: 'weighbill',
         label: t('enterprise.charts.pulseWeighbill'),
-        value: `${Math.round(wbCurr).toLocaleString(i18n.language)} ${tonUnit}`,
+        value: `${Math.round(wbCurr).toLocaleString(i18n.language)}`,
+        unit: tonUnit,
         wow: delta(wbCurr, wbPrev),
         spark: last7.map((p) => p.weighbillTons),
       },
       {
         key: 'metal',
         label: t('enterprise.charts.pulseMetal'),
-        value: `${Math.round(metCurr * 10) / 10} ${tonUnit}`,
+        value: `${Math.round(metCurr * 10) / 10}`,
+        unit: tonUnit,
         wow: delta(metCurr, metPrev),
         spark: last7.map((p) => p.metalTons),
       },
       {
         key: 'rate',
         label: t('enterprise.charts.pulseRate'),
-        value: procCurr > 0 ? `${rateCurr.toFixed(1)}%` : '—',
+        value: procCurr > 0 ? rateCurr.toFixed(1) : '—',
+        unit: procCurr > 0 ? '%' : null,
         wow: procCurr > 0 ? delta(rateCurr, ratePrev) : null,
         spark: last7.map((p) => p.metalRatePct),
       },
@@ -150,16 +154,20 @@ export function ExecutivePulseStrip({ enabled }: { enabled: boolean }) {
           <ArrowRight className='size-3.5' />
         </Button>
       </CardHeader>
-      <CardContent className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+      <CardContent
+        data-metric-strip=''
+        className='grid sm:grid-cols-2 lg:grid-cols-4'
+      >
         {metrics.map((m) => (
           <div
             key={m.key}
-            className='flex flex-wrap items-end justify-between gap-2 rounded-lg border bg-card p-3'
+            className='flex flex-wrap items-end justify-between gap-2'
           >
             <div className='min-w-0 space-y-1'>
               <div className='text-xs text-muted-foreground'>{m.label}</div>
-              <div className='text-xl font-semibold tabular-nums'>
+              <div data-metric-value=''>
                 {m.value}
+                {m.unit && <small> {m.unit}</small>}
               </div>
               <StatusBadge
                 size='sm'

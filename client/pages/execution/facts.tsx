@@ -84,6 +84,7 @@ export default function InventoryFacts() {
                 },
                 {
                   id: 'quantity',
+                  meta: { numeric: true },
                   header: t(
                     ui(kind === 'movements' ? 'quantity' : 'reservedQuantity'),
                   ),

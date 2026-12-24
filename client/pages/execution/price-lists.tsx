@@ -403,7 +403,7 @@ export default function PriceListsPage() {
                       </TableCell>
                     )}
                     {showField('unitPrice') && (
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                         {row.unitPrice
                           ? `${formatPrice(row.unitPrice)} ${row.currency}`
                           : '—'}

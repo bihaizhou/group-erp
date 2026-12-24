@@ -366,7 +366,7 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                   ) : null}
                   {kind === 'profiles' ? (
                     gradeVisible ? (
-                      <TableCell className='text-right tabular-nums'>
+                      <TableCell data-figure='key' className='text-right tabular-nums'>
                         {row.grade === null
                           ? '—'
                           : t('people.gradeValue', { grade: row.grade })}

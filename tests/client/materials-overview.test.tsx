@@ -65,7 +65,12 @@ it('loads and refreshes the active catalog without any SKU maintenance access', 
   const user = userEvent.setup();
   const reads = await renderDashboard({ catalog: ['read'] });
   expect(await screen.findByText('Conveyor belt')).toBeVisible();
-  expect(await screen.findByText('8')).toBeVisible();
+  const count = await screen.findByText('8');
+  expect(count).toBeVisible();
+  expect(count).toHaveAttribute('data-metric-value');
+  const strip = count.closest('[data-metric-strip]');
+  expect(strip?.querySelectorAll('[data-metric-value]')).toHaveLength(1);
+  expect(strip?.closest('[data-erp-page]')).toHaveClass('performance-board');
   expect(
     screen.getByRole('link', { name: en.materials.catalog }),
   ).toHaveAttribute('href', '/functions/warehouse/materials');

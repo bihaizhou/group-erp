@@ -221,8 +221,8 @@ function ReadOnlyLines({
               <TableHeader>
                 <TableRow>
                   <TableHead>{t(ui('material'))}</TableHead>
-                  <TableHead>{t(ui('quantity'))}</TableHead>
-                  <TableHead>{t(ui('baseQuantity'))}</TableHead>
+                  <TableHead className='text-right'>{t(ui('quantity'))}</TableHead>
+                  <TableHead className='text-right'>{t(ui('baseQuantity'))}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -236,12 +236,12 @@ function ReadOnlyLines({
                         {line.materialSnapshot?.code ?? '—'}
                       </p>
                     </TableCell>
-                    <TableCell className='tabular-nums'>
+                    <TableCell data-figure='key' className='text-right tabular-nums'>
                       {line.quantity
                         ? [formatStockQuantity(line.quantity, locale), line.materialSnapshot?.unitName].join(' ')
                         : '—'}
                     </TableCell>
-                    <TableCell className='tabular-nums'>
+                    <TableCell data-figure='value' className='text-right tabular-nums'>
                       {line.baseQuantity
                         ? [formatStockQuantity(line.baseQuantity, locale), line.materialSnapshot?.baseUnitName].join(' ')
                         : '—'}

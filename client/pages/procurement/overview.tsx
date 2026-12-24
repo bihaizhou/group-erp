@@ -134,7 +134,7 @@ export default function ProcurementOverviewPage() {
     `${path}${path.includes('?') ? '&' : '?'}subjectId=${subjectId}`;
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.procurement.title')}
         description={t('dashboard.procurement.description')}

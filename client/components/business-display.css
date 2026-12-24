@@ -1,0 +1,214 @@
+/* Application pages share the restrained type scale of the operating and sales boards.
+   Keep status, selection and warning colours on the components that own them. */
+[data-erp-page] {
+  --figure-text: color-mix(in srgb, var(--foreground) 79%, var(--card));
+  --figure-surface: color-mix(in srgb, var(--foreground) 3%, var(--card));
+  --figure-line: color-mix(in srgb, var(--border) 70%, transparent);
+}
+.performance-board > header {
+  align-items: center;
+  padding-block: 2px 6px;
+}
+.performance-board > header h1 {
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+.performance-board > header p {
+  font-size: 13px;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.performance-board [data-slot='card-description'] {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.performance-board [data-slot='card-title'] {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* A single flexible row for a permission-dependent set of measures.
+   Larger, fixed sets supply their own responsive column counts. */
+[data-metric-strip] {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: var(--board-shadow);
+  min-width: 0;
+  align-items: stretch;
+  overflow: clip;
+}
+[data-slot='card-content'][data-metric-strip] {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+[data-metric-strip]:empty {
+  display: none;
+}
+[data-metric-strip]:has(> .metric-item) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+[data-metric-strip] > * {
+  position: relative;
+  min-width: 0;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+[data-metric-strip] > *::before {
+  content: '';
+  position: absolute;
+  inset-block: 18px;
+  left: -1px;
+  border-left: 1px solid var(--border);
+}
+[data-metric-strip] > a:hover {
+  background: var(--figure-surface);
+}
+[data-metric-strip] > a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+}
+[data-metric-strip] .metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+[data-metric-strip] .metric-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.performance-board [data-metric-strip] [data-slot='card'],
+.performance-board
+  [data-metric-strip]
+  > div:not([data-slot]):not(.metric-item) {
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  gap: 6px;
+  background: transparent;
+}
+.performance-board [data-metric-strip] a > [data-slot='card'] {
+  padding: 0;
+}
+.performance-board
+  [data-metric-strip]
+  :is([data-slot='card-header'], [data-slot='card-content']) {
+  padding: 0;
+  min-width: 0;
+  gap: 6px;
+}
+[data-metric-strip] [data-slot='card-header'] svg {
+  color: var(--muted-foreground);
+}
+[data-metric-strip] :is([data-metric-value], [data-slot='card-title']) {
+  font-size: clamp(20px, 1.7cqw, 26px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+[data-metric-strip] [data-metric-value] small {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+}
+@media (max-width: 767px) {
+  [data-metric-strip]:has(> .metric-item) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  [data-metric-strip] > * {
+    padding: 12px;
+  }
+  [data-metric-strip] > .metric-item:only-child {
+    grid-column: 1/-1;
+  }
+}
+
+/* The mobile records adapter handles its own cell geometry. Leave editor
+   controls, sticky columns, print templates and the product matrix intact. */
+[data-erp-page] table {
+  font-variant-numeric: tabular-nums;
+}
+[data-erp-page] :where(table:not(.board-scroll table)) > thead {
+  background: var(--figure-surface);
+}
+[data-erp-page]
+  :where(table:not(.board-scroll table))
+  > thead
+  > tr
+  > th:not([aria-sort='ascending']):not([aria-sort='descending']) {
+  color: var(--figure-text);
+  font-weight: 500;
+  font-size: 13px;
+}
+[data-erp-page]
+  :where(table:not(.board-scroll table))
+  > :is(thead, tbody)
+  > tr {
+  border-color: var(--figure-line);
+}
+[data-erp-page]
+  :where(table:not(.board-scroll table))
+  > tbody
+  > tr:hover:not([data-state='selected']):not([aria-selected='true']) {
+  background-color: var(--figure-surface);
+}
+[data-erp-page]
+  :where(
+    td.tabular-nums:not(
+        .font-semibold,
+        .text-destructive,
+        .text-muted-foreground,
+        .text-primary
+      )
+  ) {
+  color: var(--figure-text);
+}
+[data-erp-page] tfoot {
+  font-weight: 600;
+}
+@media (min-width: 768px) {
+  [data-erp-page] [data-slot='table-head'] {
+    height: calc(var(--spacing) * 10);
+  }
+  [data-erp-page] [data-slot='table-cell']:not(:has(input, select, textarea)) {
+    padding-block: calc(var(--spacing) * 2.5);
+  }
+  [data-erp-page]
+    table:not([data-slot], .board-scroll table)
+    > :is(thead, tbody)
+    > tr
+    > :is(td, th) {
+    padding-inline: calc(var(--spacing) * 3);
+  }
+}
+[data-figure] {
+  font-variant-numeric: tabular-nums;
+}
+[data-figure='key'] {
+  font-weight: 600;
+  color: var(--foreground);
+}
+[data-figure='value'] {
+  font-weight: 400;
+  color: var(
+    --figure-text,
+    color-mix(in srgb, var(--foreground) 79%, var(--card))
+  );
+}
+[data-figure='note'],
+[data-figure] small {
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

@@ -1,8 +1,10 @@
-import { useEffect,useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { observeMobileRecords } from './mobile-records.js';
 import type { ComponentProps, ReactElement } from 'react';
 
 import { cn } from 'cn';
+import './dashboard-banner.css';
+import './business-display.css';
 
 export type PageContainerProps = ComponentProps<'section'>;
 
@@ -17,12 +19,14 @@ export function PageContainer({
   className,
   ...props
 }: PageContainerProps): ReactElement {
-  const sectionRef=useRef<HTMLElement>(null);
-  useEffect(()=>{
-    if(sectionRef.current && typeof window.matchMedia==='function') return observeMobileRecords(sectionRef.current);
-  },[]);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (sectionRef.current && typeof window.matchMedia === 'function')
+      return observeMobileRecords(sectionRef.current);
+  }, []);
   return (
     <section
+      data-erp-page=''
       ref={sectionRef}
       className={cn('min-w-0 w-full space-y-6 p-4 sm:p-6 md:p-8', className)}
       {...props}

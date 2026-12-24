@@ -120,7 +120,7 @@ export default function MaterialsOverviewPage() {
   );
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.materials.title')}
         description={t(

@@ -73,6 +73,7 @@ export function DashboardStatus({
 export function DashboardMetric({
   label,
   value,
+  unit,
   hint,
   icon: Icon,
   to,
@@ -80,6 +81,7 @@ export function DashboardMetric({
 }: {
   readonly label: string;
   readonly value?: number | string | null;
+  readonly unit?: string;
   readonly hint?: string;
   readonly icon?: LucideIcon;
   readonly to?: string;
@@ -90,41 +92,39 @@ export function DashboardMetric({
     typeof value === 'number'
       ? value.toLocaleString(i18n.language)
       : (value ?? '—');
-  const card = (
-    <Card className='h-full transition-all group-hover:ring-foreground/20'>
-      <CardHeader>
-        <div className='flex items-start justify-between gap-3'>
-          <div className='min-w-0 space-y-1.5'>
-            <CardDescription>{label}</CardDescription>
-            {isLoading ? (
-              <Skeleton className='h-9 w-20' />
-            ) : (
-              <CardTitle className='font-heading text-3xl font-semibold tabular-nums'>
-                {display}
-              </CardTitle>
-            )}
-            {hint ? (
-              <p className='text-xs leading-5 text-muted-foreground'>{hint}</p>
-            ) : null}
-          </div>
-          {Icon ? (
-            <span className='grid size-10 shrink-0 place-items-center rounded-lg bg-primary/8 text-primary'>
-              <Icon aria-hidden className='size-5' />
-            </span>
-          ) : null}
-        </div>
-      </CardHeader>
-    </Card>
+  const content = (
+    <>
+      <span className='metric-label'>
+        {Icon && <Icon aria-hidden className='size-3.5 shrink-0' />}
+        {label}
+      </span>
+      {isLoading ? (
+        <Skeleton className='h-7 w-16' />
+      ) : (
+        <span data-metric-value=''>
+          {display}
+          {unit && value != null && (
+            <>
+              {' '}
+              <small>{unit}</small>
+            </>
+          )}
+        </span>
+      )}
+      {hint && (
+        <span className='text-xs leading-5 text-muted-foreground'>{hint}</span>
+      )}
+    </>
   );
   return to ? (
     <Link
       to={to}
-      className='group block rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+      className='metric-item focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
     >
-      {card}
+      {content}
     </Link>
   ) : (
-    card
+    <div className='metric-item'>{content}</div>
   );
 }
 
@@ -136,12 +136,7 @@ export function DashboardMetricGrid({
   readonly className?: string;
 }): ReactNode {
   return (
-    <div
-      className={cn(
-        'grid gap-4 sm:grid-cols-2 lg:grid-cols-4',
-        className,
-      )}
-    >
+    <div data-metric-strip='' className={cn('grid', className)}>
       {children}
     </div>
   );

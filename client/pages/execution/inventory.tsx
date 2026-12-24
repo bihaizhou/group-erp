@@ -192,11 +192,11 @@ export default function InventoryPage() {
             ? '0'
             : null;
       return (
-        <span className={field==='available'?'font-semibold whitespace-nowrap text-primary tabular-nums':'whitespace-nowrap tabular-nums'}>
+        <span data-figure={field === 'available' || field === 'deltaQuantity' ? 'key' : 'value'} className='whitespace-nowrap tabular-nums'>
           {normalized !== null
             ? formatStockQuantity(normalized, i18n.language)
             : '—'}{' '}
-          {row.material?.baseUnitName ?? ''}
+          <small>{row.material?.baseUnitName ?? ''}</small>
         </span>
       );
     },
@@ -258,6 +258,7 @@ export default function InventoryPage() {
         ? [
             {
               accessorKey: 'deltaQuantity',
+              meta: { numeric: true },
               header: t(ui('quantity')),
               enableSorting: true,
               cell: ({ row }: { row: { original: InventoryRow } }) =>
@@ -279,6 +280,7 @@ export default function InventoryPage() {
           ? [
               {
                 accessorKey: 'quantity',
+                meta: { numeric: true },
                 header: t(ui('originalReservation')),
                 enableSorting: false,
                 cell: ({ row }: { row: { original: InventoryRow } }) =>
@@ -286,6 +288,7 @@ export default function InventoryPage() {
               },
               {
                 accessorKey: 'remainingQuantity',
+                meta: { numeric: true },
                 header: t(ui('reservedQuantity')),
                 enableSorting: true,
                 cell: ({ row }: { row: { original: InventoryRow } }) =>
@@ -308,6 +311,7 @@ export default function InventoryPage() {
                 ? [
                     {
                       accessorKey: 'available',
+                      meta: { numeric: true },
                       header: t(ui('available')),
                       enableSorting: true,
                       cell: ({ row }: { row: { original: InventoryRow } }) =>
@@ -319,6 +323,7 @@ export default function InventoryPage() {
                 ? [
                     {
                       accessorKey: 'quantity',
+                      meta: { numeric: true },
                       header: t(ui('onHand')),
                       enableSorting: true,
                       cell: ({ row }: { row: { original: InventoryRow } }) =>
@@ -330,6 +335,7 @@ export default function InventoryPage() {
                 ? [
                     {
                       accessorKey: 'reservedQuantity',
+                      meta: { numeric: true },
                       header: t(ui('reservedQuantity')),
                       enableSorting: true,
                       cell: ({ row }: { row: { original: InventoryRow } }) =>

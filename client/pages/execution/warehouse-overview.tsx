@@ -104,7 +104,7 @@ export default function WarehouseOverviewPage() {
     `${path}${path.includes('?') ? '&' : '?'}subjectId=${subjectId}`;
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.warehouse.title')}
         description={t('dashboard.warehouse.description')}

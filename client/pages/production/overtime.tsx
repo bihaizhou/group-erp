@@ -249,7 +249,7 @@ export default function ProductionOvertimePage() {
   });
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('production.overtimeTitle')}
         description={t('production.overtimeDescription')}
@@ -416,12 +416,12 @@ export default function ProductionOvertimePage() {
         </p>
       ) : activeTab === 'summary' ? (
         <>
-          <div className='mb-4 grid gap-3 sm:grid-cols-4'>
+          <div data-metric-strip='' className='mb-4 grid gap-3 sm:grid-cols-4'>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.attendanceSummaryPeople')}
               </div>
-              <div className='text-2xl font-semibold'>
+              <div data-metric-value='' className='text-2xl font-semibold'>
                 {summaryData?.totals.people ?? 0}
               </div>
             </div>
@@ -429,7 +429,7 @@ export default function ProductionOvertimePage() {
               <div className='text-sm text-muted-foreground'>
                 {t('production.attendanceSummaryPresent')}
               </div>
-              <div className='text-2xl font-semibold'>
+              <div data-metric-value='' className='text-2xl font-semibold'>
                 {summaryData?.totals.presentShifts ?? 0}
               </div>
             </div>
@@ -437,7 +437,7 @@ export default function ProductionOvertimePage() {
               <div className='text-sm text-muted-foreground'>
                 {t('production.attendanceSummaryAbsentLeave')}
               </div>
-              <div className='text-2xl font-semibold'>
+              <div data-metric-value='' className='text-2xl font-semibold'>
                 {(summaryData?.totals.absentShifts ?? 0) +
                   (summaryData?.totals.leaveShifts ?? 0)}
               </div>
@@ -446,9 +446,9 @@ export default function ProductionOvertimePage() {
               <div className='text-sm text-muted-foreground'>
                 {t('production.attendanceSummaryApprovedOt')}
               </div>
-              <div className='text-2xl font-semibold'>
+              <div data-metric-value='' className='text-2xl font-semibold'>
                 {summaryData?.totals.approvedOvertimeHours ?? 0}
-                {t('production.overtimeHourUnit')}
+                <small>{t('production.overtimeHourUnit')}</small>
               </div>
             </div>
           </div>
@@ -499,11 +499,11 @@ export default function ProductionOvertimePage() {
                         <TableCell>{row.absentShifts}</TableCell>
                         <TableCell>{row.leaveShifts}</TableCell>
                         <TableCell>{row.restShifts}</TableCell>
-                        <TableCell className='font-medium'>
+                        <TableCell data-figure='key' className='font-medium'>
                           {row.approvedOvertimeHours}
                           {t('production.overtimeHourUnit')}
                         </TableCell>
-                        <TableCell className='text-muted-foreground'>
+                        <TableCell data-figure='note' className='text-muted-foreground'>
                           {row.pendingOvertimeHours}
                           {t('production.overtimeHourUnit')}
                         </TableCell>
@@ -528,24 +528,24 @@ export default function ProductionOvertimePage() {
         </>
       ) : (
         <>
-          <div className='mb-4 grid gap-3 sm:grid-cols-3'>
+          <div data-metric-strip='' className='mb-4 grid gap-3 sm:grid-cols-3'>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimePending')}
               </div>
-              <div className='text-2xl font-semibold'>{submitted}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>{submitted}</div>
             </div>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimeStatus_approved')}
               </div>
-              <div className='text-2xl font-semibold'>{approved}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>{approved}</div>
             </div>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimeStatus_rejected')}
               </div>
-              <div className='text-2xl font-semibold'>{rejected}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>{rejected}</div>
             </div>
           </div>
 

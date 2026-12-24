@@ -180,7 +180,7 @@ export default function ProductionDowntimePage() {
   });
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('production.downtimeTitle')}
         description={t('production.downtimePageDescription')}
@@ -261,7 +261,7 @@ export default function ProductionDowntimePage() {
         </p>
       ) : null}
 
-      <div className='grid grid-cols-3 gap-2 sm:gap-3 max-sm:[&_[data-slot=card-header]]:px-2 max-sm:[&_[data-slot=card-header]]:py-0'>
+      <div data-metric-strip='' className='grid grid-cols-3 gap-2 sm:gap-3 max-sm:[&_[data-slot=card-header]]:px-2 max-sm:[&_[data-slot=card-header]]:py-0'>
         <Card>
           <CardHeader>
             <CardDescription>{t('production.downtimeOpen')}</CardDescription>
@@ -372,7 +372,7 @@ export default function ProductionDowntimePage() {
                       </td>
                     ) : null}
                     {showField('durationMinutes') ? (
-                      <td className='whitespace-nowrap py-2 pr-3 tabular-nums'>
+                      <td data-figure='key' className='whitespace-nowrap py-2 pr-3 tabular-nums'>
                         {row.durationMinutes}
                       </td>
                     ) : null}

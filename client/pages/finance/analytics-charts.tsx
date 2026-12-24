@@ -426,19 +426,19 @@ export function FinanceExecutiveAnalytics({
                     <TableCell className='font-medium text-primary underline-offset-4 hover:underline'>
                       {co.companyName}
                     </TableCell>
-                    <TableCell className='text-right tabular-nums'>
+                    <TableCell data-figure='key' className='text-right tabular-nums'>
                       ¥{co.revenue.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell className='text-right tabular-nums'>
+                    <TableCell data-figure='value' className='text-right tabular-nums'>
                       ¥{co.cost.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell className='text-right font-medium tabular-nums'>
+                    <TableCell data-figure='key' className='text-right font-medium tabular-nums'>
                       ¥{co.margin.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell className='text-right tabular-nums'>
+                    <TableCell data-figure='value' className='text-right tabular-nums'>
                       ¥{co.outstandingAr.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell className='text-right tabular-nums'>
+                    <TableCell data-figure='value' className='text-right tabular-nums'>
                       ¥{co.outstandingAp.toLocaleString(i18n.language)}
                     </TableCell>
                   </TableRow>

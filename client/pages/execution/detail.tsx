@@ -786,7 +786,7 @@ export default function ExecutionDetail() {
                                   {config.kind === 'stockCounts' ? (
                                     <>
                                       {showLine('baselineQuantity') && (
-                                        <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                                           {formatStockQuantity(
                                             line.baselineQuantity ?? '0',
                                             i18n.language,
@@ -795,7 +795,7 @@ export default function ExecutionDetail() {
                                         </TableCell>
                                       )}
                                       {showLine('countedQuantity') && (
-                                        <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                        <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                                           {line.actualQuantity === null ||
                                           line.actualQuantity === undefined
                                             ? '—'
@@ -816,7 +816,7 @@ export default function ExecutionDetail() {
                                     </>
                                   ) : (
                                     showQuantityColumn && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                                         {showLine('quantity') && (
                                           <div>
                                             {formatStockQuantity(
@@ -845,7 +845,7 @@ export default function ExecutionDetail() {
                                   {isOrder(config) &&
                                     priceVisible &&
                                     showLine('unitPrice') && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                                         {formatMoney(
                                           line.unitPrice,
                                           row.currency,
@@ -856,7 +856,7 @@ export default function ExecutionDetail() {
                                   {isOrder(config) &&
                                     priceVisible &&
                                     showLine('amount') && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                                         {formatMoney(
                                           line.amount,
                                           row.currency,
@@ -865,7 +865,7 @@ export default function ExecutionDetail() {
                                       </TableCell>
                                     )}
                                   {isOrder(config) && showOrderProgress && (
-                                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                    <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                                       <div>
                                         {line.fulfilledQuantity === undefined
                                           ? '—'
@@ -901,7 +901,7 @@ export default function ExecutionDetail() {
                                     </TableCell>
                                   )}
                                   {isOrder(config) && showOrderRemainder && (
-                                    <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                    <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                                       <div>
                                         {facts.remaining === undefined
                                           ? '—'
@@ -922,7 +922,7 @@ export default function ExecutionDetail() {
                                   )}
                                   {config.kind === 'stockTransfers' &&
                                     showTransferDispatch && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                                         <div>
                                           {line.dispatchedQuantity === undefined
                                             ? '—'
@@ -943,7 +943,7 @@ export default function ExecutionDetail() {
                                     )}
                                   {config.kind === 'stockTransfers' &&
                                     showTransferReceive && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
                                         <div>
                                           {line.receivedQuantity === undefined
                                             ? '—'
@@ -964,7 +964,7 @@ export default function ExecutionDetail() {
                                     )}
                                   {config.kind === 'stockTransfers' &&
                                     showLine('remainingQuantity') && (
-                                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                                         {facts.transferRemaining === undefined
                                           ? '—'
                                           : `${formatStockQuantity(facts.transferRemaining, i18n.language)} ${baseUnit}`}

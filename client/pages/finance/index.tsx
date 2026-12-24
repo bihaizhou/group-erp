@@ -1001,7 +1001,7 @@ export function FinanceOverviewPage(): ReactElement {
   };
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('finance.center.title')}
         description={t('finance.center.description')}
@@ -1294,7 +1294,7 @@ export function FinanceOverviewPage(): ReactElement {
         {t('handoff.pendingCount',{num:s.pendingPricing})}
         {canAccessWeighbills && <Link className='font-medium text-primary underline' to={'/functions/production/weighbills'+companyQuery+(companyQuery?'&':'?')+'pricingState=pending'}>{t('handoff.goPrice')}</Link>}
       </AlertDescription></Alert>}
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+      <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
             <CardDescription>{t('finance.center.kpiUnitMargin')}</CardDescription>
@@ -1306,9 +1306,9 @@ export function FinanceOverviewPage(): ReactElement {
           </CardHeader>
           <CardContent>
             <div
-              className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
+              data-metric-value='' className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
             >
-              {s?.estimateBaseTons ? '¥'+s.unitMargin.toLocaleString()+' / '+t('finance.center.tonUnit') : t('handoff.noBase')}
+              {s?.estimateBaseTons ? (<>¥{s.unitMargin.toLocaleString()} <small>/ {t('finance.center.tonUnit')}</small></>) : t('handoff.noBase')}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
               {t('handoff.formula',{tons:s?.estimateBaseTons??0})}{' '}
@@ -1325,7 +1325,7 @@ export function FinanceOverviewPage(): ReactElement {
             <Coins className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-semibold tabular-nums'>
+            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
               ¥{(s?.totalRevenue ?? 0).toLocaleString()}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
@@ -1344,7 +1344,7 @@ export function FinanceOverviewPage(): ReactElement {
             <Wallet className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-semibold tabular-nums'>
+            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
               ¥{(s?.payableOutstanding ?? 0).toLocaleString()}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
@@ -1361,9 +1361,9 @@ export function FinanceOverviewPage(): ReactElement {
             <Scale className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-semibold tabular-nums'>
+            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
               {(s?.processedTons ?? 0).toLocaleString()}{' '}
-              {t('finance.center.tonUnit')}
+              <small>{t('finance.center.tonUnit')}</small>
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
               {t('finance.center.kpiProcessedSub', {
@@ -1607,7 +1607,7 @@ export function FinanceOverviewPage(): ReactElement {
                             </div>
                           </TableCell>
                           <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                            <div className='font-medium'>
+                            <div data-figure='key'>
                               ¥{amountNum.toLocaleString()}
                             </div>
                             {row.returnCredit && (
@@ -1623,7 +1623,7 @@ export function FinanceOverviewPage(): ReactElement {
                             </div>
                           </TableCell>
                           <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                            <div>¥{paidNum.toLocaleString()}</div>
+                            <div data-figure='value'>¥{paidNum.toLocaleString()}</div>
                             <div className='text-[11px] text-muted-foreground'>
                               {t('finance.center.remainingShort', {
                                 amount: remaining.toLocaleString(),

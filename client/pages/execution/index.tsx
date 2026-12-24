@@ -278,8 +278,9 @@ export default function ExecutionList() {
               const remaining = lineFacts(line).remaining;
               return (
                 <div key={line.id} className='font-medium'>
-                  {snapshot?.name || snapshot?.code} {line.quantity}{' '}
-                  {snapshot?.unitName}
+                  {snapshot?.name || snapshot?.code}{' '}
+                  <span data-figure='key'>{line.quantity}</span>{' '}
+                  <span data-figure='note'>{snapshot?.unitName}</span>
                   {isOrder(config) && remaining && Number(remaining) > 0 && (
                     <div className='text-xs text-muted-foreground'>
                       {t('handoff.remaining', {

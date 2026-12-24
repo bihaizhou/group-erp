@@ -97,7 +97,7 @@ export default function HseOverviewPage() {
       ).filter(([key]) => showField(String(key)))
     : [];
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('hse.overview')}
         description={t('hse.overviewDescription')}
@@ -145,12 +145,12 @@ export default function HseOverviewPage() {
         <HseLoading />
       ) : (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+          <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
             {stats.map(([key, value, to]) => (
               <Link
                 key={String(key)}
                 to={`${to}${companyQuery}`}
-                className='block transition-transform hover:-translate-y-0.5'
+                className='block'
               >
                 <Card className='h-full hover:border-primary/40'>
                   <CardHeader>

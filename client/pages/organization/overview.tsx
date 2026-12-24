@@ -33,7 +33,7 @@ export default function OrganizationOverview() {
   const options = useOptions();
   const data = options.data?.data;
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('org.overview')}
         description={t('org.structureDescription')}
@@ -47,7 +47,7 @@ export default function OrganizationOverview() {
         <Loading />
       ) : (
         <>
-          <div className='grid gap-4 sm:grid-cols-3'>
+          <div data-metric-strip='' className='grid gap-4 sm:grid-cols-3'>
             {(['subjects', 'units', 'positions'] as const).map((kind) => (
               <Card key={kind}>
                 <CardHeader>

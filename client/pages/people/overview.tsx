@@ -34,7 +34,7 @@ export default function PeopleOverviewPage() {
   });
   const result = data.data?.data;
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('people.overview')}
         description={t('people.overviewDescription')}
@@ -60,7 +60,7 @@ export default function PeopleOverviewPage() {
         <PeopleLoading />
       ) : (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-5'>
+          <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 xl:grid-cols-5'>
             {[
               'activePeople',
               'profiles',
@@ -124,7 +124,7 @@ export default function PeopleOverviewPage() {
                         )?.name ?? company.subjectId}
                       </span>
                       <div className='flex gap-x-6 pr-1 text-sm tabular-nums text-muted-foreground'>
-                        <span className='w-16 text-right'>
+                        <span data-figure='key' className='w-16 text-right'>
                           {company.primary}
                         </span>
                         <span className='w-16 text-right'>

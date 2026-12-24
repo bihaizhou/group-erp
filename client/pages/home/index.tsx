@@ -1328,7 +1328,7 @@ export default function HomePage() {
                   {t(('enterprise.inbox.domain.' + domain) as never, {
                     defaultValue: t('enterprise.inbox.tabApprovals'),
                   })}
-                  <span className='font-semibold text-primary tabular-nums'>
+                  <span data-figure='key'>
                     {count}
                   </span>
                 </Button>

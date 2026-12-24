@@ -349,7 +349,7 @@ export function SlagSourcePricesDialog({
                             : t('production.weighbillUi.modePurchase')}
                         </StatusBadge>
                       </TableCell>
-                      <TableCell className='text-right font-mono tabular-nums'>
+                      <TableCell data-figure='key' className='text-right font-mono tabular-nums'>
                         {row.unitPrice !== null ? `¥${row.unitPrice}` : '—'}
                       </TableCell>
                       <TableCell className='whitespace-nowrap text-xs text-muted-foreground'>

@@ -750,7 +750,7 @@ export default function AssetsPage() {
                       <TableCell>{row.location ?? '—'}</TableCell>
                     ) : null}
                     {showField('originalCost') ? (
-                      <TableCell className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
                         {formatAssetCost(row.originalCost, row.currency)}
                       </TableCell>
                     ) : null}

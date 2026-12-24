@@ -180,7 +180,7 @@ export default function ProductionOverviewPage() {
   const unitName = units.find((unit) => unit.id === unitId)?.name;
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.production.title')}
         description={t('dashboard.production.description')}
@@ -228,7 +228,7 @@ export default function ProductionOverviewPage() {
             {showField('processed') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.processed')}
-                value={`${totals.processed.toLocaleString(i18n.language)} ${t('operations.unitTon')}`}
+                value={totals.processed} unit={t('operations.unitTon')}
                 isLoading={todayReportsQuery.isPending}
                 icon={ClipboardCheck}
               />
@@ -252,7 +252,7 @@ export default function ProductionOverviewPage() {
             {showField('runtime') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.runtime')}
-                value={`${totals.runtime.toLocaleString(i18n.language)} ${t('production.minuteUnit')}`}
+                value={totals.runtime} unit={t('production.minuteUnit')}
                 isLoading={todayReportsQuery.isPending}
                 icon={CalendarDays}
               />
@@ -294,7 +294,7 @@ export default function ProductionOverviewPage() {
                 </TableCell>
                 <TableCell>{t(`production.shifts.${row.shift}`)}</TableCell>
                 {showField('processed') ? (
-                  <TableCell className='tabular-nums'>
+                  <TableCell data-figure='key' className='tabular-nums'>
                     {processed(row).toLocaleString(i18n.language)}
                   </TableCell>
                 ) : null}

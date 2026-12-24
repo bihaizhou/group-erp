@@ -162,14 +162,14 @@ export default function PersonnelOverviewPage() {
   );
 
   return (
-    <PageContainer>
+    <PageContainer className='performance-board space-y-4'>
       <PageHeader
         title={t('dashboard.people.title')}
         description={t('dashboard.people.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       {filterKind && <ProjectFilter kind={filterKind} />}
-      <DashboardMetricGrid className='grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5'>
+      <DashboardMetricGrid>
         {employees.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.activeEmployees')}
