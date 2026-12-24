@@ -42,6 +42,7 @@ import type { MaterialPolicies } from './material-service.js';
 import type { IssuePurposeService } from './issue-purpose-service.js';
 import type { SupplyChainMaterialService } from './supply-chain-material-service.js';
 import { materialIdFilter } from './material-filters.js';
+import { scopedReferences } from './scoped-references.js';
 import { businessDate } from './business-date.js';
 import {
   issueVersionColumns,
@@ -76,6 +77,15 @@ export interface IssueAccess {
   source?: SourceAccess;
 }
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
+const referenceView = (row: Row | null | undefined, id: unknown = row?.id) =>
+  row
+    ? {
+        id: text(id),
+        code: text(row.code),
+        name: text(row.name),
+        availability: row.status === 'active' ? 'active' : 'inactive',
+      }
+    : null;
 const json = (value: unknown): JsonObject =>
   JSON.parse(JSON.stringify(value)) as JsonObject;
 const canonical = (value: unknown): string =>
@@ -500,11 +510,65 @@ export class IssueRequestService {
       }),
       repo.count({ filter }),
     ]);
-    return {
-      data: await Promise.all(
-        data.map(async (row) =>
-          json({ ...row, display: await this.display(c, row, p) }),
+    const load = (
+      table: string,
+      keys: unknown[],
+      field: 'id' | 'accountId' = 'id',
+    ) =>
+      p[table] && p[table].read !== false && keys.some(Boolean)
+        ? scopedReferences(this.repo(c, table, p), keys, field)
+        : new Map<string, Row>();
+    const [companies, employees, units, purposes, accounts] = await Promise.all(
+      [
+        load(
+          'orgSubjects',
+          data.map((r) => r.subjectId),
         ),
+        load(
+          'personnelEmployees',
+          data.flatMap((r) => [r.requesterEmployeeId, r.recipientEmployeeId]),
+        ),
+        load(
+          'orgUnits',
+          data.map((r) => r.requestingUnitId),
+        ),
+        load(
+          'materialIssuePurposes',
+          data.map((r) => r.purposeId),
+        ),
+        load(
+          'personnelEmployees',
+          data.flatMap((r) => [r.createdBy, r.submittedBy]),
+          'accountId',
+        ),
+      ],
+    );
+    return {
+      data: data.map((row) =>
+        json({
+          ...row,
+          display: {
+            company: referenceView(companies.get(text(row.subjectId))),
+            requester: referenceView(
+              employees.get(text(row.requesterEmployeeId)),
+            ),
+            recipient: referenceView(
+              employees.get(text(row.recipientEmployeeId)),
+            ),
+            unit: referenceView(units.get(text(row.requestingUnitId))),
+            purpose: referenceView(purposes.get(text(row.purposeId))),
+            creator: referenceView(
+              accounts.get(text(row.createdBy)),
+              row.createdBy,
+            ),
+            submitter: referenceView(
+              accounts.get(text(row.submittedBy)),
+              row.submittedBy,
+            ),
+            relatedRequests: [],
+            accounts: {},
+          },
+        }),
       ),
       meta: { page: query.page, pageSize: query.pageSize, total },
     };
@@ -545,14 +609,7 @@ export class IssueRequestService {
     const row = await this.repo(c, table, p).findOne({
       filter: { id: text(id) },
     });
-    return row
-      ? {
-          id: text(row.id),
-          code: text(row.code),
-          name: text(row.name),
-          availability: row.status === 'active' ? 'active' : 'inactive',
-        }
-      : null;
+    return referenceView(row);
   }
   private async accountReference(
     c: DatabaseConnection,
@@ -568,14 +625,7 @@ export class IssueRequestService {
     const row = await this.repo(c, 'personnelEmployees', p).findOne({
       filter: { accountId: text(accountId) },
     });
-    return row
-      ? {
-          id: text(accountId),
-          code: text(row.code),
-          name: text(row.name),
-          availability: row.status === 'active' ? 'active' : 'inactive',
-        }
-      : null;
+    return referenceView(row, accountId);
   }
   private async display(
     c: DatabaseConnection,

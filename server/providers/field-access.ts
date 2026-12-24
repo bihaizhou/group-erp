@@ -133,7 +133,18 @@ export async function fieldPoliciesFor(
   database: DatabaseManager,
   principal: FieldAccessPrincipal,
 ): Promise<FieldPolicyView[]> {
-  if (principal.type !== 'user' || !principal.id) return [];
+  return fieldPoliciesForSets(
+    database,
+    await fieldPermissionSetsFor(database, principal),
+  );
+}
+
+/** A snapshot for one field-policy decision, never shared across requests. */
+export async function fieldPermissionSetsFor(
+  database: DatabaseManager,
+  principal: FieldAccessPrincipal,
+): Promise<ReadonlySet<string>> {
+  if (principal.type !== 'user' || !principal.id) return new Set();
   const userId = principal.id;
   const assignments = await database
     .repository('authorizationPermissionSetAssignments')
@@ -149,6 +160,13 @@ export async function fieldPoliciesFor(
     assignments.map((row) => asText(row.permissionSetKey)).filter(Boolean),
   );
   sets.delete('');
+  return sets;
+}
+
+export async function fieldPoliciesForSets(
+  database: DatabaseManager,
+  sets: ReadonlySet<string>,
+): Promise<FieldPolicyView[]> {
   if (!sets.size || sets.has('root')) return [];
   const policies = await database.repository('appFieldPolicies').findMany({
     filter: (filter) =>

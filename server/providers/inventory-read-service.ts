@@ -30,6 +30,7 @@ import {
   stockDeltaMicros,
 } from './inventory-quantity.js';
 import { materialIdFilter } from './material-filters.js';
+import { scopedReferences } from './scoped-references.js';
 
 type Query = z.infer<typeof inventoryQuery>;
 export class InventoryReadService {
@@ -39,20 +40,22 @@ export class InventoryReadService {
   ) {}
   private async scope(c: DatabaseConnection, q: Query, p: MaterialPolicies) {
     await executionCompany(c, q.subjectId, p, false);
-    const warehouses = await repo(c, 'warehouses', p).findMany({
+    const [warehouses, transfers] = await Promise.all([
+      repo(c, 'warehouses', p).findMany({
         filter: {
           subjectId: q.subjectId,
           ...(q.warehouseId ? { id: q.warehouseId } : {}),
         },
         limit: 10001,
       }),
-      transfers = await repo(c, 'stockTransfers', p).findMany({
+      repo(c, 'stockTransfers', p).findMany({
         filter: {
           subjectId: q.subjectId,
           ...(q.transferId ? { id: q.transferId } : {}),
         },
         limit: 10001,
-      });
+      }),
+    ]);
     if (warehouses.length > 10000 || transfers.length > 10000)
       return fail('STOCK_REFERENCE_TOO_BROAD');
     if (q.warehouseId && !warehouses.some((row) => row.id === q.warehouseId))
@@ -101,7 +104,6 @@ export class InventoryReadService {
         ]),
       rows = await scoped.findMany({ filter, limit: 10001 });
     if (rows.length > 10000) return fail('STOCK_QUERY_TOO_BROAD');
-    const values = [];
     for (const row of rows) {
       if (
         [
@@ -115,12 +117,29 @@ export class InventoryReadService {
         ].some((key) => !(key in row))
       )
         return fail('STOCK_FORBIDDEN');
-      const material = await repo(c, 'materialSkus', p).findOne({
-          filter: { id: text(row.skuId) },
-        }),
-        unit = await repo(c, 'measureUnits', p).findOne({
-          filter: { id: text(row.baseUnitId) },
-        });
+    }
+    const [materials, units] = await Promise.all([
+      rows.length
+        ? scopedReferences(
+            repo(c, 'materialSkus', p),
+            rows.map((row) => row.skuId),
+          )
+        : new Map<string, RepositoryRecord>(),
+      rows.length
+        ? scopedReferences(
+            repo(c, 'measureUnits', p),
+            rows.map((row) => row.baseUnitId),
+          )
+        : new Map<string, RepositoryRecord>(),
+    ]);
+    const warehouses = new Map(scope.warehouses.map((row) => [row.id, row]));
+    const transfers = new Map(scope.transfers.map((row) => [row.id, row]));
+    const values = [];
+    for (const row of rows) {
+      const material = materials.get(text(row.skuId)),
+        unit = units.get(text(row.baseUnitId)),
+        warehouse = warehouses.get(row.warehouseId),
+        transfer = transfers.get(row.transferId);
       if (
         !material ||
         typeof material.code !== 'string' ||
@@ -156,19 +175,16 @@ export class InventoryReadService {
           specification: material.specification ?? '',
           baseUnitName: unit.name,
         },
-        warehouse: scope.warehouses.find((item) => item.id === row.warehouseId)
+        warehouse: warehouse
           ? {
               id: row.warehouseId,
-              name: scope.warehouses.find(
-                (item) => item.id === row.warehouseId,
-              )!.name,
+              name: warehouse.name,
             }
           : null,
-        transfer: scope.transfers.find((item) => item.id === row.transferId)
+        transfer: transfer
           ? {
               id: row.transferId,
-              code: scope.transfers.find((item) => item.id === row.transferId)!
-                .code,
+              code: transfer.code,
             }
           : null,
       });

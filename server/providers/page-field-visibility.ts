@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 
 import {
-  fieldPoliciesFor,
+  fieldPermissionSetsFor,
+  fieldPoliciesForSets,
   type FieldAccess,
   type FieldPolicyView,
 } from './field-access.js';
+import { materialIdFilter } from './material-filters.js';
 
 /**
  * Per-page field permissions. One row = one field on one page of one
@@ -273,28 +275,61 @@ export async function effectivePageFieldVisibility(
   writable: string[];
   fields: PageFieldVisibilityRow[];
 }> {
-  const userId = principal.type === 'user' ? principal.id : undefined;
-  if (!userId) {
-    return { configured: false, visible: [], writable: [], fields: [] };
-  }
-  const assignments = await database
-    .repository('authorizationPermissionSetAssignments')
-    .findMany({
-      filter: (filter) =>
-        filter.and([
-          filter.string('subjectType').eq('user'),
-          filter.string('subjectId').eq(userId),
-        ]),
-      limit: 200,
-    });
-  const sets = new Set(
-    assignments.map((row) => asText(row.permissionSetKey)).filter(Boolean),
+  return visibilityForSets(
+    database,
+    await fieldPermissionSetsFor(database, principal),
+    pageKey,
+    fallbackPageKey,
   );
-  sets.delete('');
-  if (!sets.size || sets.has('root'))
-    return { configured: false, visible: [], writable: [], fields: [] };
+}
 
+async function visibilityForSets(
+  database: DatabaseManager,
+  sets: ReadonlySet<string>,
+  pageKey: string,
+  fallbackPageKey?: string,
+) {
+  if (!sets.size || sets.has('root')) return mergePageFieldVisibility([]);
+
+  const ownKeys = pageKeyVariants(pageKey);
+  const fallbackKeys = fallbackPageKey ? pageKeyVariants(fallbackPageKey) : [];
+  const variants = [...new Set([...ownKeys, ...fallbackKeys])];
+  const batch = await database.repository('appPageFieldVisibilities').findMany({
+    filter: (f) =>
+      f.and([
+        materialIdFilter(f, 'permissionSetKey', [...sets]),
+        materialIdFilter(f, 'pageKey', variants),
+      ]),
+    limit: 501,
+  });
   const rows: PageFieldVisibilityRow[] = [];
+  if (batch.length <= 500) {
+    const grouped = new Map<string, Map<string, PageFieldVisibilityRow[]>>();
+    for (const row of batch) {
+      const setKey = asText(row.permissionSetKey);
+      const variant = asText(row.pageKey);
+      const value = toRow(row);
+      if (!value.resource || !value.field) continue;
+      const pages =
+        grouped.get(setKey) ?? new Map<string, PageFieldVisibilityRow[]>();
+      const fields = pages.get(variant) ?? [];
+      fields.push(value);
+      pages.set(variant, fields);
+      grouped.set(setKey, pages);
+    }
+    for (const key of sets) {
+      const pages = grouped.get(key);
+      if (!pages) continue;
+      const own = ownKeys.flatMap((variant) => pages.get(variant) ?? []);
+      const selected = own.length
+        ? own
+        : fallbackKeys.flatMap((variant) => pages.get(variant) ?? []);
+      rows.push(...mergeRowsByField(selected));
+    }
+    return mergePageFieldVisibility(rows);
+  }
+  // The legacy limit is per set and alias. Never treat a truncated batch as
+  // complete, which could accidentally remove restrictions on a later set.
   for (const permissionSetKey of sets) {
     const own = await rowsFor(database, permissionSetKey, pageKey);
     if (own.length > 0) {
@@ -367,15 +402,18 @@ export async function pageFieldPoliciesFor(
 ): Promise<FieldPolicyView[]> {
   if (principal.type !== 'user' || !principal.id) return [];
   const key = canonicalPageKey(pageKey);
-  const base = await fieldPoliciesFor(database, principal);
-  const effective = await effectivePageFieldVisibility(
-    database,
-    principal,
-    key,
-    fallbackPageKey
-      ? canonicalPageKey(fallbackPageKey)
-      : pageFieldVisibilityFallbackFor(key),
-  );
+  const sets = await fieldPermissionSetsFor(database, principal);
+  const [base, effective] = await Promise.all([
+    fieldPoliciesForSets(database, sets),
+    visibilityForSets(
+      database,
+      sets,
+      key,
+      fallbackPageKey
+        ? canonicalPageKey(fallbackPageKey)
+        : pageFieldVisibilityFallbackFor(key),
+    ),
+  ]);
   if (!effective.configured) return base;
   const merged = new Map<string, FieldPolicyView>();
   for (const policy of base) {

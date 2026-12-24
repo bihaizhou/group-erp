@@ -183,15 +183,17 @@ export const inventoryRoutes: AppApiRouteContribution<Application> =
       describe('List', 'Read exact stock dimensions without cross-SKU totals'),
       apiValidator('query', inventoryQuery),
       async (c) => {
-        const result = await service.list(c.req.valid('query'), p(c));
-        const policies = await pageFieldPoliciesFor(
-          db,
-          {
-            type: 'user',
-            id: actor(c).id,
-          },
-          'warehouse-inventory',
-        );
+        const [result, policies] = await Promise.all([
+          service.list(c.req.valid('query'), p(c)),
+          pageFieldPoliciesFor(
+            db,
+            {
+              type: 'user',
+              id: actor(c).id,
+            },
+            'warehouse-inventory',
+          ),
+        ]);
         return c.json({
           ...result,
           data: redactRows(

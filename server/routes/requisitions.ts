@@ -512,16 +512,10 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('query', issueQuery),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(
-          db,
-          principal(c),
-          'requisitions-requests',
-        );
-        const result = await service.list(
-          c.req.valid('query'),
-          actor(c),
-          access(c).policies,
-        );
+        const [policies, result] = await Promise.all([
+          pageFieldPoliciesFor(db, principal(c), 'requisitions-requests'),
+          service.list(c.req.valid('query'), actor(c), access(c).policies),
+        ]);
         return c.json({
           ...result,
           data: redactRows(

@@ -786,12 +786,10 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
         ),
         apiValidator('query', executionQuery),
         async (c) => {
-          const result = await records.list(
-              kind,
-              c.req.valid('query'),
-              policies(c),
-            ),
-            rules = await fieldRules(c);
+          const [result, rules] = await Promise.all([
+            records.list(kind, c.req.valid('query'), policies(c)),
+            fieldRules(c),
+          ]);
           return c.json({
             ...result,
             data: result.data.map((row) => redactOrder(rules, row)),

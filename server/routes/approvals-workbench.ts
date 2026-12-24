@@ -3478,37 +3478,43 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const user = c.get('auth')!.user;
         const userId = String(user.id);
-        const callerIsRoot = await isRoot(c);
-        const [employee, binding, permAssignments, allSets, initiatedRows] =
-          await Promise.all([
-            database
-              .repository('personnelEmployees')
-              .findOne({ filter: { accountId: userId } })
-              .catch(() => null) as Promise<Row | null>,
-            database
-              .repository('userDingtalkBindings')
-              .findOne({ filter: { userId } })
-              .catch(() => null) as Promise<Row | null>,
-            database
-              .repository('authorizationPermissionSetAssignments')
-              .findMany({
-                filter: { subjectType: 'user', subjectId: userId } as never,
-                limit: 100,
-              })
-              .catch(() => []) as Promise<unknown> as Promise<Row[]>,
-            database
-              .repository('authorizationPermissionSets')
-              .findMany({ limit: 300 })
-              .catch(() => []) as Promise<unknown> as Promise<Row[]>,
-            database
-              .repository('erpApprovalInstances')
-              .findMany({
-                filter: { initiatorUserId: userId } as never,
-                sort: (s) => [s.field('createdAt').desc()],
-                limit: 5,
-              })
-              .catch(() => []) as Promise<unknown> as Promise<Row[]>,
-          ]);
+        const [
+          callerIsRoot,
+          employee,
+          binding,
+          permAssignments,
+          allSets,
+          initiatedRows,
+        ] = await Promise.all([
+          isRoot(c),
+          database
+            .repository('personnelEmployees')
+            .findOne({ filter: { accountId: userId } })
+            .catch(() => null) as Promise<Row | null>,
+          database
+            .repository('userDingtalkBindings')
+            .findOne({ filter: { userId } })
+            .catch(() => null) as Promise<Row | null>,
+          database
+            .repository('authorizationPermissionSetAssignments')
+            .findMany({
+              filter: { subjectType: 'user', subjectId: userId } as never,
+              limit: 100,
+            })
+            .catch(() => []) as Promise<unknown> as Promise<Row[]>,
+          database
+            .repository('authorizationPermissionSets')
+            .findMany({ select: (s) => s.fields('key', 'title'), limit: 300 })
+            .catch(() => []) as Promise<unknown> as Promise<Row[]>,
+          database
+            .repository('erpApprovalInstances')
+            .findMany({
+              filter: { initiatorUserId: userId } as never,
+              sort: (s) => [s.field('createdAt').desc()],
+              limit: 5,
+            })
+            .catch(() => []) as Promise<unknown> as Promise<Row[]>,
+        ]);
 
         let companyName: string | null = null;
         let positionName: string | null = null;
