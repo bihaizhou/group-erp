@@ -523,7 +523,7 @@ function UnitOutputCard({
                             className='h-1.5 w-16 overflow-hidden rounded-full bg-muted'
                           >
                             <span
-                              className='block h-full rounded-full bg-primary'
+                              className='block h-full rounded-full bg-foreground/40'
                               style={{ width: `${width}%` }}
                             />
                           </span>

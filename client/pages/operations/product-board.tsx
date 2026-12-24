@@ -124,6 +124,11 @@ export function ProjectProducts({
   const unit = (m: Metric, i: Item) => metricUnit(m, i, tr);
   const format = (v: number | null, m: Metric) =>
     formatted(v, m, i18n.language);
+  const nameCounts = new Map<string, number>();
+  for (const p of visible) {
+    const name = catalog.get(p.id)!.name;
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   const columns = metrics.map((m) => {
     const units = new Set(visible.map((p) => unit(m, catalog.get(p.id)!)));
     return {
@@ -151,7 +156,7 @@ export function ProjectProducts({
           )}
         </p>
       ) : (
-        <div className='board-scroll overflow-x-auto rounded-lg border'>
+        <div className='board-scroll overflow-x-auto rounded-md'>
           <table
             className={cn(
               'w-full whitespace-nowrap text-left tabular-nums',
@@ -231,17 +236,20 @@ export function ProjectProducts({
                   <tr key={i.id} className='border-t hover:bg-muted/30'>
                     <th
                       scope='row'
+                      title={i.code}
                       className='sticky left-0 bg-card px-3 py-2 font-medium'
                     >
                       {i.name}
-                      <span
-                        className={cn(
-                          'text-xs font-normal text-muted-foreground',
-                          'block',
-                        )}
-                      >
-                        {compact ? p.category : i.code}
-                      </span>
+                      {(nameCounts.get(i.name) ?? 0) > 1 && (
+                        <span className='ml-1 text-xs font-normal text-muted-foreground'>
+                          {i.code}
+                        </span>
+                      )}
+                      {compact && (
+                        <span className='block text-xs font-normal text-muted-foreground'>
+                          {p.category}
+                        </span>
+                      )}
                     </th>
                     {!compact && (
                       <td className='p-2 text-muted-foreground'>
@@ -450,6 +458,14 @@ export function ProductBoard({
         <h3 className='board-section mr-auto text-base font-semibold'>
           {tr('title')}
         </h3>
+        {salesOnly && (
+          <span className='text-xs text-muted-foreground'>{date}</span>
+        )}
+        {group && data?.access.manage && (
+          <span className='text-xs text-muted-foreground'>
+            {tr('configureOne')}
+          </span>
+        )}
         {!group && (
           <select
             aria-label={tr('category')}
@@ -479,24 +495,14 @@ export function ProductBoard({
           </Button>
         )}
       </div>
-      <div className='flex flex-wrap gap-2 text-xs text-muted-foreground'>
-        <span>{date}</span>
-        <span>·</span>
-        <span>
-          {group
-            ? tr('overall')
-            : company?.layout
-              ? tr('manual') + ' · ' + tr('version') + ' ' + company.version
-              : tr('auto')}
+      {saved && (
+        <span role='status' className='font-medium text-primary'>
+          {tr('saved')}
         </span>
-        {group && data?.access.manage && <span>{tr('configureOne')}</span>}
-        {saved && (
-          <span role='status' className='font-medium text-primary'>
-            {tr('saved')}
-          </span>
-        )}
-        {wantSales && sales.isFetching && <span>{tr('loading')}</span>}
-      </div>
+      )}
+      {wantSales && sales.isFetching && (
+        <span className='text-xs text-muted-foreground'>{tr('loading')}</span>
+      )}
       {wantSales && sales.isError && (
         <div role='alert' className='text-sm'>
           {tr('salesFailed')}{' '}
@@ -535,6 +541,13 @@ export function ProductBoard({
         )}
         <details className='text-xs text-muted-foreground'>
           <summary className='cursor-pointer'>{tr('showFormula')}</summary>
+          <p className='mt-2'>
+            {group
+              ? tr('overall')
+              : company?.layout
+                ? tr('manual') + ' · ' + tr('version') + ' ' + company.version
+                : tr('auto')}
+          </p>
           <p className='mt-2'>{tr('hint')}</p>
           <p className='mt-2'>{tr('rule')}</p>
           {metrics

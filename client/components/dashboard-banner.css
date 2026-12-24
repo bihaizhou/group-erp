@@ -1,18 +1,17 @@
 .performance-board {
   --board-blue: #155dc2;
-  --board-teal: #037e78;
-  --board-future: #b75309;
-  --board-line: color-mix(in srgb, var(--board-blue) 8%, var(--border));
-  --board-tint: color-mix(in srgb, var(--board-blue) 4%, var(--card));
-  --board-shadow: 0 3px 12px rgb(17 58 107 / 4%);
-  background: color-mix(in srgb, var(--board-blue) 2.5%, var(--background));
+  --board-alert: #ab5113;
+  --board-line: var(--border);
+  --board-tint: color-mix(in srgb, var(--foreground) 3%, var(--card));
+  --board-ink: color-mix(in srgb, var(--foreground) 79%, var(--card));
+  --board-shadow: 0 1px 3px rgb(15 23 42 / 3%);
+  background: color-mix(in srgb, var(--foreground) 2%, var(--background));
   min-height: 100%;
   container-type: inline-size;
 }
 :is(.dark, [data-theme='dark']) .performance-board {
   --board-blue: #80bbff;
-  --board-teal: #54dccc;
-  --board-future: #ffad6f;
+  --board-alert: #ffad6f;
 }
 .board-banner {
   display: flex;
@@ -77,7 +76,7 @@
   color: var(--board-blue);
 }
 .board-metrics > [data-attention] dd {
-  color: var(--board-future);
+  color: var(--board-alert);
 }
 .board-metrics small {
   color: var(--muted-foreground);
@@ -87,21 +86,19 @@
 .performance-board [data-slot='card'] {
   border: 1px solid var(--board-line);
   box-shadow: var(--board-shadow);
-  border-radius: 14px;
+  border-radius: 12px;
   min-width: 0;
 }
 .board-controls {
   background: var(--card);
   padding: 12px 16px;
 }
-.board-project > svg,
-.board-project > span {
-  color: var(--board-blue);
+.board-project > svg {
+  color: var(--muted-foreground);
 }
 .board-project select {
-  border: 1px solid color-mix(in srgb, var(--board-blue) 36%, var(--card));
-  color: var(--board-blue);
-  background-color: var(--board-tint);
+  border-color: var(--border);
+  background-color: var(--card);
   min-width: min(170px, 50vw);
 }
 .board-controls [role='tablist'] {
@@ -109,21 +106,18 @@
   padding: 3px;
   gap: 2px;
 }
-.board-controls [role='tab'][aria-selected='true'],
-.board-trend-toggle[aria-expanded='true'] {
-  color: white;
-  background: #155dc2;
-  box-shadow: 0 2px 5px #15418e26;
+.board-controls [role='tab'][aria-selected='true'] {
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 600;
+  border-color: var(--border);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
 }
 .board-controls [aria-pressed='true'],
-.board-trend-toggle[aria-expanded='false'] {
-  color: var(--board-blue);
+.board-trend-toggle[aria-expanded='true'] {
   background: var(--board-tint);
+  color: var(--board-blue);
   border-color: var(--board-line);
-}
-.board-trend-toggle[aria-expanded='false']:hover,
-.board-controls button:hover:not([aria-selected='true']) {
-  border-color: var(--board-blue);
 }
 .performance-board .board-section,
 .performance-board [data-slot='card-title'],
@@ -133,20 +127,6 @@
   align-items: center;
   gap: 9px;
   font-weight: 600;
-}
-.performance-board
-  :is(.board-section, [data-slot='card-title'], #sales-company-detail)::before {
-  content: '';
-  width: 4px;
-  height: 1em;
-  border-radius: 3px;
-  background: var(--board-blue);
-}
-.performance-board :is([data-company-card], [data-project-card]) {
-  background:
-    linear-gradient(122deg, var(--board-tint), transparent 58%) top / 100% 80px
-      no-repeat,
-    var(--card);
 }
 .performance-board [data-company-card] h3,
 .performance-board [data-project-card] h3 {
@@ -160,7 +140,7 @@
 }
 .performance-board .company-kpis > div > div:nth-child(2),
 .performance-board [data-project-card] dd {
-  color: var(--board-blue);
+  color: var(--foreground);
   font-size: 18px;
   font-weight: 600;
 }
@@ -169,60 +149,70 @@
 }
 .board-scroll {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--board-blue) 42%, var(--card))
-    var(--board-tint);
-  border-color: var(--board-line);
+  scrollbar-color: var(--border) transparent;
 }
 .board-scroll table {
-  border-collapse: separate;
   border-spacing: 0;
+  border-collapse: separate;
+  font-variant-numeric: tabular-nums;
 }
 .board-scroll thead th {
   background: var(--board-tint);
-  color: var(--foreground);
-  font-weight: 550;
+  color: var(--board-ink);
   font-size: 13px;
+  font-weight: 500;
+}
+.board-scroll thead small {
+  font-size: 11px;
 }
 .board-scroll th:first-child {
-  box-shadow: 1px 0 var(--board-line);
   z-index: 1;
 }
 .board-scroll tbody :is(td, th) {
-  border-top: 1px solid var(--board-line);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: var(--card);
+  padding-block: 11px;
 }
-.board-scroll tbody td {
-  font-weight: 500;
+.board-scroll tbody tr:last-child > * {
+  border-bottom: 0;
 }
-.board-scroll tbody th {
+.board-scroll tbody td[data-source] {
+  color: var(--board-ink);
+  font-weight: 400;
+}
+.board-scroll tbody th,
+.board-scroll
+  tbody
+  td:is([data-source='day'], [data-source='price'], [data-source='amount']) {
+  color: var(--foreground);
   font-weight: 600;
+}
+.board-scroll tbody td[data-source][data-blank] {
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 .board-scroll th:last-child,
 .board-scroll td:last-child {
   padding-right: 14px;
 }
-.board-scroll tbody tr:nth-child(even) > * {
-  background: color-mix(in srgb, var(--board-tint) 42%, var(--card));
-}
 .board-scroll tbody tr:hover > * {
   background: var(--board-tint);
 }
-.board-scroll [data-source='day'],
-.board-scroll [data-source='output'] {
-  color: var(--board-teal);
+.performance-board [data-compact] .board-scroll :is(td, th) {
+  padding: 8px 10px;
+  font-size: 13px;
 }
-.board-scroll [data-source='price'] {
-  color: var(--board-blue);
+.performance-board [data-compact] .board-scroll :is(th, td) span {
+  font-size: 12px;
 }
-.board-scroll [data-source='futures'] {
-  color: var(--board-future);
+.performance-board [data-compact] .board-scroll tbody th span {
+  font-size: 11px;
 }
-.board-scroll tbody [data-blank] {
-  color: var(--muted-foreground);
+.performance-board .board-scroll td span {
   font-weight: 400;
 }
-.performance-board [data-compact] .board-scroll :is(td, th) {
-  padding: 6px 9px;
-  font-size: 12px;
+.performance-board [data-slot='table'] [data-slot='table-row'] {
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
 }
 @container (max-width: 915px) {
   .board-banner {
@@ -271,10 +261,8 @@
 }
 .board-group-switch [aria-pressed='true'] {
   background: var(--board-tint);
-  color: var(--board-blue);
-}
-.performance-board [data-compact] .board-scroll th span {
-  font-size: 12px;
+  color: var(--foreground);
+  font-weight: 600;
 }
 .performance-board .board-project-filters select {
   width: auto;
