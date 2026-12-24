@@ -139,8 +139,13 @@ test('sales staff can edit a draft without purchase demand fields', async ({
 }) => {
   const f = await setup(testApp, database);
   await f.orderRules('salesOrders');
-  await f.grant(f.applicant.user.id, 'sales.orders', ['read', 'create', 'update']);
-  const content: Partial<ReturnType<typeof f.orderContent>> = f.orderContent('2');
+  await f.grant(f.applicant.user.id, 'sales.orders', [
+    'read',
+    'create',
+    'update',
+  ]);
+  const content: Partial<ReturnType<typeof f.orderContent>> =
+    f.orderContent('2');
   delete content.demandMode;
   delete content.temporaryReason;
   const created = await send(f.applicant.session, '/sales/orders', {
@@ -152,11 +157,16 @@ test('sales staff can edit a draft without purchase demand fields', async ({
   const response = await send(
     f.applicant.session,
     `/sales/orders/${draft.id}`,
-    { ...mutation(draft), content: { ...content, notes: 'Second shift pickup' } },
+    {
+      ...mutation(draft),
+      content: { ...content, notes: 'Second shift pickup' },
+    },
     'PATCH',
   );
   expect(response.status).toBe(200);
-  const saved = await database.repository('salesOrders').findOne({ filter: { id: draft.id } });
+  const saved = await database
+    .repository('salesOrders')
+    .findOne({ filter: { id: draft.id } });
   expect(saved?.notes).toBe('Second shift pickup');
   expect(saved?.status).toBe('draft');
 });
@@ -230,6 +240,9 @@ test('a posted shipment creates the receivable and collections move it from open
   expect(receivable.customer).toMatchObject({
     id: f.supplier.partnerId,
   });
+  expect(receivable.order).toMatchObject({ id: order.id });
+  expect(receivable.document).toMatchObject({ id: shipment.id });
+  expect(receivable.sku).toMatchObject({ id: f.m.sku.id });
   const detail = await f.admin.fetch(`/sales/receivables/${receivable.id}`);
   expect(detail.status).toBe(200);
   expect((await detail.json()).data.payments).toEqual([]);
@@ -253,7 +266,10 @@ test('a posted shipment creates the receivable and collections move it from open
   });
   const retry = await send(f.admin, paymentPath, { ...payment, amount: '30' });
   expect(retry.status).toBe(201);
-  expect((await retry.json()).data).toMatchObject({ paidAmount: '30', outstanding: '49.6' });
+  expect((await retry.json()).data).toMatchObject({
+    paidAmount: '30',
+    outstanding: '49.6',
+  });
   const reloaded = await f.admin.fetch(`/sales/receivables/${receivable.id}`);
   expect((await reloaded.json()).data.payments).toHaveLength(1);
   const rest = await send(

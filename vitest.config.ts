@@ -14,6 +14,9 @@ export default defineConfig({
         test: {
           root,
           name: 'node',
+          // The timeout includes the application fixture and a fresh schema.
+          testTimeout: 90_000,
+          hookTimeout: 90_000,
           include: ['tests/{server,database,cli,project}/**/*.test.{ts,tsx}'],
           // Each file boots its own in-process app on an ephemeral port, so
           // files can overlap as long as the worker count stays bounded.
@@ -25,6 +28,8 @@ export default defineConfig({
         test: {
           root,
           name: 'client',
+          testTimeout: 90_000,
+          hookTimeout: 90_000,
           environment: './tests/setup/application-environment.ts',
           // Client integration tests also start isolated application databases.
           fileParallelism: false,

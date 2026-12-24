@@ -229,6 +229,7 @@ export function summarize(
         : '',
       period: recent ? scalar(latest.data.period) : '',
       history: history.slice(0, 12).map((r) => ({
+        id: r.id,
         period: scalar(r.data.period),
         ratings: ratingList(r)
           .filter((i) => typeof i.confirmedScore === 'number')
@@ -241,6 +242,7 @@ export function summarize(
             r.status !== 'cancelled' && scalar(r.createdAt).slice(0, 10) <= end,
         )
         .map((r) => ({
+          id: r.id,
           name: scalar(r.data.goal) || r.name,
           due: scalar(r.data.dueDate),
           owner: scalar(r.data.owner),

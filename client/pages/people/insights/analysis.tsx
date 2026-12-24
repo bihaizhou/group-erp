@@ -1,5 +1,5 @@
-import { useTalent, sameMetric, ProfileAccess } from './use-talent.js';
-import { useState, useContext, type ReactNode } from 'react';
+import { useTalent, sameMetric, ProfileAccessContext } from './use-talent.js';
+import { useState, useContext } from 'react';
 import { Link } from 'react-router';
 import { LongText } from '#components/long-text';
 import {
@@ -20,7 +20,19 @@ import {
   type Metric,
   type Source,
 } from '../../../../shared/talent.js';
-import { Box, Grid, Pick, Notice } from './ui.js';
+import { Box, Grid, Pick, Notice, type GridRow } from './ui.js';
+
+function identified<T extends { id?: string }>(records: T[]): [string, T][] {
+  // Frozen reports predating record IDs can contain identical display values.
+  const copies = new Map<string, number>();
+  return records.map((record) => {
+    if (record.id) return [record.id, record];
+    const content = JSON.stringify(record);
+    const copy = (copies.get(content) ?? 0) + 1;
+    copies.set(content, copy);
+    return [`frozen:${content}:${copy}`, record];
+  });
+}
 
 export function Attention({
   companies,
@@ -32,11 +44,12 @@ export function Attention({
   choose: (id: string) => void;
 }) {
   const { tr, title, fmt, num } = useTalent();
-  const items: ReactNode[][] = [];
+  const items: GridRow[] = [];
   for (const c of companies) {
     const { members, jobs, facts, problems, missingPlans } = c.summary;
-    const add = (msg: string, who?: string, date?: string) =>
+    const add = (id: string, msg: string, who?: string, date?: string) =>
       items.push([
+        `${c.id}:${id}`,
         <Button
           key={c.id}
           variant='link'
@@ -49,8 +62,9 @@ export function Attention({
         who || '—',
         date || '—',
       ]);
-    if (problems) add(tr('badData'));
-    if (facts.vacant == null && facts.staff) add(tr('basisMissing'));
+    if (problems) add('badData', tr('badData'));
+    if (facts.vacant == null && facts.staff)
+      add('basisMissing', tr('basisMissing'));
     for (const m of c.layout.metrics.filter(
       (m) => m.visible && m.threshold != null,
     )) {
@@ -60,6 +74,7 @@ export function Attention({
         (m.direction === 'above' ? v > m.threshold! : v < m.threshold!)
       )
         add(
+          'metric:' + metricKey(m),
           title(m) +
             ' ' +
             fmt(v, m) +
@@ -74,6 +89,7 @@ export function Attention({
     for (const j of jobs) {
       if (j.budget != null && j.budget !== j.staff)
         add(
+          'budget:' + j.id,
           j.name +
             ' · ' +
             tr(j.budget > j.staff ? 'vacant' : 'excess') +
@@ -83,11 +99,18 @@ export function Attention({
           j.deadline,
         );
       if (j.critical && j.ready === 0)
-        add(j.name + ' · ' + tr('noReady'), j.owner, j.deadline);
+        add(
+          'noReady:' + j.id,
+          j.name + ' · ' + tr('noReady'),
+          j.owner,
+          j.deadline,
+        );
     }
+    const jobById = new Map(jobs.map((j) => [j.id, j]));
+    const personById = new Map(c.layout.people.map((p) => [p.id, p]));
     for (const p of members) {
-      const job = jobs.find((j) => j.id === p.job),
-        extra = c.layout.people.find((v) => v.id === p.id);
+      const job = jobById.get(p.job),
+        extra = personById.get(p.id);
       if (
         job?.certificate &&
         (extra?.license !== job.certificate ||
@@ -96,21 +119,27 @@ export function Attention({
             c.layout.warnDays * 86400000)
       )
         add(
+          'certificate:' + p.id,
           p.name + ' · ' + job.certificate + ' · ' + tr('riskCert'),
           job.owner,
           extra?.expiry ?? '',
         );
-      for (const plan of p.plans)
+      for (const [planId, plan] of identified(p.plans))
         if (plan.status === 'active' && plan.due < end)
-          add(p.name + ' · ' + plan.name, plan.owner, plan.due);
+          add(
+            `plan:${p.id}:${planId}`,
+            p.name + ' · ' + plan.name,
+            plan.owner,
+            plan.due,
+          );
     }
-    if (missingPlans) add(tr('overdue') + ' ' + missingPlans);
+    if (missingPlans) add('overdue', tr('overdue') + ' ' + missingPlans);
   }
   return (
     <Box title={tr('alerts') + ' · ' + items.length}>
       {items.length ? (
         <Grid
-          heads={['project', 'issue', 'owner', 'deadline'].map(tr)}
+          heads={['project', 'issue', 'owner', 'deadline']}
           rows={items}
           limit={6}
         />
@@ -264,7 +293,7 @@ export function Productivity({
             'lastYear',
             'target',
             'mean',
-          ].map(tr)}
+          ]}
           nums={[1, 2, 3, 4, 5]}
           keys={[1]}
           rows={metrics.map((m) => {
@@ -276,6 +305,7 @@ export function Productivity({
                   )
                 : '—';
             return [
+              metricKey(m),
               title(m),
               v(cs, 12),
               v(cs, 11),
@@ -318,12 +348,13 @@ export function Productivity({
             'keyLost',
             'internal',
             'promoted',
-          ].map(tr)}
+          ]}
           nums={[1, 2, 3, 4, 5, 6, 7]}
           keys={[3]}
           rows={cs.map((c) => {
             const r = c.summary.facts;
             return [
+              c.id,
               c.name,
               r.entered,
               r.left,
@@ -338,10 +369,11 @@ export function Productivity({
       </Box>
       <Box title={tr('source')} hint={tr('sourceHint')}>
         <Grid
-          heads={[tr('monthMetric'), tr('summary'), ...cs.map((c) => c.name)]}
+          heads={['monthMetric', 'summary', ...cs]}
           nums={[1]}
           keys={[1]}
           rows={financeKeys.map((k) => [
+            k,
             tr(k),
             num(f[k], 2),
             ...cs.map((c) => (
@@ -366,14 +398,16 @@ export function Productivity({
   );
 }
 
-type Person = { p: Member; c: Company };
+type Person = { id: string; p: Member; c: Company };
 const list = (cs: Company[]) =>
-  cs.flatMap((c) => c.summary.members.map((p) => ({ p, c })));
+  cs.flatMap((c) =>
+    c.summary.members.map((p) => ({ id: `${c.id}:${p.id}`, p, c })),
+  );
 const job = ({ c, p }: Person) => c.summary.jobs.find((j) => j.id === p.job);
 function Name({ row, compact = false }: { row: Person; compact?: boolean }) {
   const { p } = row;
   const { tr } = useTalent();
-  const can = useContext(ProfileAccess);
+  const can = useContext(ProfileAccessContext);
   if (!can || !p.profileId) return <span>{compact ? '—' : p.name}</span>;
   return (
     <Link
@@ -405,12 +439,12 @@ export function Structure({ cs, end }: { cs: Company[]; end: string }) {
     return (
       <Box key={key} title={tr(key)}>
         <Grid
-          heads={[tr(key), tr('staff'), '%']}
+          heads={[key, 'staff', { id: 'percent', name: '%' }]}
           nums={[1, 2]}
           keys={[1]}
           rows={[...buckets]
             .sort((a, b) => b[1] - a[1])
-            .map(([k, n]) => [k, n, pct(n, rows.length)])}
+            .map(([k, n]) => [k, k, n, pct(n, rows.length)])}
           limit={5}
         />
       </Box>
@@ -430,11 +464,12 @@ export function Structure({ cs, end }: { cs: Company[]; end: string }) {
             'vacant',
             'excess',
             'key',
-          ].map(tr)}
+          ]}
           nums={[3, 4, 5, 6]}
           keys={[4, 5]}
           rows={cs.flatMap((c) =>
-            c.summary.jobs.map((j) => [
+            c.summary.jobs.map((j): GridRow => [
+              `${c.id}:${j.id}`,
               c.name,
               j.name,
               j.category || '—',
@@ -495,7 +530,7 @@ export function Matrix({
     [id, setId] = useState('');
   const members = list(cs),
     selected = members.filter(({ p }) => cell === 'allRows' || p.cell === cell);
-  const person = selected.find((r) => r.p.id === id) ?? selected[0];
+  const person = selected.find((r) => r.id === id) ?? selected[0];
   const cellButton = (k: string) => (
     <Button
       key={k}
@@ -581,8 +616,9 @@ export function Matrix({
                 </LongText>
               </Notice>
               <Grid
-                heads={['dimension', 'axis', 'score', 'goal', 'weight'].map(tr)}
+                heads={['dimension', 'axis', 'score', 'goal', 'weight']}
                 rows={person.c.layout.axes.map((a) => [
+                  `${person.id}:${a.id}`,
                   dimensions.find((d) => d.id === a.id)?.name ?? '—',
                   tr(a.axis),
                   person.p.skills[a.id],
@@ -593,7 +629,7 @@ export function Matrix({
                 keys={[2]}
                 limit={4}
               />
-              <Collapsible key={person.p.id}>
+              <Collapsible key={person.id}>
                 <CollapsibleTrigger
                   render={<Button variant='outline' size='sm' />}
                 >
@@ -601,8 +637,8 @@ export function Matrix({
                 </CollapsibleTrigger>
                 <CollapsibleContent>
                   {!person.p.history.length && <Notice>{tr('none')}</Notice>}
-                  {person.p.history.map((h, i) => (
-                    <Notice key={i}>
+                  {identified(person.p.history).map(([historyId, h]) => (
+                    <Notice key={historyId}>
                       {h.period} · {h.ratings}
                     </Notice>
                   ))}
@@ -633,15 +669,16 @@ export function Matrix({
             'potential',
             'grid',
             'link',
-          ].map(tr)}
+          ]}
           nums={[3, 4]}
           keys={[3]}
           rows={selected.map((r) => [
+            r.id,
             <Button
-              key={r.p.id}
+              key={r.id}
               size='sm'
               variant={r === person ? 'secondary' : 'ghost'}
-              onClick={() => setId(r.p.id)}
+              onClick={() => setId(r.id)}
             >
               {r.p.name}
             </Button>,
@@ -650,7 +687,7 @@ export function Matrix({
             num(r.p.performance, 2),
             num(r.p.potential, 2),
             tr(r.p.cell === 'unrated' ? 'unrated' : 'cell' + r.p.cell),
-            <Name key={r.p.id} row={r} compact />,
+            <Name key={r.id} row={r} compact />,
           ])}
         />
       </Box>
@@ -672,11 +709,11 @@ export function Bench({ cs }: { cs: Company[] }) {
           'eta',
           'owner',
           'evidence',
-        ].map(tr)}
+        ]}
         rows={cs.flatMap((c) =>
           c.summary.jobs
             .filter((j) => j.critical)
-            .flatMap((j) => {
+            .flatMap((j): GridRow[] => {
               const members = c.summary.members,
                 holders =
                   members
@@ -690,6 +727,7 @@ export function Bench({ cs }: { cs: Company[] }) {
               );
               return successors.length
                 ? successors.map((s) => [
+                    `${c.id}:${j.id}:${s.personId}`,
                     c.name,
                     j.name,
                     holders,
@@ -701,6 +739,7 @@ export function Bench({ cs }: { cs: Company[] }) {
                   ])
                 : [
                     [
+                      `${c.id}:${j.id}`,
                       c.name,
                       j.name,
                       holders,
@@ -754,19 +793,20 @@ export function Skills({
       >
         <Grid
           heads={[
-            tr('person'),
-            tr('project'),
-            tr('job'),
-            ...active.map((d) => d.name),
-            tr('otherJobs'),
-            tr('license'),
-            tr('expiry'),
+            'person',
+            'project',
+            'job',
+            ...active,
+            'otherJobs',
+            'license',
+            'expiry',
           ]}
           nums={active.map((_, i) => i + 3)}
           rows={members.map((r) => {
             const extra = r.c.layout.people.find((v) => v.id === r.p.id);
             return [
-              <Name key={r.p.id} row={r} />,
+              r.id,
+              <Name key={r.id} row={r} />,
               r.c.name,
               job(r)?.name,
               ...active.map((d) => num(r.p.skills[d.id], 1)),
@@ -781,17 +821,11 @@ export function Skills({
       </Box>
       <Box title={tr('duePlan')}>
         <Grid
-          heads={[
-            'person',
-            'project',
-            'plan',
-            'owner',
-            'deadline',
-            'progress',
-          ].map(tr)}
+          heads={['person', 'project', 'plan', 'owner', 'deadline', 'progress']}
           rows={members.flatMap((r) =>
-            r.p.plans.map((plan) => [
-              <Name key={r.p.id} row={r} />,
+            identified(r.p.plans).map(([planId, plan]): GridRow => [
+              `${r.id}:${planId}`,
+              <Name key={r.id} row={r} />,
               r.c.name,
               plan.name,
               plan.owner,

@@ -147,9 +147,7 @@ function ledgerError(reason: string, field?: string): never {
             : status === 'INVALID_ARGUMENT'
               ? 'The sales ledger input is invalid.'
               : 'The sales ledger operation could not be completed.',
-    ...(field
-      ? { fieldViolations: [{ field, description: reason }] }
-      : {}),
+    ...(field ? { fieldViolations: [{ field, description: reason }] } : {}),
   });
 }
 
@@ -240,9 +238,12 @@ const sumPayments = async (
 ): Promise<Map<string, bigint>> => {
   const totals = new Map<string, bigint>();
   for (let offset = 0; offset < receivableIds.length; offset += 400) {
-    const rows = await c.query.selectFrom('salesPayments').select(['receivableId','amount'])
-      .where('receivableId','in',receivableIds.slice(offset,offset+400)).execute();
-    for(const row of rows) {
+    const rows = await c.query
+      .selectFrom('salesPayments')
+      .select(['receivableId', 'amount'])
+      .where('receivableId', 'in', receivableIds.slice(offset, offset + 400))
+      .execute();
+    for (const row of rows) {
       const key = text(row.receivableId);
       totals.set(key, (totals.get(key) ?? 0n) + amountCents(text(row.amount)));
     }
@@ -257,16 +258,24 @@ const parties = async (
   ids: string[],
 ): Promise<Map<string, Party>> => {
   const map = new Map<string, Party>();
-  // The primary key only accepts shorthand equality in this application's
-  // filter capability, so ids are resolved one by one.
-  for (const id of ids) {
-    const row = await c.repository(table).findOne({ filter: { id } });
-    if (row)
-      map.set(id, {
-        id,
-        code: text(row.code),
-        name: table === 'businessPartners' ? text(row.name) : text(row.code),
-      });
+  // Only project references from the scoped page. Order and document tables
+  // have no name field, and a legacy row can have no document.
+  const keys = ids.filter(Boolean);
+  if (!keys.length) return map;
+  const rows = await c.query
+    .selectFrom(table)
+    .select(
+      table === 'businessPartners' ? ['id', 'code', 'name'] : ['id', 'code'],
+    )
+    .where('id', 'in', keys)
+    .execute();
+  for (const row of rows) {
+    const id = text(row.id);
+    map.set(id, {
+      id,
+      code: text(row.code),
+      name: table === 'businessPartners' ? text(row.name) : text(row.code),
+    });
   }
   return map;
 };
@@ -762,8 +771,7 @@ export class SalesLedgerService {
         filter: { id: receivableId, version: Number(row.version) },
         values: {
           amount: amountText(nextAmount),
-          dueDate:
-            input.dueDate === undefined ? row.dueDate : input.dueDate,
+          dueDate: input.dueDate === undefined ? row.dueDate : input.dueDate,
           note: input.note === undefined ? row.note : input.note,
           status,
           version: Number(row.version) + 1,
@@ -901,18 +909,23 @@ export class SalesLedgerService {
       orderLineIds = [
         ...new Set(rows.map((row) => text(row.orderLineId)).filter(Boolean)),
       ],
-      lineMaterials = new Map<string, { id: string; code: string; name: string }>();
-    for (const lineId of orderLineIds) {
-      const line = await c
-        .repository('salesOrderLines')
-        .findOne({ filter: { id: lineId } });
-      if (!line) continue;
-      const snap = line.materialSnapshot as
-        | { skuId?: unknown; code?: unknown; name?: unknown }
-        | null
-        | undefined;
+      lineMaterials = new Map<
+        string,
+        { id: string; code: string; name: string }
+      >();
+    const lines = orderLineIds.length
+      ? await c.query
+          .selectFrom('salesOrderLines')
+          .select(['id', 'skuId', 'materialSnapshot'])
+          .where('id', 'in', orderLineIds)
+          .execute()
+      : [];
+    for (const line of lines) {
+      const raw = line.materialSnapshot;
+      const snap = (typeof raw === 'string' ? JSON.parse(raw) : raw) as
+        { skuId?: unknown; code?: unknown; name?: unknown } | null | undefined;
       if (snap?.name || snap?.code) {
-        lineMaterials.set(lineId, {
+        lineMaterials.set(text(line.id), {
           id: text(snap.skuId) || text(line.skuId),
           code: text(snap.code),
           name: text(snap.name) || text(snap.code),
@@ -1135,9 +1148,7 @@ export async function restoreShipmentReceivables(
       filter: { id: input.orderLineId },
     });
     const frozenSnap = orderLine?.commercialSnapshot as
-      | { unitPrice?: unknown }
-      | null
-      | undefined;
+      { unitPrice?: unknown } | null | undefined;
     unitPrice =
       text(frozenSnap?.unitPrice) || text(orderLine?.unitPrice) || null;
   }

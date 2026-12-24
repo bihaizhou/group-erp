@@ -136,6 +136,24 @@ it('requires independent weighted confirmed scores and cutoffs, excluding drafts
   l.potential = null;
   expect(summarize(data, l, month, today).members[0].cell).toBe('unrated');
 });
+it('keeps distinct IDs for matching reviews and plans without returning drafts or cancelled plans', () => {
+  const data = {
+    ...sources,
+    evaluations: ['review-a', 'review-b', 'draft'].map((id) => ({
+      ...item('a', role, { evaluationDate: '2026-11-01', period: month }),
+      id,
+      status: id === 'draft' ? 'draft' : 'confirmed',
+    })),
+    plans: ['plan-a', 'plan-b', 'cancelled'].map((id) => ({
+      ...item('a', role, { goal: 'Mentoring', dueDate: '2026-11-30' }),
+      id,
+      status: id === 'cancelled' ? 'cancelled' : 'active',
+    })),
+  };
+  const { members } = summarize(data, initialLayout(), month, today);
+  expect(members[0].history.map((h) => h.id)).toEqual(['review-a', 'review-b']);
+  expect(members[0].plans.map((p) => p.id)).toEqual(['plan-a', 'plan-b']);
+});
 it('rejects duplicate metrics, inverted cutoffs and missing cost basis', () => {
   const l = initialLayout();
   expect(

@@ -97,6 +97,8 @@ export function Pick({
     />
   );
 }
+export type GridRow = [id: string, ...cells: ReactNode[]];
+
 export function Grid({
   heads,
   rows,
@@ -104,8 +106,8 @@ export function Grid({
   keys = [],
   limit = 10,
 }: {
-  heads: string[];
-  rows: ReactNode[][];
+  heads: (string | Choice)[];
+  rows: GridRow[];
   nums?: number[];
   keys?: number[];
   limit?: number;
@@ -118,28 +120,31 @@ export function Grid({
         {tr('none')}
       </p>
     );
+  const columns = heads.map((head) =>
+    typeof head === 'string' ? { id: head, name: tr(head) } : head,
+  );
   return (
     <div className='min-w-0 space-y-2'>
       <div className='overflow-hidden rounded-lg border'>
         <Table>
           <TableHeader>
             <TableRow>
-              {heads.map((h, i) => (
+              {columns.map((h, i) => (
                 <TableHead
-                  key={i}
+                  key={h.id}
                   className={nums.includes(i) ? 'text-right' : ''}
                 >
-                  {h}
+                  {h.name}
                 </TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.slice(0, all ? rows.length : limit).map((row, i) => (
-              <TableRow key={i}>
-                {row.map((cell, j) => (
+            {rows.slice(0, all ? rows.length : limit).map(([id, ...cells]) => (
+              <TableRow key={id}>
+                {columns.map((column, j) => (
                   <TableCell
-                    key={j}
+                    key={column.id}
                     className={
                       nums.includes(j)
                         ? 'text-right tabular-nums'
@@ -155,7 +160,7 @@ export function Grid({
                           : undefined
                     }
                   >
-                    {cell ?? '—'}
+                    {cells[j] ?? '—'}
                   </TableCell>
                 ))}
               </TableRow>

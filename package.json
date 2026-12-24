@@ -50,7 +50,10 @@
     ".agents/rules",
     "CLAUDE.md",
     "playwright.config.ts",
-    "scripts/check-packages.mjs"
+    "scripts/check-packages.mjs",
+    "scripts/verify-runtime-patches.mjs",
+    "patches",
+    "pnpm-workspace.yaml"
   ],
   "nocobase": {
     "templateKind": "app",

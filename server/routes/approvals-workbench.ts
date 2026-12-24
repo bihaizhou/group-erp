@@ -361,11 +361,20 @@ export const approvalsWorkbenchRoutes: AppApiRouteContribution<Application> =
     const timeZone =
       app.config.get<string>('people.timeZone') ?? 'Asia/Shanghai';
 
-    const isRoot = (c: Context<Env>) =>
-      isSuperAdmin(database, {
-        type: 'user',
-        id: String(c.get('auth')!.user.id),
-      });
+    // The parallel domain checks share the same principal on a read. Writes
+    // and subsequent requests must see current assignments, including revocation.
+    const rootReads = new WeakMap<
+      Context<Env>,
+      { id: string; result: Promise<boolean> }
+    >();
+    const isRoot = (c: Context<Env>) => {
+      const id = String(c.get('auth')!.user.id);
+      const previous = rootReads.get(c);
+      if (previous?.id === id) return previous.result;
+      const result = isSuperAdmin(database, { type: 'user', id });
+      if (c.req.method === 'GET') rootReads.set(c, { id, result });
+      return result;
+    };
 
     const permits = async (
       c: Context<Env>,

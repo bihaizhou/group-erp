@@ -21,7 +21,11 @@ import {
   type Company,
 } from '../../../shared/talent.js';
 import { Box, Nav, Grid, Pick, Notice } from './insights/ui.js';
-import { useTalent, sameMetric, ProfileAccess } from './insights/use-talent.js';
+import {
+  useTalent,
+  sameMetric,
+  ProfileAccessContext,
+} from './insights/use-talent.js';
 import {
   Trend,
   Attention,
@@ -98,13 +102,16 @@ export default function PeopleOverviewPage() {
     co = all.find((c) => c.id === subject);
   const cs = co ? [co] : subject ? [] : all;
   const first = cs[0];
+  const seenMetrics = new Set<string>();
   const metrics = (
     co ? co.layout.metrics : all.flatMap((c) => c.layout.metrics)
-  )
-    .filter((m) => m.visible)
-    .filter(
-      (m, i, arr) => arr.findIndex((v) => metricKey(v) === metricKey(m)) === i,
-    );
+  ).filter((m) => {
+    if (!m.visible) return false;
+    const id = metricKey(m);
+    if (seenMetrics.has(id)) return false;
+    seenMetrics.add(id);
+    return true;
+  });
   const columns = metrics.filter((m) => m.column ?? m.headline);
   const heads = metrics
     .filter((m) => m.headline && (co || cs.every((c) => sameMetric(c, m))))
@@ -228,7 +235,7 @@ export default function PeopleOverviewPage() {
             </div>
           </div>
           {first && selected ? (
-            <ProfileAccess.Provider value={!!viewProfiles}>
+            <ProfileAccessContext.Provider value={!!viewProfiles}>
               {!heads.length && <Notice>{tr('dataMissing')}</Notice>}
               <DashboardMetricGrid>
                 {heads.map((m) => (
@@ -263,10 +270,11 @@ export default function PeopleOverviewPage() {
                           'vacant',
                           'excess',
                           'now',
-                        ].map(tr)}
+                        ]}
                         nums={[2, 3, 4, 5, 6]}
                         keys={[3, 4]}
                         rows={co.summary.jobs.map((j) => [
+                          `${co.id}:${j.id}`,
                           j.name,
                           j.category || '—',
                           j.budget,
@@ -285,12 +293,19 @@ export default function PeopleOverviewPage() {
                   ) : (
                     <Box title={tr('compare')} hint={tr('locations')}>
                       <Grid
-                        heads={[tr('project'), ...columns.map(title)]}
+                        heads={[
+                          'project',
+                          ...columns.map((m) => ({
+                            id: metricKey(m),
+                            name: title(m),
+                          })),
+                        ]}
                         nums={columns.map((_, i) => i + 1)}
                         keys={columns.flatMap((m, i) =>
                           m.headline ? [i + 1] : [],
                         )}
                         rows={cs.map((c) => [
+                          c.id,
                           <Button
                             key={c.id}
                             variant='link'
@@ -325,7 +340,7 @@ export default function PeopleOverviewPage() {
               {active === 'skills' && (
                 <Skills cs={cs} dimensions={data.dimensions} />
               )}
-            </ProfileAccess.Provider>
+            </ProfileAccessContext.Provider>
           ) : (
             <Box title={tr('overview')}>
               <Notice>{tr('free')}</Notice>

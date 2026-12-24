@@ -173,6 +173,19 @@ describe('app server', () => {
     expect(authConfig({} as never).account?.encryptOAuthTokens).toBe(true);
   });
 
+  it('keeps the default authentication burst limit when ERP failure tracking is inactive', async () => {
+    vi.stubEnv('RATE_LIMIT_ENABLED', 'false');
+    const rules = authConfig({} as never).rateLimit?.customRules;
+    const defaults = { window: 10, max: 3 };
+    for (const path of ['/sign-in/email', '/sign-in/username']) {
+      const rule = rules?.[path];
+      if (typeof rule !== 'function') throw new Error('Missing sign-in rule');
+      expect(
+        await rule(new Request('http://localhost' + path), defaults),
+      ).toEqual(defaults);
+    }
+  });
+
   it('represents the NocoBase application separately from its Hono router', () => {
     const app = createTestApp({
       publicBasePath: '/app-template-default',
@@ -745,6 +758,37 @@ describe('app server', () => {
       headers: { 'x-api-key': key.key },
     });
     expect(rejected.status).toBe(401);
+  });
+
+  it('allows repeated valid sign-ins through the standalone listener with both login limits enabled', async () => {
+    vi.stubEnv('RATE_LIMIT_ENABLED', 'true');
+    vi.stubEnv('AUTH_RATE_LIMIT_MAX', '2');
+    const app = trackCloseable(
+      await createInstalledStandaloneServer({ viteDevUrl: false }),
+    );
+    const origin = (await startStandaloneTestServer(app)).replace(
+      /^ws:/,
+      'http:',
+    );
+    const url = `${origin}${app.application.publicBasePath}/api/auth/sign-in/username`;
+    for (let i = 0; i < 4; i++) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'nocobase', password: 'admin123' }),
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.has('set-cookie')).toBe(true);
+      await response.body?.cancel();
+    }
+    const db = app.application.container.resolve(databaseManagerToken);
+    const sessions = await db
+      .connection('main')
+      .query.selectFrom('session')
+      .select('ipAddress')
+      .where('ipAddress', '=', '127.0.0.1')
+      .execute();
+    expect(sessions).toHaveLength(4);
   });
 
   it('mounts standalone app-local routes behind the public base path', async () => {
@@ -1538,7 +1582,12 @@ async function writeRuntimeTestConfig(
     connections: ['main'],
     install: env.DB_MIGRATIONS_AUTO_RUN !== 'false',
     config: {
-      auth: { secret: 'test-auth-secret-at-least-32-characters' },
+      auth: {
+        secret: 'test-auth-secret-at-least-32-characters',
+        ...(process.env.RATE_LIMIT_ENABLED === 'true' && {
+          rateLimit: { enabled: true },
+        }),
+      },
       // Scheduled jobs keep their state beside the test database, not in the template's storage/, which
       // another suite may be using at the same time.
       jobs: {

@@ -327,8 +327,15 @@ export type Member = Choice & {
   skills: Record<string, number | null>;
   evidence: string;
   period: string;
-  plans: { name: string; owner: string; due: string; status: string }[];
-  history: { period: string; ratings: string }[];
+  // Older frozen reports contain only the display fields for these records.
+  plans: {
+    id?: string;
+    name: string;
+    owner: string;
+    due: string;
+    status: string;
+  }[];
+  history: { id?: string; period: string; ratings: string }[];
 };
 export type Job = Choice & {
   category: string;
