@@ -31,6 +31,13 @@ export default class SupplyChainProvider extends ServiceProvider<Application> {
   }
   public override async boot() {
     const authz = this.app.container.resolve(authorizationToken);
+    // Both purchase and issue workflows use these collections. Register them
+    // once, retaining the title previously supplied by the first provider.
+    for (const name of ['supplyChainRequestVersions', 'supplyChainReviewTasks'])
+      authz.database.collections.add({
+        name,
+        title: { key: 'procurement.purchase.title', ns: 'group-erp' },
+      });
     for (const access of [
       ...supplyChainCompanyAccess,
       ...supplyChainOwnCompanyAccess(

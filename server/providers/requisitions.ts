@@ -54,8 +54,6 @@ export default class RequisitionsProvider extends ServiceProvider<Application> {
       'materialIssuePurposes',
       'materialIssueRequests',
       'materialIssueRequestLines',
-      'supplyChainRequestVersions',
-      'supplyChainReviewTasks',
     ])
       authz.database.collections.add({
         name,

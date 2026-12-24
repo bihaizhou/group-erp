@@ -69,12 +69,7 @@ export default class ProcurementProvider extends ServiceProvider<Application> {
         name,
         title: { key: 'procurement.suppliers', ns: 'group-erp' },
       });
-    for (const name of [
-      'purchaseRequests',
-      'purchaseRequestLines',
-      'supplyChainRequestVersions',
-      'supplyChainReviewTasks',
-    ])
+    for (const name of ['purchaseRequests', 'purchaseRequestLines'])
       authz.database.collections.add({
         name,
         title: { key: 'procurement.purchase.title', ns: 'group-erp' },

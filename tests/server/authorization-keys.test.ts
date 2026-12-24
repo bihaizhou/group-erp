@@ -1,7 +1,47 @@
-import { expect } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import type { Application } from '@nocobase/app-server/application';
 import { createAppTest } from '@nocobase/app-testing/server';
 import { authorizationToken } from '@nocobase/app-plugin-authorization/server';
 import { createStandaloneServer } from '../../server/standalone.js';
+import SupplyChainProvider from '../../server/providers/supply-chain.js';
+import ProcurementProvider from '../../server/providers/procurement.js';
+import RequisitionsProvider from '../../server/providers/requisitions.js';
+
+it('registers shared approval metadata only once regardless of module order', async () => {
+  // A registry list hides duplicate additions because it retains the first
+  // title. Capture calls at registration time as well as checking the title.
+  const add = vi.fn();
+  const registry = {
+    database: { collections: { add } },
+    recordAccess: { define: vi.fn() },
+    ui: { sections: { add: vi.fn() }, place: vi.fn() },
+    compositeResources: { define: vi.fn() },
+  };
+  const app = {
+    container: {
+      resolve: (token: unknown) =>
+        token === authorizationToken ? registry : {},
+    },
+    config: { get: () => 'Asia/Shanghai' },
+  } as unknown as Application;
+  for (const Provider of [
+    RequisitionsProvider,
+    ProcurementProvider,
+    SupplyChainProvider,
+  ])
+    await new Provider(app).boot();
+  for (const name of ['supplyChainRequestVersions', 'supplyChainReviewTasks']) {
+    const matches = add.mock.calls.filter(([entry]) => entry.name === name);
+    expect(matches).toEqual([
+      [
+        {
+          name,
+          title: { key: 'procurement.purchase.title', ns: 'group-erp' },
+        },
+      ],
+    ]);
+  }
+});
 
 const test = createAppTest({
   createServer: createStandaloneServer,
