@@ -79,24 +79,22 @@ const price = {
 };
 
 it('uses one assignment read, merges aliases restrictively and inherits per set before union', async () => {
-  const pages = vi
-    .fn()
-    .mockResolvedValue([
-      price,
-      {
-        ...price,
-        pageKey: 'sales-orders-detail-edit',
-        visible: false,
-        writable: false,
-      },
-      { ...price, pageKey: 'sales-orders-new', field: 'ignore' },
-      {
-        ...price,
-        pageKey: 'sales-orders-copy',
-        permissionSetKey: 'b',
-        writable: false,
-      },
-    ]);
+  const pages = vi.fn().mockResolvedValue([
+    price,
+    {
+      ...price,
+      pageKey: 'sales-orders-detail-edit',
+      visible: false,
+      writable: false,
+    },
+    { ...price, pageKey: 'sales-orders-new', field: 'ignore' },
+    {
+      ...price,
+      pageKey: 'sales-orders-copy',
+      permissionSetKey: 'b',
+      writable: false,
+    },
+  ]);
   const { db, assignments } = policies(['a', 'b'], pages);
   expect(
     await pageFieldPoliciesFor(db, user, 'sales-orders-list-edit'),
