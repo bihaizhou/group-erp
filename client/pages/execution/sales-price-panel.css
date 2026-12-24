@@ -166,3 +166,8 @@
     flex: 1 0 14%;
   }
 }
+@container (width < 27rem) {
+  .price-months:has(button:nth-child(4)) {
+    padding-inline: 0 !important;
+  }
+}

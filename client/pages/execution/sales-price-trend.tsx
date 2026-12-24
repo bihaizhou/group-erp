@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { EChartsOption, LineSeriesOption } from 'echarts';
-import { use as registerCharts } from 'echarts/core';
+import { format as chartFormat, use as registerCharts } from 'echarts/core';
 import { LabelLayout } from 'echarts/features';
 import { EChartBox } from '#components/echart-box';
 import type { usePriceColors } from './use-project-view.js';
@@ -104,9 +104,25 @@ export function SalesPriceTrend({
   const split = mode === 'split' && market && rows.length > 0;
   const index = mode === 'index' ? indexed(data.map((d) => d.values)) : null;
   const separate = split ? [0, 1] : [0];
+  // Keep the price intact even when the company has no short name. ECharts
+  // moves close labels vertically, so reserve a column wide enough for each.
+  const font = '11px sans-serif';
+  const labels = data.map((d, j) => {
+    const last = (index?.values[j] ?? d.values).at(-1);
+    if (last == null || (data.length > 8 && (!focus || focus !== d.id)))
+      return '';
+    return (
+      chartFormat.truncateText(d.label, 72, font, '…') + ' ' + format(last)
+    );
+  });
   const grid = {
     left: 55,
-    right: data.length > 8 ? 14 : 88,
+    right: Math.max(
+      14,
+      ...labels.map((label) =>
+        label ? Math.ceil(chartFormat.getTextRect(label, font).width) + 16 : 0,
+      ),
+    ),
     containLabel: false,
   };
   const series: LineSeriesOption[] = data.map((d, j) => {
@@ -134,11 +150,10 @@ export function SalesPriceTrend({
       },
       emphasis: { focus: 'series', lineStyle: { width: 1.5 } },
       endLabel: {
-        show: data.length <= 8 && points.at(-1) != null,
-        formatter: () => d.label + ' ' + format(points.at(-1)!),
+        show: !!labels[j],
+        formatter: () => labels[j],
         color: dim || !d.id ? theme.mutedColor : theme.textColor,
-        width: 81,
-        overflow: 'truncate',
+        fontFamily: 'sans-serif',
         fontSize: 11,
         distance: 9,
         lineHeight: 17,
