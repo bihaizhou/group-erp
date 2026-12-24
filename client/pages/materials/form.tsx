@@ -397,6 +397,18 @@ function RecordForm({
       (v) => v.id === standard?.templateId,
     );
   const sameName = record?.materialNameId === values.materialNameId;
+  const canReadName = useMaterialCan('names', 'read');
+  const newParent = useMaterialRecord(
+    'names',
+    kind === 'skus' &&
+      !sameName &&
+      standard?.product &&
+      canReadName.can &&
+      values.managementMode === 'stock' &&
+      pageFields.visible('materials.sku', 'futuresSymbol')
+      ? standard.id
+      : undefined,
+  );
   const product =
     kind === 'names'
       ? record?.futuresSymbol
@@ -406,6 +418,7 @@ function RecordForm({
           : standard?.product
             ? {
                 value: 'INHERIT',
+                parent: newParent.data?.data.futuresSymbol?.effective,
                 effective: null,
                 fromName: true,
               }
@@ -903,6 +916,7 @@ function RecordForm({
             )}
             {showFutures && product && selectedSymbol && (
               <FuturesFields
+                key={fieldKey}
                 info={product}
                 sku={kind === 'skus'}
                 value={selectedSymbol}

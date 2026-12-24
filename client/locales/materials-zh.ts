@@ -10,9 +10,9 @@ export const materials = {
     conflict: '关联冲突，待确认',
     inherited: '继承',
     link: '是否关联期货',
-    inherit: '继承标准名称（{{name}}）',
-    yes: '是，指定品种',
-    no: '否，不关联',
+    yes: '是',
+    no: '否',
+    resolveNone: '确认不关联',
     none: '未关联',
     select: '请选择期货品种',
     skuHelp:

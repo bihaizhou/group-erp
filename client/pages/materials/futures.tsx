@@ -1,4 +1,8 @@
 import { useTranslation } from '@nocobase/i18n/client';
+import { useRef } from 'react';
+import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
+import { Switch } from '#components/ui/switch';
 import {
   Field,
   FieldLabel,
@@ -55,87 +59,123 @@ export function FuturesFields({
   error?: string;
 }) {
   const { t } = useTranslation();
-  const inherited = sku && info.fromName;
-  const mode =
-    value === 'INHERIT'
-      ? inherited
-        ? 'INHERIT'
-        : 'NONE'
-      : value === 'NONE' || value === 'CONFLICT'
-        ? value
-        : 'SET';
-  const options = [
-    ...(inherited
-      ? [
-          {
-            value: 'INHERIT',
-            label:
-              info.parent === undefined
-                ? t(k + 'inheritNew')
-                : t(k + 'inherit', {
-                    name: info.parent ? t(quote + info.parent) : t(k + 'none'),
-                  }),
-          },
-        ]
-      : []),
-    { value: 'SET', label: t(k + 'yes') },
-    { value: 'NONE', label: t(k + 'no') },
-    ...(mode === 'CONFLICT'
-      ? [{ value: 'CONFLICT', label: t(k + 'conflict') }]
-      : []),
-  ];
+  const canInherit = sku && info.fromName;
+  const inherited = canInherit && value === 'INHERIT';
+  const enabled = symbols.includes(value) || value === 'SELECT';
+  // Keep edits local to this form. Only the active choice is submitted.
+  const manualRef = useRef<string | null>(null);
+  const previousContractRef = useRef<string | null>(null);
+  const parent = info.parent;
   return (
     <section data-material-futures='' className='space-y-3 border-y py-4'>
-      <div className='grid gap-4 sm:grid-cols-2'>
-        <Field>
-          <FieldLabel htmlFor='material-link-futures'>
-            {t(k + 'link')}
-          </FieldLabel>
-          <MaterialSelect
-            id='material-link-futures'
-            label={t(k + 'link')}
-            value={mode}
-            items={options}
+      {canInherit && (
+        <div className='flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1'>
+          <Checkbox
+            id='material-inherit-futures'
+            aria-label={t(k + 'inheritNew')}
+            checked={inherited}
             disabled={busy}
-            onChange={(m) =>
-              change(
-                m === 'SET'
-                  ? symbols.includes(info.value)
-                    ? info.value
-                    : 'SELECT'
-                  : m,
-              )
-            }
+            onCheckedChange={(checked) => {
+              if (checked) {
+                manualRef.current = value;
+                change('INHERIT');
+              } else {
+                change(manualRef.current ?? parent ?? 'NONE');
+              }
+            }}
           />
-        </Field>
-        {mode === 'SET' && (
-          <Field data-invalid={!!error}>
-            <FieldLabel htmlFor='material-contract'>
-              {t(quote + 'contract')}
+          <FieldLabel
+            htmlFor='material-inherit-futures'
+            className='cursor-pointer'
+          >
+            {t(k + 'inheritNew')}
+          </FieldLabel>
+          {inherited && parent !== undefined && (
+            <span className='text-sm text-muted-foreground'>
+              {parent ? t(quote + parent) + ' · ' + parent : t(k + 'none')}
+            </span>
+          )}
+        </div>
+      )}
+      {!inherited && (
+        <div className='flex min-h-9 flex-col gap-x-8 gap-y-3 sm:flex-row sm:items-start'>
+          <div className='flex min-h-9 items-center gap-4'>
+            <FieldLabel
+              htmlFor='material-link-futures'
+              className='cursor-pointer'
+            >
+              {t(k + 'link')}
             </FieldLabel>
-            <MaterialSelect
-              id='material-contract'
-              label={t(quote + 'contract')}
-              value={value}
+            <Switch
+              id='material-link-futures'
+              aria-label={t(k + 'link')}
+              checked={enabled}
               disabled={busy}
-              invalid={!!error}
-              onChange={change}
-              items={[
-                { value: 'SELECT', label: t(k + 'select') },
-                ...symbols.map((symbol) => ({
-                  value: symbol,
-                  label: t(quote + symbol) + ' · ' + symbol,
-                })),
-              ]}
+              onCheckedChange={(on) => {
+                if (on) {
+                  change(previousContractRef.current ?? 'SELECT');
+                } else {
+                  previousContractRef.current = value;
+                  change('NONE');
+                }
+              }}
             />
-            {error && <FieldError>{error}</FieldError>}
-          </Field>
-        )}
-      </div>
+            <span className='text-sm text-muted-foreground' aria-hidden='true'>
+              {t(
+                k +
+                  (value === 'CONFLICT' ? 'conflict' : enabled ? 'yes' : 'no'),
+              )}
+            </span>
+          </div>
+          {enabled && (
+            <Field
+              data-invalid={!!error}
+              className='min-w-0 flex-1 gap-2 sm:w-auto sm:min-w-56'
+              orientation='horizontal'
+            >
+              <FieldLabel
+                className='shrink-0 sm:flex-none!'
+                htmlFor='material-contract'
+              >
+                {t(quote + 'contract')}
+              </FieldLabel>
+              <div className='grid min-w-0 flex-1 gap-1'>
+                <MaterialSelect
+                  id='material-contract'
+                  label={t(quote + 'contract')}
+                  value={value}
+                  disabled={busy}
+                  invalid={!!error}
+                  onChange={change}
+                  items={[
+                    { value: 'SELECT', label: t(k + 'select') },
+                    ...symbols.map((symbol) => ({
+                      value: symbol,
+                      label: t(quote + symbol) + ' · ' + symbol,
+                    })),
+                  ]}
+                />
+                {error && <FieldError>{error}</FieldError>}
+              </div>
+            </Field>
+          )}
+        </div>
+      )}
+      {value === 'CONFLICT' && (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          disabled={busy}
+          onClick={() => change('NONE')}
+        >
+          {t(k + 'resolveNone')}
+        </Button>
+      )}
       <FieldDescription>
         {t(
           k +
-            (mode === 'CONFLICT'
+            (value === 'CONFLICT'
               ? 'conflictHelp'
               : sku
                 ? 'skuHelp'

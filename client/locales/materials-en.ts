@@ -10,9 +10,9 @@ export const materials = {
     conflict: 'Conflicting benchmarks',
     inherited: 'Inherited',
     link: 'Link to futures',
-    inherit: 'Use name default ({{name}})',
-    yes: 'Yes, choose a contract',
-    no: 'No benchmark',
+    yes: 'Yes',
+    no: 'No',
+    resolveNone: 'Confirm no benchmark',
     none: 'Unlinked',
     select: 'Select a futures contract',
     skuHelp:
