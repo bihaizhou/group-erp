@@ -7,7 +7,12 @@ import { answerApi } from '@nocobase/app-testing/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { businessDate } from '../../client/hooks/business-date.js';
+import {
+  defaultMetric,
+  type Board,
+} from '../../client/pages/operations/product-model.js';
+import { describe, expect, it, vi, test } from 'vitest';
 import en from '../../client/locales/en-US.js';
 import type { OperationsOverview } from '../../client/pages/operations/model.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
@@ -19,9 +24,8 @@ vi.mock('#components/echart-box', () => ({
   ),
 }));
 
-const { default: OperationsOverviewPage } = await import(
-  '../../client/pages/operations/overview.js'
-);
+const { default: OperationsOverviewPage } =
+  await import('../../client/pages/operations/overview.js');
 
 function makeOverview(
   overrides: Partial<OperationsOverview> = {},
@@ -64,11 +68,13 @@ function makeOverview(
 async function renderOverview({
   summary,
   companies,
+  board,
   pages = ['operations-overview', 'operations-issues', 'operations-targets'],
 }: {
   summary: OperationsOverview;
   companies: OperationsOverview[];
   pages?: string[];
+  board?: Board;
 }) {
   const requests: string[] = [];
   await renderSettingsClient(
@@ -109,6 +115,8 @@ async function renderOverview({
             data: { configured: false, visible: [], writable: [], fields: [] },
           };
         }
+        if (path === 'operations/product-board' && board)
+          return { data: board };
         if (path === 'operations/overview') {
           return { data: summary };
         }
@@ -177,9 +185,7 @@ describe('OperationsOverviewPage permission-scoped visibility', () => {
         `${en.operations.companiesTotal} · ${en.operations.processed}`,
       ),
     ).toBeNull();
-    expect(
-      screen.queryByTestId('echart-company-output-comparison'),
-    ).toBeNull();
+    expect(screen.queryByTestId('echart-company-output-comparison')).toBeNull();
     expect(screen.queryByText(en.operations.stockMetal)).toBeNull();
     expect(screen.queryByText(en.operations.salesOpen)).toBeNull();
     expect(screen.queryByText(en.operations.procurementOpen)).toBeNull();
@@ -309,4 +315,71 @@ describe('OperationsOverviewPage permission-scoped visibility', () => {
     expect(screen.getByText(en.operations.notes)).toBeVisible();
     expect(screen.queryByText(en.operations.maskedHint)).toBeNull();
   });
+});
+
+test('new products, user-defined metrics and filters follow the selected company', async () => {
+  const date = businessDate();
+  const month = date.slice(0, 7);
+  const { user } = await renderOverview({
+    summary: makeOverview(),
+    companies: [],
+    board: {
+      date,
+      periods: [month],
+      access: { production: true, manage: false, sales: false, stock: false },
+      catalog: ['A', 'B'].map((id) => ({
+        id,
+        name: 'Product ' + id,
+        code: id,
+        unit: 't',
+        active: true,
+      })),
+      companies: ['One', 'Two'].map((name, i) => ({
+        id: name,
+        code: name,
+        name,
+        version: 1,
+        layout: {
+          categories: ['Class A', 'Class B'],
+          products: ['A', 'B'].map((id) => ({
+            id,
+            category: 'Class ' + id,
+            visible: !i || id === 'B',
+          })),
+          metrics: [
+            {
+              ...defaultMetric('output', 'Output per 1,000'),
+              op: '/',
+              right: 'processed',
+              factor: 1000,
+            },
+            defaultMetric('price', 'Private price'),
+          ],
+        },
+        products: ['A', 'B'].map((id) => ({
+          id,
+          type: '',
+          day: null,
+          stock: null,
+          symbol: null,
+          series: [{ month, processed: 100, output: id === 'A' ? 1 : 2 }],
+        })),
+      })),
+    },
+  });
+  expect(await screen.findByText('Output per 1,000')).toBeVisible();
+  expect(screen.queryByText('Private price')).toBeNull();
+  expect(screen.getByText('10.000')).toBeVisible();
+  await user.selectOptions(
+    screen.getByLabelText(en.operations.board.category),
+    'Class B',
+  );
+  expect(screen.queryByText('Product A')).toBeNull();
+  expect(screen.getByText('20.000')).toBeVisible();
+  await user.selectOptions(
+    screen.getByLabelText(en.operations.board.company),
+    'Two',
+  );
+  expect(screen.queryByText('Product A')).toBeNull();
+  expect(screen.queryByText(en.operations.board.settings)).toBeNull();
 });

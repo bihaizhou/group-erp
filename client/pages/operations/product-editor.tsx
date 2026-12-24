@@ -1,5 +1,6 @@
+import { cn } from 'cn';
 import { useState } from 'react';
-import { useApiClient, useSubmission } from '@nocobase/app-client';
+import { createUuid, useApiClient, useSubmission } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, ArrowDown, Plus, X } from 'lucide-react';
@@ -76,6 +77,17 @@ function validNames(names: string[]) {
     new Set(names.map((n) => n.trim())).size === names.length
   );
 }
+const rowKeys = (layout: Layout) => ({
+  categories: layout.categories.map(() => createUuid()),
+  metrics: layout.metrics.map(() => createUuid()),
+});
+function reconcileKeys<T>(previous: T[], next: T[], keys: string[]) {
+  return next.map((value, index) => {
+    const old = previous.indexOf(value);
+    if (old >= 0) return keys[old];
+    return previous.length === next.length ? keys[index] : createUuid();
+  });
+}
 export function ProductEditor({
   co,
   initial,
@@ -92,10 +104,11 @@ export function ProductEditor({
     cache = useQueryClient(),
     { identity } = useReadIdentity();
   const tr = (key: string) => t(prefix + key);
-  const [draft, set] = useState(initial);
+  const [draft, setDraft] = useState(initial);
+  const [keys, setKeys] = useState(() => rowKeys(initial));
   const [reset, setReset] = useState(false);
   const [error, setError] = useState('');
-  const [search, searchFor] = useState('');
+  const [search, setSearch] = useState('');
   const { products, categories, metrics } = draft;
   const submission = useSubmission({
     scope: identity.join('/') + '/product-board/' + co.id,
@@ -120,7 +133,13 @@ export function ProductEditor({
         .includes(search.trim().toLocaleLowerCase()),
   );
   const patch = (part: Partial<Layout>) => {
-    set({ ...draft, ...part });
+    // Preserve focus when a row is renamed, and keep its controls together when moved.
+    const next = { ...draft, ...part };
+    setKeys({
+      categories: reconcileKeys(categories, next.categories, keys.categories),
+      metrics: reconcileKeys(metrics, next.metrics, keys.metrics),
+    });
+    setDraft(next);
     setReset(false);
     setError('');
   };
@@ -185,7 +204,7 @@ export function ProductEditor({
           <div className='flex flex-wrap gap-2'>
             {categories.map((name, i) => (
               <div
-                key={i}
+                key={keys.categories[i]}
                 className='flex max-w-full items-center rounded-md border p-1'
               >
                 <Input
@@ -250,7 +269,7 @@ export function ProductEditor({
               aria-label={tr('search')}
               placeholder={tr('search')}
               value={search}
-              onChange={(e) => searchFor(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
               className='sm:max-w-60'
             />
             <select
@@ -269,7 +288,7 @@ export function ProductEditor({
                     },
                   ],
                 });
-                searchFor('');
+                setSearch('');
               }}
             >
               <option value=''>
@@ -310,7 +329,7 @@ export function ProductEditor({
                   </span>
                 </label>
                 <select
-                  className={nativeSelectClass + ' w-36'}
+                  className={cn(nativeSelectClass, 'w-36')}
                   value={p.category}
                   aria-label={tr('category') + ' ' + byId.get(p.id)?.name}
                   onChange={(e) =>
@@ -365,7 +384,7 @@ export function ProductEditor({
                 {metrics.map((m, i) => {
                   const select = (key: 'left' | 'right') => (
                     <select
-                      className={nativeSelectClass + ' min-w-28'}
+                      className={cn(nativeSelectClass, 'min-w-28')}
                       aria-label={tr(key) + ' ' + (i + 1)}
                       disabled={key === 'right' && m.op === 'value'}
                       value={m[key]}
@@ -379,7 +398,7 @@ export function ProductEditor({
                     </select>
                   );
                   return (
-                    <tr className='border-t [&>td]:p-1.5' key={i}>
+                    <tr className='border-t [&>td]:p-1.5' key={keys.metrics[i]}>
                       <td>
                         <Checkbox
                           aria-label={tr('visible') + m.name}
@@ -399,7 +418,7 @@ export function ProductEditor({
                       <td>{select('left')}</td>
                       <td>
                         <select
-                          className={nativeSelectClass + ' min-w-20'}
+                          className={cn(nativeSelectClass, 'min-w-20')}
                           aria-label={tr('op') + ' ' + (i + 1)}
                           value={m.op}
                           onChange={(e) =>
@@ -495,7 +514,8 @@ export function ProductEditor({
             variant='ghost'
             onClick={() => {
               setReset(true);
-              set(automatic);
+              setKeys(rowKeys(automatic));
+              setDraft(automatic);
               setError('');
             }}
           >

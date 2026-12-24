@@ -3,6 +3,7 @@ import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { cn } from 'cn';
 import { ChartLine, SlidersHorizontal } from 'lucide-react';
 import { EChartBox } from '#components/echart-box';
 import { Card } from '#components/ui/card';
@@ -26,7 +27,7 @@ import {
   type Source,
 } from './product-model.js';
 
-const selectClass = nativeSelectClass + ' h-8 max-w-full w-auto text-sm';
+const selectClass = cn(nativeSelectClass, 'max-w-full w-auto');
 export function ProductBoard({
   subjectId,
   date,
@@ -40,18 +41,18 @@ export function ProductBoard({
     api = useApiClient(),
     { identity, ready } = useReadIdentity();
   const tr = (k: string) => t(prefix + k);
-  const [project, pick] = useState('');
-  const [category, filter] = useState('');
-  const [chart, toggle] = useState(false);
-  const [sku, select] = useState('');
-  const [indicator, choose] = useState('');
-  const [exclude, hide] = useState<string[]>([]);
-  const [editor, edit] = useState<{
+  const [project, setProject] = useState('');
+  const [category, setCategory] = useState('');
+  const [chart, setChart] = useState(false);
+  const [sku, setSku] = useState('');
+  const [indicator, setIndicator] = useState('');
+  const [exclude, setExclude] = useState<string[]>([]);
+  const [editor, setEditor] = useState<{
     company: Company;
     initial: ReturnType<typeof autoLayout>;
     automatic: ReturnType<typeof autoLayout>;
   } | null>(null);
-  const [saved, confirm] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [period, setPeriod] = useState<3 | 6 | 12>(12);
   const months = chart ? period : 1;
   const canRead = useCan({
@@ -66,6 +67,7 @@ export function ProductBoard({
   const board = useQuery({
     enabled: ready && withOps,
     queryKey: ['product-board', date, months, identity],
+    placeholderData: undefined,
     retry: false,
     staleTime: 60000,
     queryFn: ({ signal }) =>
@@ -75,7 +77,12 @@ export function ProductBoard({
         signal,
       }),
   });
-  const data = withOps ? board.data?.data : undefined;
+  const data =
+    withOps &&
+    board.data?.data?.date === date &&
+    board.data.data.periods.length === months
+      ? board.data.data
+      : undefined;
   const wantSales = salesOnly || !!data?.access.sales;
   const sales = useSalesAnalytics(
     '',
@@ -198,12 +205,12 @@ export function ProductBoard({
           {...editor}
           co={editor.company}
           onClose={(done) => {
-            edit(null);
-            confirm(done);
+            setEditor(null);
+            setSaved(done);
             if (done) {
-              filter('');
-              select('');
-              choose('');
+              setCategory('');
+              setSku('');
+              setIndicator('');
             }
           }}
         />
@@ -222,7 +229,7 @@ export function ProductBoard({
         </Button>
       </div>
     );
-  if ((withOps && board.isPending) || (!withOps && sales.isPending))
+  if ((withOps && !data) || (!withOps && sales.isPending))
     return (
       <p role='status' className='text-sm text-muted-foreground'>
         {tr('loading')}
@@ -309,12 +316,12 @@ export function ProductBoard({
           value={company.id}
           className={selectClass}
           onChange={(e) => {
-            pick(e.target.value);
-            filter('');
-            confirm(false);
-            hide([]);
-            select('');
-            choose('');
+            setProject(e.target.value);
+            setCategory('');
+            setSaved(false);
+            setExclude([]);
+            setSku('');
+            setIndicator('');
           }}
         >
           {companies.map((c) => (
@@ -327,7 +334,7 @@ export function ProductBoard({
           aria-label={tr('category')}
           value={cat}
           className={selectClass}
-          onChange={(e) => filter(e.target.value)}
+          onChange={(e) => setCategory(e.target.value)}
         >
           <option value=''>{tr('all')}</option>
           {layout.categories.map((c) => (
@@ -341,8 +348,8 @@ export function ProductBoard({
             size='sm'
             disabled={wantSales && sales.isPending}
             onClick={() => {
-              edit({ company, initial: layout, automatic });
-              confirm(false);
+              setEditor({ company, initial: layout, automatic });
+              setSaved(false);
             }}
           >
             <SlidersHorizontal />
@@ -464,7 +471,7 @@ export function ProductBoard({
             variant={chart ? 'secondary' : 'outline'}
             size='sm'
             aria-expanded={chart}
-            onClick={() => toggle(!chart)}
+            onClick={() => setChart(!chart)}
           >
             <ChartLine />
             {tr('compare')}
@@ -495,8 +502,8 @@ export function ProductBoard({
               aria-label={tr('product')}
               value={item.id}
               onChange={(e) => {
-                select(e.target.value);
-                hide([]);
+                setSku(e.target.value);
+                setExclude([]);
               }}
             >
               {visible.map((p) => (
@@ -509,7 +516,7 @@ export function ProductBoard({
               className={selectClass}
               aria-label={tr('metrics')}
               value={metric.name}
-              onChange={(e) => choose(e.target.value)}
+              onChange={(e) => setIndicator(e.target.value)}
             >
               {trendMetrics.map((m) => (
                 <option key={m.name} value={m.name}>
@@ -540,7 +547,7 @@ export function ProductBoard({
                 <Checkbox
                   checked={!exclude.includes(s.id)}
                   onCheckedChange={(v) =>
-                    hide(
+                    setExclude(
                       v
                         ? exclude.filter((id) => id !== s.id)
                         : [...exclude, s.id],
