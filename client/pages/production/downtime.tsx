@@ -185,10 +185,7 @@ export default function ProductionDowntimePage() {
         title={t('production.downtimeTitle')}
         description={t('production.downtimePageDescription')}
         actions={
-          <Button
-            variant='outline'
-            onClick={() => void events.refetch()}
-          >
+          <Button variant='outline' onClick={() => void events.refetch()}>
             <RefreshCw className='mr-1 size-4' />
             {t('production.refresh')}
           </Button>
@@ -252,16 +249,21 @@ export default function ProductionDowntimePage() {
       {units.length === 0 ? (
         <p className='rounded-md border p-3 text-sm text-muted-foreground'>
           {t('production.downtimeNoUnits')}{' '}
-          {!mobile && <Link
-            className='underline underline-offset-4'
-            to='/functions/production/setup'
-          >
-            {t('production.goProductionSetup')}
-          </Link>}
+          {!mobile && (
+            <Link
+              className='underline underline-offset-4'
+              to='/functions/production/setup'
+            >
+              {t('production.goProductionSetup')}
+            </Link>
+          )}
         </p>
       ) : null}
 
-      <div data-metric-strip='' className='grid grid-cols-3 gap-2 sm:gap-3 max-sm:[&_[data-slot=card-header]]:px-2 max-sm:[&_[data-slot=card-header]]:py-0'>
+      <div
+        data-metric-strip=''
+        className='grid grid-cols-3 gap-2 sm:gap-3 max-sm:[&_[data-slot=card-header]]:px-2 max-sm:[&_[data-slot=card-header]]:py-0'
+      >
         <Card>
           <CardHeader>
             <CardDescription>{t('production.downtimeOpen')}</CardDescription>
@@ -372,7 +374,10 @@ export default function ProductionDowntimePage() {
                       </td>
                     ) : null}
                     {showField('durationMinutes') ? (
-                      <td data-figure='key' className='whitespace-nowrap py-2 pr-3 tabular-nums'>
+                      <td
+                        data-figure='key'
+                        className='whitespace-nowrap py-2 pr-3 tabular-nums'
+                      >
                         {row.durationMinutes}
                       </td>
                     ) : null}

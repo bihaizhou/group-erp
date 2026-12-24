@@ -320,10 +320,10 @@ export default function ReceivablesPage() {
   const isOverdue = (row: Receivable) =>
     Boolean(
       row.dueDate &&
-        row.status !== 'paid' &&
-        row.status !== 'void' &&
-        Number(row.outstanding) > 0 &&
-        row.dueDate < today,
+      row.status !== 'paid' &&
+      row.status !== 'void' &&
+      Number(row.outstanding) > 0 &&
+      row.dueDate < today,
     );
   const sourceNumber = (row: Receivable, kind: 'document' | 'order') => {
     const code = row[kind]?.code;
@@ -425,7 +425,9 @@ export default function ReceivablesPage() {
               }}
             >
               <Download className='size-4' />
-              {exporting ? t('common.exporting') : t(ui('receivables.exportExcel'))}
+              {exporting
+                ? t('common.exporting')
+                : t(ui('receivables.exportExcel'))}
             </Button>
             <Button
               variant='outline'
@@ -634,29 +636,52 @@ export default function ReceivablesPage() {
                       </TableCell>
                     )}
                     {showField('amount') && (
-                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='whitespace-nowrap text-right tabular-nums'
+                      >
                         {formatAmount(row.amount, i18n.language)} {row.currency}
                       </TableCell>
                     )}
                     {showField('paid') && (
-                      <TableCell data-figure='value' className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell
+                        data-figure='value'
+                        className='whitespace-nowrap text-right tabular-nums'
+                      >
                         {formatAmount(row.paidAmount, i18n.language)}{' '}
                         {row.currency}
                       </TableCell>
                     )}
                     {showField('outstanding') && (
-                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
-                        {row.shipmentOutstanding != null && <div className='font-semibold text-primary'>
-                          {t('handoff.shipment',{amount: formatAmount(row.shipmentOutstanding,i18n.language),currency:row.currency})}
-                        </div>}
-                        {row.shipmentOutstanding != null && t('handoff.line')} {formatAmount(row.outstanding, i18n.language)}{' '}
+                      <TableCell
+                        data-figure='key'
+                        className='whitespace-nowrap text-right tabular-nums'
+                      >
+                        {row.shipmentOutstanding != null && (
+                          <div className='font-semibold text-primary'>
+                            {t('handoff.shipment', {
+                              amount: formatAmount(
+                                row.shipmentOutstanding,
+                                i18n.language,
+                              ),
+                              currency: row.currency,
+                            })}
+                          </div>
+                        )}
+                        {row.shipmentOutstanding != null && t('handoff.line')}{' '}
+                        {formatAmount(row.outstanding, i18n.language)}{' '}
                         {row.currency}
                       </TableCell>
                     )}
                     {showField('dueDate') && (
                       <TableCell className='whitespace-nowrap tabular-nums'>
                         <div className='flex items-center gap-1.5'>
-                          <span>{row.dueDate || (Number(row.outstanding)>0 ? t('handoff.noDue') : '—')}</span>
+                          <span>
+                            {row.dueDate ||
+                              (Number(row.outstanding) > 0
+                                ? t('handoff.noDue')
+                                : '—')}
+                          </span>
                           {isOverdue(row) && (
                             <Badge variant='destructive'>
                               {t(ui('receivables.overdue'))}
@@ -719,12 +744,21 @@ export default function ReceivablesPage() {
             <div className='flex min-w-0 flex-col gap-4'>
               {showField('customerId') && row?.customer && (
                 <div className='rounded-lg bg-muted/50 p-3'>
-                  <div className='font-medium break-words'>{row.customer.name}</div>
-                  {showField('outstanding') && row.shipmentOutstanding != null && (
-                    <div className='mt-1 text-xs text-muted-foreground tabular-nums'>
-                      {t('handoff.shipment', {amount: formatAmount(row.shipmentOutstanding, i18n.language), currency: row.currency})}
-                    </div>
-                  )}
+                  <div className='font-medium break-words'>
+                    {row.customer.name}
+                  </div>
+                  {showField('outstanding') &&
+                    row.shipmentOutstanding != null && (
+                      <div className='mt-1 text-xs text-muted-foreground tabular-nums'>
+                        {t('handoff.shipment', {
+                          amount: formatAmount(
+                            row.shipmentOutstanding,
+                            i18n.language,
+                          ),
+                          currency: row.currency,
+                        })}
+                      </div>
+                    )}
                 </div>
               )}
               <div className='grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere] sm:grid-cols-3'>
@@ -897,7 +931,10 @@ export default function ReceivablesPage() {
                                     )
                                   : payment.method}
                               </TableCell>
-                              <TableCell data-figure='key' className='text-right tabular-nums'>
+                              <TableCell
+                                data-figure='key'
+                                className='text-right tabular-nums'
+                              >
                                 {formatAmount(payment.amount, i18n.language)}{' '}
                                 {detail.data?.data.currency}
                               </TableCell>
@@ -939,7 +976,8 @@ export default function ReceivablesPage() {
             {!detail.data?.data.priced ? (
               <div className='flex flex-col gap-2'>
                 <Label htmlFor='receivable-edit-amount'>
-                  {t(ui('receivables.amount'))} ({detail.data?.data.currency ?? 'CNY'})
+                  {t(ui('receivables.amount'))} (
+                  {detail.data?.data.currency ?? 'CNY'})
                 </Label>
                 <Input
                   id='receivable-edit-amount'
@@ -981,7 +1019,10 @@ export default function ReceivablesPage() {
             </Button>
             <Button
               disabled={
-                pending || (!detail.data?.data.priced && !editAmount.trim() && !editDueDate.trim())
+                pending ||
+                (!detail.data?.data.priced &&
+                  !editAmount.trim() &&
+                  !editDueDate.trim())
               }
               onClick={() => void submitEdit()}
             >
@@ -990,14 +1031,25 @@ export default function ReceivablesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={paymentOpen} onOpenChange={open => { if (!pending) setPaymentOpen(open); }}>
+      <Dialog
+        open={paymentOpen}
+        onOpenChange={(open) => {
+          if (!pending) setPaymentOpen(open);
+        }}
+      >
         <DialogContent className='flex flex-col gap-3 overflow-hidden sm:max-w-lg max-sm:p-4'>
           <DialogHeader>
             <DialogTitle>{t(ui('receivables.registerPayment'))}</DialogTitle>
             <DialogDescription>
               {showField('customerId') && row?.customer?.name}
-              {row?.sku && <span className='block text-xs'>{row.sku.name}</span>}
-              {showField('documentId') && row?.document && <span className='block break-all text-xs'>{row.document.code}</span>}
+              {row?.sku && (
+                <span className='block text-xs'>{row.sku.name}</span>
+              )}
+              {showField('documentId') && row?.document && (
+                <span className='block break-all text-xs'>
+                  {row.document.code}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className='flex min-h-0 flex-col gap-3 overflow-y-auto px-1 py-1'>
@@ -1014,9 +1066,16 @@ export default function ReceivablesPage() {
                 aria-describedby='payment-balance'
                 onChange={(event) => setAmount(event.target.value)}
               />
-              {amount && issue && <p role='alert' className='text-xs text-destructive'>{t(`handoff.${issue}`)}</p>}
+              {amount && issue && (
+                <p role='alert' className='text-xs text-destructive'>
+                  {t(`handoff.${issue}`)}
+                </p>
+              )}
               {detail.data?.data.outstanding ? (
-                <p id='payment-balance' className='text-xs text-muted-foreground tabular-nums'>
+                <p
+                  id='payment-balance'
+                  className='text-xs text-muted-foreground tabular-nums'
+                >
                   {t(ui('receivables.outstandingHint'), {
                     amount: formatAmount(
                       detail.data.data.outstanding,

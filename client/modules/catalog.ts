@@ -181,9 +181,13 @@ export const workbenchModules: readonly WorkbenchModule[] = [
   module('assets', 'assets.title', 'assets.subtitle', Boxes, [
     ['people-assets', '/functions/assets'],
   ]),
-  module('finance', 'finance.title', 'finance.description', ChartNoAxesCombined, [
-    ['finance-overview', '/functions/finance'],
-  ]),
+  module(
+    'finance',
+    'finance.title',
+    'finance.description',
+    ChartNoAxesCombined,
+    [['finance-overview', '/functions/finance']],
+  ),
 ];
 
 export const workbenchChecks: readonly AccessCheck[] = [

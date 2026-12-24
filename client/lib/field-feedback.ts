@@ -34,9 +34,12 @@ function playTone(
     gain.connect(ctx.destination);
     osc.start(ctx.currentTime + startOffsetSec);
     osc.stop(ctx.currentTime + startOffsetSec + durationMs / 1000);
-    window.setTimeout(() => {
-      void ctx.close().catch(() => undefined);
-    }, durationMs + startOffsetSec * 1000 + 80);
+    window.setTimeout(
+      () => {
+        void ctx.close().catch(() => undefined);
+      },
+      durationMs + startOffsetSec * 1000 + 80,
+    );
   } catch {
     // Ignore autoplay-blocked or unsupported environments
   }
@@ -45,7 +48,10 @@ function playTone(
 export function playSuccessFeedback(): void {
   playTone(880, 90, 'sine', 0);
   playTone(1320, 120, 'sine', 0.09);
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.vibrate === 'function'
+  ) {
     try {
       navigator.vibrate(40);
     } catch {
@@ -57,7 +63,10 @@ export function playSuccessFeedback(): void {
 export function playErrorFeedback(): void {
   playTone(260, 140, 'sawtooth', 0);
   playTone(200, 180, 'sawtooth', 0.16);
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.vibrate === 'function'
+  ) {
     try {
       navigator.vibrate([100, 60, 140]);
     } catch {
@@ -75,7 +84,9 @@ export interface OfflineQueuedEntry<T> {
 
 const OFFLINE_PREFIX = 'qinwang:erp:offline-queue:';
 
-export function readOfflineQueue<T>(queueName: string): OfflineQueuedEntry<T>[] {
+export function readOfflineQueue<T>(
+  queueName: string,
+): OfflineQueuedEntry<T>[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(`${OFFLINE_PREFIX}${queueName}`);

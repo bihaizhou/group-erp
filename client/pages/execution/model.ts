@@ -53,7 +53,9 @@ export function executionDetailCovered(pathname: string, detailPath: string) {
   return (
     /^(?:documents|versions|related)\//u.test(child) ||
     /^(?:copy|edit)$/u.test(child) ||
-    /^(?:receipts|shipments|dispatch|receive|discrepancy|reversal|returns)\/new$/u.test(child)
+    /^(?:receipts|shipments|dispatch|receive|discrepancy|reversal|returns)\/new$/u.test(
+      child,
+    )
   );
 }
 
@@ -66,7 +68,8 @@ export const pageFor = (pathname: string) => {
       (page) =>
         page.kind ===
         (child[1] === 'shipments' ||
-        (child[1] === 'documents' && pathname.startsWith('/functions/sales/orders/'))
+        (child[1] === 'documents' &&
+          pathname.startsWith('/functions/sales/orders/'))
           ? 'outbounds'
           : 'inbounds'),
     )!;
@@ -85,7 +88,9 @@ export const canCopyExecution = (page: ExecutionPage, status?: string) =>
 
 export const sourceIsExhausted = (
   lines: ReadonlyArray<Pick<SourceLine, 'remainingQuantity'>>,
-) => lines.length > 0 && lines.every((item) => /^0(?:\.0+)?$/.test(item.remainingQuantity));
+) =>
+  lines.length > 0 &&
+  lines.every((item) => /^0(?:\.0+)?$/.test(item.remainingQuantity));
 
 // The router shares child paths across lists. A stale link must follow the
 // same rules as the actions on the actual source document.
@@ -95,12 +100,17 @@ export function canStartDocument(
   source: { status: string; kind?: string | null },
 ) {
   if (isOrder(parent)) {
-    return source.status === 'approved' &&
-      operation === (parent.kind === 'purchaseOrders' ? 'receipts' : 'shipments');
+    return (
+      source.status === 'approved' &&
+      operation ===
+        (parent.kind === 'purchaseOrders' ? 'receipts' : 'shipments')
+    );
   }
   if (parent.kind === 'stockTransfers') {
-    return source.status === 'approved' &&
-      ['dispatch', 'receive', 'discrepancy'].includes(operation);
+    return (
+      source.status === 'approved' &&
+      ['dispatch', 'receive', 'discrepancy'].includes(operation)
+    );
   }
   if (!isWarehouse(parent) || source.status !== 'posted' || !source.kind)
     return false;
@@ -178,10 +188,13 @@ export function missingExecutionVersion(
   versions: Page<{ id: string }> | undefined,
   versionId: string | undefined,
 ) {
-  return !!versionId && !!versions &&
+  return (
+    !!versionId &&
+    !!versions &&
     versions.meta.page === 1 &&
     versions.data.length === versions.meta.total &&
-    !versions.data.some((version) => version.id === versionId);
+    !versions.data.some((version) => version.id === versionId)
+  );
 }
 export interface Selection {
   kind: 'known';
@@ -428,7 +441,10 @@ export function reservationQuantityError(
   remaining: string | undefined,
   release: boolean,
 ) {
-  if (!/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(quantity) || !/[1-9]/u.test(quantity))
+  if (
+    !/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(quantity) ||
+    !/[1-9]/u.test(quantity)
+  )
     return 'quantityInvalid';
   if (exceedsReleaseBalance(quantity, remaining))
     return release ? 'releaseOverBalance' : 'reserveOverBalance';
@@ -668,7 +684,10 @@ export function recordDraft(row: ExecutionRecord): Draft {
   }
   return value;
 }
-export function copiedLines(page: ExecutionPage, lines: InputLine[]): InputLine[] {
+export function copiedLines(
+  page: ExecutionPage,
+  lines: InputLine[],
+): InputLine[] {
   if (page.kind === 'stockCounts') return [];
   return lines.map((line) => ({
     ...line,

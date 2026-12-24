@@ -212,7 +212,10 @@ export function referenceBaseQuantity(
   if (numeratorValue <= 0n || denominatorValue <= 0n)
     return supplyChainFail('SUPPLY_INVALID_UNIT', 'unitRuleId');
   if (varianceValue < 0n || varianceValue > 100n * scale)
-    return supplyChainFail('SUPPLY_REFERENCE_VARIANCE_INVALID', 'variancePercent');
+    return supplyChainFail(
+      'SUPPLY_REFERENCE_VARIANCE_INVALID',
+      'variancePercent',
+    );
   if (baseValue > maxQuantity)
     return supplyChainFail('SUPPLY_QUANTITY_OVERFLOW', 'baseQuantity');
   const expected = quantityValue * numeratorValue,

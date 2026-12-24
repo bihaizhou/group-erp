@@ -7,12 +7,7 @@
  * an unlabeled new action a type error.
  */
 export type SettingsActionName =
-  | 'read'
-  | 'manage'
-  | 'approve'
-  | 'readAll'
-  | 'report'
-  | 'update';
+  'read' | 'manage' | 'approve' | 'readAll' | 'report' | 'update';
 
 const TITLE_KEYS: Readonly<Record<SettingsActionName, string>> = {
   read: 'permissionActions.read',

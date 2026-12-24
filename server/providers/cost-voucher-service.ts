@@ -13,7 +13,10 @@ import {
   tonsNumber,
 } from './decimal.js';
 import { computeFinanceSummarySql } from './finance-analytics.js';
-import { accountingPeriodPattern, recordFinanceAudit } from './finance-governance.js';
+import {
+  accountingPeriodPattern,
+  recordFinanceAudit,
+} from './finance-governance.js';
 import { lockSlagPeriod } from './slag-pricing.js';
 import {
   extractSqlRows,
@@ -27,19 +30,38 @@ type Row = Record<string, unknown>;
 
 export function voucherMonthEnd(period: string) {
   if (!accountingPeriodPattern.test(period)) {
-    throw new ApiError({status:'INVALID_ARGUMENT', domain:'finance', reason:'INVALID_PERIOD', message:'会计期间无效。'});
+    throw new ApiError({
+      status: 'INVALID_ARGUMENT',
+      domain: 'finance',
+      reason: 'INVALID_PERIOD',
+      message: '会计期间无效。',
+    });
   }
   const date = new Date(period + '-01T00:00:00Z');
-  date.setUTCMonth(date.getUTCMonth()+1,0);
-  return date.toISOString().slice(0,10);
+  date.setUTCMonth(date.getUTCMonth() + 1, 0);
+  return date.toISOString().slice(0, 10);
 }
 
-export function jointCostWeights(lines: {sku:string; unit:string; quantity:bigint; price?:string}[]) {
-  const missing = lines.filter(l => !l.price || toCents(l.price) <= 0n).map(l=>l.sku);
-  if (missing.length && new Set(lines.map(l=>l.unit)).size > 1) {
-    throw new ApiError({status:'ABORTED', domain:'finance', reason:'MIXED_COST_UNITS', message:'产出单位不同，需补齐参考价后再分摊。'});
+export function jointCostWeights(
+  lines: { sku: string; unit: string; quantity: bigint; price?: string }[],
+) {
+  const missing = lines
+    .filter((l) => !l.price || toCents(l.price) <= 0n)
+    .map((l) => l.sku);
+  if (missing.length && new Set(lines.map((l) => l.unit)).size > 1) {
+    throw new ApiError({
+      status: 'ABORTED',
+      domain: 'finance',
+      reason: 'MIXED_COST_UNITS',
+      message: '产出单位不同，需补齐参考价后再分摊。',
+    });
   }
-  return { missing, weights: lines.map(l => missing.length ? l.quantity : l.quantity * toCents(l.price)) };
+  return {
+    missing,
+    weights: lines.map((l) =>
+      missing.length ? l.quantity : l.quantity * toCents(l.price),
+    ),
+  };
 }
 
 const text = (v: unknown) =>
@@ -68,7 +90,11 @@ export interface MovingAverageCostReport {
   period: string | null;
   items: MovingAverageSkuCost[];
   purchaseReturnCount: number;
-  allocation: { date: string; basis: 'quantity' | 'market'; missing: string[] }[];
+  allocation: {
+    date: string;
+    basis: 'quantity' | 'market';
+    missing: string[];
+  }[];
   totals: {
     periodSalesCost: number;
     periodIssueCost: number;
@@ -253,7 +279,7 @@ export async function computeMovingWeightedCostReport(
       {
         code: text(s.code),
         name: text(s.name),
-        baseUnitId:text(s.baseUnitId),
+        baseUnitId: text(s.baseUnitId),
         unitName: unitMap.get(text(s.baseUnitId)) || '吨',
       },
     ]),
@@ -286,21 +312,30 @@ export async function computeMovingWeightedCostReport(
 
   // A later sales order must not revalue earlier inventory. Only use active
   // base-currency price lists valid on the day of the production receipt.
-  const marketPrices = new Map<string,Row[]>();
-  for(const pl of priceLists) {
-    if(text(pl.subjectId)!==subjectId || text(pl.status)!=='active' ||
-      (pl.currency && pl.currency!=='CNY') || !pl.skuId || toCents(pl.unitPrice)<=0n) continue;
-    const sku=text(pl.skuId);
-    const ranges=marketPrices.get(sku)??[];
+  const marketPrices = new Map<string, Row[]>();
+  for (const pl of priceLists) {
+    if (
+      text(pl.subjectId) !== subjectId ||
+      text(pl.status) !== 'active' ||
+      (pl.currency && pl.currency !== 'CNY') ||
+      !pl.skuId ||
+      toCents(pl.unitPrice) <= 0n
+    )
+      continue;
+    const sku = text(pl.skuId);
+    const ranges = marketPrices.get(sku) ?? [];
     ranges.push(pl);
-    marketPrices.set(sku,ranges);
+    marketPrices.set(sku, ranges);
   }
-  function referencePrice(sku:string,date:string) {
-    const valid=(marketPrices.get(sku)??[]).filter(p=>
-      text(p.effectiveFrom).slice(0,10)<=date && (!p.effectiveTo || text(p.effectiveTo).slice(0,10)>=date));
+  function referencePrice(sku: string, date: string) {
+    const valid = (marketPrices.get(sku) ?? []).filter(
+      (p) =>
+        text(p.effectiveFrom).slice(0, 10) <= date &&
+        (!p.effectiveTo || text(p.effectiveTo).slice(0, 10) >= date),
+    );
     // Conflicting customer quotes are not a unique standard price.
-    const values=new Set(valid.map(p=>toCents(p.unitPrice)));
-    return values.size===1 ? text(valid[0].unitPrice) : undefined;
+    const values = new Set(valid.map((p) => toCents(p.unitPrice)));
+    return values.size === 1 ? text(valid[0].unitPrice) : undefined;
   }
 
   const docById = new Map<string, Row>();
@@ -386,9 +421,22 @@ export async function computeMovingWeightedCostReport(
     let stage: StagedLine['stage'] | null = null;
     let explicitCostCents: bigint | undefined;
 
-    const originalKind = text(docById.get(text(line.originalDocumentId ?? doc.originalDocumentId))?.kind);
-    if (kind === 'issueReturn' || kind === 'salesReturn' ||
-      (kind === 'reversal' && ['issue', 'salesShipment', 'issueReturn', 'salesReturn', 'purchaseReturn'].includes(originalKind))) {
+    const originalKind = text(
+      docById.get(text(line.originalDocumentId ?? doc.originalDocumentId))
+        ?.kind,
+    );
+    if (
+      kind === 'issueReturn' ||
+      kind === 'salesReturn' ||
+      (kind === 'reversal' &&
+        [
+          'issue',
+          'salesShipment',
+          'issueReturn',
+          'salesReturn',
+          'purchaseReturn',
+        ].includes(originalKind))
+    ) {
       stage = 'linked';
     } else if (kind === 'productionIssue') {
       stage = 'prod_out';
@@ -524,11 +572,16 @@ export async function computeMovingWeightedCostReport(
         : 0n;
   };
 
-  const applyOut = (skuId: string, qtyMilli: bigint, exactCost?: bigint): bigint => {
+  const applyOut = (
+    skuId: string,
+    qtyMilli: bigint,
+    exactCost?: bigint,
+  ): bigint => {
     const cur = ensureSku(skuId);
     const unitCostCents = cur.endingAvgUnitCostCents;
-    const outCostCents = exactCost ?? (
-      cur.endingQtyMilli > 0n && qtyMilli >= cur.endingQtyMilli
+    const outCostCents =
+      exactCost ??
+      (cur.endingQtyMilli > 0n && qtyMilli >= cur.endingQtyMilli
         ? cur.endingValueCents
         : multiplyQtyPriceToCents(
             formatTons(qtyMilli),
@@ -571,21 +624,28 @@ export async function computeMovingWeightedCostReport(
   const sources = new Map<string, SourceCost>();
   const invalidReturn = (): never => {
     throw new ApiError({
-      status: 'ABORTED', domain: 'finance', reason: 'INVALID_COST_RETURN',
-      message: '退回或冲销数量与原出库行不一致，请核对原单、业务日期和基本单位。',
+      status: 'ABORTED',
+      domain: 'finance',
+      reason: 'INVALID_COST_RETURN',
+      message:
+        '退回或冲销数量与原出库行不一致，请核对原单、业务日期和基本单位。',
     });
   };
   const applyLinked = (e: StagedLine, source: SourceCost) => {
     const qty = e.quantityMicro;
-    if (source.skuId !== e.skuId ||
-        (e.kind === 'salesReturn' && source.kind !== 'salesShipment') ||
-        (e.kind === 'issueReturn' && source.kind !== 'issue') ||
-        qty <= 0n ||
-        qty + source.restored > source.quantity) invalidReturn();
+    if (
+      source.skuId !== e.skuId ||
+      (e.kind === 'salesReturn' && source.kind !== 'salesShipment') ||
+      (e.kind === 'issueReturn' && source.kind !== 'issue') ||
+      qty <= 0n ||
+      qty + source.restored > source.quantity
+    )
+      invalidReturn();
     // Allocate from the remaining cents so the final return takes the exact
     // balance, even after an earlier partial return has been reversed.
     const remaining = source.quantity - source.restored;
-    const cost = ((source.cost - source.restoredCost) * qty + remaining / 2n) / remaining;
+    const cost =
+      ((source.cost - source.restoredCost) * qty + remaining / 2n) / remaining;
     source.restored += qty;
     source.restoredCost += cost;
     if (source.parent) {
@@ -600,14 +660,20 @@ export async function computeMovingWeightedCostReport(
       applyIn(e.skuId, e.quantityMilli, cost);
       externalInboundTotal += cost;
       sources.set(e.lineId, {
-        skuId: e.skuId, kind: source.kind, quantity: qty, cost,
-        restored: 0n, restoredCost: 0n, parent: source,
+        skuId: e.skuId,
+        kind: source.kind,
+        quantity: qty,
+        cost,
+        restored: 0n,
+        restoredCost: 0n,
+        parent: source,
       });
     }
     if (!startDate || e.occurredOn >= startDate) {
       const delta = source.parent ? cost : -cost;
       if (source.kind === 'salesShipment') periodSalesCost += delta;
-      else if (source.kind === 'purchaseReturn') periodPurchaseReturnCost += delta;
+      else if (source.kind === 'purchaseReturn')
+        periodPurchaseReturnCost += delta;
       else periodIssueCost += delta;
       periodOutboundTotal += delta;
     }
@@ -661,7 +727,9 @@ export async function computeMovingWeightedCostReport(
     // 3. Finished-goods production receipts (`productionReceipt`) absorb WIP pool
     const prodIns = entries.filter((e) => e.stage === 'prod_in');
     if (prodIns.length > 0) {
-      const needAlloc = prodIns.filter((e) => e.explicitCostCents === undefined);
+      const needAlloc = prodIns.filter(
+        (e) => e.explicitCostCents === undefined,
+      );
       for (const e of prodIns) {
         if (e.explicitCostCents !== undefined) {
           applyIn(e.skuId, e.quantityMilli, e.explicitCostCents);
@@ -674,14 +742,24 @@ export async function computeMovingWeightedCostReport(
         wipTransferTotal += poolToAllocate;
 
         // A cost pool must use one unit of measure. Never mix cents with milli-tonnes.
-        needAlloc.sort((a, b) => (skuMap.get(a.skuId)?.code || a.skuId).localeCompare(skuMap.get(b.skuId)?.code || b.skuId));
-        const { weights, missing } = jointCostWeights(needAlloc.map(e => ({
-          sku: skuMap.get(e.skuId)?.code || e.skuId,
-          unit: skuMap.get(e.skuId)?.baseUnitId || e.skuId,
-          quantity: e.quantityMilli,
-          price: referencePrice(e.skuId,date),
-        })));
-        allocation.push({ date, basis: missing.length ? 'quantity' : 'market', missing });
+        needAlloc.sort((a, b) =>
+          (skuMap.get(a.skuId)?.code || a.skuId).localeCompare(
+            skuMap.get(b.skuId)?.code || b.skuId,
+          ),
+        );
+        const { weights, missing } = jointCostWeights(
+          needAlloc.map((e) => ({
+            sku: skuMap.get(e.skuId)?.code || e.skuId,
+            unit: skuMap.get(e.skuId)?.baseUnitId || e.skuId,
+            quantity: e.quantityMilli,
+            price: referencePrice(e.skuId, date),
+          })),
+        );
+        allocation.push({
+          date,
+          basis: missing.length ? 'quantity' : 'market',
+          missing,
+        });
         const totalWeight = weights.reduce((acc, w) => acc + w, 0n);
         let allocatedSoFar = 0n;
         for (let i = 0; i < needAlloc.length; i++) {
@@ -711,10 +789,19 @@ export async function computeMovingWeightedCostReport(
         if (e.kind === 'purchaseReturn') periodPurchaseReturnCost += outCost;
         periodOutboundTotal += outCost;
       }
-      if (e.lineId && (e.kind === 'salesShipment' || e.kind === 'issue' || e.kind === 'purchaseReturn')) {
+      if (
+        e.lineId &&
+        (e.kind === 'salesShipment' ||
+          e.kind === 'issue' ||
+          e.kind === 'purchaseReturn')
+      ) {
         sources.set(e.lineId, {
-          skuId: e.skuId, kind: e.kind, quantity: e.quantityMicro, cost: outCost,
-          restored: 0n, restoredCost: 0n,
+          skuId: e.skuId,
+          kind: e.kind,
+          quantity: e.quantityMicro,
+          cost: outCost,
+          restored: 0n,
+          restoredCost: 0n,
         });
         restore(e.lineId);
       }
@@ -747,7 +834,9 @@ export async function computeMovingWeightedCostReport(
     });
   }
 
-  items.sort((a, b) => b.endingValue - a.endingValue || b.inboundQty - a.inboundQty);
+  items.sort(
+    (a, b) => b.endingValue - a.endingValue || b.inboundQty - a.inboundQty,
+  );
 
   return {
     subjectId,
@@ -783,14 +872,28 @@ export interface VoucherDraft {
   lines: DoubleEntryLineDraft[];
 }
 
-export function carryoverDraft(period:string, totals:MovingAverageCostReport['totals']): VoucherDraft|null {
-  const sales=toCents(totals.periodSalesCost);
-  const issues=toCents(totals.periodIssueCost);
+export function carryoverDraft(
+  period: string,
+  totals: MovingAverageCostReport['totals'],
+): VoucherDraft | null {
+  const sales = toCents(totals.periodSalesCost);
+  const issues = toCents(totals.periodIssueCost);
   // Inventory valuation and purchase terms can differ. Do not generate
   // sales COGS, a refund or a tax reversal for an unreviewed supplier return.
-  const other=toCents(totals.periodOutboundCost ?? totals.outboundCost)-sales-issues-toCents(totals.periodPurchaseReturnCost);
-  const lines:DoubleEntryLineDraft[]=[];
-  const pair=(amount:bigint,dr:string,drName:string,cr:string,crName:string,memo:string)=>{
+  const other =
+    toCents(totals.periodOutboundCost ?? totals.outboundCost) -
+    sales -
+    issues -
+    toCents(totals.periodPurchaseReturnCost);
+  const lines: DoubleEntryLineDraft[] = [];
+  const pair = (
+    amount: bigint,
+    dr: string,
+    drName: string,
+    cr: string,
+    crName: string,
+    memo: string,
+  ) => {
     if (amount === 0n) return;
     if (amount < 0n) {
       [dr, cr] = [cr, dr];
@@ -798,14 +901,48 @@ export function carryoverDraft(period:string, totals:MovingAverageCostReport['to
       amount = -amount;
       memo = '退回冲减 ' + memo;
     }
-    const summary=period+' '+memo;
-    lines.push({accountCode:dr,accountName:drName,summary,debitCents:amount,creditCents:0n},
-      {accountCode:cr,accountName:crName,summary,debitCents:0n,creditCents:amount});
+    const summary = period + ' ' + memo;
+    lines.push(
+      {
+        accountCode: dr,
+        accountName: drName,
+        summary,
+        debitCents: amount,
+        creditCents: 0n,
+      },
+      {
+        accountCode: cr,
+        accountName: crName,
+        summary,
+        debitCents: 0n,
+        creditCents: amount,
+      },
+    );
   };
-  pair(sales,'6401','主营业务成本','1405','库存商品','资源化产品发货成本');
-  pair(issues,'6602','管理费用-日常及外协费用','1403.02','原材料-备件及生产辅料','一般领用，导出前复核用途及费用科目');
-  pair(other,'6401','主营业务成本','1405','库存商品','其他非销售出库，导出前复核业务及科目');
-  return lines.length ? {sourceType:'cost_carryover',summary:period+' 月末出库成本分项结转',lines}:null;
+  pair(sales, '6401', '主营业务成本', '1405', '库存商品', '资源化产品发货成本');
+  pair(
+    issues,
+    '6602',
+    '管理费用-日常及外协费用',
+    '1403.02',
+    '原材料-备件及生产辅料',
+    '一般领用，导出前复核用途及费用科目',
+  );
+  pair(
+    other,
+    '6401',
+    '主营业务成本',
+    '1405',
+    '库存商品',
+    '其他非销售出库，导出前复核业务及科目',
+  );
+  return lines.length
+    ? {
+        sourceType: 'cost_carryover',
+        summary: period + ' 月末出库成本分项结转',
+        lines,
+      }
+    : null;
 }
 
 /**
@@ -1073,7 +1210,7 @@ export async function generatePeriodVouchers(
 
   // Keep ordinary issues out of shipment COGS and credit the same materials
   // account used at receipt. Other stock movements retain a separate memo.
-  const carryover = carryoverDraft(period,costReport.totals);
+  const carryover = carryoverDraft(period, costReport.totals);
   if (carryover) drafts.push(carryover);
 
   // Validate all drafts before opening transaction

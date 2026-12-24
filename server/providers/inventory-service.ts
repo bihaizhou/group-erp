@@ -224,7 +224,11 @@ export class InventoryService {
       )
     )
       return fail('STOCK_NOT_APPROVED');
-    await assertPeriodOpen(c, text(document.subjectId), text(document.occurredOn));
+    await assertPeriodOpen(
+      c,
+      text(document.subjectId),
+      text(document.occurredOn),
+    );
     const entries = await port.prepare(c, document, lines);
     if (entries.length > 200) return fail('STOCK_LINES_INVALID');
     const modes = new Map<string, string>();

@@ -159,9 +159,7 @@ export default function SettingsOverviewPage() {
   });
 
   const reviewChecks = [procRev, whRev, salesRev, reqRev, peopleRev];
-  const firstReviewIdx = reviewChecks.findIndex(
-    (c) => !c.isPending && c.can,
-  );
+  const firstReviewIdx = reviewChecks.findIndex((c) => !c.isPending && c.can);
   const reviewPending = reviewChecks.some((c) => c.isPending);
 
   const baseAccess = [

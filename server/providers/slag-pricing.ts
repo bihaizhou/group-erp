@@ -124,18 +124,31 @@ export async function ensureProductionPosted(
           f.string('subjectId').eq(subjectId),
           f.date('occurredOn').notBefore(start),
           f.date('occurredOn').notAfter(monthEnd),
-          f.or(['productionIssue', 'productionReceipt'].map((kind) => f.string('kind').eq(kind))),
-          f.or(['draft', 'pending', 'approved'].map((status) => f.string('status').eq(status))),
+          f.or(
+            ['productionIssue', 'productionReceipt'].map((kind) =>
+              f.string('kind').eq(kind),
+            ),
+          ),
+          f.or(
+            ['draft', 'pending', 'approved'].map((status) =>
+              f.string('status').eq(status),
+            ),
+          ),
         ]),
       sort: (s) => [s.field('id').asc()],
       offset,
       limit: 100,
     });
     if (!pending.length) break;
-    for (const table of ['prdShiftReportMaterials', 'prdShiftReportOutputs'] as const) {
+    for (const table of [
+      'prdShiftReportMaterials',
+      'prdShiftReportOutputs',
+    ] as const) {
       const linked = await tx.repository(table).exists({
         filter: (f) =>
-          f.or(pending.map((doc) => f.string('stockDocumentId').eq(text(doc.id)))),
+          f.or(
+            pending.map((doc) => f.string('stockDocumentId').eq(text(doc.id))),
+          ),
       });
       if (linked)
         conflict(
@@ -211,10 +224,10 @@ export async function saveWeighbill(
       // serializes writes on the same connection.
       if (tx.dialect === 'postgres') {
         const client = await tx.client<RawSqlClient>();
-        await client.raw('SELECT pg_advisory_xact_lock(hashtext(?),hashtext(?))', [
-          subjectId,
-          'slag.device:' + idempotencyKey,
-        ]);
+        await client.raw(
+          'SELECT pg_advisory_xact_lock(hashtext(?),hashtext(?))',
+          [subjectId, 'slag.device:' + idempotencyKey],
+        );
       }
       const prior = await tx.repository('prdSlagWeighbills').findMany({
         filter: { subjectId, idempotencyKey },
@@ -233,17 +246,26 @@ export async function saveWeighbill(
         const snapshot: unknown = audit?.afterSnapshot
           ? JSON.parse(text(audit.afterSnapshot))
           : null;
-        const digest = snapshot && typeof snapshot === 'object'
-          ? (snapshot as Row).deviceRequestDigest
-          : undefined;
+        const digest =
+          snapshot && typeof snapshot === 'object'
+            ? (snapshot as Row).deviceRequestDigest
+            : undefined;
         // Older gateway records have no request digest. Never accept
         // changed readings or return another device's record for those keys.
         const same = digest
           ? digest === deviceRequestDigest
           : [
-              'deviceId', 'createdBy', 'businessDate', 'sourceName', 'plateNo',
-              'grossTons', 'tareTons', 'moisturePct', 'settlementMode',
-              'capturePhotoUrl', 'rawPayload',
+              'deviceId',
+              'createdBy',
+              'businessDate',
+              'sourceName',
+              'plateNo',
+              'grossTons',
+              'tareTons',
+              'moisturePct',
+              'settlementMode',
+              'capturePhotoUrl',
+              'rawPayload',
             ].every((field) => text(original[field]) === text(row[field]));
         if (prior.length > 1 || !same)
           throw new ApiError({
@@ -280,16 +302,20 @@ export async function saveWeighbill(
     if (autoSettlement)
       await createSlagSettlement(tx, saved, text(row.createdBy));
     if (deviceRequestDigest) {
-      await recordFinanceAudit(tx, {
-        subjectId,
-        entityType: 'weighbill',
-        entityId: text(row.id),
-        entityNo: text(row.weighbillNo),
-        action: 'create',
-        actorId: text(row.createdBy),
-        reason: `地磅设备 ${text(row.deviceId)} 上报`,
-        after: { ...saved, deviceRequestDigest },
-      }, true);
+      await recordFinanceAudit(
+        tx,
+        {
+          subjectId,
+          entityType: 'weighbill',
+          entityId: text(row.id),
+          entityNo: text(row.weighbillNo),
+          action: 'create',
+          actorId: text(row.createdBy),
+          reason: `地磅设备 ${text(row.deviceId)} 上报`,
+          after: { ...saved, deviceRequestDigest },
+        },
+        true,
+      );
     }
     return null;
   });
@@ -328,11 +354,9 @@ export async function repriceWeighbill(
       pricingState: 'priced',
       updatedAt: new Date().toISOString(),
     };
-    const existing = await tx
-      .repository('finPayables')
-      .findOne({
-        filter: { subjectId, sourceId: id, sourceType: 'slag_weighbill' },
-      });
+    const existing = await tx.repository('finPayables').findOne({
+      filter: { subjectId, sourceId: id, sourceType: 'slag_weighbill' },
+    });
     if (existing)
       conflict('DUPLICATE_SETTLEMENT', '磅单已有结算记录，请先核对原单。');
     await repo.updateOne({

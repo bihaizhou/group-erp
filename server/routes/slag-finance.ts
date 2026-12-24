@@ -1,4 +1,10 @@
-import { saveWeighbill, ensurePriced, ensureProductionPosted, lockSlagPeriod, repriceWeighbill } from '../providers/slag-pricing.js';
+import {
+  saveWeighbill,
+  ensurePriced,
+  ensureProductionPosted,
+  lockSlagPeriod,
+  repriceWeighbill,
+} from '../providers/slag-pricing.js';
 import {
   checkReversible,
   lockPurchasePayables,
@@ -157,7 +163,9 @@ const weighbillCreate = z.strictObject({
   grossTons: z.number().positive(),
   tareTons: z.number().min(0),
   moisturePct: z.number().min(0).max(80).default(0),
-  settlementMode: z.enum(['disposal_fee', 'purchase_cost']).default('disposal_fee'),
+  settlementMode: z
+    .enum(['disposal_fee', 'purchase_cost'])
+    .default('disposal_fee'),
   unitPrice: z.number().min(0).default(0),
   autoSettlement: z.boolean().default(true),
   notes: z.string().trim().max(1000).nullable().optional(),
@@ -215,7 +223,9 @@ const consumeOutboundBody = z.object({
 
 const payableCreate = z.strictObject({
   subjectId: z.string().uuid(),
-  sourceType: z.enum(['purchase_order', 'slag_weighbill', 'manual']).default('manual'),
+  sourceType: z
+    .enum(['purchase_order', 'slag_weighbill', 'manual'])
+    .default('manual'),
   sourceId: z.string().uuid().nullable().optional(),
   counterpartyName: z.string().trim().min(1).max(200),
   direction: z.enum(['payable', 'receivable']).default('payable'),
@@ -244,8 +254,15 @@ const payableImportBody = z.strictObject({
 });
 
 const payableSettle = z.strictObject({
-  expectedPaidAmount: z.string().trim().regex(/^\d{1,16}(?:\.\d{1,2})?$/).optional(),
-  amount: z.number().positive().refine((v) => /^\d{1,13}(?:\.\d{1,2})?$/.test(String(v))),
+  expectedPaidAmount: z
+    .string()
+    .trim()
+    .regex(/^\d{1,16}(?:\.\d{1,2})?$/)
+    .optional(),
+  amount: z
+    .number()
+    .positive()
+    .refine((v) => /^\d{1,13}(?:\.\d{1,2})?$/.test(String(v))),
   settledAt: z.iso.date().optional(),
   invoiceNo: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
@@ -260,7 +277,9 @@ const syncPoBody = z.strictObject({
   subjectId: z.string().uuid(),
 });
 
-const accountingPeriod = z.string().regex(accountingPeriodPattern, '会计期间格式须为 YYYY-MM');
+const accountingPeriod = z
+  .string()
+  .regex(accountingPeriodPattern, '会计期间格式须为 YYYY-MM');
 const periodActionBody = z.strictObject({
   subjectId: z.string().uuid(),
   period: accountingPeriod,
@@ -327,7 +346,12 @@ const notificationTestBody = z.strictObject({
   provider: z.enum(['wecom', 'dingtalk']).optional(),
   webhookUrl: z.string().url().optional(),
   secret: z.string().max(256).optional(),
-  message: z.string().trim().min(1).max(500).default('秦望集团 ERP 告警通道连通性测试'),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .default('秦望集团 ERP 告警通道连通性测试'),
 });
 
 function verifyDeviceToken(provided: string | undefined): boolean {
@@ -409,7 +433,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         action,
       });
       if (type === 'composite') {
-        return decision.effect !== 'deny' && Boolean(decision.conditions?.database);
+        return (
+          decision.effect !== 'deny' && Boolean(decision.conditions?.database)
+        );
       }
       return decision.effect === 'permit';
     };
@@ -444,7 +470,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
       if (write) {
         if (!ownCompany) {
-          throw denied('slag-finance', '当前账号未绑定有效在职公司，无法执行业务写入。');
+          throw denied(
+            'slag-finance',
+            '当前账号未绑定有效在职公司，无法执行业务写入。',
+          );
         }
         if (requested && requested !== ownCompany) {
           throw denied('slag-finance', '无权操作其他项目公司的数据。');
@@ -454,7 +483,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
       if (canReadAll) return requested ?? null;
       if (!ownCompany) {
-        throw denied('slag-finance', '当前账号未绑定有效在职公司，无法查看业务数据。');
+        throw denied(
+          'slag-finance',
+          '当前账号未绑定有效在职公司，无法查看业务数据。',
+        );
       }
       if (requested && requested !== ownCompany) {
         throw denied('slag-finance', '无权查看其他项目公司的数据。');
@@ -512,11 +544,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         .repository('stockPostings')
         .findOne({ filter: { documentId: docId } })) as Row | null;
       if (!posting?.id) return false;
-      const reversal = (await database
-        .repository('stockPostings')
-        .findOne({
-          filter: { reversesPostingId: text(posting.id) },
-        })) as Row | null;
+      const reversal = (await database.repository('stockPostings').findOne({
+        filter: { reversesPostingId: text(posting.id) },
+      })) as Row | null;
       return Boolean(reversal?.id);
     };
 
@@ -677,7 +707,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.get(
       '/options',
       describeRoute({
-        summary: 'List company warehouses, production units and SKUs for slag weighbills',
+        summary:
+          'List company warehouses, production units and SKUs for slag weighbills',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', subjectQuery),
@@ -737,7 +768,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.get(
       '/source-prices',
       describeRoute({
-        summary: 'List incineration plant contract prices for raw slag settlement',
+        summary:
+          'List incineration plant contract prices for raw slag settlement',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', sourcePriceListQuery),
@@ -790,7 +822,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.post(
       '/source-prices',
       describeRoute({
-        summary: 'Create or update an incineration plant contract unit price (Finance / GM only)',
+        summary:
+          'Create or update an incineration plant contract unit price (Finance / GM only)',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', sourcePriceUpsertBody),
@@ -894,7 +927,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.delete(
       '/source-prices/:id',
       describeRoute({
-        summary: 'Deactivate an incineration plant contract unit price (Finance / GM only)',
+        summary:
+          'Deactivate an incineration plant contract unit price (Finance / GM only)',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('param', idParams),
@@ -987,9 +1021,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const latest = rows[0] ?? null;
         const normalizedPlate = (query.plateNo ?? '').trim().toUpperCase();
         const matched = normalizedPlate
-          ? rows.find(
+          ? (rows.find(
               (r) => text(r.plateNo).trim().toUpperCase() === normalizedPlate,
-            ) ?? null
+            ) ?? null)
           : null;
 
         const canViewPrice = await permits(c, 'settings', 'finance', 'read');
@@ -1047,7 +1081,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         if (scopedSubjectId) filter.subjectId = scopedSubjectId;
         if (query.status) filter.status = query.status;
 
-        if(query.pricingState) {
+        if (query.pricingState) {
           filter.pricingState = query.pricingState;
           filter.status = 'recorded';
         }
@@ -1060,7 +1094,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             if (query.dateTo && bDate > query.dateTo) return false;
             if (query.q) {
               const needle = query.q.toLowerCase();
-              const hay = `${text(row.weighbillNo)} ${text(row.plateNo)} ${text(row.sourceName)} ${text(row.notes)}`.toLowerCase();
+              const hay =
+                `${text(row.weighbillNo)} ${text(row.plateNo)} ${text(row.sourceName)} ${text(row.notes)}`.toLowerCase();
               if (!hay.includes(needle)) return false;
             }
             return true;
@@ -1123,18 +1158,27 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const total = allRows.length;
         const start = (query.page - 1) * query.pageSize;
         const slice = allRows.slice(start, start + query.pageSize);
-        const docIds = [...new Set(slice.map(row=>text(row.stockDocumentId)).filter(Boolean))];
-        const statuses = new Map<string,Row>();
-        for(let i=0;i<docIds.length;i+=200){
-          const ids=docIds.slice(i,i+200);
-          const docs=await database.repository('stockDocuments').findMany({
-            filter:f=>f.or(ids.map(id=>f.string('id').eq(id))),limit:200,
+        const docIds = [
+          ...new Set(
+            slice.map((row) => text(row.stockDocumentId)).filter(Boolean),
+          ),
+        ];
+        const statuses = new Map<string, Row>();
+        for (let i = 0; i < docIds.length; i += 200) {
+          const ids = docIds.slice(i, i + 200);
+          const docs = await database.repository('stockDocuments').findMany({
+            filter: (f) => f.or(ids.map((id) => f.string('id').eq(id))),
+            limit: 200,
           });
-          for(const doc of docs) statuses.set(text(doc.id),doc);
+          for (const doc of docs) statuses.set(text(doc.id), doc);
         }
-        const pageItems=slice.map(row=>{
-          const doc=statuses.get(text(row.stockDocumentId));
-          return {...row,stockDocumentStatus:doc?.status??null,stockDocumentUpdatedAt:doc?.updatedAt??null};
+        const pageItems = slice.map((row) => {
+          const doc = statuses.get(text(row.stockDocumentId));
+          return {
+            ...row,
+            stockDocumentStatus: doc?.status ?? null,
+            stockDocumentUpdatedAt: doc?.updatedAt ?? null,
+          };
         });
         const items = canViewPrice
           ? pageItems
@@ -1190,7 +1234,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const weighbillNo = `WB-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
         const user = actor(c);
 
-        await saveWeighbill(database,{
+        await saveWeighbill(
+          database,
+          {
             id,
             subjectId: input.subjectId,
             unitId: input.unitId ?? null,
@@ -1214,7 +1260,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             createdBy: user.id,
             createdAt: now,
             updatedAt: now,
-          }, canViewPrice ? input.unitPrice : 0, input.autoSettlement);
+          },
+          canViewPrice ? input.unitPrice : 0,
+          input.autoSettlement,
+        );
         let created: Record<string, unknown> | undefined = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
@@ -1242,23 +1291,46 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       },
     );
 
-    slagRouter.post('/weighbills/:id/reprice',
-      describeRoute({summary:'Apply effective contract price to an unpriced intake and post its settlement once',responses:{'200':dataResponse(object),...errors}}),
-      apiValidator('param',idParams),async c=>{
-        if(!(await permits(c,'settings','finance','manage'))) throw denied('finance');
-        const {id}=c.req.valid('param');
-        const row=await database.repository('prdSlagWeighbills').findOne({filter:{id}});
-        if(!row)throw new ApiError({status:'NOT_FOUND',domain:'slag',reason:'WEIGHBILL_NOT_FOUND',message:'磅单不存在。'});
-        const subjectId=text(row.subjectId);
-        await resolveScopedSubject(c,subjectId,['finance'],true);
-        const updated=await repriceWeighbill(database,id,subjectId,text(row.businessDate),actor(c).id);
-        return c.json({data:updated});
-      });
+    slagRouter.post(
+      '/weighbills/:id/reprice',
+      describeRoute({
+        summary:
+          'Apply effective contract price to an unpriced intake and post its settlement once',
+        responses: { '200': dataResponse(object), ...errors },
+      }),
+      apiValidator('param', idParams),
+      async (c) => {
+        if (!(await permits(c, 'settings', 'finance', 'manage')))
+          throw denied('finance');
+        const { id } = c.req.valid('param');
+        const row = await database
+          .repository('prdSlagWeighbills')
+          .findOne({ filter: { id } });
+        if (!row)
+          throw new ApiError({
+            status: 'NOT_FOUND',
+            domain: 'slag',
+            reason: 'WEIGHBILL_NOT_FOUND',
+            message: '磅单不存在。',
+          });
+        const subjectId = text(row.subjectId);
+        await resolveScopedSubject(c, subjectId, ['finance'], true);
+        const updated = await repriceWeighbill(
+          database,
+          id,
+          subjectId,
+          text(row.businessDate),
+          actor(c).id,
+        );
+        return c.json({ data: updated });
+      },
+    );
     // 2b. Void / reverse raw slag weighbill (no physical delete; full audit trail)
     slagRouter.post(
       '/weighbills/:id/void',
       describeRoute({
-        summary: 'Void a raw slag weighbill with mandatory reason and audit log',
+        summary:
+          'Void a raw slag weighbill with mandatory reason and audit log',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('param', idParams),
@@ -1284,7 +1356,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
         const subjectId = text(wb.subjectId);
-        await resolveScopedSubject(c, subjectId, ['production', 'finance'], true);
+        await resolveScopedSubject(
+          c,
+          subjectId,
+          ['production', 'finance'],
+          true,
+        );
         await assertPeriodOpen(database, subjectId, text(wb.businessDate));
         if (text(wb.status) === 'void') {
           throw new ApiError({
@@ -1316,7 +1393,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                   status: 'ABORTED',
                   domain: 'slag',
                   reason: 'WEIGHBILL_STOCK_ACTIVE',
-                  message: '关联原渣入库单已正式过账入库，请先在仓库模块红字冲销入库单后再作废磅单。',
+                  message:
+                    '关联原渣入库单已正式过账入库，请先在仓库模块红字冲销入库单后再作废磅单。',
                 });
               }
             } else {
@@ -1369,7 +1447,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             {
               version: linkedCancellableDoc.revision,
               lifecycleVersion: linkedCancellableDoc.lifecycleVersion,
-              reason: `关联原渣过磅单 ${text(wb.weighbillNo)} 已作废：${reason}`.slice(0, 500),
+              reason:
+                `关联原渣过磅单 ${text(wb.weighbillNo)} 已作废：${reason}`.slice(
+                  0,
+                  500,
+                ),
               requestKey: deterministicUuid(
                 `slag-weighbill-void-cancel:${id}:${linkedCancellableDoc.id}`,
               ),
@@ -1449,8 +1531,13 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         );
       },
       describeRoute({
-        summary: 'Ingest raw slag weighbill directly from weighbridge IoT gateway (anti-fraud)',
-        responses: { '200': dataResponse(object), '201': dataResponse(object), ...errors },
+        summary:
+          'Ingest raw slag weighbill directly from weighbridge IoT gateway (anti-fraud)',
+        responses: {
+          '200': dataResponse(object),
+          '201': dataResponse(object),
+          ...errors,
+        },
       }),
       apiValidator('json', deviceWeighbillPush),
       async (c) => {
@@ -1473,7 +1560,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           const company = await database
             .repository('orgSubjects')
             .findOne({ filter: { id: input.subjectId } });
-          if (!company || company.type !== 'company' || company.status !== 'active') {
+          if (
+            !company ||
+            company.type !== 'company' ||
+            company.status !== 'active'
+          ) {
             throw new ApiError({
               status: 'NOT_FOUND',
               domain: 'slag',
@@ -1486,8 +1577,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
 
         const headerKey = c.req.header('x-idempotency-key')?.trim();
         const idemKey = input.idempotencyKey ?? headerKey;
-        if (idemKey === '' || (idemKey && idemKey.length > 128) ||
-            (headerKey && headerKey !== idemKey)) {
+        if (
+          idemKey === '' ||
+          (idemKey && idemKey.length > 128) ||
+          (headerKey && headerKey !== idemKey)
+        ) {
           throw new ApiError({
             status: 'INVALID_ARGUMENT',
             domain: 'slag',
@@ -1496,7 +1590,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
         const digest = createHash('sha256')
-          .update(JSON.stringify([actorId, { ...input, idempotencyKey: undefined }]))
+          .update(
+            JSON.stringify([actorId, { ...input, idempotencyKey: undefined }]),
+          )
           .digest('hex');
         const grossMilli = toMilliTons(input.grossTons);
         const tareMilli = toMilliTons(input.tareTons);
@@ -1516,7 +1612,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const id = randomUUID();
         const weighbillNo = `WBD-${input.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
 
-        const replay = await saveWeighbill(database,{
+        const replay = await saveWeighbill(
+          database,
+          {
             id,
             subjectId: input.subjectId,
             unitId: null,
@@ -1544,15 +1642,24 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             createdBy: actorId,
             createdAt: now,
             updatedAt: now,
-          }, deviceTokenOk ? input.unitPrice : 0, input.autoSettlement, digest);
+          },
+          deviceTokenOk ? input.unitPrice : 0,
+          input.autoSettlement,
+          digest,
+        );
         // Stock drafts require an active person. The device commits intake,
         // pricing and audit together, then an operator uses /inbound.
-        const saved = replay ?? await database
-          .repository('prdSlagWeighbills')
-          .findOne({ filter: { id } });
-        const data = saved && !deviceTokenOk && !(await permits(c, 'settings', 'finance', 'read'))
-          ? redactWeighbillCommercialFields(saved)
-          : saved;
+        const saved =
+          replay ??
+          (await database
+            .repository('prdSlagWeighbills')
+            .findOne({ filter: { id } }));
+        const data =
+          saved &&
+          !deviceTokenOk &&
+          !(await permits(c, 'settings', 'finance', 'read'))
+            ? redactWeighbillCommercialFields(saved)
+            : saved;
         return replay
           ? c.json({ data, idempotentReplay: true }, 200)
           : c.json({ data }, 201);
@@ -1586,7 +1693,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           const rowNo = idx + 1;
           try {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(r.businessDate)) {
-              throw new Error(`业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`);
+              throw new Error(
+                `业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`,
+              );
             }
             await assertPeriodOpen(database, input.subjectId, r.businessDate);
             if (!Number.isFinite(r.grossTons) || !Number.isFinite(r.tareTons)) {
@@ -1611,7 +1720,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             const id = randomUUID();
             const weighbillNo = `WB-${r.businessDate.replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
 
-            await saveWeighbill(database,{
+            await saveWeighbill(
+              database,
+              {
                 id,
                 subjectId: input.subjectId,
                 unitId: null,
@@ -1635,8 +1746,11 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 createdBy: user.id,
                 createdAt: now,
                 updatedAt: now,
-              }, canViewPrice ? r.unitPrice : 0, r.autoSettlement);
-        const createdRow = await database
+              },
+              canViewPrice ? r.unitPrice : 0,
+              r.autoSettlement,
+            );
+            const createdRow = await database
               .repository('prdSlagWeighbills')
               .findOne({ filter: { id } });
             if (createdRow) {
@@ -1743,7 +1857,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             (existingStatus === 'posted' &&
               (await isStockDocumentReversed(previousDocId)));
           if (!isStale) {
-            return c.json({ data: canReadPrices ? wb : redactWeighbillCommercialFields(wb) });
+            return c.json({
+              data: canReadPrices ? wb : redactWeighbillCommercialFields(wb),
+            });
           }
         }
         let warehouseId = text(wb.warehouseId);
@@ -1760,10 +1876,16 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           }
         }
         if (!warehouseId && wb.sourceChannel === 'device') {
-          const configs = await database.repository('prdUnitMaterials').findMany({
-            filter: { subjectId, skuId, status: 'active', role: 'feedstock' },
-          });
-          const targets = new Set(configs.map((entry) => text(entry.defaultWarehouseId)).filter(Boolean));
+          const configs = await database
+            .repository('prdUnitMaterials')
+            .findMany({
+              filter: { subjectId, skuId, status: 'active', role: 'feedstock' },
+            });
+          const targets = new Set(
+            configs
+              .map((entry) => text(entry.defaultWarehouseId))
+              .filter(Boolean),
+          );
           if (targets.size === 1) warehouseId = [...targets][0];
         }
         if (!warehouseId) {
@@ -1776,7 +1898,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               status: 'ABORTED',
               domain: 'slag',
               reason: 'WEIGHBILL_WAREHOUSE_AMBIGUOUS',
-              message: '请在生产配置中确认原渣物料的唯一默认仓库后再生成入库草稿。',
+              message:
+                '请在生产配置中确认原渣物料的唯一默认仓库后再生成入库草稿。',
             });
           warehouseId = text(warehouses[0]?.id);
         }
@@ -1826,7 +1949,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               },
               lines: [
                 {
-                  id: deterministicUuid(`slag-weighbill-line:${id}:${previousDocId}`),
+                  id: deterministicUuid(
+                    `slag-weighbill-line:${id}:${previousDocId}`,
+                  ),
                   selection: {
                     kind: 'known' as const,
                     subjectId,
@@ -1847,7 +1972,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             await lockSlagPeriod(tx, subjectId, text(wb.businessDate));
             const repo = tx.repository('prdSlagWeighbills');
             const current = await repo.findOne({ filter: { id, subjectId } });
-            if (current?.status !== 'recorded' || text(current.stockDocumentId) !== previousDocId)
+            if (
+              current?.status !== 'recorded' ||
+              text(current.stockDocumentId) !== previousDocId
+            )
               throw new ApiError({
                 status: 'ABORTED',
                 domain: 'slag',
@@ -1856,14 +1984,24 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               });
             await repo.updateOne({
               filter: { id },
-              values: { stockDocumentId, warehouseId, skuId, updatedAt: new Date().toISOString() },
+              values: {
+                stockDocumentId,
+                warehouseId,
+                skuId,
+                updatedAt: new Date().toISOString(),
+              },
             });
           },
         );
         const updated = await database
           .repository('prdSlagWeighbills')
           .findOne({ filter: { id } });
-        return c.json({ data: updated && !canReadPrices ? redactWeighbillCommercialFields(updated) : updated });
+        return c.json({
+          data:
+            updated && !canReadPrices
+              ? redactWeighbillCommercialFields(updated)
+              : updated,
+        });
       },
     );
 
@@ -1871,7 +2009,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     slagRouter.post(
       '/shift-reports/:id/consume-outbound',
       describeRoute({
-        summary: 'Generate consumption outbound draft for shift report feedstock & auxiliaries',
+        summary:
+          'Generate consumption outbound draft for shift report feedstock & auxiliaries',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('param', idParams),
@@ -1965,7 +2104,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.get(
       '/summary',
       describeRoute({
-        summary: 'Get real finance summary and slag unit-ton cost/margin analytics via SQL aggregation',
+        summary:
+          'Get real finance summary and slag unit-ton cost/margin analytics via SQL aggregation',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', summaryQuery),
@@ -1986,28 +2126,38 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           dateFrom: query.dateFrom,
           dateTo: query.dateTo,
         });
-        const pendingPricing = await database.repository('prdSlagWeighbills').count({filter:{
-          ...(scopedSubjectId?{subjectId:scopedSubjectId}:{}),status:'recorded',pricingState:'pending',
-        }});
-        return c.json({ data: {...summary,pendingPricing} });
+        const pendingPricing = await database
+          .repository('prdSlagWeighbills')
+          .count({
+            filter: {
+              ...(scopedSubjectId ? { subjectId: scopedSubjectId } : {}),
+              status: 'recorded',
+              pricingState: 'pending',
+            },
+          });
+        return c.json({ data: { ...summary, pendingPricing } });
       },
     );
 
     finRouter.get(
       '/purchaseReturns',
       describeRoute({
-        summary: 'Reconcile posted supplier returns with source receipts and outstanding payables',
+        summary:
+          'Reconcile posted supplier returns with source receipts and outstanding payables',
         responses: { '200': dataResponse(object), ...errors },
       }),
       async (c, next) => {
-        if (!(await permits(c, 'settings', 'finance', 'read'))) throw denied('finance');
+        if (!(await permits(c, 'settings', 'finance', 'read')))
+          throw denied('finance');
         return next();
       },
       apiValidator('query', syncPoBody),
       async (c) => {
         const { subjectId } = c.req.valid('query');
         await resolveScopedSubject(c, subjectId, ['finance'], false);
-        return c.json({ data: { items: await purchaseReturns(database, subjectId) } });
+        return c.json({
+          data: { items: await purchaseReturns(database, subjectId) },
+        });
       },
     );
 
@@ -2018,14 +2168,20 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         responses: { '200': dataResponse(object), ...errors },
       }),
       async (c, next) => {
-        if (!(await permits(c, 'settings', 'finance', 'manage'))) throw denied('finance');
+        if (!(await permits(c, 'settings', 'finance', 'manage')))
+          throw denied('finance');
         return next();
       },
       apiValidator('json', purchaseReturnBody),
       async (c) => {
         const input = c.req.valid('json');
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
-        const data = await settlePurchaseReturn(database, input, actor(c).id, businessDate(timeZone));
+        const data = await settlePurchaseReturn(
+          database,
+          input,
+          actor(c).id,
+          businessDate(timeZone),
+        );
         return c.json({ data });
       },
     );
@@ -2061,7 +2217,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             if (query.dateTo && bDate > query.dateTo) return false;
             if (query.q) {
               const needle = query.q.toLowerCase();
-              const hay = `${text(row.payableNo)} ${text(row.counterpartyName)} ${text(row.invoiceNo)} ${text(row.notes)}`.toLowerCase();
+              const hay =
+                `${text(row.payableNo)} ${text(row.counterpartyName)} ${text(row.invoiceNo)} ${text(row.notes)}`.toLowerCase();
               if (!hay.includes(needle)) return false;
             }
             return true;
@@ -2152,7 +2309,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/payables/import',
       describeRoute({
-        summary: 'Bulk import opening payables/receivables with row-level validation',
+        summary:
+          'Bulk import opening payables/receivables with row-level validation',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', payableImportBody),
@@ -2172,7 +2330,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           const rowNo = idx + 1;
           try {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(r.businessDate)) {
-              throw new Error(`业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`);
+              throw new Error(
+                `业务日期格式错误（需 YYYY-MM-DD）：${r.businessDate}`,
+              );
             }
             if (r.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(r.dueDate)) {
               throw new Error(`到期日格式错误（需 YYYY-MM-DD）：${r.dueDate}`);
@@ -2244,7 +2404,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/payables/sync-po',
       describeRoute({
-        summary: 'Sync approved purchase orders into finance payables ledger (chunked, no truncation)',
+        summary:
+          'Sync approved purchase orders into finance payables ledger (chunked, no truncation)',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', syncPoBody),
@@ -2317,7 +2478,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               hasReceived = true;
               // Replacement receipts must not create another payable.
               receivedTotalCents += returnValue(
-                qty, baseQty, price, fulfilled > baseQty ? baseQty : fulfilled,
+                qty,
+                baseQty,
+                price,
+                fulfilled > baseQty ? baseQty : fulfilled,
               );
             }
           }
@@ -2353,13 +2517,18 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             await lockPurchasePayables(tx, subjectId);
             await lockSlagPeriod(tx, subjectId, bDate);
             const alreadySynced = await tx.repository('finPayables').exists({
-              filter: (f) => f.and([
-                f.string('subjectId').eq(subjectId),
-                f.string('sourceType').eq('purchase_order'),
-                f.string('sourceId').eq(poId),
-                f.string('reversedFromId').eq(null),
-                f.or(['open', 'partial', 'paid'].map((s) => f.string('status').eq(s))),
-              ]),
+              filter: (f) =>
+                f.and([
+                  f.string('subjectId').eq(subjectId),
+                  f.string('sourceType').eq('purchase_order'),
+                  f.string('sourceId').eq(poId),
+                  f.string('reversedFromId').eq(null),
+                  f.or(
+                    ['open', 'partial', 'paid'].map((s) =>
+                      f.string('status').eq(s),
+                    ),
+                  ),
+                ]),
             });
             if (alreadySynced) return false;
             await tx.repository('finPayables').createOne({
@@ -2453,8 +2622,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               message: '结算记录不存在。',
             });
           }
-          if (input.expectedPaidAmount !== undefined &&
-              toCents(input.expectedPaidAmount) !== toCents(fresh.paidAmount)) {
+          if (
+            input.expectedPaidAmount !== undefined &&
+            toCents(input.expectedPaidAmount) !== toCents(fresh.paidAmount)
+          ) {
             throw new ApiError({
               status: 'ABORTED',
               domain: 'finance',
@@ -2484,22 +2655,26 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               status: 'ABORTED',
               domain: 'finance',
               reason: 'PAYABLE_CHANGED',
-              message: '该处置费已有核销记录。请使用新版页面核对已核销金额和银行流水，再登记后续收款。',
+              message:
+                '该处置费已有核销记录。请使用新版页面核对已核销金额和银行流水，再登记后续收款。',
             });
           }
           const credits = await targetCredits(tx, subjectId, id);
           if (
             fresh.sourceType === 'purchase_order' &&
             (await purchaseReturns(tx, subjectId)).some(
-              (r) => r.orderId === fresh.sourceId &&
-                (toCents(r.reduce) > 0n || (r.issue && r.issue !== 'replacement')),
+              (r) =>
+                r.orderId === fresh.sourceId &&
+                (toCents(r.reduce) > 0n ||
+                  (r.issue && r.issue !== 'replacement')),
             )
           ) {
             throw new ApiError({
               status: 'ABORTED',
               domain: 'finance',
               reason: 'RETURN_REVIEW_REQUIRED',
-              message: 'Reconcile the supplier return before paying this order.',
+              message:
+                'Reconcile the supplier return before paying this order.',
             });
           }
           const totalCents = toCents(netPayables([fresh], credits)[0].amount);
@@ -2534,7 +2709,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               updatedAt: new Date().toISOString(),
             } as never,
           });
-          const saved = await tx.repository('finPayables').findOne({ filter: { id } });
+          const saved = await tx
+            .repository('finPayables')
+            .findOne({ filter: { id } });
           return saved && netPayables([saved], credits)[0];
         });
         await recordFinanceAudit(database, {
@@ -2556,7 +2733,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/payables/:id/reverse',
       describeRoute({
-        summary: 'Void an unsettled entry or generate a paired negative red-flush entry for a settled entry',
+        summary:
+          'Void an unsettled entry or generate a paired negative red-flush entry for a settled entry',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('param', idParams),
@@ -2723,12 +2901,17 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             severity: 'warning',
             category: 'finance_reversal',
             summary: `结算单 ${text(row.payableNo)}（往来：${text(row.counterpartyName)}）已生成负数红冲凭证 ${revNo}`,
-            details: { 红冲金额: `¥-${formatMoney(origAmountCents)}`, 原因: reason },
+            details: {
+              红冲金额: `¥-${formatMoney(origAmountCents)}`,
+              原因: reason,
+            },
           },
           undefined,
           database,
         );
-        return c.json({ data: { original: origUpdated, reversal: revCreated } });
+        return c.json({
+          data: { original: origUpdated, reversal: revCreated },
+        });
       },
     );
 
@@ -2777,61 +2960,63 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
         const now = new Date().toISOString();
         const user = actor(c);
-        const updated=await database.transaction(async tx=>{
-          await lockSlagPeriod(tx,input.subjectId,input.period);
-          await ensurePriced(tx,input.subjectId,input.period);
-          await ensureProductionPosted(tx, input.subjectId, voucherMonthEnd(input.period));
-        const existing = (await tx
-          .repository('finPeriods')
-          .findOne({
+        const updated = await database.transaction(async (tx) => {
+          await lockSlagPeriod(tx, input.subjectId, input.period);
+          await ensurePriced(tx, input.subjectId, input.period);
+          await ensureProductionPosted(
+            tx,
+            input.subjectId,
+            voucherMonthEnd(input.period),
+          );
+          const existing = (await tx.repository('finPeriods').findOne({
             filter: { subjectId: input.subjectId, period: input.period },
           })) as Row | null;
 
-        let id: string;
-        if (existing) {
-          id = text(existing.id);
-          await tx.repository('finPeriods').updateOne({
-            filter: { id },
-            values: {
-              status: 'closed',
-              closedBy: user.id,
-              closedAt: now,
-              reason: input.reason ?? '月度结账锁定',
-              updatedAt: now,
-            } as never,
+          let id: string;
+          if (existing) {
+            id = text(existing.id);
+            await tx.repository('finPeriods').updateOne({
+              filter: { id },
+              values: {
+                status: 'closed',
+                closedBy: user.id,
+                closedAt: now,
+                reason: input.reason ?? '月度结账锁定',
+                updatedAt: now,
+              } as never,
+            });
+          } else {
+            id = randomUUID();
+            await tx.repository('finPeriods').createOne({
+              values: {
+                id,
+                subjectId: input.subjectId,
+                period: input.period,
+                status: 'closed',
+                closedBy: user.id,
+                closedAt: now,
+                reopenedBy: null,
+                reopenedAt: null,
+                reason: input.reason ?? '月度结账锁定',
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+            });
+          }
+          const updated = await tx
+            .repository('finPeriods')
+            .findOne({ filter: { id } });
+          await recordFinanceAudit(tx, {
+            subjectId: input.subjectId,
+            entityType: 'period',
+            entityId: id,
+            entityNo: input.period,
+            action: 'close_period',
+            actorId: user.id,
+            reason: input.reason ?? '月度结账锁定',
+            before: existing,
+            after: updated,
           });
-        } else {
-          id = randomUUID();
-          await tx.repository('finPeriods').createOne({
-            values: {
-              id,
-              subjectId: input.subjectId,
-              period: input.period,
-              status: 'closed',
-              closedBy: user.id,
-              closedAt: now,
-              reopenedBy: null,
-              reopenedAt: null,
-              reason: input.reason ?? '月度结账锁定',
-              createdAt: now,
-              updatedAt: now,
-            } as never,
-          });
-        }
-        const updated = await tx
-          .repository('finPeriods')
-          .findOne({ filter: { id } });
-        await recordFinanceAudit(tx, {
-          subjectId: input.subjectId,
-          entityType: 'period',
-          entityId: id,
-          entityNo: input.period,
-          action: 'close_period',
-          actorId: user.id,
-          reason: input.reason ?? '月度结账锁定',
-          before: existing,
-          after: updated,
-        });
           return updated;
         });
         void dispatchImNotification(
@@ -2877,11 +3062,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
-        const existing = (await database
-          .repository('finPeriods')
-          .findOne({
-            filter: { subjectId: input.subjectId, period: input.period },
-          })) as Row | null;
+        const existing = (await database.repository('finPeriods').findOne({
+          filter: { subjectId: input.subjectId, period: input.period },
+        })) as Row | null;
         if (!existing || text(existing.status) === 'open') {
           throw new ApiError({
             status: 'INVALID_ARGUMENT',
@@ -2915,38 +3098,51 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
           if (!claimed.record) {
             throw new ApiError({
-              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_ALREADY_PENDING',
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'REOPEN_ALREADY_PENDING',
               message: '期间状态已变更，请刷新后核对已有审批。',
             });
           }
-          const result = await onApprovalSubmitted(database, {
-            domain: 'period_reopen',
-            entityId: id,
-            subjectId: input.subjectId,
-            code: input.period,
-            title: `${input.period} 会计期间反结账：${reason}`,
-            initiatorUserId: user.id,
-            initiatorName: actorName,
-            detailUrl: `/functions/finance?subjectId=${encodeURIComponent(input.subjectId)}`,
-            inAppStore,
-          }, tx);
+          const result = await onApprovalSubmitted(
+            database,
+            {
+              domain: 'period_reopen',
+              entityId: id,
+              subjectId: input.subjectId,
+              code: input.period,
+              title: `${input.period} 会计期间反结账：${reason}`,
+              initiatorUserId: user.id,
+              initiatorName: actorName,
+              detailUrl: `/functions/finance?subjectId=${encodeURIComponent(input.subjectId)}`,
+              inAppStore,
+            },
+            tx,
+          );
           if (!result.instanceId || !result.approverIds.length) {
             throw new ApiError({
-              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_SUBMISSION_FAILED',
-              message: '未能创建反结账审批，期间仍已锁账。请核对审批人及审批规则后重试。',
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'REOPEN_SUBMISSION_FAILED',
+              message:
+                '未能创建反结账审批，期间仍已锁账。请核对审批人及审批规则后重试。',
             });
           }
-          await recordFinanceAudit(tx, {
-            subjectId: input.subjectId,
-            entityType: 'period',
-            entityId: id,
-            entityNo: input.period,
-            action: 'request_reopen',
-            actorId: user.id,
-            reason,
-            before: existing,
-            after: claimed.record,
-          }, true);
+          await recordFinanceAudit(
+            tx,
+            {
+              subjectId: input.subjectId,
+              entityType: 'period',
+              entityId: id,
+              entityNo: input.period,
+              action: 'request_reopen',
+              actorId: user.id,
+              reason,
+              before: existing,
+              after: claimed.record,
+            },
+            true,
+          );
           return result;
         });
         void dispatchImNotification(
@@ -3015,7 +3211,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             principal,
           );
           if (!ownCompany || ownCompany !== subjectId) {
-            throw denied('finance', '无权审批其他项目公司的会计期间反结账申请。');
+            throw denied(
+              'finance',
+              '无权审批其他项目公司的会计期间反结账申请。',
+            );
           }
         }
         if (text(existing.status) !== 'reopen_pending') {
@@ -3069,7 +3268,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/periods/reopen',
       describeRoute({
-        summary: 'Reopen a previously closed accounting period with mandatory audit reason',
+        summary:
+          'Reopen a previously closed accounting period with mandatory audit reason',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', periodActionBody),
@@ -3091,11 +3291,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           });
         }
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
-        const existing = (await database
-          .repository('finPeriods')
-          .findOne({
-            filter: { subjectId: input.subjectId, period: input.period },
-          })) as Row | null;
+        const existing = (await database.repository('finPeriods').findOne({
+          filter: { subjectId: input.subjectId, period: input.period },
+        })) as Row | null;
         if (
           !existing ||
           (text(existing.status) !== 'closed' &&
@@ -3124,40 +3322,52 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const id = text(existing.id);
         const updated = await database.transaction(async (tx) => {
           const flow = await matchApprovalFlowRule(tx, {
-            domain: 'period_reopen', subjectId: input.subjectId,
+            domain: 'period_reopen',
+            subjectId: input.subjectId,
           });
           const active = await tx.repository('erpApprovalInstances').exists({
-            filter: { domain: 'period_reopen', entityId: id, status: 'pending' },
+            filter: {
+              domain: 'period_reopen',
+              entityId: id,
+              status: 'pending',
+            },
           });
-          const direct = !flow && !active && existing.status === 'closed'
-            ? await tx.repository('finPeriods').updateOne({
-                filter: { id, status: 'closed' },
-                values: {
-                  status: 'open',
-                  reopenedBy: user.id,
-                  reopenedAt: now,
-                  reason: input.reason,
-                  updatedAt: now,
-                },
-              })
-            : undefined;
+          const direct =
+            !flow && !active && existing.status === 'closed'
+              ? await tx.repository('finPeriods').updateOne({
+                  filter: { id, status: 'closed' },
+                  values: {
+                    status: 'open',
+                    reopenedBy: user.id,
+                    reopenedAt: now,
+                    reason: input.reason,
+                    updatedAt: now,
+                  },
+                })
+              : undefined;
           if (!direct?.record) {
             throw new ApiError({
-              status: 'ABORTED', domain: 'finance', reason: 'REOPEN_APPROVAL_REQUIRED',
+              status: 'ABORTED',
+              domain: 'finance',
+              reason: 'REOPEN_APPROVAL_REQUIRED',
               message: '此期间须通过反结账申请和审批流程解锁。',
             });
           }
-          await recordFinanceAudit(tx, {
-            subjectId: input.subjectId,
-            entityType: 'period',
-            entityId: id,
-            entityNo: input.period,
-            action: 'reopen_period',
-            actorId: user.id,
-            reason: input.reason,
-            before: existing,
-            after: direct.record,
-          }, true);
+          await recordFinanceAudit(
+            tx,
+            {
+              subjectId: input.subjectId,
+              entityType: 'period',
+              entityId: id,
+              entityNo: input.period,
+              action: 'reopen_period',
+              actorId: user.id,
+              reason: input.reason,
+              before: existing,
+              after: direct.record,
+            },
+            true,
+          );
           return direct.record;
         });
         void dispatchImNotification(
@@ -3291,7 +3501,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.get(
       '/vouchers',
       describeRoute({
-        summary: 'List double-entry accounting vouchers with debit/credit lines',
+        summary:
+          'List double-entry accounting vouchers with debit/credit lines',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', voucherListQuery),
@@ -3323,10 +3534,14 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             return { ...v, lines };
           }),
         );
-        const returnReviewCount = scopedSubjectId && query.period
-          ? (await purchaseReturns(database,scopedSubjectId)).filter(item =>
-              item.date.startsWith(query.period!) || item.history.some(r => r.date.startsWith(query.period!))
-            ).length : 0;
+        const returnReviewCount =
+          scopedSubjectId && query.period
+            ? (await purchaseReturns(database, scopedSubjectId)).filter(
+                (item) =>
+                  item.date.startsWith(query.period!) ||
+                  item.history.some((r) => r.date.startsWith(query.period!)),
+              ).length
+            : 0;
         return c.json({ data: { items, returnReviewCount } });
       },
     );
@@ -3334,7 +3549,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/vouchers/generate',
       describeRoute({
-        summary: 'Auto-generate balanced CAS double-entry vouchers for a monthly period',
+        summary:
+          'Auto-generate balanced CAS double-entry vouchers for a monthly period',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', voucherGenerateBody),
@@ -3345,7 +3561,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const input = c.req.valid('json');
         await resolveScopedSubject(c, input.subjectId, ['finance'], true);
         await assertPeriodOpen(database, input.subjectId, `${input.period}-01`);
-        await ensurePriced(database,input.subjectId,input.period);
+        await ensurePriced(database, input.subjectId, input.period);
         const result = await generatePeriodVouchers(
           database,
           input.subjectId,
@@ -3403,7 +3619,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.get(
       '/vouchers/export',
       describeRoute({
-        summary: 'Read-only export of monthly double-entry vouchers to Kingdee or Yonyou CSV',
+        summary:
+          'Read-only export of monthly double-entry vouchers to Kingdee or Yonyou CSV',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('query', voucherExportQuery),
@@ -3431,7 +3648,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
     finRouter.post(
       '/vouchers/export',
       describeRoute({
-        summary: 'Export monthly double-entry vouchers and mark draft vouchers as exported',
+        summary:
+          'Export monthly double-entry vouchers and mark draft vouchers as exported',
         responses: { '200': dataResponse(object), ...errors },
       }),
       apiValidator('json', voucherExportQuery),
@@ -3440,7 +3658,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           throw denied('finance');
         }
         const input = c.req.valid('json');
-        const canMarkExported = await permits(c, 'settings', 'finance', 'manage');
+        const canMarkExported = await permits(
+          c,
+          'settings',
+          'finance',
+          'manage',
+        );
         const scopedSubjectId = await resolveScopedSubject(
           c,
           input.subjectId,
@@ -3683,7 +3906,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             }
           } else {
             if (month >= minMonth && trendMap.has(month)) {
-              trendMap.get(month)!.costCents += toCents(p.grossAmount ?? p.amount);
+              trendMap.get(month)!.costCents += toCents(
+                p.grossAmount ?? p.amount,
+              );
             }
             const original = toCents(p.grossAmount ?? p.amount);
             costBySource.set(src, (costBySource.get(src) ?? 0n) + original);
@@ -3703,7 +3928,10 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           const trend = trendMap.get(month);
           if (trend) trend.costCents -= value;
           ensureCompany(text(entry.subjectId)).costCents -= value;
-          costBySource.set('purchase_order', (costBySource.get('purchase_order') ?? 0n) - value);
+          costBySource.set(
+            'purchase_order',
+            (costBySource.get('purchase_order') ?? 0n) - value,
+          );
         }
 
         for (const r of receivables) {
@@ -3766,10 +3994,12 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 d90_plus: moneyNumber(aging.payable.d90_plus),
               },
             },
-            costBreakdown: [...costBySource.entries()].map(([source, cents]) => ({
-              source,
-              amount: moneyNumber(cents),
-            })),
+            costBreakdown: [...costBySource.entries()].map(
+              ([source, cents]) => ({
+                source,
+                amount: moneyNumber(cents),
+              }),
+            ),
             companyConsolidation: [...companyRollup.values()]
               .map((co) => ({
                 subjectId: co.subjectId,

@@ -235,10 +235,12 @@ export function printHtmlVoucher(title: string, bodyHtml: string): void {
 
   const heading = document.createElement('div');
   heading.textContent = title;
-  heading.style.cssText = 'flex:1 1 260px;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:600;';
+  heading.style.cssText =
+    'flex:1 1 260px;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:600;';
 
   const btnGroup = document.createElement('div');
-  btnGroup.style.cssText = 'display:flex;align-items:center;gap:8px;white-space:nowrap;flex:none;margin-left:auto;';
+  btnGroup.style.cssText =
+    'display:flex;align-items:center;gap:8px;white-space:nowrap;flex:none;margin-left:auto;';
 
   const printBtn = document.createElement('button');
   printBtn.type = 'button';
@@ -254,7 +256,8 @@ export function printHtmlVoucher(title: string, bodyHtml: string): void {
 
   const iframe = document.createElement('iframe');
   iframe.title = title;
-  iframe.style.cssText = 'flex:1;min-height:0;width:100%;border:0;background:#ffffff;';
+  iframe.style.cssText =
+    'flex:1;min-height:0;width:100%;border:0;background:#ffffff;';
   iframe.srcdoc = html;
 
   const cleanup = () => {

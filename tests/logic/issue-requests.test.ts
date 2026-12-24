@@ -571,9 +571,11 @@ test('a reviewer retry after losing the issue decision response confirms the sin
       revision: result.revision,
       status: decision === 'approve' ? 'approved' : 'draft',
     });
-    expect(await database.repository('supplyChainAudit').count({
-      filter: { recordId: row.id, operation: decision },
-    })).toBe(1);
+    expect(
+      await database.repository('supplyChainAudit').count({
+        filter: { recordId: row.id, operation: decision },
+      }),
+    ).toBe(1);
   }
 });
 

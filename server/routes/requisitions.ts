@@ -512,7 +512,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('query', issueQuery),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-requests',
+        );
         const result = await service.list(
           c.req.valid('query'),
           actor(c),
@@ -540,13 +544,14 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('json', issueCreate),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests-new');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-requests-new',
+        );
         const input = c.req.valid('json');
         if (policies.length)
-          await assertContentWritable(
-            policies,
-            input.content,
-          );
+          await assertContentWritable(policies, input.content);
         const data = await service.create(input, actor(c), access(c));
         return c.json(
           {
@@ -623,7 +628,15 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', issueParams),
       apiValidator('json', issueUpdate),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), pageKeyForRequest(c, 'requisitions-requests-list-edit', 'requisitions-requests-edit'));
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          pageKeyForRequest(
+            c,
+            'requisitions-requests-list-edit',
+            'requisitions-requests-edit',
+          ),
+        );
         const input = c.req.valid('json');
         if (policies.length) {
           const current = await service.detail(
@@ -663,13 +676,14 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', issueParams),
       apiValidator('json', issueUpdate),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests-new');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-requests-new',
+        );
         const input = c.req.valid('json');
         if (policies.length)
-          await assertContentWritable(
-            policies,
-            input.content,
-          );
+          await assertContentWritable(policies, input.content);
         const data = await service.copy(
           c.req.valid('param').id,
           input,
@@ -699,7 +713,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', issueParams),
       apiValidator('json', issueReceive),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests-action');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-requests-action',
+        );
         const data = await service.receive(
           c.req.valid('param').id,
           c.req.valid('json'),
@@ -740,7 +758,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
         apiValidator('param', issueParams),
         apiValidator('json', issueAction.omit({ transition: true })),
         async (c): Promise<Response> => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-requests-action');
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            'requisitions-requests-action',
+          );
           const id = c.req.valid('param').id;
           const body = c.req.valid('json');
           const authUser = c.get('auth')!.user;
@@ -794,7 +816,9 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
           const rec = data as unknown as Record<string, unknown>;
           const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
           const code =
-            typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
+            typeof rec.code === 'string' && rec.code
+              ? rec.code
+              : id.slice(0, 8);
           const title =
             (typeof rec.usage === 'string' && rec.usage) ||
             (typeof rec.notes === 'string' && rec.notes) ||
@@ -976,7 +1000,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('query', issuePurposeQuery),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-purposes');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-purposes',
+        );
         const result = await purposeService.list(
           c.req.valid('query'),
           access(c).policies,
@@ -1003,13 +1031,13 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('json', issuePurposeCreate),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-purposes-new');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-purposes-new',
+        );
         const input = c.req.valid('json');
-        if (policies.length)
-          await assertPurposeFields(
-            policies,
-            input.content,
-          );
+        if (policies.length) await assertPurposeFields(policies, input.content);
         const data = await purposeService.save(
           undefined,
           input,
@@ -1038,7 +1066,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       ),
       apiValidator('param', issueParams),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-purposes-detail');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'requisitions-purposes-detail',
+        );
         const data = await purposeService.detail(
           c.req.valid('param').id,
           access(c).policies,
@@ -1064,13 +1096,17 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', issueParams),
       apiValidator('json', issuePurposeUpdate),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), pageKeyForRequest(c, 'requisitions-purposes-edit', 'requisitions-purposes-detail'));
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          pageKeyForRequest(
+            c,
+            'requisitions-purposes-edit',
+            'requisitions-purposes-detail',
+          ),
+        );
         const input = c.req.valid('json');
-        if (policies.length)
-          await assertPurposeFields(
-            policies,
-            input.content,
-          );
+        if (policies.length) await assertPurposeFields(policies, input.content);
         const data = await purposeService.save(
           c.req.valid('param').id,
           input,
@@ -1099,7 +1135,11 @@ export const requisitionsRequestRoutes: AppApiRouteContribution<Application> =
         apiValidator('param', issueParams),
         apiValidator('json', issuePurposeMutation),
         async (c) => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), 'requisitions-purposes-action');
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            'requisitions-purposes-action',
+          );
           const data = await purposeService.save(
             c.req.valid('param').id,
             { ...c.req.valid('json'), transition },

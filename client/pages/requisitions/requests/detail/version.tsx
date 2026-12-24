@@ -1,10 +1,6 @@
 import { DemandGovernance } from '#components/demand-governance/index';
 import { DemandAttachments } from '#components/demand-attachments/index';
-import {
-  useOutletContext,
-  useParams,
-  useResolvedPath,
-} from 'react-router';
+import { useOutletContext, useParams, useResolvedPath } from 'react-router';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { useTranslation } from '@nocobase/i18n/client';
 import { RouteChildPage } from '#components/route-child-page';
@@ -54,9 +50,7 @@ export default function SubmittedVersion() {
             <RequestInformation
               row={row}
               snapshot={version}
-              visible={(field) =>
-                pageFields.visible('issue.request', field)
-              }
+              visible={(field) => pageFields.visible('issue.request', field)}
             />
             <DemandGovernance domain='requisitions' request={row} readonly>
               <DemandLines lines={version.payload.lines} />

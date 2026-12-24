@@ -30,7 +30,9 @@ const session: AppConfigFactory<AppSessionConfigInput> = defineAppConfig({
         name: `nocobase_session_${createAppCookieScope(routing.publicBasePath)}`,
         // A distinct name also keeps a child application from reading a parent's cookie sent under an overlapping path.
         path: normalizeBasePath(routing.publicBasePath) || '/',
-        secure: env.NODE_ENV === 'production' && env.SESSION_COOKIE_SECURE !== 'false',
+        secure:
+          env.NODE_ENV === 'production' &&
+          env.SESSION_COOKIE_SECURE !== 'false',
         httpOnly: true,
         sameSite: 'lax' as const,
         partitioned: false,

@@ -261,7 +261,9 @@ export class OperationsService {
       id: text(r.id),
       name: text(r.name),
       code: text(r.code),
-      ...(includeShortName && r.shortName ? { shortName: text(r.shortName) } : {}),
+      ...(includeShortName && r.shortName
+        ? { shortName: text(r.shortName) }
+        : {}),
     }));
   }
 
@@ -398,9 +400,11 @@ export class OperationsService {
     const date = query.date ?? businessDate(this.timeZone);
     // The project selector and the company cards exclude headquarters.
     // Keep the original group-wide API for other clients.
-    const ids = subjectId ? [subjectId] : query.scope === 'projects'
-      ? (await this.boardCompanies(principal,scope)).map(p=>p.id)
-      : null;
+    const ids = subjectId
+      ? [subjectId]
+      : query.scope === 'projects'
+        ? (await this.boardCompanies(principal, scope)).map((p) => p.id)
+        : null;
     const subject = subjectId
       ? await this.database
           .repository('orgSubjects')

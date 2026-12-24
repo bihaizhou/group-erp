@@ -119,7 +119,9 @@ export async function executionCapabilities(
       if (
         kind === 'stockTransfers' &&
         head.status === 'approved' &&
-        ['dispatch', 'receive', 'discrepancy', 'cancel', 'revise'].includes(action)
+        ['dispatch', 'receive', 'discrepancy', 'cancel', 'revise'].includes(
+          action,
+        )
       ) {
         lines ??= await records.lines(c, kind, id);
         const inTransit = lines.some(

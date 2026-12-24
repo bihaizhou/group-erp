@@ -26,7 +26,9 @@ function resolve(dictionary: unknown, key: string): string | undefined {
     if (current === null || typeof current !== 'object') return undefined;
     current = (current as Record<string, unknown>)[part];
   }
-  return typeof current === 'string' && current.length > 0 ? current : undefined;
+  return typeof current === 'string' && current.length > 0
+    ? current
+    : undefined;
 }
 
 /**
@@ -35,7 +37,9 @@ function resolve(dictionary: unknown, key: string): string | undefined {
  * added before its locale entry exists, so this guard walks the real catalogue
  * and fails as soon as a field is not covered by either dictionary.
  */
-test('every catalogue field has a Chinese and English label', async ({ database }) => {
+test('every catalogue field has a Chinese and English label', async ({
+  database,
+}) => {
   const entries = await fieldCatalog(database);
   const fields = entries.flatMap((entry) =>
     entry.fields.map((field) => ({ resource: entry.resource, ...field })),

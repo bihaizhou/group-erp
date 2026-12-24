@@ -1325,14 +1325,21 @@ export default function ProductionWeighbillsPage() {
         ) : null}
       </div>
 
-      <div data-metric-strip='' className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
+      <div
+        data-metric-strip=''
+        className='grid grid-cols-2 gap-3 xl:grid-cols-4'
+      >
         <Card>
           <CardContent className='py-3 max-sm:px-3'>
             <div className='text-xs text-muted-foreground'>
               {t('production.weighbillUi.kpiTrips')}
             </div>
-            <div data-metric-value='' className='mt-1 text-2xl font-semibold tabular-nums'>
-              {summary.count} <small>{t('production.weighbillUi.tripUnit')}</small>
+            <div
+              data-metric-value=''
+              className='mt-1 text-2xl font-semibold tabular-nums'
+            >
+              {summary.count}{' '}
+              <small>{t('production.weighbillUi.tripUnit')}</small>
             </div>
           </CardContent>
         </Card>
@@ -1341,7 +1348,10 @@ export default function ProductionWeighbillsPage() {
             <div className='text-xs text-muted-foreground'>
               {t('production.weighbillUi.kpiNetTons')}
             </div>
-            <div data-metric-value='' className='mt-1 text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='mt-1 text-2xl font-semibold tabular-nums'
+            >
               {summary.netTons.toLocaleString()}{' '}
               <small>{t('production.weighbillUi.tonUnit')}</small>
             </div>
@@ -1352,7 +1362,10 @@ export default function ProductionWeighbillsPage() {
             <div className='text-xs text-muted-foreground'>
               {t('production.weighbillUi.kpiDryTons')}
             </div>
-            <div data-metric-value='' className='mt-1 text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='mt-1 text-2xl font-semibold tabular-nums'
+            >
               {summary.dryTons.toLocaleString()}{' '}
               <small>{t('production.weighbillUi.tonUnit')}</small>
             </div>
@@ -1365,7 +1378,10 @@ export default function ProductionWeighbillsPage() {
                 ? t('production.weighbillUi.kpiAvgMoisture')
                 : t('production.weighbillUi.kpiSettlement')}
             </div>
-            <div data-metric-value='' className='mt-1 text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='mt-1 text-2xl font-semibold tabular-nums'
+            >
               {priceMasked ? (
                 summary.netTons > 0 ? (
                   `${(((summary.netTons - summary.dryTons) / summary.netTons) * 100).toFixed(1)}%`
@@ -1501,7 +1517,8 @@ export default function ProductionWeighbillsPage() {
                       </TableCell>
                       <TableCell className='text-right align-top tabular-nums'>
                         <div data-figure='key'>
-                          {row.netTons} <small>{t('production.weighbillUi.tonUnit')}</small>
+                          {row.netTons}{' '}
+                          <small>{t('production.weighbillUi.tonUnit')}</small>
                         </div>
                         <div className='text-xs text-muted-foreground'>
                           {t('production.weighbillUi.dryShort', {

@@ -144,8 +144,10 @@ export const enterprise = {
       editTitle: '编辑审批规则',
       cancelEdit: '取消编辑',
       updated: '审批规则已更新',
-      scopeHint: '同金额下优先采用公司规则，未匹配时使用集团通用规则。金额含上下限，修改仅影响今后提交的单据。',
-      finalReviewerHint: '终审人还需具备单据审核权限，并符合所属公司的审核设置。',
+      scopeHint:
+        '同金额下优先采用公司规则，未匹配时使用集团通用规则。金额含上下限，修改仅影响今后提交的单据。',
+      finalReviewerHint:
+        '终审人还需具备单据审核权限，并符合所属公司的审核设置。',
       approvers: '节点审批人（可多选）',
       ccUsers: '抄送知悉人（可选）',
       save: '保存审批规则',
@@ -628,7 +630,8 @@ export const enterprise = {
   },
   salesAnalytics: {
     configure: '期货配置',
-    configHelp: '从物料中心选择产品，为当前公司绑定一个主力连续合约。点击已有配置可修改或解除关联。',
+    configHelp:
+      '从物料中心选择产品，为当前公司绑定一个主力连续合约。点击已有配置可修改或解除关联。',
     contract: '期货品种',
     unlinked: '未关联',
     saveMapping: '保存配置',
@@ -637,7 +640,8 @@ export const enterprise = {
     configError: '期货配置加载失败，请刷新看板。',
     futuresLabel: '{{name}} {{symbol}} 月均价（元/吨）',
     perTon: '元/吨',
-    quoteSource: '新浪财经 · 主力连续日收盘价算术平均，截至 {{date}}，当月按已有交易日计算。期货使用最右侧独立刻度。',
+    quoteSource:
+      '新浪财经 · 主力连续日收盘价算术平均，截至 {{date}}，当月按已有交易日计算。期货使用最右侧独立刻度。',
     loadingQuotes: '正在加载行情…',
     noQuotes: '暂无可用行情，稍后请刷新看板。',
     CU0: '沪铜',

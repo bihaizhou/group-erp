@@ -264,35 +264,123 @@ test('creates employees, applies entry atomically and keeps evaluation standards
   const overview = await (await admin.fetch('/people/overview')).json();
   expect(overview.data.counts.activePeople).toBe(1);
   expect(overview.data.counts.evaluations).toBe(1);
-  const getBoard=async()=>{
-    const res=await admin.fetch('/people/insights');
-    const value=await res.json();
-    expect(res.status,JSON.stringify(value.errors)).toBe(200);
-    return value.data.companies.find((c:{id:string})=>c.id===subject.id);
+  const getBoard = async () => {
+    const res = await admin.fetch('/people/insights');
+    const value = await res.json();
+    expect(res.status, JSON.stringify(value.errors)).toBe(200);
+    return value.data.companies.find(
+      (c: { id: string }) => c.id === subject.id,
+    );
   };
-  const date = businessDate(), period=date.slice(0,7);
+  const date = businessDate(),
+    period = date.slice(0, 7);
   const db = testApp.application.container.resolve(databaseManagerToken);
-  const meta = {subjectId:subject.id,unitId:unit.id,shift:'day',createdBy:'test',updatedBy:'test',createdAt:new Date(),updatedAt:new Date(),version:1};
-  await db.repository('prdShiftReports').createOne({values:{...meta,id:randomUUID(),reportDate:date,status:'confirmed',processedQuantity:'17.5',metalQuantity:'1',sandQuantity:'14',tailingsQuantity:'2.5',runtimeMinutes:480,downtimeMinutes:0,notes:'',confirmedBy:'test',confirmedAt:new Date()}});
-  await db.repository('prdAttendanceRecords').createOne({values:{...meta,id:randomUUID(),personId:employee.id,positionId:position.id,workDate:date,status:'present'}});
-  const access=(allow:boolean)=>({production:()=>allow,attendance:()=>allow,financial:()=>allow});
-  const live=await sourceSeries(db,[subject.id],access(true),period,date);
-  expect(live.get(subject.id+'/'+period)).toMatchObject({processed:17.5,shifts:1,extra:0});
-  expect((await sourceSeries(db,[subject.id],access(false),period,date)).size).toBe(0);
-  const before=await getBoard();
+  const meta = {
+    subjectId: subject.id,
+    unitId: unit.id,
+    shift: 'day',
+    createdBy: 'test',
+    updatedBy: 'test',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    version: 1,
+  };
+  await db
+    .repository('prdShiftReports')
+    .createOne({
+      values: {
+        ...meta,
+        id: randomUUID(),
+        reportDate: date,
+        status: 'confirmed',
+        processedQuantity: '17.5',
+        metalQuantity: '1',
+        sandQuantity: '14',
+        tailingsQuantity: '2.5',
+        runtimeMinutes: 480,
+        downtimeMinutes: 0,
+        notes: '',
+        confirmedBy: 'test',
+        confirmedAt: new Date(),
+      },
+    });
+  await db
+    .repository('prdAttendanceRecords')
+    .createOne({
+      values: {
+        ...meta,
+        id: randomUUID(),
+        personId: employee.id,
+        positionId: position.id,
+        workDate: date,
+        status: 'present',
+      },
+    });
+  const access = (allow: boolean) => ({
+    production: () => allow,
+    attendance: () => allow,
+    financial: () => allow,
+  });
+  const live = await sourceSeries(db, [subject.id], access(true), period, date);
+  expect(live.get(subject.id + '/' + period)).toMatchObject({
+    processed: 17.5,
+    shifts: 1,
+    extra: 0,
+  });
+  expect(
+    (await sourceSeries(db, [subject.id], access(false), period, date)).size,
+  ).toBe(0);
+  const before = await getBoard();
   expect(before.summary.facts.staff).toBe(1);
   expect(before.summary.facts.reviewed).toBe(1);
   expect(before.summary.facts.budget).toBeNull();
-  const input={subjectId:subject.id,month:businessDate().slice(0,7),version:0,baseVersion:'',layout:{...before.layout,jobs:[{id:position.id,category:'Production',budget:4,critical:true,management:false,owner:'Supervisor',deadline:null,certificate:''}]},reason:'Monthly capacity check',freeze:false};
-  const put=(body:unknown)=>send('/people/insights',body,'PUT');
-  expect((await put({...input,subjectId:randomUUID()})).status).toBe(403);
-  expect((await put({...input,layout:{...input.layout,axes:[{id:dimension.id,axis:'potential',weight:0,target:3}]}})).status).toBe(400);
-  const saved=await put(input);
-  expect(saved.status,await saved.text()).toBe(200);
+  const input = {
+    subjectId: subject.id,
+    month: businessDate().slice(0, 7),
+    version: 0,
+    baseVersion: '',
+    layout: {
+      ...before.layout,
+      jobs: [
+        {
+          id: position.id,
+          category: 'Production',
+          budget: 4,
+          critical: true,
+          management: false,
+          owner: 'Supervisor',
+          deadline: null,
+          certificate: '',
+        },
+      ],
+    },
+    reason: 'Monthly capacity check',
+    freeze: false,
+  };
+  const put = (body: unknown) => send('/people/insights', body, 'PUT');
+  expect((await put({ ...input, subjectId: randomUUID() })).status).toBe(403);
+  expect(
+    (
+      await put({
+        ...input,
+        layout: {
+          ...input.layout,
+          axes: [{ id: dimension.id, axis: 'potential', weight: 0, target: 3 }],
+        },
+      })
+    ).status,
+  ).toBe(400);
+  const saved = await put(input);
+  expect(saved.status, await saved.text()).toBe(200);
   expect((await put(input)).status).toBe(409);
-  const next=await getBoard();
+  const next = await getBoard();
   expect(next.summary.facts.vacant).toBe(3);
-  const archive={...input,version:1,baseVersion:next.baseVersion,freeze:true};
+  const archive = {
+    ...input,
+    version: 1,
+    baseVersion: next.baseVersion,
+    freeze: true,
+  };
   expect((await put(archive)).status).toBe(200);
   expect((await getBoard()).frozen).toBe(true);
   expect((await put(archive)).status).toBe(409);
@@ -1169,9 +1257,9 @@ test('redacts the grade on the talent endpoint when a field policy hides it', as
     },
   });
   const member = await signIn(testApp, { email, password });
-  const talent = (await (
-    await member.fetch(`/people/talent/${employee.id}`)
-  ).json()).data;
+  const talent = (
+    await (await member.fetch(`/people/talent/${employee.id}`)).json()
+  ).data;
   expect(talent.person.grade).toBeUndefined();
   const row = talent.profiles.rows.find(
     (r: { id: string }) => r.id === profile.id,
@@ -1190,9 +1278,9 @@ test('redacts the grade on the talent endpoint when a field policy hides it', as
   expect(option.data?.grade).toBeUndefined();
   for (const profileRow of talent.options.profiles.rows)
     expect(profileRow.data?.grade).toBeUndefined();
-  const adminTalent = (await (
-    await admin.fetch(`/people/talent/${employee.id}`)
-  ).json()).data;
+  const adminTalent = (
+    await (await admin.fetch(`/people/talent/${employee.id}`)).json()
+  ).data;
   const adminRow = adminTalent.profiles.rows.find(
     (r: { id: string }) => r.id === profile.id,
   );
@@ -1367,9 +1455,9 @@ test('blocks a departure while the employee still holds a maintenance asset', as
     transition: 'cancel',
     input: { reason: expect.stringContaining(exit.code) },
   });
-  expect(((await applied.json()) as { data: { status: string } }).data.status).toBe(
-    'effective',
-  );
+  expect(
+    ((await applied.json()) as { data: { status: string } }).data.status,
+  ).toBe('effective');
   expect(
     (
       await database

@@ -50,7 +50,11 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
     grants: [
       {
         resource: { type: 'settings', id: 'finance' },
-        actions: [{ action: 'read' }, { action: 'approve' }, { action: 'readAll' }],
+        actions: [
+          { action: 'read' },
+          { action: 'approve' },
+          { action: 'readAll' },
+        ],
       },
     ],
   });
@@ -219,9 +223,11 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
   expect(await notices(stage2UserId)).toHaveLength(0);
 
   // Stage 1 reviewer sees it in unified Inbox; Stage 2 director does NOT see it prematurely
-  const stage1InboxRes = await stage1Reviewer.session.fetch('/approvals/pending');
+  const stage1InboxRes =
+    await stage1Reviewer.session.fetch('/approvals/pending');
   expect(stage1InboxRes.status).toBe(200);
-  const stage1Items = ((await stage1InboxRes.json()).data?.items ?? []) as Array<{
+  const stage1Items = ((await stage1InboxRes.json()).data?.items ??
+    []) as Array<{
     id: string;
     domain: string;
     approveBodyKind: string;
@@ -238,9 +244,8 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
     ),
   ).toBe(true);
 
-  const stage2InboxBeforeRes = await stage2Director.session.fetch(
-    '/approvals/pending',
-  );
+  const stage2InboxBeforeRes =
+    await stage2Director.session.fetch('/approvals/pending');
   expect(stage2InboxBeforeRes.status).toBe(200);
   const stage2ItemsBefore = ((await stage2InboxBeforeRes.json()).data?.items ??
     []) as Array<{ id: string; domain: string }>;
@@ -265,7 +270,11 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
   const firstTask = await pendingFor(coSigner.session);
   expect(firstTask.approveEndpoint).toBe(endpoint.slice(1));
   const taskRef = { domain: 'period_reopen', entityId: closedPeriod.id };
-  const preflight = await send(coSigner.session, '/approvals/stage-advance', taskRef);
+  const preflight = await send(
+    coSigner.session,
+    '/approvals/stage-advance',
+    taskRef,
+  );
   expect(preflight.status).toBe(200);
   expect((await preflight.json()).data.stageAdvanced).toBe(false);
   expect(await historyCount('approve')).toBe(0);
@@ -282,7 +291,9 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
   });
   expect(await historyCount('approve')).toBe(1);
   expect(await pendingFor(coSigner.session)).toBeUndefined();
-  expect((await pendingFor(stage1Reviewer.session)).workflow.currentStageIndex).toBe(0);
+  expect(
+    (await pendingFor(stage1Reviewer.session)).workflow.currentStageIndex,
+  ).toBe(0);
   expect(await pendingFor(stage2Director.session)).toBeUndefined();
   expect((await current())?.status).toBe('reopen_pending');
 
@@ -363,7 +374,9 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
   expect((await instance())?.status).toBe('approved');
   expect(await historyCount('approve')).toBe(3);
   expect(await pendingFor(stage2Director.session)).toBeUndefined();
-  expect((await send(stage2Director.session, endpoint, decision)).status).toBe(409);
+  expect((await send(stage2Director.session, endpoint, decision)).status).toBe(
+    409,
+  );
   expect(await historyCount('approve')).toBe(3);
   await assertPeriodOpen(database, f.a.id, bizDate);
 
@@ -414,45 +427,73 @@ test('period_reopen integrates with configurable multi-stage approval rules, inb
     });
     expect(delegation.status).toBe(201);
   }
-  const resubmit = () => send(f.admin, '/finance/periods/reopen-request', {
-    subjectId: f.a.id,
-    period,
-    reason: '复核代理审批',
-  });
+  const resubmit = () =>
+    send(f.admin, '/finance/periods/reopen-request', {
+      subjectId: f.a.id,
+      period,
+      reason: '复核代理审批',
+    });
   expect((await resubmit()).status).toBe(200);
-  expect((await pendingFor(delegate.session)).workflow.needsProxyDecision).toBe(true);
+  expect((await pendingFor(delegate.session)).workflow.needsProxyDecision).toBe(
+    true,
+  );
   const proxy = (extra: Record<string, unknown>) =>
     send(delegate.session, '/approvals/proxy-decision', {
-      ...taskRef, ...decision, ...extra,
+      ...taskRef,
+      ...decision,
+      ...extra,
     });
   const coSign = await proxy({ expectedStageIndex: 0 });
   expect(coSign.status).toBe(200);
   expect((await coSign.json()).data).toMatchObject({
-    completed: false, stageAdvanced: false, status: 'reopen_pending',
+    completed: false,
+    stageAdvanced: false,
+    status: 'reopen_pending',
   });
   expect(await pendingFor(delegate.session)).toBeUndefined();
   expect(await pendingFor(coSigner.session)).toBeUndefined();
   expect((await proxy({})).status).toBe(409);
   expect((await send(coSigner.session, endpoint, decision)).status).toBe(409);
   expect(await historyCount('approve')).toBe(4);
-  expect((await send(stage1Reviewer.session, endpoint, decision)).status).toBe(200);
-  expect((await pendingFor(delegate.session)).workflow.currentStageIndex).toBe(1);
+  expect((await send(stage1Reviewer.session, endpoint, decision)).status).toBe(
+    200,
+  );
+  expect((await pendingFor(delegate.session)).workflow.currentStageIndex).toBe(
+    1,
+  );
   expect((await proxy({ expectedStageIndex: 0 })).status).toBe(409);
   expect((await current())?.status).toBe('reopen_pending');
   const final = await proxy({ expectedStageIndex: 1 });
   expect(final.status).toBe(200);
-  expect((await final.json()).data).toMatchObject({ completed: true, status: 'open' });
+  expect((await final.json()).data).toMatchObject({
+    completed: true,
+    status: 'open',
+  });
   expect(await historyCount('approve')).toBe(6);
   expect((await current())?.status).toBe('open');
   expect((await instance())?.status).toBe('approved');
-  expect(await database.repository('finAuditLogs').count({
-    filter: { entityId: closedPeriod.id, actorId: String(delegate.user.id), action: 'reopen_period' },
-  })).toBe(1);
-  expect((await send(f.admin, '/finance/periods/close', {
-    subjectId: f.a.id, period, reason: '复核代理驳回',
-  })).status).toBe(200);
+  expect(
+    await database.repository('finAuditLogs').count({
+      filter: {
+        entityId: closedPeriod.id,
+        actorId: String(delegate.user.id),
+        action: 'reopen_period',
+      },
+    }),
+  ).toBe(1);
+  expect(
+    (
+      await send(f.admin, '/finance/periods/close', {
+        subjectId: f.a.id,
+        period,
+        reason: '复核代理驳回',
+      })
+    ).status,
+  ).toBe(200);
   expect((await resubmit()).status).toBe(200);
-  expect((await proxy({ decision: 'reject', reason: '凭证已补齐' })).status).toBe(200);
+  expect(
+    (await proxy({ decision: 'reject', reason: '凭证已补齐' })).status,
+  ).toBe(200);
   expect((await current())?.status).toBe('closed');
   expect((await instance())?.status).toBe('rejected');
   expect(await historyCount('reject')).toBe(2);

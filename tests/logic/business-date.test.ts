@@ -26,8 +26,10 @@ test('reuses civil time formatting across zones, DST and shift boundaries', () =
   expect(businessHour('Asia/Shanghai', before)).toBe(14);
   expect(businessHour('America/New_York', after)).toBe(3);
   expect(() => businessHour('Invalid/Zone', after)).toThrow();
-  expect(businessShiftContext('Asia/Shanghai', new Date('2026-03-08T16:00:00Z')))
-    .toEqual({ reportDate: '2026-03-08', shift: 'night' });
-  expect(businessShiftContext('Asia/Shanghai', new Date('2026-03-09T00:00:00Z')))
-    .toEqual({ reportDate: '2026-03-09', shift: 'day' });
+  expect(
+    businessShiftContext('Asia/Shanghai', new Date('2026-03-08T16:00:00Z')),
+  ).toEqual({ reportDate: '2026-03-08', shift: 'night' });
+  expect(
+    businessShiftContext('Asia/Shanghai', new Date('2026-03-09T00:00:00Z')),
+  ).toEqual({ reportDate: '2026-03-09', shift: 'day' });
 });

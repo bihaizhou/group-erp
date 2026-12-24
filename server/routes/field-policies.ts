@@ -93,7 +93,8 @@ const keyReused = () =>
     status: 'ABORTED',
     domain: 'authorization',
     reason: 'FIELD_POLICY_REQUEST_KEY_REUSED',
-    message: 'Field policy request key was already used for a different payload.',
+    message:
+      'Field policy request key was already used for a different payload.',
   });
 
 /** Stable fingerprint of a policy list so one requestKey always means one payload. */
@@ -277,7 +278,11 @@ export const fieldPolicyRoutes: AppApiRouteContribution<Application> =
           }
           const items = [
             ...policies,
-            { resource: '$default', field: 'model', access: 'visible' as const },
+            {
+              resource: '$default',
+              field: 'model',
+              access: 'visible' as const,
+            },
             {
               resource: '$default',
               field: keyMarker,

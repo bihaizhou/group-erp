@@ -126,8 +126,7 @@ function targetFor(
           ? labels.edit
           : childTabLabel(node, parentLabel, labels),
     kind,
-    advanced:
-      kind === 'child' && !isPrimaryPageSuffix(parentPageKey, pageKey),
+    advanced: kind === 'child' && !isPrimaryPageSuffix(parentPageKey, pageKey),
     ...(merged ? { merged: true } : {}),
   };
 }

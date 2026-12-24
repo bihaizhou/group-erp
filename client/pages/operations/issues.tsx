@@ -342,7 +342,10 @@ export default function OperationsIssuesPage() {
                   ) : null}
                   {showField('severity') ? (
                     <TableCell>
-                      <StatusBadge tone={severityTone(issue.severity)} size='sm'>
+                      <StatusBadge
+                        tone={severityTone(issue.severity)}
+                        size='sm'
+                      >
                         {t(`operations.issueSeverity.${issue.severity}`)}
                       </StatusBadge>
                     </TableCell>

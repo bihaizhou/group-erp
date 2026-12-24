@@ -5,8 +5,10 @@ export const materials = {
   catalog: 'Material catalog',
   history: 'Governance history',
   actionsLabel: 'Actions',
-  reviewHint: 'Open a record to review it and see available actions. Direct editing is unavailable.',
-  requestHint: 'If no SKU fits, request a new material for the catalog team to add.',
+  reviewHint:
+    'Open a record to review it and see available actions. Direct editing is unavailable.',
+  requestHint:
+    'If no SKU fits, request a new material for the catalog team to add.',
   workbenchDescription: 'Open an authorized business module.',
   centerDescription:
     'Maintain shared material names, specifications, units and tags for every business module.',
@@ -319,8 +321,10 @@ export const materials = {
     MATERIAL_USE_DRAFT:
       'This state does not allow identity edits. Create a new record or return it to draft.',
     MATERIAL_REQUIRED: 'Complete the required fields.',
-    STOCK_COUNT_FROZEN: 'A stock count is in progress. Ask the warehouse team to finish the count before changing this record.',
-    STOCK_MASTER_IN_USE: 'Inventory or documents still reference this record. No changes were made. Check balances, reservations and open documents with the warehouse team before retrying.',
+    STOCK_COUNT_FROZEN:
+      'A stock count is in progress. Ask the warehouse team to finish the count before changing this record.',
+    STOCK_MASTER_IN_USE:
+      'Inventory or documents still reference this record. No changes were made. Check balances, reservations and open documents with the warehouse team before retrying.',
     MATERIAL_IN_USE:
       'This record has active dependencies. Handle them before deactivating.',
     MATERIAL_ACTION_DENIED:

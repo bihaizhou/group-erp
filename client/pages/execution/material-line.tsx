@@ -188,9 +188,7 @@ export function MaterialLine({
               })),
             ]}
             onChange={(value) => {
-              const next = material.packages?.find(
-                (item) => item.id === value,
-              );
+              const next = material.packages?.find((item) => item.id === value);
               onChange({
                 ...line,
                 selection: {

@@ -10,10 +10,22 @@ describe('production role boundary cleanup seed', () => {
           id: 'production-group-viewer',
           key: 'production-group-viewer',
           grants: [
-            { resource: { type: 'page', id: 'production-overview' }, actions: [{ action: 'access' }] },
-            { resource: { type: 'page', id: 'production-report' }, actions: [{ action: 'access' }] },
-            { resource: { type: 'page', id: 'production-shift-reports' }, actions: [{ action: 'access' }] },
-            { resource: { type: 'settings', id: 'production' }, actions: [{ action: 'read' }, { action: 'readAll' }] },
+            {
+              resource: { type: 'page', id: 'production-overview' },
+              actions: [{ action: 'access' }],
+            },
+            {
+              resource: { type: 'page', id: 'production-report' },
+              actions: [{ action: 'access' }],
+            },
+            {
+              resource: { type: 'page', id: 'production-shift-reports' },
+              actions: [{ action: 'access' }],
+            },
+            {
+              resource: { type: 'settings', id: 'production' },
+              actions: [{ action: 'read' }, { action: 'readAll' }],
+            },
           ],
         },
       ],
@@ -26,7 +38,13 @@ describe('production role boundary cleanup seed', () => {
       async exists({ filter }: { filter: { key: string } }) {
         return rows.has(filter.key);
       },
-      async updateOne({ filter, values }: { filter: { key: string }; values: Record<string, unknown> }) {
+      async updateOne({
+        filter,
+        values,
+      }: {
+        filter: { key: string };
+        values: Record<string, unknown>;
+      }) {
         const cur = rows.get(filter.key);
         if (cur) rows.set(filter.key, { ...cur, ...values });
       },

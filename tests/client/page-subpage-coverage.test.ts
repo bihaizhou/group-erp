@@ -11,7 +11,11 @@ import {
 import { pagePermissionTitles } from '../../client/pages/settings/page-permission-titles.js';
 
 const application = resolveAppClientContributions([
-  { packageName: 'page-coverage-app', source: 'application', routes: applicationRoutes },
+  {
+    packageName: 'page-coverage-app',
+    source: 'application',
+    routes: applicationRoutes,
+  },
 ]);
 
 const flattenRoutes = (
@@ -22,7 +26,10 @@ const flattenRoutes = (
 const flattenNodes = (
   nodes: readonly PermissionEditorNavigationNode[],
   parent?: PermissionEditorNavigationNode,
-): { node: PermissionEditorNavigationNode; parent?: PermissionEditorNavigationNode }[] =>
+): {
+  node: PermissionEditorNavigationNode;
+  parent?: PermissionEditorNavigationNode;
+}[] =>
   nodes.flatMap((node) => [
     { node, parent },
     ...flattenNodes(node.children ?? [], node),
@@ -71,7 +78,10 @@ describe('page tree lists every business page and sub-page', () => {
         return !node || !node.pageKey;
       })
       .map((route) => `${route.name} (${route.path})`);
-    expect(missing, '每个业务页面/子页面都必须出现在页面树中，并且可以点开配置字段').toEqual([]);
+    expect(
+      missing,
+      '每个业务页面/子页面都必须出现在页面树中，并且可以点开配置字段',
+    ).toEqual([]);
   });
 
   it('nests every sub-page under its nearest page route', () => {

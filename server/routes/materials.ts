@@ -340,7 +340,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
         }),
       ),
       async (c) => {
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'warehouse-material-history');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'warehouse-material-history',
+        );
         const result = await service.history(
           c.req.valid('query'),
           c.get('materialPolicies'),
@@ -368,7 +372,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
         }),
         apiValidator('query', materialQuery),
         async (c) => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), materialPageKey(kind));
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            materialPageKey(kind),
+          );
           const result = await service.list(
             kind,
             c.req.valid('query'),
@@ -395,7 +403,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
         }),
         apiValidator('param', param),
         async (c) => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), `${materialPageKey(kind)}-edit`);
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            `${materialPageKey(kind)}-edit`,
+          );
           const data = await service.get(
             kind,
             c.req.valid('param').id,
@@ -422,7 +434,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
         }),
         apiValidator('json', materialSchemas[kind]),
         async (c) => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), `${materialPageKey(kind)}-new`);
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            `${materialPageKey(kind)}-new`,
+          );
           const input = c.req.valid('json') as Record<string, unknown>;
           if (policies.length)
             await assertMaterialFields(policies, kind, input);
@@ -462,7 +478,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
           }),
         ),
         async (c) => {
-          const policies = await pageFieldPoliciesFor(db, principal(c), `${materialPageKey(kind)}-edit`);
+          const policies = await pageFieldPoliciesFor(
+            db,
+            principal(c),
+            `${materialPageKey(kind)}-edit`,
+          );
           const input = c.req.valid('json') as Record<string, unknown>;
           if (policies.length) {
             const previous = await service.get(
@@ -471,12 +491,7 @@ export const materialRoutes: AppApiRouteContribution<Application> =
               c.get('materialPolicies'),
               actor(c),
             );
-            await assertMaterialFields(
-              policies,
-              kind,
-              input,
-              previous,
-            );
+            await assertMaterialFields(policies, kind, input, previous);
           }
           const data = await service.save(
             kind,
@@ -520,7 +535,11 @@ export const materialRoutes: AppApiRouteContribution<Application> =
           apiValidator('param', param),
           apiValidator('json', transitionInput),
           async (c) => {
-            const policies = await pageFieldPoliciesFor(db, principal(c), `${materialPageKey(kind)}-edit`);
+            const policies = await pageFieldPoliciesFor(
+              db,
+              principal(c),
+              `${materialPageKey(kind)}-edit`,
+            );
             const data = await service.fire(
               kind,
               c.req.valid('param').id,

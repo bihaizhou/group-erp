@@ -1383,11 +1383,13 @@ function FormBody({
                       }
                       isOptionDisabled={(item) =>
                         item.available === false ||
-                        ((draft.kind === 'issue' || draft.kind === 'purchaseReceipt') &&
+                        ((draft.kind === 'issue' ||
+                          draft.kind === 'purchaseReceipt') &&
                           (!item.lines.length || sourceIsExhausted(item.lines)))
                       }
                       renderOption={(item) =>
-                        draft.kind === 'issue' || draft.kind === 'purchaseReceipt' ? (
+                        draft.kind === 'issue' ||
+                        draft.kind === 'purchaseReceipt' ? (
                           <IssueSourceOption item={item} />
                         ) : (
                           <span>

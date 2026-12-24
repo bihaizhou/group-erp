@@ -54,7 +54,13 @@ export default class ProductionProvider extends ServiceProvider<Application> {
     authz.settings.add({
       id: 'production',
       title: { key: 'production.settings', ns: 'group-erp' },
-      actions: settingsActions(['read', 'manage', 'approve', 'readAll', 'report']),
+      actions: settingsActions([
+        'read',
+        'manage',
+        'approve',
+        'readAll',
+        'report',
+      ]),
     });
     authz.ui.place(
       { type: 'settings', id: 'production' },

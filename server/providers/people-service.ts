@@ -300,8 +300,7 @@ export class PeopleService {
       }),
     );
     const mainPolicy = policies[peopleTables[kind]] as
-      | { read?: unknown }
-      | undefined;
+      { read?: unknown } | undefined;
     const isUnrestrictedRead =
       mainPolicy?.read === true ||
       (mainPolicy?.read !== null &&
@@ -1373,8 +1372,11 @@ export class PeopleService {
       >;
       const chain = chains[type];
       if (!chain) return { stages: [] };
-      const stages: { title: string; mode: 'any' | 'all'; candidates: number }[] =
-        [];
+      const stages: {
+        title: string;
+        mode: 'any' | 'all';
+        candidates: number;
+      }[] = [];
       for (const stage of chain.stages) {
         if (
           stage.subjectIds.length &&
@@ -1461,7 +1463,11 @@ export class PeopleService {
    * Active employments whose contract ends within the reminder window, oldest
    * first. Contracts without an end date (open-ended) never appear.
    */
-  async contractExpiries(days: number, policies: PeoplePolicies, subjectId?: string) {
+  async contractExpiries(
+    days: number,
+    policies: PeoplePolicies,
+    subjectId?: string,
+  ) {
     const c = this.db.connection(),
       today = this.businessDate(),
       horizon = new Date(`${today}T00:00:00Z`);
@@ -2669,7 +2675,11 @@ export class PeopleService {
     });
     if (assignments.length > 100000) return fail('PEOPLE_TOO_MANY_RECORDS');
     const current = assignments.filter((r) => this.isCurrent(asRow(r)));
-    counts.activePeople = new Set(current.filter(r=>(r.data as Record<string,unknown>).type==='primary').map((r) => r.personId)).size;
+    counts.activePeople = new Set(
+      current
+        .filter((r) => (r.data as Record<string, unknown>).type === 'primary')
+        .map((r) => r.personId),
+    ).size;
     counts.partTime = current.filter(
       (r) => (r.data as Record<string, unknown>).type === 'partTime',
     ).length;
@@ -2680,7 +2690,8 @@ export class PeopleService {
       company[key] ??= { primary: new Set(), partTime: 0 };
       if ((r.data as Record<string, unknown>).type === 'primary')
         company[key].primary.add(scalar(r.personId));
-      else if ((r.data as Record<string,unknown>).type==='partTime') company[key].partTime++;
+      else if ((r.data as Record<string, unknown>).type === 'partTime')
+        company[key].partTime++;
     }
     return {
       counts,

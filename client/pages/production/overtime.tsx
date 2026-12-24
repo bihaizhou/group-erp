@@ -503,7 +503,10 @@ export default function ProductionOvertimePage() {
                           {row.approvedOvertimeHours}
                           {t('production.overtimeHourUnit')}
                         </TableCell>
-                        <TableCell data-figure='note' className='text-muted-foreground'>
+                        <TableCell
+                          data-figure='note'
+                          className='text-muted-foreground'
+                        >
                           {row.pendingOvertimeHours}
                           {t('production.overtimeHourUnit')}
                         </TableCell>
@@ -533,19 +536,25 @@ export default function ProductionOvertimePage() {
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimePending')}
               </div>
-              <div data-metric-value='' className='text-2xl font-semibold'>{submitted}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>
+                {submitted}
+              </div>
             </div>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimeStatus_approved')}
               </div>
-              <div data-metric-value='' className='text-2xl font-semibold'>{approved}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>
+                {approved}
+              </div>
             </div>
             <div className='rounded-md border p-3'>
               <div className='text-sm text-muted-foreground'>
                 {t('production.overtimeStatus_rejected')}
               </div>
-              <div data-metric-value='' className='text-2xl font-semibold'>{rejected}</div>
+              <div data-metric-value='' className='text-2xl font-semibold'>
+                {rejected}
+              </div>
             </div>
           </div>
 

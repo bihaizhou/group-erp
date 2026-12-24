@@ -379,8 +379,7 @@ export default function ProductionReportPage() {
     );
     return range.durationMinutes ? sum + range.durationMinutes : sum;
   }, 0);
-  const hasDowntimeEvents =
-    existingDowntime.length > 0 || downtime.length > 0;
+  const hasDowntimeEvents = existingDowntime.length > 0 || downtime.length > 0;
   const effectiveDowntimeMinutes = hasDowntimeEvents
     ? Math.min(1440, existingDowntimeMinutes + pendingDowntimeMinutes)
     : Number(form.downtimeMinutes || 0);
@@ -522,7 +521,10 @@ export default function ProductionReportPage() {
     },
   });
   const leave = useSettingsLeave(
-    dirty || downtime.length > 0 || overtime.length > 0 || maintenance.length > 0,
+    dirty ||
+      downtime.length > 0 ||
+      overtime.length > 0 ||
+      maintenance.length > 0,
     save.isPending,
   );
 
@@ -771,7 +773,15 @@ export default function ProductionReportPage() {
               <CardTitle>{t('production.reportOutput')}</CardTitle>
               <CardDescription>
                 {data.report && data.report.status !== 'draft'
-                  ? (data.report ? t('handoff.locked',{state:t(('production.shiftReportStatus.'+data.report.status) as 'production.shiftReportStatus.confirmed')}) : t('production.reportReadOnly'))
+                  ? data.report
+                    ? t('handoff.locked', {
+                        state: t(
+                          ('production.shiftReportStatus.' +
+                            data.report
+                              .status) as 'production.shiftReportStatus.confirmed',
+                        ),
+                      })
+                    : t('production.reportReadOnly')
                   : readOnly
                     ? t('production.reportReadOnly')
                     : t('production.reportOutputHint')}
@@ -846,7 +856,13 @@ export default function ProductionReportPage() {
               ) : null}
               {(() => {
                 if (!seeQuantity || !data.materials.length) return null;
-                const {feedstockTons,metalTons,sandTons,recoveryPct,sandPct}=metrics;
+                const {
+                  feedstockTons,
+                  metalTons,
+                  sandTons,
+                  recoveryPct,
+                  sandPct,
+                } = metrics;
                 return (
                   <div className='rounded-lg border bg-muted/25 p-3'>
                     <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
@@ -855,7 +871,8 @@ export default function ProductionReportPage() {
                           {t('production.yieldMetricFeedstock')}
                         </div>
                         <div className='mt-0.5 text-lg font-semibold tabular-nums'>
-                          {feedstockTons.toFixed(2)} {t('production.weighbillUi.tonUnit')}
+                          {feedstockTons.toFixed(2)}{' '}
+                          {t('production.weighbillUi.tonUnit')}
                         </div>
                       </div>
                       <div>
@@ -863,7 +880,8 @@ export default function ProductionReportPage() {
                           {t('production.yieldMetricMetal')}
                         </div>
                         <div className='mt-0.5 text-lg font-semibold tabular-nums'>
-                          {metalTons.toFixed(3)} {t('production.weighbillUi.tonUnit')}
+                          {metalTons.toFixed(3)}{' '}
+                          {t('production.weighbillUi.tonUnit')}
                         </div>
                       </div>
                       <div>
@@ -871,7 +889,9 @@ export default function ProductionReportPage() {
                           {t('production.yieldMetricRecovery')}
                         </div>
                         <div className='mt-0.5 text-lg font-semibold tabular-nums'>
-                          {recoveryPct !== null ? `${recoveryPct.toFixed(2)}%` : '—'}
+                          {recoveryPct !== null
+                            ? `${recoveryPct.toFixed(2)}%`
+                            : '—'}
                         </div>
                       </div>
                       <div>
@@ -879,7 +899,8 @@ export default function ProductionReportPage() {
                           {t('production.yieldMetricSand')}
                         </div>
                         <div className='mt-0.5 text-lg font-semibold tabular-nums'>
-                          {sandTons.toFixed(2)} {t('production.weighbillUi.tonUnit')}
+                          {sandTons.toFixed(2)}{' '}
+                          {t('production.weighbillUi.tonUnit')}
                           {sandPct !== null ? (
                             <span className='ml-1.5 text-xs font-normal text-muted-foreground'>
                               ({sandPct.toFixed(1)}%)
@@ -1416,7 +1437,9 @@ export default function ProductionReportPage() {
                         <span>
                           {person?.personName ?? ''} · {row.hours}{' '}
                           {t('production.hourUnit')} ·{' '}
-                          {t(`production.overtimeCompensation_${row.compensation}`)}{' '}
+                          {t(
+                            `production.overtimeCompensation_${row.compensation}`,
+                          )}{' '}
                           · {row.reason}
                         </span>
                         {locked ? null : (
@@ -1474,7 +1497,15 @@ export default function ProductionReportPage() {
               <p className='text-sm text-muted-foreground'>
                 {readOnly
                   ? t('production.reportReadOnly')
-                  : (data.report ? t('handoff.locked',{state:t(('production.shiftReportStatus.'+data.report.status) as 'production.shiftReportStatus.confirmed')}) : t('production.reportReadOnly'))}
+                  : data.report
+                    ? t('handoff.locked', {
+                        state: t(
+                          ('production.shiftReportStatus.' +
+                            data.report
+                              .status) as 'production.shiftReportStatus.confirmed',
+                        ),
+                      })
+                    : t('production.reportReadOnly')}
               </p>
             )}
             {noticeText ? (
@@ -1489,7 +1520,9 @@ export default function ProductionReportPage() {
               >
                 {t('production.shiftReportsWithStatus', {
                   label: t('production.shiftReports'),
-                  status: t(`production.shiftReportStatus.${data.report.status}`),
+                  status: t(
+                    `production.shiftReportStatus.${data.report.status}`,
+                  ),
                 })}
               </Link>
             ) : null}

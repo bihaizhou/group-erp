@@ -288,8 +288,10 @@ export const materials = {
     MATERIAL_USE_DRAFT: '当前状态不允许修改规格，请新建或退回草稿。',
     MATERIAL_REQUIRED: '请填写必填资料。',
     MATERIAL_IN_USE: '资料仍有有效引用，请先处理引用。',
-    STOCK_COUNT_FROZEN: '相关仓库正在盘库，暂时不能变更物料档案。请联系仓管员，待盘库结束后重试。',
-    STOCK_MASTER_IN_USE: '此资料仍被库存或业务单据引用，本次未变更。请与仓管员核对库存、预留和未结单据后再试。',
+    STOCK_COUNT_FROZEN:
+      '相关仓库正在盘库，暂时不能变更物料档案。请联系仓管员，待盘库结束后重试。',
+    STOCK_MASTER_IN_USE:
+      '此资料仍被库存或业务单据引用，本次未变更。请与仓管员核对库存、预留和未结单据后再试。',
     MATERIAL_ACTION_DENIED: '不能审核自己创建或自己申请产生的 SKU。',
     MATERIAL_SEARCH_TOO_BROAD: '匹配范围过大，请输入更具体的名称。',
     MATERIAL_INVALID_INPUT: '请核对输入内容。',

@@ -48,7 +48,11 @@ function resolveSqlIdent(
   return { colSql: match[1], tableSql: match[2] };
 }
 
-export function resolveTable(c: DatabaseConnection, table: string, fields: string[]) {
+export function resolveTable(
+  c: DatabaseConnection,
+  table: string,
+  fields: string[],
+) {
   let tableSql = '';
   const cols: Record<string, string> = {};
   for (const field of fields) {
@@ -230,7 +234,12 @@ async function financeSummaries(
   ]);
   // AP is a current balance against the original payable. A refund without
   // a target never reduces another supplier's open amount or creates revenue.
-  const credits = resolveTable(conn, 'finPurchaseReturns', ['subjectId','targetId','amount','businessDate']);
+  const credits = resolveTable(conn, 'finPurchaseReturns', [
+    'subjectId',
+    'targetId',
+    'amount',
+    'businessDate',
+  ]);
   const creditSql = `(SELECT COALESCE(SUM(${numExpr(dialect, 'cr.' + credits.cols.amount)}),0)
     FROM ${credits.tableSql} cr
     WHERE cr.${credits.cols.targetId} = ap.${fp.cols.id} AND cr.${credits.cols.subjectId} = ap.${fp.cols.subjectId})`;
@@ -246,7 +255,10 @@ async function financeSummaries(
     FROM ${fp.tableSql} ap
     ${fpWhere.whereSql}
   `;
-  const returnWhere = buildWhere(credits.cols.subjectId, credits.cols.businessDate);
+  const returnWhere = buildWhere(
+    credits.cols.subjectId,
+    credits.cols.businessDate,
+  );
   const returnSql = `SELECT COALESCE(SUM(${numExpr(dialect, credits.cols.amount)}),0) AS handled
     FROM ${credits.tableSql} ${returnWhere.whereSql}`;
 
@@ -329,10 +341,16 @@ async function financeSummaries(
 
   const read = async (sql: string, bindings: unknown[], column: string) => {
     const grouped = ids
-      ? sql.replace('SELECT', `SELECT ${column} AS project_id,`) + ` GROUP BY ${column}`
+      ? sql.replace('SELECT', `SELECT ${column} AS project_id,`) +
+        ` GROUP BY ${column}`
       : sql;
     const rows = extractRows(await client.raw(grouped, bindings));
-    return new Map(rows.map(row => [typeof row.project_id === 'string' ? row.project_id : '', row]));
+    return new Map(
+      rows.map((row) => [
+        typeof row.project_id === 'string' ? row.project_id : '',
+        row,
+      ]),
+    );
   };
   const results = await Promise.all([
     read(wbSql, wbWhere.bindings, wb.cols.subjectId),
@@ -344,7 +362,9 @@ async function financeSummaries(
     read(poSql, poBindings, po.cols.subjectId),
     read(returnSql, returnWhere.bindings, credits.cols.subjectId),
   ]);
-  return (ids ?? ['']).map(id => calculateSummary(results.map(rows => rows.get(id) ?? {})));
+  return (ids ?? ['']).map((id) =>
+    calculateSummary(results.map((rows) => rows.get(id) ?? {})),
+  );
 }
 
 function calculateSummary(rows: Row[]): FinanceSummaryResult {
@@ -382,14 +402,14 @@ function calculateSummary(rows: Row[]): FinanceSummaryResult {
   const recognizedSales = salesReceivableTotal;
   const totalRevenue =
     disposalFeeRevenue + recognizedSales + manualReceivableAmount;
-  const totalCost =
-    rawSlagPurchaseCost +
-    manualPayableAmount +
-    poPayableAmount;
+  const totalCost = rawSlagPurchaseCost + manualPayableAmount + poPayableAmount;
 
   const unitRevenue = divideMoneyByTonsToCents(totalRevenue, baseTons);
   const unitCost = divideMoneyByTonsToCents(totalCost, baseTons);
-  const unitMargin = divideMoneyByTonsToCents(totalRevenue - totalCost, baseTons);
+  const unitMargin = divideMoneyByTonsToCents(
+    totalRevenue - totalCost,
+    baseTons,
+  );
 
   return {
     intakeNetTons: tonsNumber(intakeNetTons),

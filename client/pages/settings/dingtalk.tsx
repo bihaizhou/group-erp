@@ -154,8 +154,7 @@ export default function SettingsDingtalkPage() {
 
   const setForm = (
     updater:
-      | DingtalkFormState
-      | ((prev: DingtalkFormState) => DingtalkFormState),
+      DingtalkFormState | ((prev: DingtalkFormState) => DingtalkFormState),
   ) => {
     setDraft((prevDraft) => {
       const base: DingtalkFormState = { ...form, ...prevDraft };
@@ -171,7 +170,9 @@ export default function SettingsDingtalkPage() {
         method: 'PUT',
         json: {
           ...form,
-          ...(form.appSecret.trim() ? { appSecret: form.appSecret.trim() } : {}),
+          ...(form.appSecret.trim()
+            ? { appSecret: form.appSecret.trim() }
+            : {}),
           ...(form.webhookSecret.trim()
             ? { webhookSecret: form.webhookSecret.trim() }
             : {}),
@@ -220,7 +221,9 @@ export default function SettingsDingtalkPage() {
           }),
         });
       }
-      void queryClient.invalidateQueries({ queryKey: ['settings-dingtalk-logs'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['settings-dingtalk-logs'],
+      });
     },
     onError: (err) => {
       toast.show({
@@ -233,7 +236,14 @@ export default function SettingsDingtalkPage() {
   const testWorkNotice = useMutation({
     mutationFn: () =>
       api.request<{
-        data: { workNotice: { sent: number; failed: number; skipped: number; error?: string } };
+        data: {
+          workNotice: {
+            sent: number;
+            failed: number;
+            skipped: number;
+            error?: string;
+          };
+        };
       }>({
         path: 'dingtalk/test-work-notice',
         method: 'POST',
@@ -259,7 +269,9 @@ export default function SettingsDingtalkPage() {
           }),
         });
       }
-      void queryClient.invalidateQueries({ queryKey: ['settings-dingtalk-logs'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['settings-dingtalk-logs'],
+      });
     },
     onError: (err) => {
       toast.show({
@@ -281,7 +293,10 @@ export default function SettingsDingtalkPage() {
   });
 
   const [edits, setEdits] = useState<
-    Record<string, { dingtalkUserId: string; dingtalkUnionId: string; mobile: string }>
+    Record<
+      string,
+      { dingtalkUserId: string; dingtalkUnionId: string; mobile: string }
+    >
   >({});
 
   const upsertBinding = useMutation({
@@ -600,7 +615,9 @@ export default function SettingsDingtalkPage() {
                       onChange={(e) =>
                         setForm((s) => ({ ...s, appSecret: e.target.value }))
                       }
-                      placeholder={t('enterprise.dingtalk.appSecretPlaceholder')}
+                      placeholder={t(
+                        'enterprise.dingtalk.appSecretPlaceholder',
+                      )}
                     />
                   </label>
 
@@ -653,9 +670,14 @@ export default function SettingsDingtalkPage() {
                       disabled={!canWrite}
                       value={form.webhookSecret}
                       onChange={(e) =>
-                        setForm((s) => ({ ...s, webhookSecret: e.target.value }))
+                        setForm((s) => ({
+                          ...s,
+                          webhookSecret: e.target.value,
+                        }))
                       }
-                      placeholder={t('enterprise.dingtalk.appSecretPlaceholder')}
+                      placeholder={t(
+                        'enterprise.dingtalk.appSecretPlaceholder',
+                      )}
                     />
                   </label>
 
@@ -678,7 +700,10 @@ export default function SettingsDingtalkPage() {
                   {(
                     [
                       ['enableSso', 'enterprise.dingtalk.enableSso'],
-                      ['enableWorkNotice', 'enterprise.dingtalk.enableWorkNotice'],
+                      [
+                        'enableWorkNotice',
+                        'enterprise.dingtalk.enableWorkNotice',
+                      ],
                       ['enableTodoPush', 'enterprise.dingtalk.enableTodoPush'],
                       [
                         'enableWebhookAlerts',
@@ -766,8 +791,12 @@ export default function SettingsDingtalkPage() {
                 <TableRow>
                   <TableHead>{t('enterprise.dingtalk.colUser')}</TableHead>
                   <TableHead>{t('enterprise.dingtalk.colEmpCode')}</TableHead>
-                  <TableHead>{t('enterprise.dingtalk.colDingtalkUserId')}</TableHead>
-                  <TableHead>{t('enterprise.dingtalk.colDingtalkUnionId')}</TableHead>
+                  <TableHead>
+                    {t('enterprise.dingtalk.colDingtalkUserId')}
+                  </TableHead>
+                  <TableHead>
+                    {t('enterprise.dingtalk.colDingtalkUnionId')}
+                  </TableHead>
                   <TableHead>{t('enterprise.dingtalk.colMobile')}</TableHead>
                   <TableHead>{t('enterprise.dingtalk.colStatus')}</TableHead>
                   {canWrite ? (
@@ -834,7 +863,10 @@ export default function SettingsDingtalkPage() {
                           onChange={(e) =>
                             setEdits((prev) => ({
                               ...prev,
-                              [row.userId]: { ...draft, mobile: e.target.value },
+                              [row.userId]: {
+                                ...draft,
+                                mobile: e.target.value,
+                              },
                             }))
                           }
                           className='min-w-28'

@@ -530,7 +530,9 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           entityId: positionId,
           action: 'update',
           actorId: actorUser ? String(actorUser.id) : 'system',
-          actorName: actorUser ? text(actorUser.name) || text(actorUser.email) : null,
+          actorName: actorUser
+            ? text(actorUser.name) || text(actorUser.email)
+            : null,
           summary: `更新岗位权限集映射（权限集 ${keys.length} 项，同步成员 ${result.members} 人，新增 ${result.granted}，回收 ${result.revoked}）`,
           after: result,
         });
@@ -639,7 +641,9 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           entityId: positionId,
           action: 'update',
           actorId: actorUser ? String(actorUser.id) : 'system',
-          actorName: actorUser ? text(actorUser.name) || text(actorUser.email) : null,
+          actorName: actorUser
+            ? text(actorUser.name) || text(actorUser.email)
+            : null,
           summary: `更新岗位模板关联（模板：${templateId ?? '无'}，同步成员 ${result.members} 人，新增 ${result.granted}，回收 ${result.revoked}）`,
           after: result,
         });
@@ -703,7 +707,9 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           entityId: result.id,
           action: 'create',
           actorId: actorUser ? String(actorUser.id) : 'system',
-          actorName: actorUser ? text(actorUser.name) || text(actorUser.email) : null,
+          actorName: actorUser
+            ? text(actorUser.name) || text(actorUser.email)
+            : null,
           summary: `创建岗位权限模板 ${result.code} (${result.name})`,
           after: result,
         });
@@ -760,7 +766,10 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           const positions = keys
             ? await connection
                 .repository('orgPositions')
-                .findMany({ filter: { templateId: id, status: 'active' }, limit: 2000 })
+                .findMany({
+                  filter: { templateId: id, status: 'active' },
+                  limit: 2000,
+                })
             : [];
           const accounts = new Set<string>();
           for (const position of positions)
@@ -800,7 +809,9 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           entityId: id,
           action: 'update',
           actorId: actorUser ? String(actorUser.id) : 'system',
-          actorName: actorUser ? text(actorUser.name) || text(actorUser.email) : null,
+          actorName: actorUser
+            ? text(actorUser.name) || text(actorUser.email)
+            : null,
           summary: `更新岗位权限模板（影响岗位 ${result.positions} 个，同步成员 ${result.members} 人，新增 ${result.granted}，回收 ${result.revoked}）`,
           after: result,
         });
@@ -858,7 +869,9 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
           entityId: id,
           action: 'delete',
           actorId: actorUser ? String(actorUser.id) : 'system',
-          actorName: actorUser ? text(actorUser.name) || text(actorUser.email) : null,
+          actorName: actorUser
+            ? text(actorUser.name) || text(actorUser.email)
+            : null,
           summary: `删除岗位权限模板 ${id}`,
         });
         return c.json({ data: result });

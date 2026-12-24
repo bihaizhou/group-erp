@@ -74,7 +74,18 @@ export const salesCustomerRoutes: AppApiRouteContribution<Application> =
     const fieldRules = async (c: Context<Env>) => {
       const cached = c.get('customerFieldRules');
       if (cached) return cached;
-      const rules = await pageFieldPoliciesFor(db, principal(c), pageKeyForRequest(c, 'sales-customers', 'sales-customers-new', 'sales-customers-edit', 'sales-customers-detail', 'sales-customers-action'));
+      const rules = await pageFieldPoliciesFor(
+        db,
+        principal(c),
+        pageKeyForRequest(
+          c,
+          'sales-customers',
+          'sales-customers-new',
+          'sales-customers-edit',
+          'sales-customers-detail',
+          'sales-customers-action',
+        ),
+      );
       c.set('customerFieldRules', rules);
       return rules;
     };
@@ -193,10 +204,13 @@ export const salesCustomerRoutes: AppApiRouteContribution<Application> =
       '/sales/customers',
       createMiddleware<Env>(async (c, next) => {
         if (c.req.method === 'POST') {
-          await auth.required()(c as unknown as Parameters<MiddlewareHandler<AuthEnv>>[0], async () => {
-            await assertCreateWritable(c);
-            await next();
-          });
+          await auth.required()(
+            c as unknown as Parameters<MiddlewareHandler<AuthEnv>>[0],
+            async () => {
+              await assertCreateWritable(c);
+              await next();
+            },
+          );
         } else {
           await next();
         }
@@ -214,10 +228,13 @@ export const salesCustomerRoutes: AppApiRouteContribution<Application> =
       '/sales/customerIdentities/:id',
       createMiddleware<Env>(async (c, next) => {
         if (c.req.method === 'PATCH') {
-          await auth.required()(c as unknown as Parameters<MiddlewareHandler<AuthEnv>>[0], async () => {
-            await assertIdentityWritable(c);
-            await next();
-          });
+          await auth.required()(
+            c as unknown as Parameters<MiddlewareHandler<AuthEnv>>[0],
+            async () => {
+              await assertIdentityWritable(c);
+              await next();
+            },
+          );
         } else {
           await next();
         }

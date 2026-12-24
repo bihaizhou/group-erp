@@ -100,7 +100,8 @@ export const requestUi = {
   mergeEmpty: 'No approved request lines match these filters.',
   mergeCreatePo: 'New purchase order',
   mergeCreatePoSelected: 'Merge into PO ({{count}} requests)',
-  mergeSelectSingleCompany: 'Select requests from a single company to merge into one PO.',
+  mergeSelectSingleCompany:
+    'Select requests from a single company to merge into one PO.',
   mergeSelectAll: 'Select all on page',
   noEmploymentHint:
     'This account has no active employment. Ask an administrator to maintain your employment and department before creating a purchase request.',
@@ -131,7 +132,8 @@ export const requestUi = {
   bulkSelected: '{{count}} selected',
   bulkSubmit: 'Submit selected',
   bulkDateRequired: 'Date required',
-  bulkMissingDates: 'Add a required date to {{count}} selected drafts. Only dated drafts will be submitted.',
+  bulkMissingDates:
+    'Add a required date to {{count}} selected drafts. Only dated drafts will be submitted.',
   bulkClear: 'Clear selection',
   bulkSelectRow: 'Select request',
   bulkSelectAll: 'Select all requests on this page',

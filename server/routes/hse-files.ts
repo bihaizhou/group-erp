@@ -277,32 +277,31 @@ export const hseFileContentGuard = defineRootRoutes<Application>((app) => {
   return root;
 });
 
-export const hseFileRoutes: ReturnType<
-  typeof defineFileRepositoryApiRoutes
-> = defineFileRepositoryApiRoutes<FilePrincipal>({
-  principal: (c) => c.get('hseFilePrincipal') as FilePrincipal,
-  repositories: [
-    {
-      name: 'hseFiles',
-      collection: 'hseFiles',
-      disk: 'local',
-      accessPath: '/uploads/hseFiles',
-      accessMode: 'stream',
-      policy: (principal) => ({
-        read: {
-          scope: (f) => materialIdFilter(f, 'id', principal.ids),
-          fields: FILE_COLUMNS.filter((c) => c !== 'disk' && c !== 'key'),
+export const hseFileRoutes: ReturnType<typeof defineFileRepositoryApiRoutes> =
+  defineFileRepositoryApiRoutes<FilePrincipal>({
+    principal: (c) => c.get('hseFilePrincipal') as FilePrincipal,
+    repositories: [
+      {
+        name: 'hseFiles',
+        collection: 'hseFiles',
+        disk: 'local',
+        accessPath: '/uploads/hseFiles',
+        accessMode: 'stream',
+        policy: (principal) => ({
+          read: {
+            scope: (f) => materialIdFilter(f, 'id', principal.ids),
+            fields: FILE_COLUMNS.filter((c) => c !== 'disk' && c !== 'key'),
+          },
+          create: principal.create,
+          update: false,
+          delete: false,
+        }),
+        actions: {
+          findOne: {},
+          findMany: { maxLimit: 100 },
+          uploadOne: { maxSize: 6 * 1024 * 1024 },
+          uploadMany: { maxSize: 31 * 1024 * 1024 },
         },
-        create: principal.create,
-        update: false,
-        delete: false,
-      }),
-      actions: {
-        findOne: {},
-        findMany: { maxLimit: 100 },
-        uploadOne: { maxSize: 6 * 1024 * 1024 },
-        uploadMany: { maxSize: 31 * 1024 * 1024 },
       },
-    },
-  ],
-});
+    ],
+  });

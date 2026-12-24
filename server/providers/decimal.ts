@@ -20,7 +20,7 @@ function pow10(scale: number): bigint {
  */
 function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (denominator === 0n) return 0n;
-  const negative = (numerator < 0n) !== (denominator < 0n);
+  const negative = numerator < 0n !== denominator < 0n;
   const absNum = numerator < 0n ? -numerator : numerator;
   const absDen = denominator < 0n ? -denominator : denominator;
   const quotient = absNum / absDen;

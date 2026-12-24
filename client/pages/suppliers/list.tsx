@@ -355,7 +355,9 @@ export default function SupplierList() {
                             <TableCell className='whitespace-nowrap'>
                               <Tooltip>
                                 <TooltipTrigger
-                                  render={<span className='inline-flex cursor-help' />}
+                                  render={
+                                    <span className='inline-flex cursor-help' />
+                                  }
                                 >
                                   <SupplierStatus value={row.effectiveStatus} />
                                 </TooltipTrigger>

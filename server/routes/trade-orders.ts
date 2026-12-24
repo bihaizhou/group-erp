@@ -700,7 +700,10 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                   f.string('subjectId').eq(q.subjectId),
                   f.string('status').ne('cancelled'),
                 ]),
-              sort: (s) => [s.field('occurredOn').desc(), s.field('updatedAt').desc()],
+              sort: (s) => [
+                s.field('occurredOn').desc(),
+                s.field('updatedAt').desc(),
+              ],
               limit: 300,
             });
             if (!orders.length) {
@@ -717,16 +720,14 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                 rank: idx,
               });
             });
-            const lines = await conn
-              .repository('purchaseOrderLines')
-              .findMany({
-                filter: (f) =>
-                  f.and([
-                    f.string('skuId').eq(q.skuId),
-                    materialIdFilter(f, 'orderId', [...orderMeta.keys()]),
-                  ]),
-                limit: 300,
-              });
+            const lines = await conn.repository('purchaseOrderLines').findMany({
+              filter: (f) =>
+                f.and([
+                  f.string('skuId').eq(q.skuId),
+                  materialIdFilter(f, 'orderId', [...orderMeta.keys()]),
+                ]),
+              limit: 300,
+            });
             let bestPartner: {
               unitPrice: string;
               partnerId: string;

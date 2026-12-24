@@ -16,11 +16,30 @@ const row = {
 const progress: PurchaseProgress = {
   requestId: row.id,
   lines: [
-    { lineId: 'part', baseQuantity: '10', orderedBaseQuantity: '10', receivedBaseQuantity: '0' },
-    { lineId: 'chemical', baseQuantity: '1', orderedBaseQuantity: '1', receivedBaseQuantity: '1' },
-    { lineId: 'retired', baseQuantity: '4', orderedBaseQuantity: '0', receivedBaseQuantity: '0' },
+    {
+      lineId: 'part',
+      baseQuantity: '10',
+      orderedBaseQuantity: '10',
+      receivedBaseQuantity: '0',
+    },
+    {
+      lineId: 'chemical',
+      baseQuantity: '1',
+      orderedBaseQuantity: '1',
+      receivedBaseQuantity: '1',
+    },
+    {
+      lineId: 'retired',
+      baseQuantity: '4',
+      orderedBaseQuantity: '0',
+      receivedBaseQuantity: '0',
+    },
   ],
-  totals: { baseQuantity: '15', orderedBaseQuantity: '11', receivedBaseQuantity: '1' },
+  totals: {
+    baseQuantity: '15',
+    orderedBaseQuantity: '11',
+    receivedBaseQuantity: '1',
+  },
 };
 describe('purchase order shortcut on a demand detail', () => {
   it('ignores cancelled lines and does not order the same unreceived items again', () => {
@@ -30,7 +49,9 @@ describe('purchase order shortcut on a demand detail', () => {
   const partial = {
     ...progress,
     lines: progress.lines.map((line) =>
-      line.lineId === 'chemical' ? { ...line, orderedBaseQuantity: '0.999999' } : line,
+      line.lineId === 'chemical'
+        ? { ...line, orderedBaseQuantity: '0.999999' }
+        : line,
     ),
   };
   it('offers the remaining amount only on the matching approved document', () => {

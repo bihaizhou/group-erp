@@ -3,7 +3,13 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation } from 'react-router';
-import { Download, MoreHorizontal, Plus, PackageSearch, ArrowDownUp } from 'lucide-react';
+import {
+  Download,
+  MoreHorizontal,
+  Plus,
+  PackageSearch,
+  ArrowDownUp,
+} from 'lucide-react';
 import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
 import { businessDate } from '#lib/business-date';
 import { PageContainer } from '#components/page-container';
@@ -237,12 +243,23 @@ export default function MaterialList() {
                 size='sm'
                 disabled={!rows.length || data.isFetching || data.isError}
                 onClick={() => {
-                  const csv = buildExcelCsv(rows, [
-                    { key: 'code', label: t('materials.fields.code') },
-                    { key: 'name', label: t('materials.fields.name') },
-                    { key: 'status', label: t('materials.fields.status'), value: (row: Row) => t(`materials.states.${row.status}`) },
-                  ].filter(({ key }) => key === 'name' || show(key)));
-                  downloadCsvFile(`materials-${kind}-${businessDate()}.csv`, csv);
+                  const csv = buildExcelCsv(
+                    rows,
+                    [
+                      { key: 'code', label: t('materials.fields.code') },
+                      { key: 'name', label: t('materials.fields.name') },
+                      {
+                        key: 'status',
+                        label: t('materials.fields.status'),
+                        value: (row: Row) =>
+                          t(`materials.states.${row.status}`),
+                      },
+                    ].filter(({ key }) => key === 'name' || show(key)),
+                  );
+                  downloadCsvFile(
+                    `materials-${kind}-${businessDate()}.csv`,
+                    csv,
+                  );
                 }}
               >
                 <Download className='size-4' />

@@ -334,7 +334,9 @@ export class AssetService {
     }
     return {
       rows: await Promise.all(
-        matched.slice(start, start + query.pageSize).map((row) => this.view(row)),
+        matched
+          .slice(start, start + query.pageSize)
+          .map((row) => this.view(row)),
       ),
       total: matched.length,
       page: query.page,

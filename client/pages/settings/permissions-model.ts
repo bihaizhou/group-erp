@@ -336,9 +336,7 @@ const READ_ONLY_ACTIONS = new Set(['access', 'read', 'readAll', 'report']);
  * field editor so a "只读" role starts with read-only fields instead of
  * pretending every field is editable.
  */
-export function isReadOnlyGrants(
-  grants: readonly PermissionGrant[],
-): boolean {
+export function isReadOnlyGrants(grants: readonly PermissionGrant[]): boolean {
   if (grants.length === 0) return false;
   return grants.every((grant) =>
     grant.actions.every((action) => READ_ONLY_ACTIONS.has(action.action)),

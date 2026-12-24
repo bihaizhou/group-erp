@@ -61,7 +61,10 @@ export function useExecutionRefresh() {
   const cache = useQueryClient();
   return () => {
     refreshApprovals(cache);
-    return cache.invalidateQueries({ queryKey: ['execution'], refetchType: 'active' });
+    return cache.invalidateQueries({
+      queryKey: ['execution'],
+      refetchType: 'active',
+    });
   };
 }
 const messages: Record<string, string> = {

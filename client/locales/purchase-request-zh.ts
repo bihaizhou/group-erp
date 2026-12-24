@@ -118,7 +118,8 @@ export const requestUi = {
   bulkSelected: '已选 {{count}} 项',
   bulkSubmit: '批量提交',
   bulkDateRequired: '待补需求日期',
-  bulkMissingDates: '有 {{count}} 张草稿缺少需求日期，请编辑补齐。本次只提交已填日期的草稿。',
+  bulkMissingDates:
+    '有 {{count}} 张草稿缺少需求日期，请编辑补齐。本次只提交已填日期的草稿。',
   bulkClear: '取消选择',
   bulkSelectRow: '选择申请',
   bulkSelectAll: '选择本页全部申请',
@@ -306,7 +307,8 @@ export const requestUi = {
   copyRequiresCancelled: '仅已取消申请可复制。',
   lineRetired: '此明细已取消，不能复用其身份；请作为新行保留。',
   actionUnavailable: '当前状态无法办理此操作，请核对最新资料。',
-  orderedBeforeCancel: '此申请已有采购订单占用，无法取消。请与采购员核对订单和入库记录。',
+  orderedBeforeCancel:
+    '此申请已有采购订单占用，无法取消。请与采购员核对订单和入库记录。',
   required: '请填写{{field}}。',
   invalidQuantity: '请输入大于零的数量。',
   referenceNotRequestable:

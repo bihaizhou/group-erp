@@ -220,34 +220,34 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
         copyFrom,
       );
     };
-/** Client page keys that hit one warehouse endpoint; mirrors execution/model.ts. */
-const warehousePageKeys = (
-  kind: 'stockDocuments' | 'stockTransfers' | 'stockCounts',
-): readonly [string, ...string[]] =>
-  kind === 'stockDocuments'
-    ? [
-        'warehouse-inbounds',
-        'warehouse-outbounds',
-        'warehouse-inbounds-detail',
-        'warehouse-outbounds-detail',
-        'warehouse-inbounds-new',
-        'warehouse-outbounds-new',
-        'warehouse-inbounds-edit',
-        'warehouse-outbounds-edit',
-      ]
-    : kind === 'stockTransfers'
-      ? [
-          'warehouse-transfers',
-          'warehouse-transfers-detail',
-          'warehouse-transfers-new',
-          'warehouse-transfers-edit',
-        ]
-      : [
-          'warehouse-counts',
-          'warehouse-counts-detail',
-          'warehouse-counts-new',
-          'warehouse-counts-edit',
-        ];
+    /** Client page keys that hit one warehouse endpoint; mirrors execution/model.ts. */
+    const warehousePageKeys = (
+      kind: 'stockDocuments' | 'stockTransfers' | 'stockCounts',
+    ): readonly [string, ...string[]] =>
+      kind === 'stockDocuments'
+        ? [
+            'warehouse-inbounds',
+            'warehouse-outbounds',
+            'warehouse-inbounds-detail',
+            'warehouse-outbounds-detail',
+            'warehouse-inbounds-new',
+            'warehouse-outbounds-new',
+            'warehouse-inbounds-edit',
+            'warehouse-outbounds-edit',
+          ]
+        : kind === 'stockTransfers'
+          ? [
+              'warehouse-transfers',
+              'warehouse-transfers-detail',
+              'warehouse-transfers-new',
+              'warehouse-transfers-edit',
+            ]
+          : [
+              'warehouse-counts',
+              'warehouse-counts-detail',
+              'warehouse-counts-new',
+              'warehouse-counts-edit',
+            ];
 
     for (const [kind, base, createSchema, updateSchema, actions] of [
       [

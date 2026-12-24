@@ -117,9 +117,7 @@ export function CommandPalette({
 
   const flatMenus = useMemo(
     () =>
-      flattenNav(menuItems, (key) =>
-        t(key as never, { defaultValue: key }),
-      ),
+      flattenNav(menuItems, (key) => t(key as never, { defaultValue: key })),
     [menuItems, t],
   );
 
@@ -250,7 +248,10 @@ export function CommandPalette({
                     ? (i - 1 + combinedEntries.length) % combinedEntries.length
                     : 0,
                 );
-              } else if (e.key === 'Enter' && combinedEntries[safeSelectedIdx]) {
+              } else if (
+                e.key === 'Enter' &&
+                combinedEntries[safeSelectedIdx]
+              ) {
                 e.preventDefault();
                 go(combinedEntries[safeSelectedIdx].to);
               }

@@ -100,13 +100,17 @@ test('field policy saves replay under one request key and reject key reuse', asy
     [...rows].sort((a, b) => a.field.localeCompare(b.field));
   const replay = await admin.fetch('/field-policies', json(payload));
   expect(replay.status).toBe(200);
-  expect(byField((await replay.json()).data.policies)).toEqual(byField(policies));
+  expect(byField((await replay.json()).data.policies)).toEqual(
+    byField(policies),
+  );
 
   const conflict = await admin.fetch(
     '/field-policies',
     json({
       ...payload,
-      policies: [{ resource: 'people.assets', field: 'notes', access: 'write' }],
+      policies: [
+        { resource: 'people.assets', field: 'notes', access: 'write' },
+      ],
     }),
   );
   expect(conflict.status).toBe(409);
@@ -273,11 +277,12 @@ test('purchase requests redact hidden head and line fields and reject hidden wri
     ...['code', 'usage', 'neededOn', 'notes', 'status'].map((field) => ({
       resource: 'purchase.request',
       field,
-      access: field === 'notes'
-        ? 'hidden'
-        : field === 'usage' || field === 'neededOn'
-          ? 'write'
-          : 'visible',
+      access:
+        field === 'notes'
+          ? 'hidden'
+          : field === 'usage' || field === 'neededOn'
+            ? 'write'
+            : 'visible',
     })),
     ...[
       'lineNo',

@@ -2,9 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PageFieldStateEditor } from '../../client/pages/settings/page-field-state-editor.js';
-import type {
-  FieldPermissionResource,
-} from '../../client/components/field-permission-policies.js';
+import type { FieldPermissionResource } from '../../client/components/field-permission-policies.js';
 import {
   stateOfValue,
   valueOfState,
@@ -31,7 +29,10 @@ describe('page field state editor', () => {
     expect(stateOfValue({ visible: true, writable: false })).toBe('readonly');
     expect(stateOfValue({ visible: true, writable: true })).toBe('editable');
     expect(valueOfState('hidden')).toEqual({ visible: false, writable: false });
-    expect(valueOfState('readonly')).toEqual({ visible: true, writable: false });
+    expect(valueOfState('readonly')).toEqual({
+      visible: true,
+      writable: false,
+    });
     expect(valueOfState('editable')).toEqual({ visible: true, writable: true });
   });
 
@@ -88,7 +89,9 @@ describe('page field state editor', () => {
         lockedFields={new Set(['purchase.request.usage'])}
       />,
     );
-    expect(screen.getByText('pageFieldPermission.required')).toBeInTheDocument();
+    expect(
+      screen.getByText('pageFieldPermission.required'),
+    ).toBeInTheDocument();
     expect(buttonsOf('pageFieldPermission.hidden')[1]).toBeDisabled();
   });
 
@@ -119,7 +122,9 @@ describe('page field state editor', () => {
         readOnly
       />,
     );
-    const rows = document.querySelectorAll('[data-slot="page-field-state-row"]');
+    const rows = document.querySelectorAll(
+      '[data-slot="page-field-state-row"]',
+    );
     expect(rows).toHaveLength(2);
     expect(rows[0]!.className).toContain('bg-primarysoft');
     for (const button of screen.getAllByRole('button')) {

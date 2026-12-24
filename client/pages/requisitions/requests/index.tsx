@@ -181,7 +181,15 @@ export default function RequestsPage() {
       updateParams((p) =>
         p.set('page', String(Math.max(1, Math.ceil(total / pageSize)))),
       );
-  }, [listVisible, result.data, result.isPlaceholderData, total, page, pageSize, updateParams]);
+  }, [
+    listVisible,
+    result.data,
+    result.isPlaceholderData,
+    total,
+    page,
+    pageSize,
+    updateParams,
+  ]);
   const newButton = (
     <Button
       nativeButton={false}
@@ -284,7 +292,10 @@ export default function RequestsPage() {
               : requester || recipient || '—';
           return (
             <div className='min-w-0 max-w-[140px]'>
-              <OverflowText text={people} className='block truncate font-medium' />
+              <OverflowText
+                text={people}
+                className='block truncate font-medium'
+              />
               {unit ? (
                 <OverflowText
                   text={unit}
@@ -325,9 +336,9 @@ export default function RequestsPage() {
         cell: ({ row }) => (
           <span className='whitespace-nowrap tabular-nums'>
             {row.original.neededOn
-              ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
-                  i18n.language,
-                )
+              ? new Date(
+                  `${row.original.neededOn}T12:00:00`,
+                ).toLocaleDateString(i18n.language)
               : '—'}
           </span>
         ),

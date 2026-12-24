@@ -37,7 +37,9 @@ const asText = (value: unknown): string =>
  * without letting unrelated sets such as `member` or `materials-reader` defeat
  * price masking for warehouse-only staff.
  */
-function parseGrants(raw: unknown): Array<{ resource?: { type?: string; id?: string } }> {
+function parseGrants(
+  raw: unknown,
+): Array<{ resource?: { type?: string; id?: string } }> {
   let cur = raw;
   for (let i = 0; i < 3; i += 1) {
     if (typeof cur === 'string') {
@@ -79,7 +81,12 @@ function setTouchesFieldResource(
       if (rType === 'settings' && rId === 'finance') return true;
       continue;
     }
-    if (domain && (rId === domain || rId.startsWith(`${domain}.`) || rId.startsWith(`${domain}-`))) {
+    if (
+      domain &&
+      (rId === domain ||
+        rId.startsWith(`${domain}.`) ||
+        rId.startsWith(`${domain}-`))
+    ) {
       return true;
     }
   }
@@ -187,9 +194,7 @@ export async function fieldPoliciesFor(
         .repository('authorizationPermissionSets')
         .findMany({
           filter: (filter) =>
-            filter.or(
-              businessSets.map((key) => filter.string('key').eq(key)),
-            ),
+            filter.or(businessSets.map((key) => filter.string('key').eq(key))),
           limit: businessSets.length,
         })
         .catch(() => [] as Record<string, unknown>[]);
@@ -205,7 +210,9 @@ export async function fieldPoliciesFor(
         const hasUnrestrictedGrantingSet = businessSets.some((setKey) => {
           if (restrictedBySet.get(setKey)?.has(key)) return false;
           const grants = grantsBySet.get(setKey);
-          return Boolean(grants && setTouchesFieldResource(grants, view.resource));
+          return Boolean(
+            grants && setTouchesFieldResource(grants, view.resource),
+          );
         });
         if (hasUnrestrictedGrantingSet) {
           merged.set(key, { ...view, access: 'write' });

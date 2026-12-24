@@ -104,7 +104,11 @@ export default function MaterialDetail({
   const pageFields = usePageFieldVisibility(`${pageId(kind)}-detail`);
   const fieldResource = `materials.${resourceFor(kind)}`;
   const linkedUnavailable = idParam === 'linkedSkuId' && !read.can;
-  const record = useMaterialRecord(kind, read.isPending || linkedUnavailable ? undefined : id, catalog),
+  const record = useMaterialRecord(
+      kind,
+      read.isPending || linkedUnavailable ? undefined : id,
+      catalog,
+    ),
     row = record.data?.data,
     options = useMaterialOptions(kind, '', referenceIds(row ?? {}), read.can);
   const publicDetail = useMaterialRecord(
@@ -135,304 +139,310 @@ export default function MaterialDetail({
       </Button>
     ) : null;
   const extra = catalog ? row : publicDetail.data?.data;
-  const content = linkedUnavailable && !read.isPending ? (
-    <p>{t('materials.http403')}</p>
-  ) : record.isError ? (
-    <ErrorNotice error={record.error} retry={() => void record.refetch()} />
-  ) : !row ? (
-    <Loading variant='detail' />
-  ) : (
-    <div className='flex flex-col gap-6'>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('materials.basic')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className='grid gap-x-8 gap-y-3 sm:grid-cols-2'>
-            {['name', 'code', ...fields[kind].map((v) => v.key), 'notes']
-              .filter(
-                (key) =>
-                  (!catalog || ['name', 'code', 'managementMode'].includes(key)) &&
-                  (['name', 'code'].includes(key) ||
-                    pageFields.visible(fieldResource, key)),
-              )
-              .map((key) => (
-                <div
-                  key={key}
-                  className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2 ${
-                    key === 'notes' ? 'sm:col-span-2' : ''
-                  }`}
-                >
-                  <dt className='text-sm text-muted-foreground'>
-                    {t(`materials.fields.${key}`)}
-                  </dt>
-                  <dd>
-                    <LongText>{display(key, row[key])}</LongText>
-                  </dd>
-                </div>
-              ))}
-            <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
-              <dt className='text-sm text-muted-foreground'>
-                {t('materials.fields.status')}
-              </dt>
-              <dd>
-                <StatusBadge
-                  tone={
-                    ['active', 'resolved'].includes(row.status)
-                      ? 'success'
-                      : row.status === 'pending'
-                        ? 'warning'
-                        : 'neutral'
-                  }
-                >
-                  {t(`materials.states.${row.status}`)}
-                </StatusBadge>
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
-      {kind === 'skus' ? (
+  const content =
+    linkedUnavailable && !read.isPending ? (
+      <p>{t('materials.http403')}</p>
+    ) : record.isError ? (
+      <ErrorNotice error={record.error} retry={() => void record.refetch()} />
+    ) : !row ? (
+      <Loading variant='detail' />
+    ) : (
+      <div className='flex flex-col gap-6'>
         <Card>
           <CardHeader>
-            <CardTitle>{t('materials.attributes')}</CardTitle>
+            <CardTitle>{t('materials.basic')}</CardTitle>
           </CardHeader>
           <CardContent>
             <dl className='grid gap-x-8 gap-y-3 sm:grid-cols-2'>
-              {Object.entries(
-                (row.attributeValues ?? {}) as Record<string, string>,
-              ).map(([key, value]) => {
-                const name = options.data?.data.names?.rows.find(
-                  (v) => v.id === row.materialNameId,
-                );
-                const template = options.data?.data.templates?.rows.find(
-                  (v) => v.id === name?.templateId,
-                );
-                const publicLabel = (
-                  extra?.attributeLabels as
-                    Record<string, { title: string; unit: string }> | undefined
-                )?.[key];
-                const attr = ((template?.fields ?? []) as Attribute[]).find(
-                  (v) => v.key === key,
-                );
-                return (
+              {['name', 'code', ...fields[kind].map((v) => v.key), 'notes']
+                .filter(
+                  (key) =>
+                    (!catalog ||
+                      ['name', 'code', 'managementMode'].includes(key)) &&
+                    (['name', 'code'].includes(key) ||
+                      pageFields.visible(fieldResource, key)),
+                )
+                .map((key) => (
                   <div
                     key={key}
-                    className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'
+                    className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2 ${
+                      key === 'notes' ? 'sm:col-span-2' : ''
+                    }`}
                   >
                     <dt className='text-sm text-muted-foreground'>
-                      {attr?.title ?? publicLabel?.title ?? key}
-                      {attr?.unit || publicLabel?.unit
-                        ? ` (${attr?.unit ?? publicLabel?.unit})`
-                        : ''}
+                      {t(`materials.fields.${key}`)}
                     </dt>
-                    <dd>{value || '—'}</dd>
+                    <dd>
+                      <LongText>{display(key, row[key])}</LongText>
+                    </dd>
                   </div>
-                );
-              })}
-            </dl>
-            {Object.keys(row.attributeValues ?? {}).length === 0 ? (
-              <p className='text-sm text-muted-foreground'>
-                {t('materials.noAttributes')}
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-      {kind === 'templates' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('materials.templateFields')}</CardTitle>
-          </CardHeader>
-          <CardContent className='flex flex-col gap-4'>
-            {(row.fields as Attribute[]).map((attr) => (
-              <div key={attr.key} className='rounded-lg border p-4'>
-                <p className='font-medium'>
-                  {attr.title} · {attr.key}
-                </p>
-                <p className='text-sm text-muted-foreground'>
-                  {t(`materials.enums.${attr.type}`)}
-                  {attr.unit ? ` · ${attr.unit}` : ''} ·{' '}
-                  {t(
-                    attr.required
-                      ? 'materials.attribute.required'
-                      : 'materials.optional',
-                  )}
-                  {attr.identity
-                    ? ` · ${t('materials.attribute.identity')}`
-                    : ''}
-                </p>
-                {attr.options?.length ? (
-                  <p>{attr.options.join(' / ')}</p>
-                ) : null}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
-      {extra ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('materials.catalogRelations')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className='grid gap-x-8 gap-y-3 sm:grid-cols-2'>
+                ))}
               <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
                 <dt className='text-sm text-muted-foreground'>
-                  {t('materials.baseUnitLabel')}
+                  {t('materials.fields.status')}
                 </dt>
-                <dd>{text(extra.baseUnitName) || '—'}</dd>
-              </div>
-              {((extra.packages ?? []) as Row[]).length ? (
-                <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
-                  <dt className='text-sm text-muted-foreground'>
-                    {t('materials.packagesLabel')}
-                  </dt>
-                  <dd className='flex flex-col gap-1'>
-                    {((extra.packages ?? []) as Row[]).map((v) => (
-                      <span key={v.id}>
-                        {v.name} · {text(v.denominator)} : {text(v.numerator)}
-                        {v.conversionMode === 'reference'
-                          ? ` · ${t('materials.referenceConversion')} ±${text(v.variancePercent)}%`
-                          : ''}
-                      </span>
-                    ))}
-                  </dd>
-                </div>
-              ) : null}
-              {((extra.aliases ?? []) as Row[]).length ? (
-                <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
-                  <dt className='text-sm text-muted-foreground'>
-                    {t('materials.aliasesLabel')}
-                  </dt>
-                  <dd className='flex flex-wrap gap-1'>
-                    {((extra.aliases ?? []) as Row[]).map((v) => (
-                      <span
-                        key={v.id}
-                        className='rounded-md border border-border px-1.5 py-0.5 text-xs'
-                      >
-                        {v.name}
-                      </span>
-                    ))}
-                  </dd>
-                </div>
-              ) : null}
-              {((extra.tags ?? []) as Row[]).length ? (
-                <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
-                  <dt className='text-sm text-muted-foreground'>
-                    {t('materials.tagsLabel')}
-                  </dt>
-                  <dd className='flex flex-wrap gap-1'>
-                    {((extra.tags ?? []) as Row[]).map((v) => (
-                      <span
-                        key={v.id}
-                        className='rounded-md border border-border px-1.5 py-0.5 text-xs'
-                      >
-                        {v.name}
-                        {v.inherited ? ` · ${t('materials.inherited')}` : ''}
-                      </span>
-                    ))}
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-            {extra.relationsTruncated ? (
-              <p className='text-sm text-muted-foreground'>
-                {t('materials.relationCap')}
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-      {kind === 'requests' &&
-      Array.isArray(row.linkedSkus) &&
-      row.linkedSkus.length ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('materials.linkedSkus')}</CardTitle>
-          </CardHeader>
-          <CardContent className='flex flex-col gap-3'>
-            {(row.linkedSkus as Row[]).map((sku) => (
-              <div
-                key={`${sku.id}-${text(sku.relation)}`}
-                className='flex flex-wrap items-center justify-between gap-2'
-              >
-                <span>
-                  {sku.name} · {sku.code} ·{' '}
-                  {t(`materials.states.${sku.status}`)} ·{' '}
-                  {t(`materials.relations.${text(sku.relation)}`)}
-                </span>
-                {!mobile && skuRead.can ? (
-                  <Button
-                    variant='outline'
-                    nativeButton={false}
-                    render={<Link to={link(`skus/${sku.id}`)} />}
+                <dd>
+                  <StatusBadge
+                    tone={
+                      ['active', 'resolved'].includes(row.status)
+                        ? 'success'
+                        : row.status === 'pending'
+                          ? 'warning'
+                          : 'neutral'
+                    }
                   >
-                    {t('materials.view')}
-                  </Button>
-                ) : null}
+                    {t(`materials.states.${row.status}`)}
+                  </StatusBadge>
+                </dd>
               </div>
-            ))}
+            </dl>
           </CardContent>
         </Card>
-      ) : null}
-      {kind === 'requests' && Boolean(row.sourceLinked) && (
-        <GovernanceTaskSource taskId={row.id} />
-      )}
-      {!catalog ? <WorkflowActions kind={kind} row={row} /> : null}
-      {kind === 'requests' && row.status === 'pending' && newSku.can && !mobile ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('materials.requestHandling')}</CardTitle>
-          </CardHeader>
-          <CardContent className='flex flex-col gap-3'>
-            <p className='text-sm text-muted-foreground'>
-              {t('materials.requestHandlingHelp')}
-            </p>
-            <Button
-              nativeButton={false}
-              variant='outline'
-              render={<Link to={link('newSku')} />}
-            >
-              {t('materials.newSkuFromRequest')}
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-      {!catalog ? (
-        historyRead.can ? (
-          <MaterialRecordHistory
-            kind={kind}
-            recordId={row.id}
-            options={options.data?.data}
-          />
-        ) : row.workflow?.history.length ? (
+        {kind === 'skus' ? (
           <Card>
             <CardHeader>
-              <CardTitle>{t('materials.recordHistory')}</CardTitle>
+              <CardTitle>{t('materials.attributes')}</CardTitle>
             </CardHeader>
-            <CardContent className='flex flex-col gap-3'>
-              {[...row.workflow.history].reverse().map((entry) => (
-                <div key={entry.id} className='border-b pb-3 last:border-0'>
-                  <p>
-                    {t(`materials.transitions.${entry.transition}`, {
-                      defaultValue: t('materials.updated'),
-                    })}
+            <CardContent>
+              <dl className='grid gap-x-8 gap-y-3 sm:grid-cols-2'>
+                {Object.entries(
+                  (row.attributeValues ?? {}) as Record<string, string>,
+                ).map(([key, value]) => {
+                  const name = options.data?.data.names?.rows.find(
+                    (v) => v.id === row.materialNameId,
+                  );
+                  const template = options.data?.data.templates?.rows.find(
+                    (v) => v.id === name?.templateId,
+                  );
+                  const publicLabel = (
+                    extra?.attributeLabels as
+                      | Record<string, { title: string; unit: string }>
+                      | undefined
+                  )?.[key];
+                  const attr = ((template?.fields ?? []) as Attribute[]).find(
+                    (v) => v.key === key,
+                  );
+                  return (
+                    <div
+                      key={key}
+                      className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'
+                    >
+                      <dt className='text-sm text-muted-foreground'>
+                        {attr?.title ?? publicLabel?.title ?? key}
+                        {attr?.unit || publicLabel?.unit
+                          ? ` (${attr?.unit ?? publicLabel?.unit})`
+                          : ''}
+                      </dt>
+                      <dd>{value || '—'}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+              {Object.keys(row.attributeValues ?? {}).length === 0 ? (
+                <p className='text-sm text-muted-foreground'>
+                  {t('materials.noAttributes')}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+        {kind === 'templates' ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('materials.templateFields')}</CardTitle>
+            </CardHeader>
+            <CardContent className='flex flex-col gap-4'>
+              {(row.fields as Attribute[]).map((attr) => (
+                <div key={attr.key} className='rounded-lg border p-4'>
+                  <p className='font-medium'>
+                    {attr.title} · {attr.key}
                   </p>
                   <p className='text-sm text-muted-foreground'>
-                    {entry.at
-                      ? new Date(entry.at).toLocaleString(i18n.language)
+                    {t(`materials.enums.${attr.type}`)}
+                    {attr.unit ? ` · ${attr.unit}` : ''} ·{' '}
+                    {t(
+                      attr.required
+                        ? 'materials.attribute.required'
+                        : 'materials.optional',
+                    )}
+                    {attr.identity
+                      ? ` · ${t('materials.attribute.identity')}`
                       : ''}
                   </p>
-                  <LongText>{sourceReason(entry.input?.reason)}</LongText>
+                  {attr.options?.length ? (
+                    <p>{attr.options.join(' / ')}</p>
+                  ) : null}
                 </div>
               ))}
             </CardContent>
           </Card>
-        ) : null
-      ) : null}
-    </div>
-  );
+        ) : null}
+        {extra ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('materials.catalogRelations')}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className='grid gap-x-8 gap-y-3 sm:grid-cols-2'>
+                <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
+                  <dt className='text-sm text-muted-foreground'>
+                    {t('materials.baseUnitLabel')}
+                  </dt>
+                  <dd>{text(extra.baseUnitName) || '—'}</dd>
+                </div>
+                {((extra.packages ?? []) as Row[]).length ? (
+                  <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
+                    <dt className='text-sm text-muted-foreground'>
+                      {t('materials.packagesLabel')}
+                    </dt>
+                    <dd className='flex flex-col gap-1'>
+                      {((extra.packages ?? []) as Row[]).map((v) => (
+                        <span key={v.id}>
+                          {v.name} · {text(v.denominator)} : {text(v.numerator)}
+                          {v.conversionMode === 'reference'
+                            ? ` · ${t('materials.referenceConversion')} ±${text(v.variancePercent)}%`
+                            : ''}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                ) : null}
+                {((extra.aliases ?? []) as Row[]).length ? (
+                  <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
+                    <dt className='text-sm text-muted-foreground'>
+                      {t('materials.aliasesLabel')}
+                    </dt>
+                    <dd className='flex flex-wrap gap-1'>
+                      {((extra.aliases ?? []) as Row[]).map((v) => (
+                        <span
+                          key={v.id}
+                          className='rounded-md border border-border px-1.5 py-0.5 text-xs'
+                        >
+                          {v.name}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                ) : null}
+                {((extra.tags ?? []) as Row[]).length ? (
+                  <div className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'>
+                    <dt className='text-sm text-muted-foreground'>
+                      {t('materials.tagsLabel')}
+                    </dt>
+                    <dd className='flex flex-wrap gap-1'>
+                      {((extra.tags ?? []) as Row[]).map((v) => (
+                        <span
+                          key={v.id}
+                          className='rounded-md border border-border px-1.5 py-0.5 text-xs'
+                        >
+                          {v.name}
+                          {v.inherited ? ` · ${t('materials.inherited')}` : ''}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {extra.relationsTruncated ? (
+                <p className='text-sm text-muted-foreground'>
+                  {t('materials.relationCap')}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+        {kind === 'requests' &&
+        Array.isArray(row.linkedSkus) &&
+        row.linkedSkus.length ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('materials.linkedSkus')}</CardTitle>
+            </CardHeader>
+            <CardContent className='flex flex-col gap-3'>
+              {(row.linkedSkus as Row[]).map((sku) => (
+                <div
+                  key={`${sku.id}-${text(sku.relation)}`}
+                  className='flex flex-wrap items-center justify-between gap-2'
+                >
+                  <span>
+                    {sku.name} · {sku.code} ·{' '}
+                    {t(`materials.states.${sku.status}`)} ·{' '}
+                    {t(`materials.relations.${text(sku.relation)}`)}
+                  </span>
+                  {!mobile && skuRead.can ? (
+                    <Button
+                      variant='outline'
+                      nativeButton={false}
+                      render={<Link to={link(`skus/${sku.id}`)} />}
+                    >
+                      {t('materials.view')}
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        ) : null}
+        {kind === 'requests' && Boolean(row.sourceLinked) && (
+          <GovernanceTaskSource taskId={row.id} />
+        )}
+        {!catalog ? <WorkflowActions kind={kind} row={row} /> : null}
+        {kind === 'requests' &&
+        row.status === 'pending' &&
+        newSku.can &&
+        !mobile ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('materials.requestHandling')}</CardTitle>
+            </CardHeader>
+            <CardContent className='flex flex-col gap-3'>
+              <p className='text-sm text-muted-foreground'>
+                {t('materials.requestHandlingHelp')}
+              </p>
+              <Button
+                nativeButton={false}
+                variant='outline'
+                render={<Link to={link('newSku')} />}
+              >
+                {t('materials.newSkuFromRequest')}
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+        {!catalog ? (
+          historyRead.can ? (
+            <MaterialRecordHistory
+              kind={kind}
+              recordId={row.id}
+              options={options.data?.data}
+            />
+          ) : row.workflow?.history.length ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('materials.recordHistory')}</CardTitle>
+              </CardHeader>
+              <CardContent className='flex flex-col gap-3'>
+                {[...row.workflow.history].reverse().map((entry) => (
+                  <div key={entry.id} className='border-b pb-3 last:border-0'>
+                    <p>
+                      {t(`materials.transitions.${entry.transition}`, {
+                        defaultValue: t('materials.updated'),
+                      })}
+                    </p>
+                    <p className='text-sm text-muted-foreground'>
+                      {entry.at
+                        ? new Date(entry.at).toLocaleString(i18n.language)
+                        : ''}
+                    </p>
+                    <LongText>{sourceReason(entry.input?.reason)}</LongText>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null
+        ) : null}
+      </div>
+    );
   return full ? (
     <RouteChildPage>
       <PageContainer>
@@ -442,31 +452,33 @@ export default function MaterialDetail({
           actions={
             <>
               {edit}
-              {!linkedUnavailable && <Refresh
-                busy={
-                  record.isFetching ||
-                  options.isFetching ||
-                  governanceBusy > 0 ||
-                  publicDetail.isFetching
-                }
-                onClick={() => {
-                  void cache.invalidateQueries({
-                    queryKey: ['material-source', id],
-                  });
-                  void cache.invalidateQueries({
-                    queryKey: ['material-record-history', id],
-                  });
-                  void cache.invalidateQueries({
-                    predicate: (query) =>
-                      query.queryKey[1] === 'attachment-metadata' &&
-                      query.queryKey[3] === id,
-                  });
-                  if (!read.isPending) void record.refetch();
-                  if (read.can) void options.refetch();
-                  if (kind === 'skus' && row?.status === 'active' && !catalog)
-                    void publicDetail.refetch();
-                }}
-              />}
+              {!linkedUnavailable && (
+                <Refresh
+                  busy={
+                    record.isFetching ||
+                    options.isFetching ||
+                    governanceBusy > 0 ||
+                    publicDetail.isFetching
+                  }
+                  onClick={() => {
+                    void cache.invalidateQueries({
+                      queryKey: ['material-source', id],
+                    });
+                    void cache.invalidateQueries({
+                      queryKey: ['material-record-history', id],
+                    });
+                    void cache.invalidateQueries({
+                      predicate: (query) =>
+                        query.queryKey[1] === 'attachment-metadata' &&
+                        query.queryKey[3] === id,
+                    });
+                    if (!read.isPending) void record.refetch();
+                    if (read.can) void options.refetch();
+                    if (kind === 'skus' && row?.status === 'active' && !catalog)
+                      void publicDetail.refetch();
+                  }}
+                />
+              )}
             </>
           }
         />

@@ -3,11 +3,7 @@ import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 import { randomUUID } from 'node:crypto';
 
 export type FinanceAuditEntityType =
-  | 'weighbill'
-  | 'payable'
-  | 'period'
-  | 'sales_payment'
-  | 'shift_report';
+  'weighbill' | 'payable' | 'period' | 'sales_payment' | 'shift_report';
 
 export type FinanceAuditAction =
   | 'attendance_backfill'
@@ -31,7 +27,10 @@ export const accountingPeriodPattern = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 export function periodOfDate(isoDate: string): string {
   const trimmed = isoDate.trim();
   const period = trimmed.slice(0, 7);
-  if (!accountingPeriodPattern.test(period) || (trimmed.length > 7 && trimmed[7] !== '-')) {
+  if (
+    !accountingPeriodPattern.test(period) ||
+    (trimmed.length > 7 && trimmed[7] !== '-')
+  ) {
     throw new ApiError({
       status: 'INVALID_ARGUMENT',
       domain: 'finance',
@@ -117,7 +116,10 @@ export async function recordFinanceAudit(
     // Do not break minimal legacy test harnesses lacking the audit collection,
     // while keeping real database errors observable.
     const message = err instanceof Error ? err.message : String(err);
-    if (!message.includes('finAuditLogs') && !message.includes('no such table')) {
+    if (
+      !message.includes('finAuditLogs') &&
+      !message.includes('no such table')
+    ) {
       console.warn('[finance-audit] failed to persist audit record:', message);
     }
   }

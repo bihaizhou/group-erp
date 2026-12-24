@@ -65,9 +65,7 @@ export async function approvedTradeLine(
       'denominatorSnapshot',
       'conversionModeSnapshot',
       'variancePercentSnapshot',
-    ].some(
-      (field) => (current[field] ?? null) !== (approved[field] ?? null),
-    )
+    ].some((field) => (current[field] ?? null) !== (approved[field] ?? null))
   )
     return fail('STOCK_SOURCE_CHANGED');
   return { head, line, frozen };

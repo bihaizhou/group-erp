@@ -114,7 +114,8 @@ export function PageFieldStateEditor({
           const current = stateOfValue(value);
           const locked = lockedFields?.has(key) ?? false;
           const neverWritable = neverWritableFields?.has(key) ?? false;
-          const modified = modifiedOf?.(resource.resource, field.field) ?? false;
+          const modified =
+            modifiedOf?.(resource.resource, field.field) ?? false;
           const hiddenDisabled = readOnly || locked;
           const readonlyDisabled =
             readOnly || (readonlyForbiddenFields?.has(key) ?? false);

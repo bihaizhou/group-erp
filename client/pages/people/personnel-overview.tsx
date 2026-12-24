@@ -72,8 +72,9 @@ function ProjectFilter({ kind }: { kind: Kind }) {
         }}
         items={[
           { value: '', label: t('people.allCompanies') },
-          ...(options.data?.data.orgSubjects?.rows ?? []).map(v => ({
-            value: v.id, label: v.name,
+          ...(options.data?.data.orgSubjects?.rows ?? []).map((v) => ({
+            value: v.id,
+            label: v.name,
           })),
         ]}
       />
@@ -106,10 +107,20 @@ export default function PersonnelOverviewPage() {
   const scope: Record<string, string> = subjectId ? { subjectId } : {};
   const detail = (path: string) =>
     subjectId
-      ? path + (path.includes('?') ? '&' : '?') + 'subjectId=' + encodeURIComponent(subjectId)
+      ? path +
+        (path.includes('?') ? '&' : '?') +
+        'subjectId=' +
+        encodeURIComponent(subjectId)
       : path;
-  const filterKind = employees.can ? 'employees' : employments.can ? 'employments'
-    : assignments.can ? 'assignments' : changes.can ? 'changes' : null;
+  const filterKind = employees.can
+    ? 'employees'
+    : employments.can
+      ? 'employments'
+      : assignments.can
+        ? 'assignments'
+        : changes.can
+          ? 'changes'
+          : null;
 
   const activeEmployees = useDashboardCount(
     'people',

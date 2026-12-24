@@ -112,11 +112,7 @@ export function DateRangePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button
-            type='button'
-            variant='outline'
-            aria-label={rangeLabel}
-          />
+          <Button type='button' variant='outline' aria-label={rangeLabel} />
         }
       >
         <CalendarIcon />

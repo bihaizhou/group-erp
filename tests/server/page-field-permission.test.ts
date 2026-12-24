@@ -40,9 +40,24 @@ test('page rows store three states and re-derive resource policies', async ({
       pageKey: 'procurement-requests',
       mode: 'override',
       fields: [
-        { resource: 'purchase.request', field: 'code', visible: true, writable: false },
-        { resource: 'purchase.request', field: 'usage', visible: true, writable: true },
-        { resource: 'purchase.request', field: 'notes', visible: false, writable: false },
+        {
+          resource: 'purchase.request',
+          field: 'code',
+          visible: true,
+          writable: false,
+        },
+        {
+          resource: 'purchase.request',
+          field: 'usage',
+          visible: true,
+          writable: true,
+        },
+        {
+          resource: 'purchase.request',
+          field: 'notes',
+          visible: false,
+          writable: false,
+        },
       ],
     },
     'PUT',
@@ -86,7 +101,9 @@ test('page rows store three states and re-derive resource policies', async ({
   // visible, writable becomes write, hidden gets no row. The set had no
   // explicit policies, so it keeps the legacy default: pages without rows
   // stay fully available instead of silently turning hidden.
-  const policies = await f.admin.fetch(`/field-policies?permissionSetKey=${key}`);
+  const policies = await f.admin.fetch(
+    `/field-policies?permissionSetKey=${key}`,
+  );
   expect(policies.status).toBe(200);
   const policyBody = await policies.json();
   expect(policyBody.data.legacyDefault).toBe(true);
@@ -335,9 +352,21 @@ test('merges the list and detail edit entries into one page', async ({
   expect(config.configured).toBe(true);
   expect(config.fields).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ field: 'code', visible: true, writable: false }),
-      expect.objectContaining({ field: 'usage', visible: true, writable: false }),
-      expect.objectContaining({ field: 'notes', visible: false, writable: false }),
+      expect.objectContaining({
+        field: 'code',
+        visible: true,
+        writable: false,
+      }),
+      expect.objectContaining({
+        field: 'usage',
+        visible: true,
+        writable: false,
+      }),
+      expect.objectContaining({
+        field: 'notes',
+        visible: false,
+        writable: false,
+      }),
     ]),
   );
 

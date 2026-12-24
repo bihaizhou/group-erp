@@ -474,7 +474,9 @@ export class HseService {
       'status',
     ]);
     const scopeWhere = (col: string) =>
-      company ? { sql: `WHERE ${col} = ?`, bindings: [company] } : { sql: '', bindings: [] };
+      company
+        ? { sql: `WHERE ${col} = ?`, bindings: [company] }
+        : { sql: '', bindings: [] };
     const incW = scopeWhere(incTbl.cols.subjectId);
     const hazW = scopeWhere(hazTbl.cols.subjectId);
     const certW = scopeWhere(certTbl.cols.subjectId);
@@ -533,11 +535,12 @@ export class HseService {
               f.string('status').eq(s),
             ),
           );
-          return company
-            ? f.and([f.string('subjectId').eq(company), st])
-            : st;
+          return company ? f.and([f.string('subjectId').eq(company), st]) : st;
         },
-        sort: (sort) => [sort.field('occurredAt').desc(), sort.field('id').asc()],
+        sort: (sort) => [
+          sort.field('occurredAt').desc(),
+          sort.field('id').asc(),
+        ],
         limit: 5,
       }),
       this.database.repository('hseHazards').findMany({
@@ -547,9 +550,7 @@ export class HseService {
               f.string('status').eq(s),
             ),
           );
-          return company
-            ? f.and([f.string('subjectId').eq(company), st])
-            : st;
+          return company ? f.and([f.string('subjectId').eq(company), st]) : st;
         },
         sort: (sort) => [
           sort.field('discoveredAt').desc(),
@@ -1554,7 +1555,8 @@ export class HseService {
     );
     if (!subjectId) throw new HseError('HSE_INVALID', 'SUBJECT_REQUIRED');
     await this.assertUnit(subjectId, input.unitId);
-    if (input.inspectorId) await this.assertPerson(subjectId, input.inspectorId);
+    if (input.inspectorId)
+      await this.assertPerson(subjectId, input.inspectorId);
     const now = new Date().toISOString();
     const record = await this.database.repository('hseInspections').createOne({
       values: {

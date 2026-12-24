@@ -184,10 +184,14 @@ export const inventoryRoutes: AppApiRouteContribution<Application> =
       apiValidator('query', inventoryQuery),
       async (c) => {
         const result = await service.list(c.req.valid('query'), p(c));
-        const policies = await pageFieldPoliciesFor(db, {
-          type: 'user',
-          id: actor(c).id,
-        }, 'warehouse-inventory');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          {
+            type: 'user',
+            id: actor(c).id,
+          },
+          'warehouse-inventory',
+        );
         return c.json({
           ...result,
           data: redactRows(

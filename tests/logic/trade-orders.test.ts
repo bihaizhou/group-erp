@@ -250,7 +250,9 @@ test('approved purchase demand splits into bounded orders; frozen independent re
   order = await f.orderFire(base, order, 'submit');
   const recovery = await f.admin.fetch(`${base}/${order.id}/capabilities`);
   expect((await recovery.json()).data.actions.reassign).toMatchObject({
-    visible: true, enabled: false, reason: 'STOCK_REVIEWERS_STILL_AVAILABLE',
+    visible: true,
+    enabled: false,
+    reason: 'STOCK_REVIEWERS_STILL_AVAILABLE',
   });
   const self = await send(
     f.applicant.session,
@@ -365,7 +367,11 @@ test('active allocations block request cancellation through revision and resubmi
   testApp,
   database,
 }) => {
-  const { f, demand: approved, content } = await requestOrder(testApp, database);
+  const {
+    f,
+    demand: approved,
+    content,
+  } = await requestOrder(testApp, database);
   let demand = approved;
   const base = '/procurement/orders';
   const order = await f.create(base, { content, requestKey: randomUUID() });

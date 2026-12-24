@@ -65,7 +65,9 @@ test('registers fixed assets and tracks custodian assignment, return and disposa
   });
   const options = (await (await admin.fetch('/assets/options')).json()).data;
   expect(
-    options.employees.find((employee: { id: string }) => employee.id === employeeId),
+    options.employees.find(
+      (employee: { id: string }) => employee.id === employeeId,
+    ),
   ).toMatchObject({
     code: expect.any(String),
     name: 'Asset custodian',
@@ -307,7 +309,10 @@ test('registers fixed assets and tracks custodian assignment, return and disposa
   });
   const settingsActions = (
     systemAdminSet?.grants as
-      | { resource?: { type?: string; id?: string }; actions?: { action?: string }[] }[]
+      | {
+          resource?: { type?: string; id?: string };
+          actions?: { action?: string }[];
+        }[]
       | undefined
   )?.find(
     (grant) =>
@@ -321,8 +326,7 @@ test('registers fixed assets and tracks custodian assignment, return and disposa
   });
   expect(
     (approverSet?.grants as { actions?: { action?: string }[] }[]).some(
-      (grant) =>
-        grant.actions?.some((action) => action.action === 'approve'),
+      (grant) => grant.actions?.some((action) => action.action === 'approve'),
     ),
   ).toBe(true);
 
@@ -340,14 +344,10 @@ test('registers fixed assets and tracks custodian assignment, return and disposa
 
   const pendingScrap = (
     await (
-      await sendAs(
-        supervisor.client,
-        `/assets/${asset.id}/scrap/request`,
-        {
-          version: edited.version,
-          reason: 'Board failure',
-        },
-      )
+      await sendAs(supervisor.client, `/assets/${asset.id}/scrap/request`, {
+        version: edited.version,
+        reason: 'Board failure',
+      })
     ).json()
   ).data;
   expect(pendingScrap).toMatchObject({

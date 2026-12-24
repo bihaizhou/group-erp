@@ -27,7 +27,9 @@ export interface ImWebhookConfig {
   secret?: string;
 }
 
-const ALLOWED_WEBHOOK_HOSTS: Readonly<Record<ImWebhookProvider, readonly string[]>> = {
+const ALLOWED_WEBHOOK_HOSTS: Readonly<
+  Record<ImWebhookProvider, readonly string[]>
+> = {
   dingtalk: ['oapi.dingtalk.com'],
   wecom: ['qyapi.weixin.qq.com'],
 };
@@ -139,7 +141,9 @@ export function buildImWebhookPayload(
 export function resolveImWebhookConfig(): ImWebhookConfig | null {
   const url = process.env.IM_WEBHOOK_URL?.trim();
   if (!url) return null;
-  const rawProvider = (process.env.IM_WEBHOOK_PROVIDER ?? '').trim().toLowerCase();
+  const rawProvider = (process.env.IM_WEBHOOK_PROVIDER ?? '')
+    .trim()
+    .toLowerCase();
   const provider: ImWebhookProvider =
     rawProvider === 'dingtalk' || url.includes('oapi.dingtalk.com')
       ? 'dingtalk'

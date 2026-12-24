@@ -222,7 +222,10 @@ export default function OperationsTargetsPage() {
             </label>
             <Button
               disabled={
-                !access.canManage || !subjectId || !value.trim() || save.isPending
+                !access.canManage ||
+                !subjectId ||
+                !value.trim() ||
+                save.isPending
               }
               onClick={() => save.mutate()}
             >
@@ -276,10 +279,7 @@ export default function OperationsTargetsPage() {
                     <CardDescription className='font-medium text-foreground'>
                       {t(`operations.metric_${item.metric}`)}
                     </CardDescription>
-                    <StatusBadge
-                      tone={targetStatusTone(item.status)}
-                      size='sm'
-                    >
+                    <StatusBadge tone={targetStatusTone(item.status)} size='sm'>
                       {t(`operations.targetStatus_${item.status}`)}
                     </StatusBadge>
                   </div>
@@ -323,106 +323,109 @@ export default function OperationsTargetsPage() {
         </div>
       ) : null}
       <div className='overflow-hidden rounded-lg border bg-card'>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t('operations.metric')}</TableHead>
-            <TableHead>{t('operations.targetValue')}</TableHead>
-            {showField('actualValue') ? (
-              <TableHead>{t('operations.actualValue')}</TableHead>
-            ) : null}
-            {showField('achievementPct') ? (
-              <TableHead>{t('operations.achievement')}</TableHead>
-            ) : null}
-            {showField('progressPct') ? (
-              <TableHead>{t('operations.progress')}</TableHead>
-            ) : null}
-            {showField('varianceValue') ? (
-              <TableHead>{t('operations.variance')}</TableHead>
-            ) : null}
-            {showField('status') ? (
-              <TableHead>{t('operations.status')}</TableHead>
-            ) : null}
-            {showField('updatedAt') ? (
-              <TableHead>{t('operations.updatedAt')}</TableHead>
-            ) : null}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(targets.data?.data.items ?? []).map((target) => (
-            <TableRow key={target.id}>
-              <TableCell>{t(`operations.metric_${target.metric}`)}</TableCell>
-              <TableCell>{target.targetValue}</TableCell>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('operations.metric')}</TableHead>
+              <TableHead>{t('operations.targetValue')}</TableHead>
               {showField('actualValue') ? (
-                <TableCell>{target.actualValue ?? '—'}</TableCell>
+                <TableHead>{t('operations.actualValue')}</TableHead>
               ) : null}
               {showField('achievementPct') ? (
-                <TableCell>
-                  {target.achievementPct === null ? (
-                    '—'
-                  ) : (
-                    <div className='flex min-w-28 items-center gap-2'>
-                      <div className='relative h-2 flex-1 overflow-hidden rounded-full bg-muted'>
-                        <div
-                          className={`h-full rounded-full ${
-                            target.status === 'achieved'
-                              ? 'bg-emerald-500'
-                              : target.status === 'behind'
-                                ? 'bg-amber-500'
-                                : 'bg-primary'
-                          }`}
-                          style={{
-                            width: `${Math.max(0, Math.min(100, Number(target.achievementPct) || 0))}%`,
-                          }}
-                        />
-                        <div
-                          className='absolute top-0 bottom-0 w-0.5 bg-foreground/70'
-                          style={{
-                            left: `${Math.max(0, Math.min(100, Number(target.progressPct) || 0))}%`,
-                          }}
-                        />
-                      </div>
-                      <span className='w-11 text-right text-xs tabular-nums'>
-                        {target.achievementPct}%
-                      </span>
-                    </div>
-                  )}
-                </TableCell>
+                <TableHead>{t('operations.achievement')}</TableHead>
               ) : null}
               {showField('progressPct') ? (
-                <TableCell>{`${target.progressPct}%`}</TableCell>
+                <TableHead>{t('operations.progress')}</TableHead>
               ) : null}
               {showField('varianceValue') ? (
-                <TableCell>{target.varianceValue ?? '—'}</TableCell>
+                <TableHead>{t('operations.variance')}</TableHead>
               ) : null}
               {showField('status') ? (
-                <TableCell>
-                  <StatusBadge tone={targetStatusTone(target.status)} size='sm'>
-                    {t(`operations.targetStatus_${target.status}`)}
-                  </StatusBadge>
-                </TableCell>
+                <TableHead>{t('operations.status')}</TableHead>
               ) : null}
               {showField('updatedAt') ? (
-                <TableCell>
-                  {target.updatedAt
-                    ? new Date(target.updatedAt).toLocaleString(i18n.language)
-                    : '—'}
-                </TableCell>
+                <TableHead>{t('operations.updatedAt')}</TableHead>
               ) : null}
             </TableRow>
-          ))}
-          {targets.data?.data.items.length === 0 ? (
-            <TableRow>
-              <TableCell
-                colSpan={columnCount}
-                className='py-8 text-center text-sm text-muted-foreground'
-              >
-                {t('operations.noTargets')}
-              </TableCell>
-            </TableRow>
-          ) : null}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {(targets.data?.data.items ?? []).map((target) => (
+              <TableRow key={target.id}>
+                <TableCell>{t(`operations.metric_${target.metric}`)}</TableCell>
+                <TableCell>{target.targetValue}</TableCell>
+                {showField('actualValue') ? (
+                  <TableCell>{target.actualValue ?? '—'}</TableCell>
+                ) : null}
+                {showField('achievementPct') ? (
+                  <TableCell>
+                    {target.achievementPct === null ? (
+                      '—'
+                    ) : (
+                      <div className='flex min-w-28 items-center gap-2'>
+                        <div className='relative h-2 flex-1 overflow-hidden rounded-full bg-muted'>
+                          <div
+                            className={`h-full rounded-full ${
+                              target.status === 'achieved'
+                                ? 'bg-emerald-500'
+                                : target.status === 'behind'
+                                  ? 'bg-amber-500'
+                                  : 'bg-primary'
+                            }`}
+                            style={{
+                              width: `${Math.max(0, Math.min(100, Number(target.achievementPct) || 0))}%`,
+                            }}
+                          />
+                          <div
+                            className='absolute top-0 bottom-0 w-0.5 bg-foreground/70'
+                            style={{
+                              left: `${Math.max(0, Math.min(100, Number(target.progressPct) || 0))}%`,
+                            }}
+                          />
+                        </div>
+                        <span className='w-11 text-right text-xs tabular-nums'>
+                          {target.achievementPct}%
+                        </span>
+                      </div>
+                    )}
+                  </TableCell>
+                ) : null}
+                {showField('progressPct') ? (
+                  <TableCell>{`${target.progressPct}%`}</TableCell>
+                ) : null}
+                {showField('varianceValue') ? (
+                  <TableCell>{target.varianceValue ?? '—'}</TableCell>
+                ) : null}
+                {showField('status') ? (
+                  <TableCell>
+                    <StatusBadge
+                      tone={targetStatusTone(target.status)}
+                      size='sm'
+                    >
+                      {t(`operations.targetStatus_${target.status}`)}
+                    </StatusBadge>
+                  </TableCell>
+                ) : null}
+                {showField('updatedAt') ? (
+                  <TableCell>
+                    {target.updatedAt
+                      ? new Date(target.updatedAt).toLocaleString(i18n.language)
+                      : '—'}
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+            {targets.data?.data.items.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={columnCount}
+                  className='py-8 text-center text-sm text-muted-foreground'
+                >
+                  {t('operations.noTargets')}
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
       </div>
     </PageContainer>
   );

@@ -71,8 +71,7 @@ export default function PeopleList({ kind }: { kind: Kind }) {
     resource = `people.${peopleResources[kind]}`,
     showColumn = (field: string) => pageFields.visible(resource, field);
   const gradeVisible =
-    showColumn('grade') &&
-    pageFields.visible('people.employee.grade', 'grade');
+    showColumn('grade') && pageFields.visible('people.employee.grade', 'grade');
   const { t, i18n } = useTranslation(),
     api = useApiClient(),
     location = useLocation();
@@ -149,11 +148,18 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                 size='sm'
                 disabled={data.isFetching || data.isError}
                 onClick={() => {
-                  const csv = buildExcelCsv(rows, [
-                    { key: 'code', label: t('people.fields.code') },
-                    { key: 'name', label: t('people.fields.name') },
-                    { key: 'status', label: t('people.fields.status'), value: (row: Row) => t(`people.states.${row.status}`) },
-                  ].filter(({ key }) => key === 'name' || showColumn(key)));
+                  const csv = buildExcelCsv(
+                    rows,
+                    [
+                      { key: 'code', label: t('people.fields.code') },
+                      { key: 'name', label: t('people.fields.name') },
+                      {
+                        key: 'status',
+                        label: t('people.fields.status'),
+                        value: (row: Row) => t(`people.states.${row.status}`),
+                      },
+                    ].filter(({ key }) => key === 'name' || showColumn(key)),
+                  );
                   downloadCsvFile(`people-${kind}-${businessDate()}.csv`, csv);
                 }}
               >
@@ -366,7 +372,10 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                   ) : null}
                   {kind === 'profiles' ? (
                     gradeVisible ? (
-                      <TableCell data-figure='key' className='text-right tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='text-right tabular-nums'
+                      >
                         {row.grade === null
                           ? '—'
                           : t('people.gradeValue', { grade: row.grade })}

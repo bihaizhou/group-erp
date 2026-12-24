@@ -82,7 +82,8 @@ export const dashboard = {
   },
   materials: {
     title: 'Material dashboard',
-    catalogOverview: 'Check active materials and recent updates in the catalog.',
+    catalogOverview:
+      'Check active materials and recent updates in the catalog.',
     description:
       'The state of material master data, templates and material requests across the group.',
     metrics: {
@@ -156,11 +157,15 @@ export const dashboard = {
     projects: {
       matrix: 'View monthly comparison table',
       totals: 'All products · Period totals',
-      noProduct: 'No sales of this product for the selected companies in this period.',
+      noProduct:
+        'No sales of this product for the selected companies in this period.',
       allAvg: 'All-project average',
-      avgHelp: 'The dashed line is the monthly price weighted by priced volume across all accessible companies, independent of selection.',
-      tonHelp: 'Estimated output per tonne = reported output of this product × monthly weighted sale price ÷ tonnes of slag processed. Only confirmed reports count.',
-      tonMissing: 'Requires production access, matching reports, a sales price and positive throughput.',
+      avgHelp:
+        'The dashed line is the monthly price weighted by priced volume across all accessible companies, independent of selection.',
+      tonHelp:
+        'Estimated output per tonne = reported output of this product × monthly weighted sale price ÷ tonnes of slag processed. Only confirmed reports count.',
+      tonMissing:
+        'Requires production access, matching reports, a sales price and positive throughput.',
       missing: 'No comparable data for this period',
       interval: 'Comparison period',
       comparison: 'Product prices and performance',
@@ -170,7 +175,8 @@ export const dashboard = {
       metric_qty: 'Quantity sold',
       metric_perTon: 'Estimated output value (CNY/t of slag)',
       metric_futures: 'Futures price',
-      settingsHelp: 'Product, metric and period are saved for your account on this device and shared across both dashboards.',
+      settingsHelp:
+        'Product, metric and period are saved for your account on this device and shared across both dashboards.',
       openSales: 'View sales details',
       operations: 'Sales and output',
       price: 'Sale (CNY/{{unit}})',
@@ -179,11 +185,13 @@ export const dashboard = {
       onePoint: 'One month with a sale. Its price is shown as a dot.',
       noPrice: 'No priced sales for this product.',
       noLink: 'No contract linked. Configure one in sales details.',
-      source: '{{symbol}} continuous · Mean daily close through {{date}} · Sina Finance',
+      source:
+        '{{symbol}} continuous · Mean daily close through {{date}} · Sina Finance',
       product: 'Product to compare',
       title: 'Project company sales',
       count: '{{shown}} of {{total}}',
-      period: 'Last {{months}} months by order date, excluding draft and cancelled orders.',
+      period:
+        'Last {{months}} months by order date, excluding draft and cancelled orders.',
       choose: 'Select companies',
       selected: '{{count}} selected',
       search: 'Search by company name or code',

@@ -253,7 +253,10 @@ export async function warehousePosting(
     if (
       original.kind === 'purchaseReturn' &&
       (await c.repository('finPurchaseReturns').exists({
-        filter: { subjectId: text(head.subjectId), returnId: text(original.id) },
+        filter: {
+          subjectId: text(head.subjectId),
+          returnId: text(original.id),
+        },
       }))
     )
       return fail('STOCK_REVERSE_DEPENDENCIES');
@@ -482,9 +485,7 @@ export async function warehousePosting(
           let totalReturnedBase = 0n;
           for (const peer of peerLines) {
             totalShippedBase += stockMicros(text(peer.baseQuantity));
-            const peerCache = caches.get(
-              `stockDocumentLines:${text(peer.id)}`,
-            );
+            const peerCache = caches.get(`stockDocumentLines:${text(peer.id)}`);
             totalReturnedBase += peerCache
               ? value(peerCache, 'returnedQuantity')
               : stockMicros(text(peer.returnedQuantity));

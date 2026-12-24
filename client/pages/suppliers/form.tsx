@@ -83,16 +83,12 @@ function initial(
     name: row && 'name' in row ? row.name : '',
     registrationCode:
       row && 'registrationCode' in row ? (row.registrationCode ?? '') : '',
-    contactName:
-      row && 'contactName' in row ? (row.contactName ?? '') : '',
-    contactPhone:
-      row && 'contactPhone' in row ? (row.contactPhone ?? '') : '',
-    contactEmail:
-      row && 'contactEmail' in row ? (row.contactEmail ?? '') : '',
+    contactName: row && 'contactName' in row ? (row.contactName ?? '') : '',
+    contactPhone: row && 'contactPhone' in row ? (row.contactPhone ?? '') : '',
+    contactEmail: row && 'contactEmail' in row ? (row.contactEmail ?? '') : '',
     taxNumber: row && 'taxNumber' in row ? (row.taxNumber ?? '') : '',
     bankName: row && 'bankName' in row ? (row.bankName ?? '') : '',
-    bankAccount:
-      row && 'bankAccount' in row ? (row.bankAccount ?? '') : '',
+    bankAccount: row && 'bankAccount' in row ? (row.bankAccount ?? '') : '',
     address: row && 'address' in row ? (row.address ?? '') : '',
     notes: row && 'notes' in row ? row.notes : '',
     reason: '',

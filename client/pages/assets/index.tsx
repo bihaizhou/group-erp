@@ -750,7 +750,10 @@ export default function AssetsPage() {
                       <TableCell>{row.location ?? '—'}</TableCell>
                     ) : null}
                     {showField('originalCost') ? (
-                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='whitespace-nowrap text-right tabular-nums'
+                      >
                         {formatAssetCost(row.originalCost, row.currency)}
                       </TableCell>
                     ) : null}
@@ -1074,7 +1077,8 @@ export default function AssetsPage() {
                   showField('scrapReason') &&
                   action.row.scrapReason && (
                     <p>
-                      {t('assets.event.scrap_requested')} · {action.row.scrapReason}
+                      {t('assets.event.scrap_requested')} ·{' '}
+                      {action.row.scrapReason}
                     </p>
                   )}
                 {rejection && (

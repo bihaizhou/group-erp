@@ -260,7 +260,8 @@ function AccountCenterDialogInner({
             {(info?.myAssets ?? []).length > 0 ? (
               <div className='space-y-1.5'>
                 <div className='text-xs font-medium text-muted-foreground'>
-                  {t('enterprise.ess.myAssetsList')} ({info?.myAssetsCount ?? 0})
+                  {t('enterprise.ess.myAssetsList')} ({info?.myAssetsCount ?? 0}
+                  )
                 </div>
                 <ul className='max-h-40 space-y-1.5 overflow-y-auto rounded-lg border p-2.5 text-xs'>
                   {(info?.myAssets ?? []).map((asset) => (

@@ -185,7 +185,8 @@ export const procurement = {
   http404:
     'This supplier is unavailable in the current company or has been removed from your access. Close this view and choose another supplier from the list.',
   errors: {
-    SUPPLIER_IN_USE: 'This supplier has open orders. Resolve them first, then refresh and try again.',
+    SUPPLIER_IN_USE:
+      'This supplier has open orders. Resolve them first, then refresh and try again.',
     SUPPLIER_IDENTITY_CONFLICT:
       'The code or registration identifier already exists. Ask a shared-data maintainer to check.',
     SUPPLIER_REQUEST_CONFLICT:

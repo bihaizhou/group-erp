@@ -1,4 +1,8 @@
-import { Collapsible,CollapsibleTrigger,CollapsibleContent } from '#components/ui/collapsible';
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '#components/ui/collapsible';
 import {
   useMemo,
   useRef,
@@ -91,8 +95,8 @@ import {
 } from '#lib/data-exchange';
 
 type FinanceSummary = {
-  estimateBaseTons:number;
-  pendingPricing:number;
+  estimateBaseTons: number;
+  pendingPricing: number;
   intakeNetTons: number;
   intakeDryTons: number;
   processedTons: number;
@@ -262,11 +266,11 @@ function printFinanceStatement(
         </tr>
         <tr>
           <th>${escapeHtml(t('finance.center.printUnitRevCost'))}</th>
-          <td class="num">${summary?.estimateBaseTons ? '¥'+escapeHtml(summary.unitRevenue)+' / ¥'+escapeHtml(summary.unitCost) : '—'}</td>
+          <td class="num">${summary?.estimateBaseTons ? '¥' + escapeHtml(summary.unitRevenue) + ' / ¥' + escapeHtml(summary.unitCost) : '—'}</td>
           <th>${escapeHtml(t('finance.center.printUnitMargin'))}</th>
-          <td class="num"><strong>${summary?.estimateBaseTons?'¥'+escapeHtml(summary.unitMargin)+' / '+escapeHtml(tonUnit):'—'}</strong></td>
+          <td class="num"><strong>${summary?.estimateBaseTons ? '¥' + escapeHtml(summary.unitMargin) + ' / ' + escapeHtml(tonUnit) : '—'}</strong></td>
         </tr>
-        <tr><td colspan="4">${escapeHtml(t('handoff.formula',{tons:summary?.estimateBaseTons??0}))}</td>
+        <tr><td colspan="4">${escapeHtml(t('handoff.formula', { tons: summary?.estimateBaseTons ?? 0 }))}</td>
         </tr>
       </tbody>
     </table>
@@ -291,7 +295,10 @@ function printFinanceStatement(
       <div class="sign-item">${escapeHtml(t('finance.center.signGroupAudit'))}</div>
     </div>
   `;
-  printHtmlVoucher(`${t('finance.center.printFilePrefix')}-${businessDate()}`, html);
+  printHtmlVoucher(
+    `${t('finance.center.printFilePrefix')}-${businessDate()}`,
+    html,
+  );
 }
 
 export function FinanceOverviewPage(): ReactElement {
@@ -312,7 +319,11 @@ export function FinanceOverviewPage(): ReactElement {
   const pageSize = 50;
 
   const [trendOpen, setTrendOpen] = useState<boolean | null>(null);
-  const { can: canManageFinance, isPending: checkingFinance, error: financePermissionError } = useCan({
+  const {
+    can: canManageFinance,
+    isPending: checkingFinance,
+    error: financePermissionError,
+  } = useCan({
     resource: { type: 'settings', id: 'finance' },
     action: 'manage',
   });
@@ -529,9 +540,7 @@ export function FinanceOverviewPage(): ReactElement {
       toaster.show({
         type: 'error',
         title:
-          err instanceof Error
-            ? err.message
-            : t('finance.center.syncPoFailed'),
+          err instanceof Error ? err.message : t('finance.center.syncPoFailed'),
       });
     },
   });
@@ -613,7 +622,8 @@ export function FinanceOverviewPage(): ReactElement {
       toaster.show({
         type: 'error',
         title:
-          err instanceof ApiClientError && err.reason === 'RETURN_REVIEW_REQUIRED'
+          err instanceof ApiClientError &&
+          err.reason === 'RETURN_REVIEW_REQUIRED'
             ? t('finance.returns.reduceFirst')
             : err instanceof Error
               ? err.message
@@ -683,7 +693,8 @@ export function FinanceOverviewPage(): ReactElement {
       toaster.show({
         type: 'error',
         title:
-          err instanceof ApiClientError && err.reason === 'PRODUCTION_POSTING_PENDING'
+          err instanceof ApiClientError &&
+          err.reason === 'PRODUCTION_POSTING_PENDING'
             ? t('finance.center.productionPostingPending')
             : err instanceof Error
               ? err.message
@@ -792,8 +803,10 @@ export function FinanceOverviewPage(): ReactElement {
     e.preventDefault();
     // A second submit can arrive before the pending button has re-rendered.
     if (!settleRow || settlingRef.current || settle.isPending) return;
-    if (!(Number(settleForm.amount) > 0) ||
-        !/^\d{1,13}(?:\.\d{1,2})?$/.test(settleForm.amount.trim())) {
+    if (
+      !(Number(settleForm.amount) > 0) ||
+      !/^\d{1,13}(?:\.\d{1,2})?$/.test(settleForm.amount.trim())
+    ) {
       toaster.show({
         type: 'warning',
         title: t('finance.center.settleValidationWarn'),
@@ -923,8 +936,16 @@ export function FinanceOverviewPage(): ReactElement {
         },
         { key: 'counterpartyName', label: t('finance.center.colCounterparty') },
         { key: 'businessDate', label: t('finance.center.colBusinessDate') },
-        { key: 'grossAmount', label: t('finance.returns.original'), value: (r) => r.grossAmount ?? r.amount },
-        { key: 'returnCredit', label: t('finance.returns.credit'), value: (r) => r.returnCredit ?? '0.00' },
+        {
+          key: 'grossAmount',
+          label: t('finance.returns.original'),
+          value: (r) => r.grossAmount ?? r.amount,
+        },
+        {
+          key: 'returnCredit',
+          label: t('finance.returns.credit'),
+          value: (r) => r.returnCredit ?? '0.00',
+        },
         { key: 'amount', label: t('finance.center.colAmount') },
         { key: 'taxRate', label: t('finance.center.colTaxRate') },
         { key: 'taxAmount', label: t('finance.center.colTaxAmount') },
@@ -1061,9 +1082,7 @@ export function FinanceOverviewPage(): ReactElement {
               >
                 <Calculator className='size-4' />
                 {t('finance.center.accountingMenu')}
-                {closedPeriods.length > 0
-                  ? ` (${closedPeriods.length})`
-                  : ''}
+                {closedPeriods.length > 0 ? ` (${closedPeriods.length})` : ''}
                 <ChevronDown className='size-3.5 text-muted-foreground' />
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end' className='w-auto min-w-52'>
@@ -1113,7 +1132,11 @@ export function FinanceOverviewPage(): ReactElement {
               </Button>
             ) : null}
             {subjectId && (
-              <Button variant='outline' size='sm' onClick={() => setReturnsOpen(true)}>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setReturnsOpen(true)}
+              >
                 {t('finance.returns.title')}
               </Button>
             )}
@@ -1290,14 +1313,35 @@ export function FinanceOverviewPage(): ReactElement {
         </Alert>
       ) : null}
 
-      {!!s?.pendingPricing && <Alert><AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-        {t('handoff.pendingCount',{num:s.pendingPricing})}
-        {canAccessWeighbills && <Link className='font-medium text-primary underline' to={'/functions/production/weighbills'+companyQuery+(companyQuery?'&':'?')+'pricingState=pending'}>{t('handoff.goPrice')}</Link>}
-      </AlertDescription></Alert>}
-      <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+      {!!s?.pendingPricing && (
+        <Alert>
+          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+            {t('handoff.pendingCount', { num: s.pendingPricing })}
+            {canAccessWeighbills && (
+              <Link
+                className='font-medium text-primary underline'
+                to={
+                  '/functions/production/weighbills' +
+                  companyQuery +
+                  (companyQuery ? '&' : '?') +
+                  'pricingState=pending'
+                }
+              >
+                {t('handoff.goPrice')}
+              </Link>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      <div
+        data-metric-strip=''
+        className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'
+      >
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
-            <CardDescription>{t('finance.center.kpiUnitMargin')}</CardDescription>
+            <CardDescription>
+              {t('finance.center.kpiUnitMargin')}
+            </CardDescription>
             {(s?.unitMargin ?? 0) < 0 ? (
               <TrendingDown className='size-4 text-destructive' />
             ) : (
@@ -1306,26 +1350,40 @@ export function FinanceOverviewPage(): ReactElement {
           </CardHeader>
           <CardContent>
             <div
-              data-metric-value='' className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
+              data-metric-value=''
+              className={`text-2xl font-semibold tabular-nums ${(s?.unitMargin ?? 0) < 0 ? 'text-destructive' : ''}`}
             >
-              {s?.estimateBaseTons ? (<>¥{s.unitMargin.toLocaleString()} <small>/ {t('finance.center.tonUnit')}</small></>) : t('handoff.noBase')}
+              {s?.estimateBaseTons ? (
+                <>
+                  ¥{s.unitMargin.toLocaleString()}{' '}
+                  <small>/ {t('finance.center.tonUnit')}</small>
+                </>
+              ) : (
+                t('handoff.noBase')
+              )}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
-              {t('handoff.formula',{tons:s?.estimateBaseTons??0})}{' '}
-              {!!s?.estimateBaseTons && t('finance.center.kpiUnitMarginSub', {
-                rev: s?.unitRevenue ?? 0,
-                cost: s?.unitCost ?? 0,
-              })}
+              {t('handoff.formula', { tons: s?.estimateBaseTons ?? 0 })}{' '}
+              {!!s?.estimateBaseTons &&
+                t('finance.center.kpiUnitMarginSub', {
+                  rev: s?.unitRevenue ?? 0,
+                  cost: s?.unitCost ?? 0,
+                })}
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
-            <CardDescription>{t('finance.center.kpiTotalRevenue')}</CardDescription>
+            <CardDescription>
+              {t('finance.center.kpiTotalRevenue')}
+            </CardDescription>
             <Coins className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='text-2xl font-semibold tabular-nums'
+            >
               ¥{(s?.totalRevenue ?? 0).toLocaleString()}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
@@ -1344,7 +1402,10 @@ export function FinanceOverviewPage(): ReactElement {
             <Wallet className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='text-2xl font-semibold tabular-nums'
+            >
               ¥{(s?.payableOutstanding ?? 0).toLocaleString()}
             </div>
             <p className='mt-1 text-xs text-muted-foreground'>
@@ -1357,11 +1418,16 @@ export function FinanceOverviewPage(): ReactElement {
         </Card>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between pb-2'>
-            <CardDescription>{t('finance.center.kpiProcessed')}</CardDescription>
+            <CardDescription>
+              {t('finance.center.kpiProcessed')}
+            </CardDescription>
             <Scale className='size-4 text-primary' />
           </CardHeader>
           <CardContent>
-            <div data-metric-value='' className='text-2xl font-semibold tabular-nums'>
+            <div
+              data-metric-value=''
+              className='text-2xl font-semibold tabular-nums'
+            >
               {(s?.processedTons ?? 0).toLocaleString()}{' '}
               <small>{t('finance.center.tonUnit')}</small>
             </div>
@@ -1376,11 +1442,18 @@ export function FinanceOverviewPage(): ReactElement {
       </div>
 
       <Collapsible
-        open={trendOpen ?? (!checkingFinance && !financePermissionError && !canManageFinance)}
+        open={
+          trendOpen ??
+          (!checkingFinance && !financePermissionError && !canManageFinance)
+        }
         onOpenChange={setTrendOpen}
       >
-        <CollapsibleTrigger render={<Button variant='outline'/>}>{t('handoff.trend')}</CollapsibleTrigger>
-        <CollapsibleContent><FinanceExecutiveAnalytics key={subjectId} subjectId={subjectId} /></CollapsibleContent>
+        <CollapsibleTrigger render={<Button variant='outline' />}>
+          {t('handoff.trend')}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <FinanceExecutiveAnalytics key={subjectId} subjectId={subjectId} />
+        </CollapsibleContent>
       </Collapsible>
 
       <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>
@@ -1521,7 +1594,8 @@ export function FinanceOverviewPage(): ReactElement {
                     items.map((row) => {
                       const amountNum = Number(row.amount);
                       const taxNum = Number(row.taxAmount ?? 0);
-                      const netNum = Math.round((amountNum - taxNum) * 100) / 100;
+                      const netNum =
+                        Math.round((amountNum - taxNum) * 100) / 100;
                       const paidNum = Number(row.paidAmount);
                       const remaining = Math.max(
                         0,
@@ -1532,9 +1606,9 @@ export function FinanceOverviewPage(): ReactElement {
                       const isReversalVoucher = Boolean(row.reversedFromId);
                       const isOverdue = Boolean(
                         row.dueDate &&
-                          row.dueDate < todayYmd &&
-                          row.status !== 'paid' &&
-                          !isClosed,
+                        row.dueDate < todayYmd &&
+                        row.status !== 'paid' &&
+                        !isClosed,
                       );
                       return (
                         <TableRow
@@ -1566,7 +1640,9 @@ export function FinanceOverviewPage(): ReactElement {
                               <span className='text-[11px] text-muted-foreground'>
                                 {isReversalVoucher
                                   ? t('finance.center.reversalVoucher')
-                                  : t(`finance.center.source.${row.sourceType}`)}
+                                  : t(
+                                      `finance.center.source.${row.sourceType}`,
+                                    )}
                               </span>
                             </div>
                           </TableCell>
@@ -1612,7 +1688,10 @@ export function FinanceOverviewPage(): ReactElement {
                             </div>
                             {row.returnCredit && (
                               <div className='text-xs text-muted-foreground'>
-                                {t('finance.returns.applied', { gross: row.grossAmount, credit: row.returnCredit })}
+                                {t('finance.returns.applied', {
+                                  gross: row.grossAmount,
+                                  credit: row.returnCredit,
+                                })}
                               </div>
                             )}
                             <div className='text-[11px] text-muted-foreground'>
@@ -1623,7 +1702,9 @@ export function FinanceOverviewPage(): ReactElement {
                             </div>
                           </TableCell>
                           <TableCell className='whitespace-nowrap text-right tabular-nums'>
-                            <div data-figure='value'>¥{paidNum.toLocaleString()}</div>
+                            <div data-figure='value'>
+                              ¥{paidNum.toLocaleString()}
+                            </div>
                             <div className='text-[11px] text-muted-foreground'>
                               {t('finance.center.remainingShort', {
                                 amount: remaining.toLocaleString(),
@@ -1947,9 +2028,7 @@ export function FinanceOverviewPage(): ReactElement {
                 no: settleRow?.payableNo ?? '',
               })}
             </DialogTitle>
-            <DialogDescription>
-              {settleRow?.counterpartyName}
-            </DialogDescription>
+            <DialogDescription>{settleRow?.counterpartyName}</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSettle} className='grid gap-3'>
             <label className='grid gap-1 text-sm'>
@@ -2136,7 +2215,9 @@ export function FinanceOverviewPage(): ReactElement {
                       ? selectedLock.status === 'reopen_pending'
                         ? t('finance.center.periodReopenPending')
                         : t('finance.center.periodClosed')
-                      : t('finance.center.lockPeriodBtn', { period: targetPeriod })}
+                      : t('finance.center.lockPeriodBtn', {
+                          period: targetPeriod,
+                        })}
                   </Button>
                 </div>
               </div>
@@ -2275,9 +2356,12 @@ export function FinanceOverviewPage(): ReactElement {
                     (auditQuery.data?.data.items ?? []).map((log) => {
                       const localTime = Number.isNaN(Date.parse(log.createdAt))
                         ? log.createdAt.slice(0, 19).replace('T', ' ')
-                        : new Date(log.createdAt).toLocaleString(i18n.language, {
-                            hour12: false,
-                          });
+                        : new Date(log.createdAt).toLocaleString(
+                            i18n.language,
+                            {
+                              hour12: false,
+                            },
+                          );
                       const entityLabel =
                         log.entityNo ||
                         t(`finance.center.auditEntity.${log.entityType}`, {
@@ -2418,186 +2502,194 @@ export function FinanceOverviewPage(): ReactElement {
               {detailRow?.counterpartyName ?? ''}
             </DialogDescription>
           </DialogHeader>
-          {detailRow ? (
-            (() => {
-              const amountNum = Number(detailRow.amount);
-              const taxNum = Number(detailRow.taxAmount ?? 0);
-              const netNum = Math.round((amountNum - taxNum) * 100) / 100;
-              const paidNum = Number(detailRow.paidAmount);
-              const remaining = Math.max(
-                0,
-                Math.round((amountNum - paidNum) * 100) / 100,
-              );
-              const isClosed =
-                detailRow.status === 'void' || detailRow.status === 'reversed';
-              const isOverdue = Boolean(
-                detailRow.dueDate &&
+          {detailRow
+            ? (() => {
+                const amountNum = Number(detailRow.amount);
+                const taxNum = Number(detailRow.taxAmount ?? 0);
+                const netNum = Math.round((amountNum - taxNum) * 100) / 100;
+                const paidNum = Number(detailRow.paidAmount);
+                const remaining = Math.max(
+                  0,
+                  Math.round((amountNum - paidNum) * 100) / 100,
+                );
+                const isClosed =
+                  detailRow.status === 'void' ||
+                  detailRow.status === 'reversed';
+                const isOverdue = Boolean(
+                  detailRow.dueDate &&
                   detailRow.dueDate < todayYmd &&
                   detailRow.status !== 'paid' &&
                   !isClosed,
-              );
-              return (
-                <div className='grid gap-3 text-sm sm:grid-cols-2'>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colDirection')}
-                    </div>
-                    <div className='mt-0.5'>
-                      <StatusBadge
-                        tone={
-                          detailRow.direction === 'receivable'
-                            ? 'info'
-                            : 'neutral'
-                        }
-                        size='sm'
-                      >
-                        {detailRow.direction === 'receivable'
-                          ? t('finance.center.dirReceivableLong')
-                          : t('finance.center.dirPayableLong')}
-                      </StatusBadge>
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colStatus')}
-                    </div>
-                    <div className='mt-0.5'>
-                      <StatusBadge
-                        tone={settlementTone(detailRow.status)}
-                        size='sm'
-                      >
-                        {t(`finance.center.status.${detailRow.status}`)}
-                      </StatusBadge>
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colBusinessDate')}
-                    </div>
-                    <div className='tabular-nums'>{detailRow.businessDate}</div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.fieldDueDate')}
-                    </div>
-                    <div
-                      className={
-                        isOverdue
-                          ? 'flex items-center gap-1.5 font-medium text-destructive tabular-nums'
-                          : 'tabular-nums'
-                      }
-                    >
-                      <span>{detailRow.dueDate || '—'}</span>
-                      {isOverdue ? (
-                        <StatusBadge tone='warning' size='sm'>
-                          {t('finance.center.overdueTag')}
+                );
+                return (
+                  <div className='grid gap-3 text-sm sm:grid-cols-2'>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colDirection')}
+                      </div>
+                      <div className='mt-0.5'>
+                        <StatusBadge
+                          tone={
+                            detailRow.direction === 'receivable'
+                              ? 'info'
+                              : 'neutral'
+                          }
+                          size='sm'
+                        >
+                          {detailRow.direction === 'receivable'
+                            ? t('finance.center.dirReceivableLong')
+                            : t('finance.center.dirPayableLong')}
                         </StatusBadge>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colAmount')}
-                    </div>
-                    <div className='font-medium tabular-nums'>
-                      ¥{amountNum.toLocaleString()}
-                    </div>
-                    {detailRow.returnCredit && (
-                      <p className='text-xs text-muted-foreground'>
-                        {t('finance.returns.applied', { gross: detailRow.grossAmount, credit: detailRow.returnCredit })}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.detailNetAmount')}
-                    </div>
-                    <div className='tabular-nums'>
-                      ¥{netNum.toLocaleString()}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colTaxRate')} /{' '}
-                      {t('finance.center.colTaxAmount')}
-                    </div>
-                    <div className='tabular-nums'>
-                      {detailRow.taxRate ? `${detailRow.taxRate}%` : '0%'} · ¥
-                      {taxNum.toLocaleString()}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colPaidAmount')} /{' '}
-                      {t('finance.center.detailRemaining')}
-                    </div>
-                    <div className='tabular-nums'>
-                      ¥{paidNum.toLocaleString()} / ¥
-                      {remaining.toLocaleString()}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colInvoiceNo')}
-                    </div>
-                    <div className='font-mono text-xs'>
-                      {detailRow.invoiceNo || '—'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.detailSourceDoc')}
+                      </div>
                     </div>
                     <div>
-                      {canViewPurchaseOrder &&
-                      detailRow.sourceType === 'purchase_order' &&
-                      detailRow.sourceId ? (
-                        <Link
-                          className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
-                          to={`/functions/procurement/orders/${detailRow.sourceId}${companyQuery}`}
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colStatus')}
+                      </div>
+                      <div className='mt-0.5'>
+                        <StatusBadge
+                          tone={settlementTone(detailRow.status)}
+                          size='sm'
                         >
-                          {t('finance.center.openSourcePo')}
-                          <ArrowUpRight className='size-3.5' />
-                        </Link>
-                      ) : canAccessWeighbills &&
-                        detailRow.sourceType === 'slag_weighbill' &&
-                        detailRow.sourceId ? (
-                        <Link
-                          className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
-                          to={`/functions/production/weighbills${companyQuery}`}
-                        >
-                          {t('finance.center.openSourceWeighbill')}
-                          <ArrowUpRight className='size-3.5' />
-                        </Link>
-                      ) : (
-                        <span className='text-xs text-muted-foreground'>
-                          {detailRow.reversedFromId
-                            ? t('finance.center.reversalVoucher')
-                            : t(`finance.center.source.${detailRow.sourceType}`)}
-                        </span>
+                          {t(`finance.center.status.${detailRow.status}`)}
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colBusinessDate')}
+                      </div>
+                      <div className='tabular-nums'>
+                        {detailRow.businessDate}
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.fieldDueDate')}
+                      </div>
+                      <div
+                        className={
+                          isOverdue
+                            ? 'flex items-center gap-1.5 font-medium text-destructive tabular-nums'
+                            : 'tabular-nums'
+                        }
+                      >
+                        <span>{detailRow.dueDate || '—'}</span>
+                        {isOverdue ? (
+                          <StatusBadge tone='warning' size='sm'>
+                            {t('finance.center.overdueTag')}
+                          </StatusBadge>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colAmount')}
+                      </div>
+                      <div className='font-medium tabular-nums'>
+                        ¥{amountNum.toLocaleString()}
+                      </div>
+                      {detailRow.returnCredit && (
+                        <p className='text-xs text-muted-foreground'>
+                          {t('finance.returns.applied', {
+                            gross: detailRow.grossAmount,
+                            credit: detailRow.returnCredit,
+                          })}
+                        </p>
                       )}
                     </div>
-                  </div>
-                  <div className='sm:col-span-2'>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('finance.center.colNotes')}
-                    </div>
-                    <p className='whitespace-pre-wrap'>
-                      {detailRow.notes || '—'}
-                    </p>
-                  </div>
-                  {detailRow.voidReason ? (
-                    <div className='rounded-md border border-destructive/30 bg-destructive/5 p-2.5 sm:col-span-2'>
-                      <div className='text-xs font-medium text-destructive'>
-                        {t('finance.center.detailVoidReason')}
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.detailNetAmount')}
                       </div>
-                      <p className='mt-0.5 text-xs'>{detailRow.voidReason}</p>
+                      <div className='tabular-nums'>
+                        ¥{netNum.toLocaleString()}
+                      </div>
                     </div>
-                  ) : null}
-                </div>
-              );
-            })()
-          ) : null}
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colTaxRate')} /{' '}
+                        {t('finance.center.colTaxAmount')}
+                      </div>
+                      <div className='tabular-nums'>
+                        {detailRow.taxRate ? `${detailRow.taxRate}%` : '0%'} · ¥
+                        {taxNum.toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colPaidAmount')} /{' '}
+                        {t('finance.center.detailRemaining')}
+                      </div>
+                      <div className='tabular-nums'>
+                        ¥{paidNum.toLocaleString()} / ¥
+                        {remaining.toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colInvoiceNo')}
+                      </div>
+                      <div className='font-mono text-xs'>
+                        {detailRow.invoiceNo || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.detailSourceDoc')}
+                      </div>
+                      <div>
+                        {canViewPurchaseOrder &&
+                        detailRow.sourceType === 'purchase_order' &&
+                        detailRow.sourceId ? (
+                          <Link
+                            className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
+                            to={`/functions/procurement/orders/${detailRow.sourceId}${companyQuery}`}
+                          >
+                            {t('finance.center.openSourcePo')}
+                            <ArrowUpRight className='size-3.5' />
+                          </Link>
+                        ) : canAccessWeighbills &&
+                          detailRow.sourceType === 'slag_weighbill' &&
+                          detailRow.sourceId ? (
+                          <Link
+                            className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
+                            to={`/functions/production/weighbills${companyQuery}`}
+                          >
+                            {t('finance.center.openSourceWeighbill')}
+                            <ArrowUpRight className='size-3.5' />
+                          </Link>
+                        ) : (
+                          <span className='text-xs text-muted-foreground'>
+                            {detailRow.reversedFromId
+                              ? t('finance.center.reversalVoucher')
+                              : t(
+                                  `finance.center.source.${detailRow.sourceType}`,
+                                )}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className='sm:col-span-2'>
+                      <div className='text-xs text-muted-foreground'>
+                        {t('finance.center.colNotes')}
+                      </div>
+                      <p className='whitespace-pre-wrap'>
+                        {detailRow.notes || '—'}
+                      </p>
+                    </div>
+                    {detailRow.voidReason ? (
+                      <div className='rounded-md border border-destructive/30 bg-destructive/5 p-2.5 sm:col-span-2'>
+                        <div className='text-xs font-medium text-destructive'>
+                          {t('finance.center.detailVoidReason')}
+                        </div>
+                        <p className='mt-0.5 text-xs'>{detailRow.voidReason}</p>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()
+            : null}
           <DialogFooter>
             <Button variant='outline' onClick={() => setDetailRow(null)}>
               {t('finance.center.close')}

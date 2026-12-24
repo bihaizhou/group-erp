@@ -210,7 +210,8 @@ export const finance = {
     noRowSelected: 'No settlement selected',
     settledToast: 'Payment settlement posted',
     settleFailedToast: 'Settlement failed',
-    settleChanged: 'The paid amount changed. No new payment was applied. Check the updated balance and bank statement.',
+    settleChanged:
+      'The paid amount changed. No new payment was applied. Check the updated balance and bank statement.',
     reversedToast: 'Red-ink reversal {{no}} generated and logged',
     voidedToast: 'Unsettled record voided and logged',
     reverseFailedToast: 'Reversal / void failed',
@@ -269,7 +270,8 @@ export const finance = {
     periodReasonLabel: 'Lock / reopen note',
     periodReasonPlaceholder: 'e.g. Month-end reconciliation completed',
     lockPeriodBtn: 'Lock period {{period}}',
-    productionPostingPending: 'Warehouse postings for confirmed shifts are incomplete. Ask the warehouse to check production receipts and issues before closing this period.',
+    productionPostingPending:
+      'Warehouse postings for confirmed shifts are incomplete. Ask the warehouse to check production receipts and issues before closing this period.',
     noPeriodRecords: 'No period lock records yet',
     periodClosed: 'Locked',
     periodReopenPending: 'Reopen pending',
@@ -336,14 +338,18 @@ export const finance = {
   },
   returns: {
     original: 'Original settlement amount',
-    reduceFirst: 'Reconcile supplier returns before paying the original payable.',
-    payable: 'Original AP ¥{{amount}} · Paid ¥{{paid}} · Outstanding ¥{{balance}}',
+    reduceFirst:
+      'Reconcile supplier returns before paying the original payable.',
+    payable:
+      'Original AP ¥{{amount}} · Paid ¥{{paid}} · Outstanding ¥{{balance}}',
     credit: 'Supplier credits applied',
     title: 'Supplier returns',
-    description: 'Reduce the original payable first. Record verified refunds or credits against the paid portion using supplier evidence. Registration does not transfer funds or post journal entries.',
+    description:
+      'Reduce the original payable first. Record verified refunds or credits against the paid portion using supplier evidence. Registration does not transfer funds or post journal entries.',
     document: 'Purchase return',
     select: 'Select a document',
-    empty: 'This company has no posted purchase returns awaiting reconciliation or review.',
+    empty:
+      'This company has no posted purchase returns awaiting reconciliation or review.',
     due: 'Remaining ¥{{amount}}',
     source: 'Receipt {{receipt}} · PO {{order}} · AP {{ap}}',
     totals: 'Return ¥{{total}} · Applied ¥{{handled}} · Remaining ¥{{due}}',
@@ -352,13 +358,18 @@ export const finance = {
     review: 'Needs review',
     voucherReview: 'Voucher pending review',
     cost: 'The return cost of ¥{{amount}} is held for review and excluded from automatic sales cost entries.',
-    voucherNotice: '{{count}} purchase returns require manual review this period. Check purchase price, inventory cost, tax and supporting evidence before export. No automatic refund, credit or tax reversal entries are generated.',
+    voucherNotice:
+      '{{count}} purchase returns require manual review this period. Check purchase price, inventory cost, tax and supporting evidence before export. No automatic refund, credit or tax reversal entries are generated.',
     applied: 'Original ¥{{gross}} · Credit ¥{{credit}}',
     issue: {
-      source: 'Check the receipt, purchase order line and conversion basis with purchasing and warehouse staff.',
-      payable: 'Sync the purchase order and verify that exactly one payable is active.',
-      amount: 'Check partial receipts, settlements and reversals. The return and payable amounts do not reconcile.',
-      replacement: 'Replacement lines are excluded from the refund amount. Check replacement delivery separately.',
+      source:
+        'Check the receipt, purchase order line and conversion basis with purchasing and warehouse staff.',
+      payable:
+        'Sync the purchase order and verify that exactly one payable is active.',
+      amount:
+        'Check partial receipts, settlements and reversals. The return and payable amounts do not reconcile.',
+      replacement:
+        'Replacement lines are excluded from the refund amount. Check replacement delivery separately.',
     },
     method: 'Method',
     reduce: 'Reduce original AP',
@@ -368,18 +379,25 @@ export const finance = {
     target: 'Other payable for this supplier',
     noTargets: 'No other payable for this supplier has an eligible balance.',
     amount: 'Amount (up to ¥{{limit}})',
-    invalid: 'Enter a positive amount within the limit, with up to two decimal places.',
+    invalid:
+      'Enter a positive amount within the limit, with up to two decimal places.',
     evidence: 'Payment or evidence reference',
     history: 'Settlement history',
     saved: 'Recorded. Check the remaining balance and reference.',
     replayed: 'This reference was already recorded. No duplicate was created.',
-    failed: 'The outcome is unconfirmed. Check history before retrying with the same reference.',
+    failed:
+      'The outcome is unconfirmed. Check history before retrying with the same reference.',
     errors: {
-      PERIOD_CLOSED: 'This period is locked. Use the actual settlement date in an open period.',
-      RETURN_EVIDENCE_USED: 'This reference is already in use. Check the original record.',
-      RETURN_DATE_INVALID: 'The date must be on or after the return and target AP and no later than today.',
-      RETURN_LIMIT_EXCEEDED: 'The balance changed. Check the method and amount.',
-      RETURN_SOURCE_INVALID: 'The return or original payable is unavailable. Check the source documents.',
+      PERIOD_CLOSED:
+        'This period is locked. Use the actual settlement date in an open period.',
+      RETURN_EVIDENCE_USED:
+        'This reference is already in use. Check the original record.',
+      RETURN_DATE_INVALID:
+        'The date must be on or after the return and target AP and no later than today.',
+      RETURN_LIMIT_EXCEEDED:
+        'The balance changed. Check the method and amount.',
+      RETURN_SOURCE_INVALID:
+        'The return or original payable is unavailable. Check the source documents.',
     },
   },
   vouchers: {

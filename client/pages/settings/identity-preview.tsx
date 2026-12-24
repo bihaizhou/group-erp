@@ -332,7 +332,9 @@ export default function IdentityPreviewPage(): ReactElement {
                             {hf.resource}.{hf.field}
                           </span>
                           <StatusBadge
-                            tone={hf.access === 'hidden' ? 'warning' : 'neutral'}
+                            tone={
+                              hf.access === 'hidden' ? 'warning' : 'neutral'
+                            }
                             size='sm'
                           >
                             {hf.access === 'hidden'

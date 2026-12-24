@@ -91,5 +91,7 @@ export function businessInstant(date: string, time: string): string {
   const [year, month, day] = date.split('-').map(Number);
   const [hour = 0, minute = 0] = (time || '00:00').split(':').map(Number);
   const provisional = Date.UTC(year, month - 1, day, hour, minute, 0);
-  return new Date(provisional - businessOffsetMs(new Date(provisional))).toISOString();
+  return new Date(
+    provisional - businessOffsetMs(new Date(provisional)),
+  ).toISOString();
 }

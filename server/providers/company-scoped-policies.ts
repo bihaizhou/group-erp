@@ -1,4 +1,8 @@
-import type { DatabaseManager, FilterBuilder, RepositoryPolicy } from '@nocobase/db';
+import type {
+  DatabaseManager,
+  FilterBuilder,
+  RepositoryPolicy,
+} from '@nocobase/db';
 import {
   executionColumns,
   executionCompanyCollections,
@@ -40,10 +44,8 @@ const REFERENCE_TABLES = [
   'salesPriceLists',
 ] as const;
 
-const scopeFor =
-  (table: string, subjectId: string) =>
-  (f: FilterBuilder) =>
-    f.string(table === 'orgSubjects' ? 'id' : 'subjectId').eq(subjectId);
+const scopeFor = (table: string, subjectId: string) => (f: FilterBuilder) =>
+  f.string(table === 'orgSubjects' ? 'id' : 'subjectId').eq(subjectId);
 
 /**
  * Builds a strict company-scoped MaterialPolicies map using live collection

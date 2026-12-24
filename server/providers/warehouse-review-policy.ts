@@ -21,9 +21,7 @@ export async function isConfirmedShiftReportStockDocument(
 ): Promise<boolean> {
   if (!productionKinds.has(text(head.kind))) return false;
   const evidence = head.productionEvidence as
-    | { shiftReportId?: unknown }
-    | null
-    | undefined;
+    { shiftReportId?: unknown } | null | undefined;
   const shiftReportId = text(evidence?.shiftReportId);
   if (!shiftReportId) return false;
   const docId = text(head.id);

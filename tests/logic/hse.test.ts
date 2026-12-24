@@ -123,9 +123,7 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
     subjectId: subject.id,
   });
   expect(
-    options.employees.find(
-      (row: { id: string }) => row.id === employee.id,
-    ),
+    options.employees.find((row: { id: string }) => row.id === employee.id),
   ).toMatchObject({ name: 'HSE employee', subjectId: subject.id });
   expect(options.permissions).toEqual({
     manage: true,
@@ -454,10 +452,14 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
   );
   expect(closedEdit.status).toBe(400);
 
-  const startNoOwner = await send(admin, `/hse/hazards/${hazard.id}/transitions`, {
-    version: hazard.version,
-    action: 'startRectification',
-  });
+  const startNoOwner = await send(
+    admin,
+    `/hse/hazards/${hazard.id}/transitions`,
+    {
+      version: hazard.version,
+      action: 'startRectification',
+    },
+  );
   // ownerId/dueAt were carried by the row, so a bare start still succeeds;
   // the guard is exercised on rows without them (see below).
   expect(startNoOwner.status).toBe(200);
@@ -694,40 +696,32 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
   const correctedExpired = (await expiredDatePatch.json()).data;
   expect(correctedExpired.status).toBe('active');
 
-  const personHolderMissing = await send(
-    manager.client,
-    '/hse/certificates',
-    {
-      subjectId: subject.id,
-      holderType: 'person',
-      holderName: 'Nobody',
-      certType: 'special_operation',
-      certNo: `CERT-${randomUUID().slice(0, 8)}`,
-      expiresAt: new Date(Date.now() + 365 * 86_400_000)
-        .toISOString()
-        .slice(0, 10),
-    },
-  );
+  const personHolderMissing = await send(manager.client, '/hse/certificates', {
+    subjectId: subject.id,
+    holderType: 'person',
+    holderName: 'Nobody',
+    certType: 'special_operation',
+    certNo: `CERT-${randomUUID().slice(0, 8)}`,
+    expiresAt: new Date(Date.now() + 365 * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+  });
   expect(personHolderMissing.status).toBe(400);
   expect(JSON.stringify(await personHolderMissing.json())).toContain(
     'HOLDER_REQUIRED',
   );
 
-  const personCertificate = await send(
-    manager.client,
-    '/hse/certificates',
-    {
-      subjectId: subject.id,
-      holderType: 'person',
-      holderId: employee.id,
-      holderName: employee.name,
-      certType: 'special_operation',
-      certNo: `CERT-P-${randomUUID().slice(0, 8)}`,
-      expiresAt: new Date(Date.now() + 365 * 86_400_000)
-        .toISOString()
-        .slice(0, 10),
-    },
-  );
+  const personCertificate = await send(manager.client, '/hse/certificates', {
+    subjectId: subject.id,
+    holderType: 'person',
+    holderId: employee.id,
+    holderName: employee.name,
+    certType: 'special_operation',
+    certNo: `CERT-P-${randomUUID().slice(0, 8)}`,
+    expiresAt: new Date(Date.now() + 365 * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+  });
   expect(personCertificate.status).toBe(201);
   const createdPersonCertificate = (await personCertificate.json()).data;
   expect(createdPersonCertificate.holderId).toBe(employee.id);
@@ -749,20 +743,16 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
   );
   expect(firstOperationCertificate.status).toBe(201);
 
-  const duplicateCertificate = await send(
-    manager.client,
-    '/hse/certificates',
-    {
-      subjectId: subject.id,
-      holderType: 'company',
-      holderName: subject.name,
-      certType: 'special_operation',
-      certNo: 'CERT-DUP-1',
-      expiresAt: new Date(Date.now() + 365 * 86_400_000)
-        .toISOString()
-        .slice(0, 10),
-    },
-  );
+  const duplicateCertificate = await send(manager.client, '/hse/certificates', {
+    subjectId: subject.id,
+    holderType: 'company',
+    holderName: subject.name,
+    certType: 'special_operation',
+    certNo: 'CERT-DUP-1',
+    expiresAt: new Date(Date.now() + 365 * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+  });
   expect(duplicateCertificate.status).toBe(409);
   expect(JSON.stringify(await duplicateCertificate.json())).toContain(
     'CERTIFICATE_DUPLICATE',
@@ -785,9 +775,9 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
   ).data;
   expect(scopedOverview.scope).toBe('company');
   expect(scopedOverview.horizonDays).toBe(90);
-  expect(
-    scopedOverview.counts.certificatesExpiring90,
-  ).toBeGreaterThanOrEqual(1);
+  expect(scopedOverview.counts.certificatesExpiring90).toBeGreaterThanOrEqual(
+    1,
+  );
 
   const narrowOverview = (
     await (await admin.fetch('/hse/overview?horizonDays=30')).json()

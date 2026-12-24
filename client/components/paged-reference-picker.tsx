@@ -105,7 +105,10 @@ export function PagedReferencePicker<T extends PagedReferenceChoice>({
   const params = { ...query, q, page, pageSize: compact ? 100 : 20 };
   // A closed popover only needs a list if the current label cannot be resolved.
   const needsSelection = Boolean(
-    value && !selectionLoading && selected?.id !== value && retained?.id !== value,
+    value &&
+    !selectionLoading &&
+    selected?.id !== value &&
+    retained?.id !== value,
   );
   const fetched = useQuery<{ data: T[]; meta: { total: number } }>({
     queryKey: [queryKeyPrefix, cachePath, params],

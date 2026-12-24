@@ -395,7 +395,8 @@ export class PurchaseRequestService {
           limit: 10001,
         })
       : [];
-    if (peers.length > 10000) return purchaseError('PURCHASE_HISTORY_TOO_LARGE');
+    if (peers.length > 10000)
+      return purchaseError('PURCHASE_HISTORY_TOO_LARGE');
     const basis = purchaseAllocationBasis(peers);
     // Derive net received from purchaseOrderLines (fulfilledQuantity - returnedQuantity),
     // which atomically excludes reversed receipts and deducts purchase returns.
@@ -520,7 +521,10 @@ export class PurchaseRequestService {
     return {
       data: await Promise.all(
         data.map(async (row) =>
-          json({ ...row, display: await this.display(c, row, p, false, references) }),
+          json({
+            ...row,
+            display: await this.display(c, row, p, false, references),
+          }),
         ),
       ),
       meta: { page: query.page, pageSize: query.pageSize, total },
@@ -590,7 +594,8 @@ export class PurchaseRequestService {
       });
       for (const allocation of allocations) {
         const lineId = text(allocation.requestLineId);
-        const qtyText = text(allocation.baseQuantity) || text(allocation.quantity);
+        const qtyText =
+          text(allocation.baseQuantity) || text(allocation.quantity);
         if (!lineId || !qtyText) continue;
         allocatedByLine.set(
           lineId,

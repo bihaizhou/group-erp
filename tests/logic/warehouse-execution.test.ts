@@ -116,7 +116,10 @@ test('list and related-document views preserve the scoped order, quantities and 
     const { id, kind, code, status, lines, display } = full.data[i];
     expect(links.data[i]).toEqual({ id, kind, code, status });
     expect(list.data[i]).toMatchObject({
-      id, kind, code, status,
+      id,
+      kind,
+      code,
+      status,
       display: { company: display.company, warehouse: display.warehouse },
       lines: [{ id: lines[0].id, baseQuantity: lines[0].baseQuantity }],
     });
@@ -139,11 +142,17 @@ test('cancelling a count draft does not release a different count in the same wa
     database.repository('warehouseStockGates').findOne({
       filter: { id: f.warehouse.id },
     });
-  expect((await f.fire(path, await draft(), 'cancel')).status).toBe('cancelled');
+  expect((await f.fire(path, await draft(), 'cancel')).status).toBe(
+    'cancelled',
+  );
   const active = await f.fire(path, await draft(), 'start');
   expect((await gate())?.countId).toBe(active.id);
   const other = await draft();
-  const blocked = await send(f.admin, `${path}/${other.id}/cancel`, mutation(other));
+  const blocked = await send(
+    f.admin,
+    `${path}/${other.id}/cancel`,
+    mutation(other),
+  );
   expect(blocked.status).toBe(400);
   expect((await blocked.json()).error.reason).toBe('STOCK_COUNT_FROZEN');
   expect((await gate())?.countId).toBe(active.id);
@@ -236,7 +245,9 @@ test('posts partial purchase receipt/inspection/return, protects original quanti
   await f.fire('/warehouse/documents', receipt, 'post');
   const fulfilled = await f.admin.fetch(`${base}/${order.id}/capabilities`);
   expect((await fulfilled.json()).data.actions.cancel).toMatchObject({
-    visible: true, enabled: false, reason: 'STOCK_ORDER_FULFILLED',
+    visible: true,
+    enabled: false,
+    reason: 'STOCK_ORDER_FULFILLED',
   });
   expect((await f.balance(f.warehouse.id, 'inspection'))?.quantity).toBe('5');
   expect(
@@ -1141,7 +1152,10 @@ test('transfer discrepancy is independently reviewed, consumes the remaining in-
   };
   for (const id of [destination.id, f.header.warehouseId]) {
     expect(await options('transferDiscrepancy', id)).toMatchObject([
-      { id: transfer.id, lines: [{ id: transferLine, remainingQuantity: '4' }] },
+      {
+        id: transfer.id,
+        lines: [{ id: transferLine, remainingQuantity: '4' }],
+      },
     ]);
   }
   expect(await options('transferDispatch', destination.id)).toEqual([]);

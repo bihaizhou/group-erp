@@ -33,12 +33,12 @@ flowchart LR
 
 ### 3. 职责分离（SoD）与草稿交接机制（为什么某些人只能推草稿、不能过账或自审）
 
-| 业务环节 | 为什么这样设计 | 实际流转规则 |
-|---|---|---|
-| **所有审批流**（采购申请/采购单/领用/销售单/受控出入库/班报确认/作业票/资产报废） | 防止既当经办又当裁判 | **严禁自审**（提交人与审批人不能是同一账号）；班报提交人与确认人不能是同一人。 |
-| **原渣过磅 / 生产班报 → 仓库入出库** | 生产管“称重与产量”，仓库管“账实一致” | 地磅员登记磅单、生产主管确认班报后可自动/一键生成**入库草稿 / 消耗出库草稿**（此时**不改变库存**）；由**仓管员核对后直接过账**（来自已登记磅单或已确认班报的单据免厂长二次审批，其他手工受控出入库仍须厂长审批）。 |
-| **销售开单 vs 财务收款** | 财务与业务分离，避免销售既改价又私自核销回款 | 销售员维护价目表与销售订单；仓管发货过账后自动生成销售应收；**项目财务会计无需任何销售开单权限**，即可直接进入「销售应收」登记客户回款核销。 |
-| **采购订单 → 财务应付** | 未审批草稿不构成公司正式负债 | 财务中心「同步采购订单应付」**只拉取已审批/执行中/已完成的采购订单**，草稿或驳回订单不会进入应付台账与单吨成本。 |
+| 业务环节                                                                          | 为什么这样设计                               | 实际流转规则                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **所有审批流**（采购申请/采购单/领用/销售单/受控出入库/班报确认/作业票/资产报废） | 防止既当经办又当裁判                         | **严禁自审**（提交人与审批人不能是同一账号）；班报提交人与确认人不能是同一人。                                                                                                                                     |
+| **原渣过磅 / 生产班报 → 仓库入出库**                                              | 生产管“称重与产量”，仓库管“账实一致”         | 地磅员登记磅单、生产主管确认班报后可自动/一键生成**入库草稿 / 消耗出库草稿**（此时**不改变库存**）；由**仓管员核对后直接过账**（来自已登记磅单或已确认班报的单据免厂长二次审批，其他手工受控出入库仍须厂长审批）。 |
+| **销售开单 vs 财务收款**                                                          | 财务与业务分离，避免销售既改价又私自核销回款 | 销售员维护价目表与销售订单；仓管发货过账后自动生成销售应收；**项目财务会计无需任何销售开单权限**，即可直接进入「销售应收」登记客户回款核销。                                                                       |
+| **采购订单 → 财务应付**                                                           | 未审批草稿不构成公司正式负债                 | 财务中心「同步采购订单应付」**只拉取已审批/执行中/已完成的采购订单**，草稿或驳回订单不会进入应付台账与单吨成本。                                                                                                   |
 
 ### 4. 炉渣处置项目四大业务闭环全景图
 
@@ -75,32 +75,32 @@ flowchart TD
 
 ### A. 项目公司一线与职能层（11 类，严格限定在本公司范围）
 
-| 编号 | 岗位角色 | 推荐绑定的 ERP 权限集（`permissionSetKey`） | 作用域 | 核心职责一句话 |
-|---|---|---|---|---|
-| **U01** | **项目厂长 / 项目总经理** | `procurement-request-reviewer`, `procurement-order-reviewer`, `requisitions-request-reviewer`, `sales-order-reviewer`, `warehouse-controlled-reviewer`, `warehouse-transfer-reviewer`, `warehouse-count-reviewer`, `hse-project-approver`, `asset-approver`, `operations-project-manager`, `production-project-viewer`, `company-personnel-reader`, `personnel-reviewer`, `finance-project-viewer` | 本公司 | 项目总审批人（审批采/销/领/仓/作业票/资产报废/人事）+ 财务月结反结账复核 + 本公司经营问题督办 + 生产与财务单吨毛利只读查看 |
-| **U02** | **地磅司磅员** | `production-weighbill-operator` | 本公司 | 专职原渣过磅进厂称重、含水率折干、推送原渣入库草稿（界面极简，商业单价与金额全脱敏由合同价目表自动匹配） |
-| **U03** | **生产班组长 / 代班长** | `production-lead`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `hse-reporter` | 本公司 | 每日白/夜班生产报表与考勤填报、设备停机与加班提报、备件领用与采购申请、现场安环隐患上报 |
-| **U04** | **生产与设备主管** | `production-manager`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `materials-reader`, `hse-reporter` | 本公司 | 产线与投产物料配置、排班、班报确认/作废/重开、触发成品多仓入库与消耗出库草稿、设备台账（关联资产）与保养维修管理 |
-| **U05** | **仓库管理员（库管员）** | `warehouse-stock-operator`, `warehouse-controlled-operator`, `warehouse-stock-reader`, `warehouse-transfer-operator`, `warehouse-count-operator`, `warehouse-master-maintainer`, `materials-reader`（如需红字冲销可另授 `warehouse-stock-reverser`） | 本公司 | 维护本公司仓库档案；核对并过账原渣入库、成品多仓入库、消耗出库、采购收货、班组发料、销售发货；库存预留、调拨与盘库 |
-| **U06** | **项目采购员** | `procurement-order-operator`, `procurement-requester`, `procurement-material-selector`, `procurement-supplier-manager`, `materials-requester` | 本公司 | 供应商建档与合作维护、承接已审批采购申请转采购订单、紧急临时采购、跟踪收货与余量关闭、提报新物料需求 |
-| **U07** | **项目销售员** | `sales-order-operator`, `sales-customer-manager`, `materials-reader`（如需查实时成品可售量可加 `warehouse-stock-reader`） | 本公司 | 金属/环保砂客户建档、维护客户物料价目表、创建与提交销售订单、跟进发货进度与客户应收账款 |
-| **U08** | **项目安环专员（HSE 专员）** | `hse-project-manager` | 本公司 | 安全巡检、隐患排查与整改闭环、起草动火/受限空间/高处等特种作业票送厂长审批、证照到期预警、安全培训与事故管理 |
-| **U09** | **项目固定资产管理员** | `asset-manager` | 本公司 | 重型分选设备/地磅/铲车固定资产建卡、保管人分配、厂内调拨、大修记录、发起报废申请送厂长审批 |
-| **U10** | **项目人事行政专员** | `company-personnel-maintainer`, `personnel-sensitive-reader`, `personnel-sensitive-maintainer`, `company-workforce-reviewer`（如需维护领用用途可加 `requisitions-purpose-maintainer`） | 本公司 | 员工建档、用工合同、岗位任职与入转调离异动办理（生效后自动刷新权限）、本公司用人计划确认 |
-| **U11** | **项目财务会计** | `finance-project-accountant` | 本公司 | 财务中心核销原渣处置费应收、一键同步已审采购订单应付、手工登记外协/水电应付、发票与分期付款核销、销售应收回款核销（职责分离，无销售开单权）、单吨成本毛利核算 |
+| 编号    | 岗位角色                     | 推荐绑定的 ERP 权限集（`permissionSetKey`）                                                                                                                                                                                                                                                                                                                                                        | 作用域 | 核心职责一句话                                                                                                                                                |
+| ------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **U01** | **项目厂长 / 项目总经理**    | `procurement-request-reviewer`, `procurement-order-reviewer`, `requisitions-request-reviewer`, `sales-order-reviewer`, `warehouse-controlled-reviewer`, `warehouse-transfer-reviewer`, `warehouse-count-reviewer`, `hse-project-approver`, `asset-approver`, `operations-project-manager`, `production-project-viewer`, `company-personnel-reader`, `personnel-reviewer`, `finance-project-viewer` | 本公司 | 项目总审批人（审批采/销/领/仓/作业票/资产报废/人事）+ 财务月结反结账复核 + 本公司经营问题督办 + 生产与财务单吨毛利只读查看                                    |
+| **U02** | **地磅司磅员**               | `production-weighbill-operator`                                                                                                                                                                                                                                                                                                                                                                    | 本公司 | 专职原渣过磅进厂称重、含水率折干、推送原渣入库草稿（界面极简，商业单价与金额全脱敏由合同价目表自动匹配）                                                      |
+| **U03** | **生产班组长 / 代班长**      | `production-lead`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `hse-reporter`                                                                                                                                                                                                                                            | 本公司 | 每日白/夜班生产报表与考勤填报、设备停机与加班提报、备件领用与采购申请、现场安环隐患上报                                                                       |
+| **U04** | **生产与设备主管**           | `production-manager`, `requisitions-requester`, `requisitions-material-selector`, `procurement-requester`, `procurement-material-selector`, `materials-reader`, `hse-reporter`                                                                                                                                                                                                                     | 本公司 | 产线与投产物料配置、排班、班报确认/作废/重开、触发成品多仓入库与消耗出库草稿、设备台账（关联资产）与保养维修管理                                              |
+| **U05** | **仓库管理员（库管员）**     | `warehouse-stock-operator`, `warehouse-controlled-operator`, `warehouse-stock-reader`, `warehouse-transfer-operator`, `warehouse-count-operator`, `warehouse-master-maintainer`, `materials-reader`（如需红字冲销可另授 `warehouse-stock-reverser`）                                                                                                                                               | 本公司 | 维护本公司仓库档案；核对并过账原渣入库、成品多仓入库、消耗出库、采购收货、班组发料、销售发货；库存预留、调拨与盘库                                            |
+| **U06** | **项目采购员**               | `procurement-order-operator`, `procurement-requester`, `procurement-material-selector`, `procurement-supplier-manager`, `materials-requester`                                                                                                                                                                                                                                                      | 本公司 | 供应商建档与合作维护、承接已审批采购申请转采购订单、紧急临时采购、跟踪收货与余量关闭、提报新物料需求                                                          |
+| **U07** | **项目销售员**               | `sales-order-operator`, `sales-customer-manager`, `materials-reader`（如需查实时成品可售量可加 `warehouse-stock-reader`）                                                                                                                                                                                                                                                                          | 本公司 | 金属/环保砂客户建档、维护客户物料价目表、创建与提交销售订单、跟进发货进度与客户应收账款                                                                       |
+| **U08** | **项目安环专员（HSE 专员）** | `hse-project-manager`                                                                                                                                                                                                                                                                                                                                                                              | 本公司 | 安全巡检、隐患排查与整改闭环、起草动火/受限空间/高处等特种作业票送厂长审批、证照到期预警、安全培训与事故管理                                                  |
+| **U09** | **项目固定资产管理员**       | `asset-manager`                                                                                                                                                                                                                                                                                                                                                                                    | 本公司 | 重型分选设备/地磅/铲车固定资产建卡、保管人分配、厂内调拨、大修记录、发起报废申请送厂长审批                                                                    |
+| **U10** | **项目人事行政专员**         | `company-personnel-maintainer`, `personnel-sensitive-reader`, `personnel-sensitive-maintainer`, `company-workforce-reviewer`（如需维护领用用途可加 `requisitions-purpose-maintainer`）                                                                                                                                                                                                             | 本公司 | 员工建档、用工合同、岗位任职与入转调离异动办理（生效后自动刷新权限）、本公司用人计划确认                                                                      |
+| **U11** | **项目财务会计**             | `finance-project-accountant`                                                                                                                                                                                                                                                                                                                                                                       | 本公司 | 财务中心核销原渣处置费应收、一键同步已审采购订单应付、手工登记外协/水电应付、发票与分期付款核销、销售应收回款核销（职责分离，无销售开单权）、单吨成本毛利核算 |
 
 ### B. 集团总部业务管理与督导层（3 类，跨全部项目公司 `allRecords` / `readAll`）
 
-| 编号 | 岗位角色 | 推荐绑定的 ERP 权限集（`permissionSetKey`） | 作用域 | 核心职责一句话 |
-|---|---|---|---|---|
-| **U12** | **集团主数据与集采管理员** | `materials-maintainer`, `materials-reviewer`, `procurement-group-purchaser`, `procurement-supplier-master`, `procurement-supplier-scope-manager`, `sales-customer-identity-manager`, `sales-customer-applicability-manager` | 全集团 | 统一审批发布集团标准物料 SKU（防一物多码）、治理供应商/客户公共身份与适用范围、跨公司汇总合并各厂采购申请做集团集采 |
-| **U13** | **集团运营与经营总监** | `operations-system-admin`, `production-group-viewer`, `hse-group-viewer`, `asset-group-viewer`, `organization-reader`, `finance-group-viewer` | 全集团 | 下达各项目公司月度处理量/金属回收率/产砂目标、跨公司问题督办、只读穿透查看全部 22 家项目公司生产、过磅、安环、资产与财务单吨毛利（不直接改基层单据） |
-| **U14** | **集团组织与人力资源总监** | `organization-maintainer`（审核人另配 `organization-approver`）, `personnel-maintainer`, `personnel-reviewer`, `human-resources-maintainer`, `human-resources-reviewer`, `people-auditor`, `personnel-account-binder` | 全集团 | 维护集团组织主体/部门/岗位/组织关系（双人审核）、统筹全集团人事复核、人才维度/岗位模型/人才画像/能力评价/培养计划与用人规划 |
+| 编号    | 岗位角色                   | 推荐绑定的 ERP 权限集（`permissionSetKey`）                                                                                                                                                                                 | 作用域 | 核心职责一句话                                                                                                                                       |
+| ------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **U12** | **集团主数据与集采管理员** | `materials-maintainer`, `materials-reviewer`, `procurement-group-purchaser`, `procurement-supplier-master`, `procurement-supplier-scope-manager`, `sales-customer-identity-manager`, `sales-customer-applicability-manager` | 全集团 | 统一审批发布集团标准物料 SKU（防一物多码）、治理供应商/客户公共身份与适用范围、跨公司汇总合并各厂采购申请做集团集采                                  |
+| **U13** | **集团运营与经营总监**     | `operations-system-admin`, `production-group-viewer`, `hse-group-viewer`, `asset-group-viewer`, `organization-reader`, `finance-group-viewer`                                                                               | 全集团 | 下达各项目公司月度处理量/金属回收率/产砂目标、跨公司问题督办、只读穿透查看全部 22 家项目公司生产、过磅、安环、资产与财务单吨毛利（不直接改基层单据） |
+| **U14** | **集团组织与人力资源总监** | `organization-maintainer`（审核人另配 `organization-approver`）, `personnel-maintainer`, `personnel-reviewer`, `human-resources-maintainer`, `human-resources-reviewer`, `people-auditor`, `personnel-account-binder`       | 全集团 | 维护集团组织主体/部门/岗位/组织关系（双人审核）、统筹全集团人事复核、人才维度/岗位模型/人才画像/能力评价/培养计划与用人规划                          |
 
 ### C. 平台与系统治理层（1 类，非 `root` 日常运维账号）
 
-| 编号 | 岗位角色 | 推荐绑定的 ERP 权限集（`permissionSetKey`） | 作用域 | 核心职责一句话 |
-|---|---|---|---|---|
+| 编号    | 岗位角色                        | 推荐绑定的 ERP 权限集（`permissionSetKey`）                                                                                                                                                                          | 作用域 | 核心职责一句话                                                                                                                                      |
+| ------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **U15** | **系统与权限管理员（IT 运维）** | `system-administrator`, `organization-reader`, `personnel-account-binder`（若同时负责配置本公司审批流，可加 `execution-review-configurator`, `procurement-review-configurator`, `requisitions-review-configurator`） | 平台级 | 账号开通/禁用/重置密码、权限集与逐页字段权限治理、岗位-权限集映射与模板维护、员工-账号绑定、各模块审批人配置（`root` 仅留作应急与「身份预览」排障） |
 
 ---
@@ -364,16 +364,15 @@ flowchart TD
 
 当秦望集团新增一家炉渣处置项目公司上线 ERP 时，严格按以下先后顺序配置，确保零阻塞：
 
-| 顺序 | 执行角色 | 操作内容 | 完成标志 |
-|---|---|---|---|
-| **1** | 集团组织总监 (U14) | 在 `组织` 建立新项目公司主体（挂集团下、选炉渣板块与国内区域）、建立 10 个标准部门与对应岗位 | 组织树可见新公司与全部岗位 |
-| **2** | 系统管理员 (U15) | 在 `组织 → 岗位权限` 为新公司各岗位关联标准岗位模板；在 `用户管理` 为核心员工建账号 | 岗位权限映射全部落库 |
-| **3** | 项目人事 (U10) + 管理员 (U15) | 建立员工档案、绑定账号、办理有效用工与岗位任职 | 员工登录后自动获得对应菜单与本公司作用域 |
-| **4** | 系统管理员 / 业务管理员 | 在采购、领用、销售、仓库 4 个审核设置页，为新公司配置审批人（项目厂长） | 四大业务流提交后能路由到厂长待办 |
-| **5** | 集团主数据 (U12) + 项目仓管 (U05) | 确认炉渣/药剂/多金属/尾砂/备件标准 SKU 已发布；建立 4 个标准仓库（原渣堆场、金属成品库、环保尾砂堆场、备品备件与药剂库）并审批启用 | 仓库状态为启用，可建期初库存 |
-| **6** | 项目生产主管 (U04) | 在 `生产 → 生产配置` 维护产线档案与投产物料默认仓库；在 `设备与维修` 建设备台账 | 班组长打开生产报表可见全部投产物料 |
-| **7** | 项目采购/销售/资产/财务 | 建立首批供应商、客户与客户价格表、固定资产期初卡片与仓库期初建账 | 第 1 车原渣过磅→生产→入出库→销售→财务核销全链路跑通！ |
-
+| 顺序  | 执行角色                          | 操作内容                                                                                                                           | 完成标志                                              |
+| ----- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| **1** | 集团组织总监 (U14)                | 在 `组织` 建立新项目公司主体（挂集团下、选炉渣板块与国内区域）、建立 10 个标准部门与对应岗位                                       | 组织树可见新公司与全部岗位                            |
+| **2** | 系统管理员 (U15)                  | 在 `组织 → 岗位权限` 为新公司各岗位关联标准岗位模板；在 `用户管理` 为核心员工建账号                                                | 岗位权限映射全部落库                                  |
+| **3** | 项目人事 (U10) + 管理员 (U15)     | 建立员工档案、绑定账号、办理有效用工与岗位任职                                                                                     | 员工登录后自动获得对应菜单与本公司作用域              |
+| **4** | 系统管理员 / 业务管理员           | 在采购、领用、销售、仓库 4 个审核设置页，为新公司配置审批人（项目厂长）                                                            | 四大业务流提交后能路由到厂长待办                      |
+| **5** | 集团主数据 (U12) + 项目仓管 (U05) | 确认炉渣/药剂/多金属/尾砂/备件标准 SKU 已发布；建立 4 个标准仓库（原渣堆场、金属成品库、环保尾砂堆场、备品备件与药剂库）并审批启用 | 仓库状态为启用，可建期初库存                          |
+| **6** | 项目生产主管 (U04)                | 在 `生产 → 生产配置` 维护产线档案与投产物料默认仓库；在 `设备与维修` 建设备台账                                                    | 班组长打开生产报表可见全部投产物料                    |
+| **7** | 项目采购/销售/资产/财务           | 建立首批供应商、客户与客户价格表、固定资产期初卡片与仓库期初建账                                                                   | 第 1 车原渣过磅→生产→入出库→销售→财务核销全链路跑通！ |
 
 ---
 

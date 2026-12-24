@@ -528,7 +528,10 @@ export class WarehouseService {
       };
     if (['submit', 'approve'].includes(operation)) {
       const needsReview = await stockDocumentRequiresReview(c, head);
-      if (!needsReview && !(operation === 'approve' && head.status === 'pending'))
+      if (
+        !needsReview &&
+        !(operation === 'approve' && head.status === 'pending')
+      )
         return fail('STOCK_REVIEW_NOT_REQUIRED');
       await this.validate(c, head, lines, access.policies);
     }

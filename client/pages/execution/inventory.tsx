@@ -192,7 +192,12 @@ export default function InventoryPage() {
             ? '0'
             : null;
       return (
-        <span data-figure={field === 'available' || field === 'deltaQuantity' ? 'key' : 'value'} className='whitespace-nowrap tabular-nums'>
+        <span
+          data-figure={
+            field === 'available' || field === 'deltaQuantity' ? 'key' : 'value'
+          }
+          className='whitespace-nowrap tabular-nums'
+        >
           {normalized !== null
             ? formatStockQuantity(normalized, i18n.language)
             : '—'}{' '}
@@ -529,8 +534,16 @@ export default function InventoryPage() {
           label: t('enterprise.print.colName'),
           value: (r) => r.material?.name ?? '',
         },
-        { key: 'quality', label: t(ui('quality')), value: (r) => t(ui(`qualities.${r.quality}`)) },
-        { key: 'unit', label: t('enterprise.print.colUnit'), value: (r) => r.material?.baseUnitName ?? '' },
+        {
+          key: 'quality',
+          label: t(ui('quality')),
+          value: (r) => t(ui(`qualities.${r.quality}`)),
+        },
+        {
+          key: 'unit',
+          label: t('enterprise.print.colUnit'),
+          value: (r) => r.material?.baseUnitName ?? '',
+        },
         ...(view === 'movements'
           ? [{ key: 'deltaQuantity', label: t(ui('quantity')) }]
           : view === 'reservations'
@@ -546,15 +559,22 @@ export default function InventoryPage() {
         ...(view === 'movements' || view === 'reservations'
           ? [
               { key: 'createdAt', label: t(ui('createdAt')) },
-              { key: 'source', label: t(ui('source')), value: (r: InventoryRow) => r.source?.code ?? '' },
+              {
+                key: 'source',
+                label: t(ui('source')),
+                value: (r: InventoryRow) => r.source?.code ?? '',
+              },
             ]
           : []),
         ...(view === 'reconcile'
-          ? [{
-              key: 'consistent',
-              label: t(ui('reconcile')),
-              value: (r: InventoryRow) => t(ui(r.consistent ? 'consistent' : 'inconsistent')),
-            }]
+          ? [
+              {
+                key: 'consistent',
+                label: t(ui('reconcile')),
+                value: (r: InventoryRow) =>
+                  t(ui(r.consistent ? 'consistent' : 'inconsistent')),
+              },
+            ]
           : []),
       ]);
       downloadCsvFile(`inventory-${view}-${businessDate()}.csv`, csv);

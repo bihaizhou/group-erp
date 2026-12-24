@@ -2673,7 +2673,10 @@ export default function InboxPage(): ReactElement {
                 {approveTarget.companyName} · {approveTarget.code}
               </p>
               <p className='font-medium'>{approveTarget.title}</p>
-              <OvertimeFacts summary={approveTarget.overtime} initiator={approveTarget.workflow?.initiatorName} />
+              <OvertimeFacts
+                summary={approveTarget.overtime}
+                initiator={approveTarget.workflow?.initiatorName}
+              />
               {approveTarget.amount && (
                 <p className='font-semibold'>
                   ¥{Number(approveTarget.amount).toLocaleString(i18n.language)}
@@ -2731,7 +2734,10 @@ export default function InboxPage(): ReactElement {
               {rejectTarget ? ` · ${rejectTarget.code}` : ''}
             </DialogTitle>
           </DialogHeader>
-          <OvertimeFacts summary={rejectTarget?.overtime} initiator={rejectTarget?.workflow?.initiatorName} />
+          <OvertimeFacts
+            summary={rejectTarget?.overtime}
+            initiator={rejectTarget?.workflow?.initiatorName}
+          />
           <div className='space-y-2'>
             <label className='grid gap-1.5 text-sm'>
               <span className='text-muted-foreground'>

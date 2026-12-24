@@ -239,9 +239,7 @@ function ActionForm({
     ?.filter((entry) => entry.transition !== 'edit')
     .at(-1);
   const returnReason =
-    revising &&
-    lastStep?.transition === 'return' &&
-    show('reason')
+    revising && lastStep?.transition === 'return' && show('reason')
       ? textValue(lastStep.input?.reason)
       : '';
   const planProgress = kind === 'workforcePlans' && transition === 'progress';

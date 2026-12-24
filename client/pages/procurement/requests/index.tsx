@@ -215,7 +215,15 @@ export default function RequestsPage() {
       updateParams((p) =>
         p.set('page', String(Math.max(1, Math.ceil(total / pageSize)))),
       );
-  }, [listVisible, result.data, result.isPlaceholderData, total, page, pageSize, updateParams]);
+  }, [
+    listVisible,
+    result.data,
+    result.isPlaceholderData,
+    total,
+    page,
+    pageSize,
+    updateParams,
+  ]);
   const newButton = (
     <Button
       nativeButton={false}
@@ -369,9 +377,9 @@ export default function RequestsPage() {
         cell: ({ row }) => (
           <span className='whitespace-nowrap tabular-nums'>
             {row.original.neededOn
-              ? new Date(`${row.original.neededOn}T12:00:00`).toLocaleDateString(
-                  i18n.language,
-                )
+              ? new Date(
+                  `${row.original.neededOn}T12:00:00`,
+                ).toLocaleDateString(i18n.language)
               : missingDates.has(row.original.id)
                 ? t(ui('bulkDateRequired'))
                 : '—'}
@@ -668,7 +676,11 @@ export default function RequestsPage() {
                     <Button
                       size='sm'
                       disabled={!bulkTargets.length}
-                      title={bulkTargets.length ? undefined : (missingDateHint ?? t(ui('bulkNone')))}
+                      title={
+                        bulkTargets.length
+                          ? undefined
+                          : (missingDateHint ?? t(ui('bulkNone')))
+                      }
                       onClick={() => setBulkOpen(true)}
                     >
                       {t(ui('bulkSubmit'))}

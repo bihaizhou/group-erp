@@ -55,9 +55,9 @@ import {
 } from '../providers/people-model.js';
 import type { PeoplePolicies } from '../providers/people-service.js';
 
-import {insights,saveTalent} from '../providers/talent-board.js';
-import {talentAccess} from '../providers/talent-facts.js';
-import {month,saveInsights} from '../../shared/talent.js';
+import { insights, saveTalent } from '../providers/talent-board.js';
+import { talentAccess } from '../providers/talent-facts.js';
+import { month, saveInsights } from '../../shared/talent.js';
 
 const idParam = z.object({ id: z.string().uuid() });
 const version = z.number().int().positive();
@@ -254,24 +254,71 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         });
       },
     );
-    const talentScope=async(ctx:AuthorizationContext,userId:string)=>{
-      if(!await ctx.can({resource:{type:'page',id:'people-overview'},action:'access'}))throw new PeopleError('PEOPLE_FORBIDDEN');
-      const read=await authorize(ctx,'profiles','read');
-      const edit=await optionalAuthorize(ctx,'profiles','update');
-      const access=await talentAccess(database,ctx,userId,app.config.get<string>('people.timeZone')??'Asia/Shanghai');
-      return {read,edit,access}
+    const talentScope = async (ctx: AuthorizationContext, userId: string) => {
+      if (
+        !(await ctx.can({
+          resource: { type: 'page', id: 'people-overview' },
+          action: 'access',
+        }))
+      )
+        throw new PeopleError('PEOPLE_FORBIDDEN');
+      const read = await authorize(ctx, 'profiles', 'read');
+      const edit = await optionalAuthorize(ctx, 'profiles', 'update');
+      const access = await talentAccess(
+        database,
+        ctx,
+        userId,
+        app.config.get<string>('people.timeZone') ?? 'Asia/Shanghai',
+      );
+      return { read, edit, access };
     };
-    router.get('/people/insights',describeRoute({tags:['People'],operationId:'peopleInsights',summary:'Scoped talent, staffing, development and workforce trends',responses:{'200':dataResponse(output),...responses}}),
-    apiValidator('query',z.object({month:month.optional()})),async c=>{
-      const scope=await talentScope(c.get('authz'),actor(c).id);
-      const today=service.businessDate();
-      return c.json({data:await insights(database,scope,scope.access,today,c.req.valid('query').month??today.slice(0,7))});
-    });
-    router.put('/people/insights',describeRoute({tags:['People'],operationId:'peopleInsightsSave',summary:'Versioned project staffing, succession and talent configuration',responses:{'200':dataResponse(output),...responses}}),
-    apiValidator('json',saveInsights),async c=>{
-      const who=actor(c),scope=await talentScope(c.get('authz'),who.id);
-      return c.json({data:await saveTalent(database,scope,who,service.businessDate(),c.req.valid('json'))});
-    });
+    router.get(
+      '/people/insights',
+      describeRoute({
+        tags: ['People'],
+        operationId: 'peopleInsights',
+        summary: 'Scoped talent, staffing, development and workforce trends',
+        responses: { '200': dataResponse(output), ...responses },
+      }),
+      apiValidator('query', z.object({ month: month.optional() })),
+      async (c) => {
+        const scope = await talentScope(c.get('authz'), actor(c).id);
+        const today = service.businessDate();
+        return c.json({
+          data: await insights(
+            database,
+            scope,
+            scope.access,
+            today,
+            c.req.valid('query').month ?? today.slice(0, 7),
+          ),
+        });
+      },
+    );
+    router.put(
+      '/people/insights',
+      describeRoute({
+        tags: ['People'],
+        operationId: 'peopleInsightsSave',
+        summary:
+          'Versioned project staffing, succession and talent configuration',
+        responses: { '200': dataResponse(output), ...responses },
+      }),
+      apiValidator('json', saveInsights),
+      async (c) => {
+        const who = actor(c),
+          scope = await talentScope(c.get('authz'), who.id);
+        return c.json({
+          data: await saveTalent(
+            database,
+            scope,
+            who,
+            service.businessDate(),
+            c.req.valid('json'),
+          ),
+        });
+      },
+    );
     router.get(
       '/people/overview',
       describeRoute({
@@ -305,10 +352,18 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         // The talent aggregation mixes several kinds, so redact the rows the
         // same way the employees/profiles list and get routes do: profile
         // rows appear both under `profiles` and inside `options.profiles`.
-        const fields = await pageFieldPoliciesFor(database, {
-          type: 'user',
-          id: who.id,
-        }, pageKeyForRequest(c, 'people-employees-detail', 'people-profiles-detail'));
+        const fields = await pageFieldPoliciesFor(
+          database,
+          {
+            type: 'user',
+            id: who.id,
+          },
+          pageKeyForRequest(
+            c,
+            'people-employees-detail',
+            'people-profiles-detail',
+          ),
+        );
         const aggregated = result as unknown as {
           person: Record<string, unknown>;
           profiles: { rows: Record<string, unknown>[] };
@@ -326,11 +381,7 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
             ),
             profiles: {
               ...(aggregated.profiles as object),
-              rows: redactRows(
-                profileRows,
-                fields,
-                'people.employee.grade',
-              ),
+              rows: redactRows(profileRows, fields, 'people.employee.grade'),
             },
             options: {
               ...(options as object),
@@ -551,10 +602,14 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
           );
           if (kind !== 'employees' && kind !== 'profiles')
             return c.json(result);
-          const policies = await pageFieldPoliciesFor(database, {
-            type: 'user',
-            id: actor(c).id,
-          }, `people-${kind}`);
+          const policies = await pageFieldPoliciesFor(
+            database,
+            {
+              type: 'user',
+              id: actor(c).id,
+            },
+            `people-${kind}`,
+          );
           return c.json({
             ...result,
             data: redactRows(
@@ -595,10 +650,14 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
           );
           if (kind !== 'employees' && kind !== 'profiles')
             return c.json({ data });
-          const policies = await pageFieldPoliciesFor(database, {
-            type: 'user',
-            id: actor(c).id,
-          }, `people-${kind}-detail`);
+          const policies = await pageFieldPoliciesFor(
+            database,
+            {
+              type: 'user',
+              id: actor(c).id,
+            },
+            `people-${kind}-detail`,
+          );
           return c.json({
             data: redactRecord(
               data as Record<string, unknown>,
@@ -895,10 +954,14 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
           c.req.valid('param').id,
           c.get('peoplePolicies'),
         );
-        const policies = await pageFieldPoliciesFor(database, {
-          type: 'user',
-          id: actor(c).id,
-        }, 'people-employees-detail');
+        const policies = await pageFieldPoliciesFor(
+          database,
+          {
+            type: 'user',
+            id: actor(c).id,
+          },
+          'people-employees-detail',
+        );
         return c.json({
           data: redactRecord(
             data as Record<string, unknown>,
@@ -938,10 +1001,14 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const id = c.req.valid('param').id,
           input = c.req.valid('json'),
-          policies = await pageFieldPoliciesFor(database, {
-            type: 'user',
-            id: actor(c).id,
-          }, 'people-employees-detail'),
+          policies = await pageFieldPoliciesFor(
+            database,
+            {
+              type: 'user',
+              id: actor(c).id,
+            },
+            'people-employees-detail',
+          ),
           previous = (await service.contacts(id, c.get('peoplePolicies'))) as {
             phone?: string;
             email?: string;

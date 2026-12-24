@@ -403,7 +403,10 @@ export default function PriceListsPage() {
                       </TableCell>
                     )}
                     {showField('unitPrice') && (
-                      <TableCell data-figure='key' className='whitespace-nowrap text-right tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='whitespace-nowrap text-right tabular-nums'
+                      >
                         {row.unitPrice
                           ? `${formatPrice(row.unitPrice)} ${row.currency}`
                           : '—'}
@@ -615,7 +618,9 @@ export default function PriceListsPage() {
         description={t(ui('priceLists.disableConfirm'))}
         confirmLabel={t(ui('priceLists.disable'))}
         destructive
-        onConfirm={() => (disablingRow ? disable(disablingRow) : Promise.resolve(false))}
+        onConfirm={() =>
+          disablingRow ? disable(disablingRow) : Promise.resolve(false)
+        }
       />
     </PageContainer>
   );

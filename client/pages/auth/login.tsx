@@ -1,9 +1,6 @@
 import { useContext, useEffect, useState, type ReactElement } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import {
-  apiClientToken,
-  ClientApplicationContext,
-} from '@nocobase/app-client';
+import { apiClientToken, ClientApplicationContext } from '@nocobase/app-client';
 import {
   usePasswordResetCapability,
   useSignUpAvailable,
@@ -52,7 +49,9 @@ export default function LoginPage(): ReactElement {
 
   const dingtalkErrCode = params.get('dingtalkError') ?? '';
   const dingtalkErrKey = DINGTALK_ERROR_MAP[dingtalkErrCode];
-  const returnTo = safeReturnTo(params.get('returnTo') ?? params.get('redirect'));
+  const returnTo = safeReturnTo(
+    params.get('returnTo') ?? params.get('redirect'),
+  );
 
   const basePath = (
     (app?.runtime as { basename?: string } | undefined)?.basename ?? ''

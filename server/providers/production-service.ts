@@ -1968,7 +1968,10 @@ export class ProductionService {
     if (!asset)
       throw new ProductionError('PRODUCTION_INVALID', 'ASSET_NOT_FOUND');
     if (text(asset.subjectId) !== subjectId)
-      throw new ProductionError('PRODUCTION_FORBIDDEN', 'ASSET_SUBJECT_MISMATCH');
+      throw new ProductionError(
+        'PRODUCTION_FORBIDDEN',
+        'ASSET_SUBJECT_MISMATCH',
+      );
     if (text(asset.status) === 'scrapped')
       throw new ProductionError('PRODUCTION_INVALID', 'ASSET_SCRAPPED');
     return asset;
@@ -2591,12 +2594,10 @@ export class ProductionService {
         }
       }
       if (next === 'completed' || next === 'cancelled') {
-        const otherOpen = await c
-          .repository('prdMaintenanceOrders')
-          .findMany({
-            filter: { equipmentId, status: 'in_progress' },
-            limit: 10,
-          });
+        const otherOpen = await c.repository('prdMaintenanceOrders').findMany({
+          filter: { equipmentId, status: 'in_progress' },
+          limit: 10,
+        });
         const stillInProgress = otherOpen.some((o) => text(o.id) !== id);
         if (!stillInProgress) {
           if (eqRow && text(eqRow.status) === 'maintenance')
@@ -3703,8 +3704,7 @@ export class ProductionService {
       if (Number.isNaN(started.getTime())) return false;
       const ctx = businessShiftContext(this.timeZone, started);
       return (
-        ctx.reportDate === text(row.reportDate) &&
-        ctx.shift === text(row.shift)
+        ctx.reportDate === text(row.reportDate) && ctx.shift === text(row.shift)
       );
     });
     const computedDowntime = shiftDowntimeEvents
@@ -4946,8 +4946,9 @@ export class ProductionService {
         leaveShifts: acc.leaveShifts + r.leaveShifts,
         restShifts: acc.restShifts + r.restShifts,
         approvedOvertimeHours:
-          Math.round((acc.approvedOvertimeHours + r.approvedOvertimeHours) * 100) /
-          100,
+          Math.round(
+            (acc.approvedOvertimeHours + r.approvedOvertimeHours) * 100,
+          ) / 100,
       }),
       {
         people: 0,

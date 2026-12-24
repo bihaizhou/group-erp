@@ -103,7 +103,9 @@ export default function InventoryReservation() {
     available = release
       ? reservation.data?.data.remainingQuantity
       : line?.remainingQuantity,
-    quantity = enteredQuantity ?? (release && available ? exactSourceQuantity(available) ?? '' : '');
+    quantity =
+      enteredQuantity ??
+      (release && available ? (exactSourceQuantity(available) ?? '') : '');
   const company = useExecutionQuery<{ data: Choice }>(
       `${base}/companies/${subject}`,
       {},
@@ -234,7 +236,8 @@ export default function InventoryReservation() {
         closeTo={back}
         beforeClose={() => !lockRef.current && guard.leave()}
         footer={
-          !committed && can.can && (
+          !committed &&
+          can.can && (
             <>
               <Button
                 variant='outline'
@@ -483,9 +486,7 @@ export default function InventoryReservation() {
                     onChange={(event) => setEnteredQuantity(event.target.value)}
                   />
                   {attempted && quantityError && (
-                    <FieldError>
-                      {t(ui(quantityError))}
-                    </FieldError>
+                    <FieldError>{t(ui(quantityError))}</FieldError>
                   )}
                 </Field>
                 <Field data-invalid={attempted && !reason.trim()}>

@@ -63,7 +63,8 @@ function focusElement(target: HTMLElement) {
     return;
   }
   const fieldGroup = target.closest<HTMLElement>('[data-slot="field"]');
-  const fieldControl = fieldGroup?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+  const fieldControl =
+    fieldGroup?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
   fieldControl?.focus({ preventScroll: true });
 }
 

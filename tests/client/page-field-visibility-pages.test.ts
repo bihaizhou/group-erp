@@ -179,7 +179,9 @@ describe('page field visibility registry', () => {
       pageFieldVisibilityInheritedFrom('procurement-requests-new-materials'),
     ).toBe('procurement-requests-new');
     expect(
-      pageFieldVisibilityInheritedFrom('procurement-requests-list-edit-materials'),
+      pageFieldVisibilityInheritedFrom(
+        'procurement-requests-list-edit-materials',
+      ),
     ).toBe('procurement-requests-new');
     expect(
       pageFieldVisibilityInheritedFrom('procurement-requests-new-action'),

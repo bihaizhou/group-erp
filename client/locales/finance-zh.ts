@@ -254,7 +254,8 @@ export const finance = {
     periodReasonLabel: '锁账 / 反结账说明',
     periodReasonPlaceholder: '如 2026年11月已完成对账关账',
     lockPeriodBtn: '锁定期间 {{period}}',
-    productionPostingPending: '本月班报仍有关联仓单未过账。请仓库核对生产入库和消耗出库，再办理结账。',
+    productionPostingPending:
+      '本月班报仍有关联仓单未过账。请仓库核对生产入库和消耗出库，再办理结账。',
     noPeriodRecords: '暂无月结锁账记录',
     periodClosed: '已锁账',
     periodReopenPending: '反结账审批中',
@@ -272,8 +273,7 @@ export const finance = {
     downloadTemplate: '下载导入模板',
     chooseCsvFile: '选择 CSV 文件',
     csvPastePlaceholder: '粘贴 CSV 内容（第一行为表头）…',
-    importResultSummary:
-      '导入结果：成功 {{imported}} 条，失败 {{failed}} 条',
+    importResultSummary: '导入结果：成功 {{imported}} 条，失败 {{failed}} 条',
     importRowError: '第 {{row}} 行：{{message}}',
     importing: '导入中…',
     startImport: '开始导入',
@@ -325,7 +325,8 @@ export const finance = {
     payable: '原应付 ¥{{amount}} · 原单已付 ¥{{paid}} · 现待付 ¥{{balance}}',
     credit: '退货冲抵金额',
     title: '采购退货对账',
-    description: '优先冲减原应付。已付款部分按供应商凭据分次登记，只记录已核实的退款或抵扣。登记不会发起收付款或自动记账。',
+    description:
+      '优先冲减原应付。已付款部分按供应商凭据分次登记，只记录已核实的退款或抵扣。登记不会发起收付款或自动记账。',
     document: '采购退货单',
     select: '请选择单据',
     empty: '当前公司没有已过账且未冲销的采购退货。',
@@ -337,12 +338,14 @@ export const finance = {
     review: '待核对',
     voucherReview: '凭证待人工复核',
     cost: '采购退货出库成本 ¥{{amount}} 单列待核，不自动转入销售成本。',
-    voucherNotice: '本期涉及 {{count}} 张采购退货单，凭证待人工复核。导出前请核对原采购价、库存成本、税额和退货凭据。系统不自动生成退款、抵扣或税额冲销分录。',
+    voucherNotice:
+      '本期涉及 {{count}} 张采购退货单，凭证待人工复核。导出前请核对原采购价、库存成本、税额和退货凭据。系统不自动生成退款、抵扣或税额冲销分录。',
     applied: '原额 ¥{{gross}} · 冲抵 ¥{{credit}}',
     issue: {
       source: '原收货、采购行或金额换算依据不完整，请联系采购和仓库核对。',
       payable: '未找到唯一有效的采购应付。请先同步采购应付并核对原单。',
-      amount: '退货金额与原应付或已登记金额不符，请核对分批入库、结算和冲销记录。',
+      amount:
+        '退货金额与原应付或已登记金额不符，请核对分批入库、结算和冲销记录。',
       replacement: '需补货的明细不计入应退金额，请另核补货情况。',
     },
     method: '处理方式',
@@ -362,7 +365,8 @@ export const finance = {
     errors: {
       PERIOD_CLOSED: '所选期间已锁账，请在开放期间按实际业务日期处理。',
       RETURN_EVIDENCE_USED: '同一凭据已用于其他登记，请先核对原记录。',
-      RETURN_DATE_INVALID: '日期不能早于退货或抵扣目标应付日期，也不能晚于今天。',
+      RETURN_DATE_INVALID:
+        '日期不能早于退货或抵扣目标应付日期，也不能晚于今天。',
       RETURN_LIMIT_EXCEEDED: '退货或应付余额已变化，请核对处理方式和本次金额。',
       RETURN_SOURCE_INVALID: '退货或原应付不可用，请重新核对单据。',
     },
@@ -376,12 +380,10 @@ export const finance = {
     generateBtn: '一键生成本期凭证',
     exportKingdee: '导出金蝶云星空 CSV',
     exportYonyou: '导出用友 U8/NC CSV',
-    generatedSuccess:
-      '已按借贷平衡规则生成 {{period}} 会计凭证 {{count}} 张',
+    generatedSuccess: '已按借贷平衡规则生成 {{period}} 会计凭证 {{count}} 张',
     generatedEmpty: '{{period}} 没有新的可生成业务凭证或均已导出',
     generateFailed: '生成会计凭证失败',
-    exportNoneWarning:
-      '当前期间暂无凭证可导出，请先点击「一键生成本期凭证」。',
+    exportNoneWarning: '当前期间暂无凭证可导出，请先点击「一键生成本期凭证」。',
     exportSuccess: '已导出 {{count}} 张凭证（{{filename}}）',
     exportFailed: '导出凭证失败',
     emptyManage:

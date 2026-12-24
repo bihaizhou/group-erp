@@ -54,10 +54,7 @@ const icons = {
   developmentPlans: TrendingUp,
   workforcePlans: ChartNetwork,
 };
-function detailChildren(
-  owner: string,
-  kind: Kind,
-): AppClientRouteDefinition[] {
+function detailChildren(owner: string, kind: Kind): AppClientRouteDefinition[] {
   return [
     ...(!readOnly.includes(kind)
       ? [

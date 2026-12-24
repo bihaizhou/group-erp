@@ -18,7 +18,10 @@ import {
 } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { randomUuid } from '#lib/random-id';
-import { demandQueryKey, invalidateDemandQueries } from '#lib/demand-route-queries';
+import {
+  demandQueryKey,
+  invalidateDemandQueries,
+} from '#lib/demand-route-queries';
 import type {
   Capabilities,
   PurchaseIdentity,

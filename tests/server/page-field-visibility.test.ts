@@ -6,11 +6,7 @@ import {
   resolvePageFieldVisibility,
 } from '../../server/providers/page-field-visibility.js';
 
-const row = (
-  field: string,
-  visible: boolean,
-  writable = visible,
-) => ({
+const row = (field: string, visible: boolean, writable = visible) => ({
   resource: 'purchase.request',
   field,
   visible,
@@ -190,12 +186,12 @@ describe('page field visibility', () => {
     expect(
       pageFieldVisibilityFallbackFor('procurement-requests-list-edit'),
     ).toBe('procurement-requests-new');
-    expect(
-      pageFieldVisibilityFallbackFor('procurement-requests-edit'),
-    ).toBe('procurement-requests-new');
-    expect(
-      pageFieldVisibilityFallbackFor('procurement-requests-detail'),
-    ).toBe('procurement-requests-new');
+    expect(pageFieldVisibilityFallbackFor('procurement-requests-edit')).toBe(
+      'procurement-requests-new',
+    );
+    expect(pageFieldVisibilityFallbackFor('procurement-requests-detail')).toBe(
+      'procurement-requests-new',
+    );
     expect(
       pageFieldVisibilityFallbackFor('procurement-requests-detail-edit'),
     ).toBe('procurement-requests-new');
@@ -203,12 +199,16 @@ describe('page field visibility', () => {
       pageFieldVisibilityFallbackFor('procurement-requests-new-materials'),
     ).toBe('procurement-requests-new');
     expect(
-      pageFieldVisibilityFallbackFor('procurement-requests-list-edit-materials'),
+      pageFieldVisibilityFallbackFor(
+        'procurement-requests-list-edit-materials',
+      ),
     ).toBe('procurement-requests-new');
     expect(
       pageFieldVisibilityFallbackFor('procurement-requests-new-action'),
     ).toBe('procurement-requests-new');
-    expect(pageFieldVisibilityFallbackFor('procurement-requests')).toBeUndefined();
+    expect(
+      pageFieldVisibilityFallbackFor('procurement-requests'),
+    ).toBeUndefined();
     expect(
       pageFieldVisibilityFallbackFor('procurement-requests-new'),
     ).toBeUndefined();

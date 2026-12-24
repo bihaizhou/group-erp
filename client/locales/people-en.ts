@@ -1,5 +1,6 @@
 export const people = {
-  actionUnavailable: 'This action is unavailable for this record. Close the dialog to see the available actions in the details.',
+  actionUnavailable:
+    'This action is unavailable for this record. Close the dialog to see the available actions in the details.',
   businessDateHint:
     'Group business date: {{date}} ({{zone}}). Effective dates and headcount use this date.',
   ownCompanyScope: 'My active employing company',

@@ -65,7 +65,9 @@ export class ContractReminders {
       });
     this.lastRun = today;
     await this.syncExpiredPositionPermissions(today);
-    await runSlaEscalationSweep(this.database, this.store).catch(() => undefined);
+    await runSlaEscalationSweep(this.database, this.store).catch(
+      () => undefined,
+    );
     if (!due.length) return { delivered: 0, skipped: false };
     const employeeIds = [...new Set(due.map((row) => row.employeeId))];
     const employeeSet = new Set(employeeIds);
@@ -82,11 +84,7 @@ export class ContractReminders {
       ]),
     );
     const supervisors = await this.supervisorAccounts(employeeIds, today);
-    const send = async (
-      key: string,
-      accountId: string,
-      body: string,
-    ) => {
+    const send = async (key: string, accountId: string, body: string) => {
       try {
         const deliveryId = inAppDeliveryId(key);
         // Earlier SQLite installations accepted long IDs. A daily sweep must

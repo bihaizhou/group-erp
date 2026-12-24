@@ -38,7 +38,9 @@ export function usePageFieldVisibility(
   const api = useApiClient();
   const { identity, ready } = useReadIdentity();
   const key = canonicalPageKey(pageKey);
-  const fallback = fallbackPageKey ? canonicalPageKey(fallbackPageKey) : undefined;
+  const fallback = fallbackPageKey
+    ? canonicalPageKey(fallbackPageKey)
+    : undefined;
 
   // The header, form and line editor can mount together. Share the pending
   // lookup only within this identity, page and inherited permission scope.

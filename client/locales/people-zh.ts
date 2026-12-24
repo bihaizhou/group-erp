@@ -1,5 +1,6 @@
 export const people = {
-  actionUnavailable: '这条记录当前没有此操作。请关闭窗口，回到详情查看可办理事项。',
+  actionUnavailable:
+    '这条记录当前没有此操作。请关闭窗口，回到详情查看可办理事项。',
   businessDateHint:
     '集团业务日期：{{date}}（{{zone}}）。人事生效和人数统计使用此日期。',
   ownCompanyScope: '本人有效用工所属公司',
@@ -506,7 +507,8 @@ export const people = {
     PEOPLE_TOO_MANY_RECORDS: '数据超过当前处理范围，请联系管理员缩小范围。',
     PEOPLE_INVALID_TRANSITION: '当前状态不支持此操作。',
     PEOPLE_PHOTO_TYPE: '请选择有效的JPEG、PNG或WebP照片。',
-    PEOPLE_ASSETS_OUTSTANDING: '该员工仍保管在用或维修中的资产。请先办理归还或调拨，再重试离职。',
+    PEOPLE_ASSETS_OUTSTANDING:
+      '该员工仍保管在用或维修中的资产。请先办理归还或调拨，再重试离职。',
     CONFLICT: '资料已被修改，请加载最新版本后重新处理。',
     INVALID_STATE: '状态已变化，请刷新后再办理。',
     GUARD_REJECTED: '不满足办理条件或没有此项权限。',

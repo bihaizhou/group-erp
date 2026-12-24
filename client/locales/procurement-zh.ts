@@ -173,7 +173,8 @@ export const procurement = {
   http404:
     '当前公司已不适用此供应商，或该资料已不在你的可见范围内。请关闭当前视图，从列表重新选择供应商。',
   errors: {
-    SUPPLIER_IN_USE: '该供应商仍有未完成的采购订单，暂不能停用。请先联系采购员核对并处理未结订单，再刷新后重试。',
+    SUPPLIER_IN_USE:
+      '该供应商仍有未完成的采购订单，暂不能停用。请先联系采购员核对并处理未结订单，再刷新后重试。',
     SUPPLIER_IDENTITY_CONFLICT:
       '编码或登记标识已存在，请联系公共资料维护人员核对。',
     SUPPLIER_REQUEST_CONFLICT: '同一请求已用于不同内容，请重新打开表单后操作。',

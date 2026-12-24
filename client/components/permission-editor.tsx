@@ -553,7 +553,7 @@ function PermissionPageLeaf({
     .join(', ');
   const display = node.listPage
     ? labels.listPage
-    : pageLabel?.(node) ?? node.label;
+    : (pageLabel?.(node) ?? node.label);
   return (
     <button
       type='button'
@@ -683,14 +683,12 @@ function PermissionNavigation({
         // sub-page is reachable from the same list.
         const seenLeaves = new Set<string>();
         const pageChildren = onPageSelect
-          ? children
-              .flatMap(collectPageLeaves)
-              .filter((child) => {
-                const pageKey = child.pageKey ?? '';
-                if (!pageKey || seenLeaves.has(pageKey)) return false;
-                seenLeaves.add(pageKey);
-                return true;
-              })
+          ? children.flatMap(collectPageLeaves).filter((child) => {
+              const pageKey = child.pageKey ?? '';
+              if (!pageKey || seenLeaves.has(pageKey)) return false;
+              seenLeaves.add(pageKey);
+              return true;
+            })
           : [];
         const primaryLeaves = pageChildren.filter(
           (child) => !advancedPageKeys?.has(child.pageKey ?? ''),
@@ -706,13 +704,13 @@ function PermissionNavigation({
         const moreId = `${prefix}-more-${encodeURIComponent(node.id)}`;
         const listLeaf =
           row && node.pageKey && onPageSelect
-            ? {
+            ? ({
                 id: `${node.id}-list`,
                 label: node.label,
                 path: node.path,
                 pageKey: node.pageKey,
                 listPage: true,
-              } satisfies PermissionEditorNavigationNode
+              } satisfies PermissionEditorNavigationNode)
             : undefined;
         return (
           <li
@@ -818,8 +816,7 @@ function PermissionNavigation({
                           pageDirtyKeys?.has(listLeaf.pageKey ?? '') ?? false
                         }
                         disabled={
-                          pageDisabledKeys?.has(listLeaf.pageKey ?? '') ??
-                          false
+                          pageDisabledKeys?.has(listLeaf.pageKey ?? '') ?? false
                         }
                         labels={rowProps.labels}
                         pageLabel={pageLabel}
@@ -835,9 +832,7 @@ function PermissionNavigation({
                         configured={
                           pageConfiguredKeys?.has(child.pageKey ?? '') ?? false
                         }
-                        dirty={
-                          pageDirtyKeys?.has(child.pageKey ?? '') ?? false
-                        }
+                        dirty={pageDirtyKeys?.has(child.pageKey ?? '') ?? false}
                         disabled={
                           pageDisabledKeys?.has(child.pageKey ?? '') ?? false
                         }
@@ -889,8 +884,9 @@ function PermissionNavigation({
                                 node={child}
                                 selected={selectedPageKey === child.pageKey}
                                 configured={
-                                  pageConfiguredKeys?.has(child.pageKey ?? '') ??
-                                  false
+                                  pageConfiguredKeys?.has(
+                                    child.pageKey ?? '',
+                                  ) ?? false
                                 }
                                 dirty={
                                   pageDirtyKeys?.has(child.pageKey ?? '') ??

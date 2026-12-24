@@ -35,8 +35,18 @@ interface FinanceAnalyticsData {
     weighbillTons: number;
   }[];
   aging: {
-    receivable: { d0_30: number; d31_60: number; d61_90: number; d90_plus: number };
-    payable: { d0_30: number; d31_60: number; d61_90: number; d90_plus: number };
+    receivable: {
+      d0_30: number;
+      d31_60: number;
+      d61_90: number;
+      d90_plus: number;
+    };
+    payable: {
+      d0_30: number;
+      d31_60: number;
+      d61_90: number;
+      d90_plus: number;
+    };
   };
   costBreakdown: { source: string; amount: number }[];
   companyConsolidation: {
@@ -330,7 +340,7 @@ export function FinanceExecutiveAnalytics({
               option={trendOption}
               height={250}
               loading={query.isPending}
-              empty={!query.isPending && !(data?.monthlyTrend.length)}
+              empty={!query.isPending && !data?.monthlyTrend.length}
               exportFileName={`finance-trend-${months}m`}
               csvExport={trendCsv}
             />
@@ -353,7 +363,10 @@ export function FinanceExecutiveAnalytics({
               csvExport={{
                 fileName: 'finance-cost-breakdown',
                 columns: [
-                  { key: 'name', label: t('enterprise.charts.financeCostTitle') },
+                  {
+                    key: 'name',
+                    label: t('enterprise.charts.financeCostTitle'),
+                  },
                   { key: 'value', label: t('enterprise.charts.cost') },
                 ],
                 rows: costRows,
@@ -426,19 +439,34 @@ export function FinanceExecutiveAnalytics({
                     <TableCell className='font-medium text-primary underline-offset-4 hover:underline'>
                       {co.companyName}
                     </TableCell>
-                    <TableCell data-figure='key' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='key'
+                      className='text-right tabular-nums'
+                    >
                       ¥{co.revenue.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell data-figure='value' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='value'
+                      className='text-right tabular-nums'
+                    >
                       ¥{co.cost.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell data-figure='key' className='text-right font-medium tabular-nums'>
+                    <TableCell
+                      data-figure='key'
+                      className='text-right font-medium tabular-nums'
+                    >
                       ¥{co.margin.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell data-figure='value' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='value'
+                      className='text-right tabular-nums'
+                    >
                       ¥{co.outstandingAr.toLocaleString(i18n.language)}
                     </TableCell>
-                    <TableCell data-figure='value' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='value'
+                      className='text-right tabular-nums'
+                    >
                       ¥{co.outstandingAp.toLocaleString(i18n.language)}
                     </TableCell>
                   </TableRow>

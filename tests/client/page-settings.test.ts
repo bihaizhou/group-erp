@@ -155,7 +155,13 @@ describe('unified page settings', () => {
     };
 
     const displays = collectPageDisplays(node, labels);
-    expect(displays.map((display) => [display.pageKey, display.tabLabel, display.merged])).toEqual([
+    expect(
+      displays.map((display) => [
+        display.pageKey,
+        display.tabLabel,
+        display.merged,
+      ]),
+    ).toEqual([
       ['procurement-requests', 'List', undefined],
       ['procurement-requests-edit', 'Edit', true],
     ]);
@@ -248,7 +254,11 @@ describe('unified page settings', () => {
         fields: [
           { field: 'name', label: 'Name', titleKey: 'name' },
           { field: 'code', label: 'Code', titleKey: 'code' },
-          { field: 'internalOnly', label: 'Internal', titleKey: 'internalOnly' },
+          {
+            field: 'internalOnly',
+            label: 'Internal',
+            titleKey: 'internalOnly',
+          },
         ],
       },
       {
@@ -290,16 +300,18 @@ describe('unified page settings', () => {
       'people.employee.grade',
     ]);
     expect(
-      resources.find((resource) => resource.resource === 'people.profile')
+      resources
+        .find((resource) => resource.resource === 'people.profile')
         ?.fields.map((field) => field.field),
     ).not.toContain('internalOnly');
     expect(
-      resources.find(
-        (resource) => resource.resource === 'people.employee.contact',
-      )?.fields.map((field) => field.field),
+      resources
+        .find((resource) => resource.resource === 'people.employee.contact')
+        ?.fields.map((field) => field.field),
     ).toEqual(['phone', 'email']);
     expect(
-      resources.find((resource) => resource.resource === 'people.employee.grade')
+      resources
+        .find((resource) => resource.resource === 'people.employee.grade')
         ?.fields.map((field) => field.field),
     ).toEqual(['grade']);
   });

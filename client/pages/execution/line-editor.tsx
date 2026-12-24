@@ -188,9 +188,7 @@ export function LineEditor({
         unitPriceWritable &&
         draft.subjectId &&
         draft.partnerId) ||
-      (config.kind === 'purchaseOrders' &&
-        unitPriceWritable &&
-        draft.subjectId)
+      (config.kind === 'purchaseOrders' && unitPriceWritable && draft.subjectId)
         ? `${config.kind}|${draft.subjectId}|${draft.partnerId}|${draft.occurredOn}|${draft.lines
             .map((row) => `${row.id}:${row.selection?.skuId ?? ''}`)
             .join(',')}`
@@ -482,8 +480,13 @@ export function LineEditor({
           {!draft.lines.length && (
             <EmptyState
               type={
-                count ? 'noCount' : !source ? 'noLines'
-                  : sourceIsExhausted(source.lines) ? 'noRemaining' : 'noSelection'
+                count
+                  ? 'noCount'
+                  : !source
+                    ? 'noLines'
+                    : sourceIsExhausted(source.lines)
+                      ? 'noRemaining'
+                      : 'noSelection'
               }
             />
           )}
@@ -555,7 +558,9 @@ export function LineEditor({
                             {stored ? (
                               <span className='text-sm'>
                                 {t(
-                                  ui(`qualities.${line.quality ?? 'qualified'}`),
+                                  ui(
+                                    `qualities.${line.quality ?? 'qualified'}`,
+                                  ),
                                 )}
                               </span>
                             ) : (
@@ -682,463 +687,482 @@ export function LineEditor({
             draft.lines
               .slice((page - 1) * pageSize, page * pageSize)
               .map((line, index) => {
-              const prefix = `line-${line.id}-`,
-                stored = initial?.lines.find((row) => row.id === line.id),
-                material = snapshot(line),
-                reference = referenceFor(line),
-                baseName =
-                  sourceFor(line)?.materialSnapshot.baseUnitName ??
-                  stored?.materialSnapshot.baseUnitName ??
-                  t(ui('baseUnit')),
-                countedReceipt =
-                  reference &&
-                  (draft.kind === 'purchaseReceipt' ||
-                    draft.kind === 'salesShipment'),
-                baseReturn =
-                  reference &&
-                  ['purchaseReturn', 'salesReturn', 'issueReturn'].includes(
-                    draft.kind,
-                  ),
-                label =
-                  material?.name ??
-                  t(ui('lineNumber'), {
-                    number: (page - 1) * pageSize + index + 1,
-                  }),
-                quantity = line.selection?.quantity ?? line.quantity ?? '';
-              return (
-                <section
-                  key={line.id}
-                  className='grid min-w-0 gap-4 rounded-lg border p-4 sm:p-5'
-                  aria-label={label}
-                >
-                  <div className='flex items-start justify-between gap-3'>
-                    <h3 className='min-w-0 break-words text-sm font-medium'>
-                      {t(ui('lineNumber'), {
-                        number: (page - 1) * pageSize + index + 1,
-                      })}
-                      {material?.name ? ` · ${material.name}` : ''}
-                    </h3>
-                    <div className='flex shrink-0 gap-1'>
-                      {!count && (
-                        <>
-                          {(['up', 'down'] as const).map((direction) => (
-                            <Button
-                              key={direction}
-                              type='button'
-                              variant='ghost'
-                              size='icon'
-                              disabled={
-                                busy ||
-                                (direction === 'up' && index === 0) ||
-                                (direction === 'down' &&
-                                  index === draft.lines.length - 1)
-                              }
-                              aria-label={t(
-                                ui(direction === 'up' ? 'moveUp' : 'moveDown'),
-                                { name: label },
-                              )}
-                              onClick={() => {
-                                const lines = [...draft.lines],
-                                  position = lines.findIndex(
-                                    (row) => row.id === line.id,
+                const prefix = `line-${line.id}-`,
+                  stored = initial?.lines.find((row) => row.id === line.id),
+                  material = snapshot(line),
+                  reference = referenceFor(line),
+                  baseName =
+                    sourceFor(line)?.materialSnapshot.baseUnitName ??
+                    stored?.materialSnapshot.baseUnitName ??
+                    t(ui('baseUnit')),
+                  countedReceipt =
+                    reference &&
+                    (draft.kind === 'purchaseReceipt' ||
+                      draft.kind === 'salesShipment'),
+                  baseReturn =
+                    reference &&
+                    ['purchaseReturn', 'salesReturn', 'issueReturn'].includes(
+                      draft.kind,
+                    ),
+                  label =
+                    material?.name ??
+                    t(ui('lineNumber'), {
+                      number: (page - 1) * pageSize + index + 1,
+                    }),
+                  quantity = line.selection?.quantity ?? line.quantity ?? '';
+                return (
+                  <section
+                    key={line.id}
+                    className='grid min-w-0 gap-4 rounded-lg border p-4 sm:p-5'
+                    aria-label={label}
+                  >
+                    <div className='flex items-start justify-between gap-3'>
+                      <h3 className='min-w-0 break-words text-sm font-medium'>
+                        {t(ui('lineNumber'), {
+                          number: (page - 1) * pageSize + index + 1,
+                        })}
+                        {material?.name ? ` · ${material.name}` : ''}
+                      </h3>
+                      <div className='flex shrink-0 gap-1'>
+                        {!count && (
+                          <>
+                            {(['up', 'down'] as const).map((direction) => (
+                              <Button
+                                key={direction}
+                                type='button'
+                                variant='ghost'
+                                size='icon'
+                                disabled={
+                                  busy ||
+                                  (direction === 'up' && index === 0) ||
+                                  (direction === 'down' &&
+                                    index === draft.lines.length - 1)
+                                }
+                                aria-label={t(
+                                  ui(
+                                    direction === 'up' ? 'moveUp' : 'moveDown',
                                   ),
-                                  target =
-                                    position + (direction === 'up' ? -1 : 1);
-                                [lines[position], lines[target]] = [
-                                  lines[target],
-                                  lines[position],
-                                ];
-                                onChange({ ...draft, lines });
-                              }}
-                            >
-                              {direction === 'up' ? <ArrowUp /> : <ArrowDown />}
-                            </Button>
-                          ))}
-                        </>
-                      )}
-                      {(!count || !stored) && (
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='icon'
-                          disabled={busy}
-                          aria-label={t(ui('removeNamedLine'), { name: label })}
-                          onClick={() => void remove(line)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  {known ? (
-                    <MaterialLine
-                      apiPath={apiPath}
-                      subjectId={draft.subjectId}
-                      line={line}
-                      onChange={replace}
-                      snapshot={material}
-                      errors={errors}
-                      disabled={busy}
-                    />
-                  ) : draft.kind === 'qualityTransfer' ? (
-                    <QualityLine
-                      draft={draft}
-                      line={line}
-                      disabled={busy}
-                      onChange={replace}
-                      error={errors[`${prefix}quantity`]}
-                    />
-                  ) : (
-                    <>
-                      <p className='text-sm text-muted-foreground'>
-                        {material?.code ?? '—'} · {material?.unitName ?? '—'}
-                        {reference ? ` / ${baseName}` : ''}
-                      </p>
-                      <Field data-invalid={!!errors[`${prefix}quantity`]}>
-                        <FieldLabel htmlFor={`${prefix}quantity`}>
-                          {t(ui('quantity'))} ·{' '}
-                          {baseReturn
-                            ? baseName
-                            : (material?.unitName ?? t(ui('unit')))}{' '}
-                          *
-                        </FieldLabel>
-                        <Input
-                          id={`${prefix}quantity`}
-                          inputMode='decimal'
-                          value={quantity}
-                          disabled={busy}
-                          aria-invalid={!!errors[`${prefix}quantity`]}
-                          onChange={(event) =>
-                            updateField(line, 'quantity', event.target.value)
-                          }
-                        />
-                        {errors[`${prefix}quantity`] ? (
-                          <FieldError>
-                            {t(ui(errors[`${prefix}quantity`]))}
-                          </FieldError>
-                        ) : (
-                          baseReturn && (
-                            <p className='text-xs text-muted-foreground'>
-                              {t(ui('returnReferenceHint'), { unit: baseName })}
-                            </p>
-                          )
+                                  { name: label },
+                                )}
+                                onClick={() => {
+                                  const lines = [...draft.lines],
+                                    position = lines.findIndex(
+                                      (row) => row.id === line.id,
+                                    ),
+                                    target =
+                                      position + (direction === 'up' ? -1 : 1);
+                                  [lines[position], lines[target]] = [
+                                    lines[target],
+                                    lines[position],
+                                  ];
+                                  onChange({ ...draft, lines });
+                                }}
+                              >
+                                {direction === 'up' ? (
+                                  <ArrowUp />
+                                ) : (
+                                  <ArrowDown />
+                                )}
+                              </Button>
+                            ))}
+                          </>
                         )}
-                      </Field>
-                      {countedReceipt && (
-                        <Field data-invalid={!!errors[`${prefix}baseQuantity`]}>
-                          <FieldLabel htmlFor={`${prefix}baseQuantity`}>
-                            {t(ui('baseQuantity'))} · {baseName} *
+                        {(!count || !stored) && (
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon'
+                            disabled={busy}
+                            aria-label={t(ui('removeNamedLine'), {
+                              name: label,
+                            })}
+                            onClick={() => void remove(line)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {known ? (
+                      <MaterialLine
+                        apiPath={apiPath}
+                        subjectId={draft.subjectId}
+                        line={line}
+                        onChange={replace}
+                        snapshot={material}
+                        errors={errors}
+                        disabled={busy}
+                      />
+                    ) : draft.kind === 'qualityTransfer' ? (
+                      <QualityLine
+                        draft={draft}
+                        line={line}
+                        disabled={busy}
+                        onChange={replace}
+                        error={errors[`${prefix}quantity`]}
+                      />
+                    ) : (
+                      <>
+                        <p className='text-sm text-muted-foreground'>
+                          {material?.code ?? '—'} · {material?.unitName ?? '—'}
+                          {reference ? ` / ${baseName}` : ''}
+                        </p>
+                        <Field data-invalid={!!errors[`${prefix}quantity`]}>
+                          <FieldLabel htmlFor={`${prefix}quantity`}>
+                            {t(ui('quantity'))} ·{' '}
+                            {baseReturn
+                              ? baseName
+                              : (material?.unitName ?? t(ui('unit')))}{' '}
+                            *
                           </FieldLabel>
                           <Input
-                            id={`${prefix}baseQuantity`}
+                            id={`${prefix}quantity`}
                             inputMode='decimal'
-                            value={line.baseQuantity ?? ''}
+                            value={quantity}
                             disabled={busy}
-                            aria-invalid={!!errors[`${prefix}baseQuantity`]}
+                            aria-invalid={!!errors[`${prefix}quantity`]}
                             onChange={(event) =>
-                              updateField(
-                                line,
-                                'baseQuantity',
-                                event.target.value,
-                              )
+                              updateField(line, 'quantity', event.target.value)
                             }
                           />
-                          {errors[`${prefix}baseQuantity`] ? (
+                          {errors[`${prefix}quantity`] ? (
                             <FieldError>
-                              {t(ui(errors[`${prefix}baseQuantity`]))}
+                              {t(ui(errors[`${prefix}quantity`]))}
                             </FieldError>
                           ) : (
-                            <p className='text-xs text-muted-foreground'>
-                              {t(ui('receiptReferenceHint'), {
-                                unit: baseName,
-                                measured: material?.unitName ?? '',
-                                variance:
-                                  sourceFor(line)?.variancePercent ?? '3',
-                              })}
-                            </p>
-                          )}
-                        </Field>
-                      )}
-                    </>
-                  )}
-                  {config.kind === 'purchaseOrders' &&
-                    line.selection?.skuId && (
-                      <div
-                        id={`${prefix}allocations`}
-                        tabIndex={-1}
-                        className='grid gap-3 rounded-lg border p-4'
-                      >
-                        <p className='text-sm font-medium'>
-                          {t(ui('allocations'))}
-                        </p>
-                        {line.allocations?.map((allocation) => (
-                          <AllocationRow
-                            key={allocation.requestLineId}
-                            apiPath={apiPath}
-                            subjectId={draft.subjectId}
-                            orderId={orderId}
-                            line={line}
-                            allocation={allocation}
-                            disabled={busy}
-                            onChange={(value) =>
-                              replace({
-                                ...line,
-                                allocations: line.allocations?.map((item) =>
-                                  item.requestLineId ===
-                                  allocation.requestLineId
-                                    ? { ...item, baseQuantity: value }
-                                    : item,
-                                ),
-                              })
-                            }
-                            onRemove={() =>
-                              replace({
-                                ...line,
-                                allocations: line.allocations?.filter(
-                                  (item) =>
-                                    item.requestLineId !==
-                                    allocation.requestLineId,
-                                ),
-                              })
-                            }
-                          />
-                        ))}
-                        <ReferencePicker<AllocationOption>
-                          label={t(ui('addAllocation'))}
-                          queryPath={`${apiPath}/requestOptions`}
-                          query={{
-                            subjectId: draft.subjectId,
-                            skuId: line.selection.skuId,
-                            ...(orderId ? { excludeOrderId: orderId } : {}),
-                          }}
-                          value=''
-                          disabled={busy}
-                          isOptionDisabled={(option) =>
-                            option.remainingQuantity === '0' ||
-                            !!line.allocations?.some(
-                              (item) => item.requestLineId === option.id,
+                            baseReturn && (
+                              <p className='text-xs text-muted-foreground'>
+                                {t(ui('returnReferenceHint'), {
+                                  unit: baseName,
+                                })}
+                              </p>
                             )
-                          }
-                          renderOption={(option) => (
-                            <span>
-                              {option.code} · {option.material.name}
-                              <span className='block text-xs text-muted-foreground'>
-                                {t(ui('remainingQuantity'))}:{' '}
-                                {formatStockQuantity(
-                                  option.remainingQuantity,
-                                  i18n.language,
-                                )}
-                              </span>
-                            </span>
                           )}
-                          onChange={(_id, option) => {
-                            if (option)
-                              replace({
-                                ...line,
-                                allocations: [
-                                  ...(line.allocations ?? []),
-                                  {
-                                    requestId: option.requestId,
-                                    requestLineId: option.id,
-                                    requestVersionId: option.requestVersionId,
-                                    baseQuantity:
-                                      option.remainingQuantity &&
-                                      option.remainingQuantity !== '0'
-                                        ? option.remainingQuantity
-                                        : '',
-                                  },
-                                ],
-                              });
-                          }}
-                        />
-                      </div>
-                    )}
-                  <div className='grid gap-4 sm:grid-cols-2'>
-                    {isOrder(config) && (
-                      <Field data-invalid={!!errors[`${prefix}unitPrice`]}>
-                        <FieldLabel htmlFor={`${prefix}unitPrice`}>
-                          {t(ui('unitPrice'))}
-                        </FieldLabel>
-                        <Input
-                          id={`${prefix}unitPrice`}
-                          inputMode='decimal'
-                          value={line.unitPrice ?? ''}
-                          disabled={busy || !unitPriceWritable}
-                          aria-invalid={!!errors[`${prefix}unitPrice`]}
-                          onChange={(event) => {
-                            manualPricesRef.current.add(line.id);
-                            autoPricesRef.current.delete(line.id);
-                            setUnpricedLines((old) =>
-                              old[line.id] ? { ...old, [line.id]: false } : old,
-                            );
-                            updateField(
-                              line,
-                              'unitPrice',
-                              event.target.value || null,
-                            );
-                          }}
-                        />
-                        {errors[`${prefix}unitPrice`] && (
-                          <FieldError>
-                            {t(ui(errors[`${prefix}unitPrice`]))}
-                          </FieldError>
-                        )}
-                        {config.kind === 'salesOrders' &&
-                          unitPriceWritable &&
-                          unpricedLines[line.id] &&
-                          !line.unitPrice && (
-                            <p className='text-xs text-muted-foreground'>
-                              {t(ui('noPriceListHint'))}
-                            </p>
-                          )}
-                        {config.kind === 'salesOrders' &&
-                        draft.subjectId &&
-                        draft.warehouseId &&
-                        line.selection?.skuId ? (
-                          <SalesLineStockHint
-                            subjectId={draft.subjectId}
-                            warehouseId={draft.warehouseId}
-                            skuId={line.selection.skuId}
-                          />
-                        ) : null}
-                        {(() => {
-                          const qty = Number(
-                            line.selection?.quantity ?? line.quantity ?? '',
-                          );
-                          const price = Number(line.unitPrice ?? '');
-                          if (
-                            !line.unitPrice ||
-                            !Number.isFinite(qty) ||
-                            !Number.isFinite(price) ||
-                            qty <= 0 ||
-                            price < 0
-                          )
-                            return null;
-                          const subtotal = Math.round(qty * price * 100) / 100;
-                          return (
-                            <p className='text-xs text-muted-foreground tabular-nums'>
-                              {t(ui('amount'))}: {subtotal.toLocaleString()}{' '}
-                              {draft.currency}
-                            </p>
-                          );
-                        })()}
-                      </Field>
-                    )}
-                    {!isOrder(config) &&
-                      !count &&
-                      config.kind !== 'stockTransfers' &&
-                      [
-                        'initial',
-                        'loss',
-                        'productionReceipt',
-                        'productionIssue',
-                        'purchaseReceipt',
-                        'purchaseReturn',
-                        'issueReturn',
-                      ].includes(draft.kind) && (
-                        <Field>
-                          <FieldLabel>{t(ui('quality'))}</FieldLabel>
-                          <StaticSelect
-                            label={t(ui('quality'))}
-                            value={line.quality ?? 'qualified'}
-                            disabled={busy}
-                            items={(draft.kind === 'purchaseReceipt' ||
-                            draft.kind === 'productionReceipt'
-                              ? ['qualified', 'inspection']
-                              : ['productionIssue'].includes(draft.kind)
-                                ? ['qualified']
-                                : ['qualified', 'inspection', 'frozen']
-                            ).map((value) => ({
-                              value,
-                              label: t(ui(`qualities.${value}`)),
-                            }))}
-                            onChange={(value) =>
-                              updateField(line, 'quality', value)
-                            }
-                          />
                         </Field>
-                      )}{' '}
-                    {config.kind !== 'stockTransfers' &&
-                      draft.kind === 'purchaseReceipt' &&
-                      !count &&
-                      !countedReceipt &&
-                      !isOrder(config) && (
-                        <Field>
-                          <FieldLabel htmlFor={`${prefix}rejectedQuantity`}>
-                            {t(ui('rejectedQuantity'))}
+                        {countedReceipt && (
+                          <Field
+                            data-invalid={!!errors[`${prefix}baseQuantity`]}
+                          >
+                            <FieldLabel htmlFor={`${prefix}baseQuantity`}>
+                              {t(ui('baseQuantity'))} · {baseName} *
+                            </FieldLabel>
+                            <Input
+                              id={`${prefix}baseQuantity`}
+                              inputMode='decimal'
+                              value={line.baseQuantity ?? ''}
+                              disabled={busy}
+                              aria-invalid={!!errors[`${prefix}baseQuantity`]}
+                              onChange={(event) =>
+                                updateField(
+                                  line,
+                                  'baseQuantity',
+                                  event.target.value,
+                                )
+                              }
+                            />
+                            {errors[`${prefix}baseQuantity`] ? (
+                              <FieldError>
+                                {t(ui(errors[`${prefix}baseQuantity`]))}
+                              </FieldError>
+                            ) : (
+                              <p className='text-xs text-muted-foreground'>
+                                {t(ui('receiptReferenceHint'), {
+                                  unit: baseName,
+                                  measured: material?.unitName ?? '',
+                                  variance:
+                                    sourceFor(line)?.variancePercent ?? '3',
+                                })}
+                              </p>
+                            )}
+                          </Field>
+                        )}
+                      </>
+                    )}
+                    {config.kind === 'purchaseOrders' &&
+                      line.selection?.skuId && (
+                        <div
+                          id={`${prefix}allocations`}
+                          tabIndex={-1}
+                          className='grid gap-3 rounded-lg border p-4'
+                        >
+                          <p className='text-sm font-medium'>
+                            {t(ui('allocations'))}
+                          </p>
+                          {line.allocations?.map((allocation) => (
+                            <AllocationRow
+                              key={allocation.requestLineId}
+                              apiPath={apiPath}
+                              subjectId={draft.subjectId}
+                              orderId={orderId}
+                              line={line}
+                              allocation={allocation}
+                              disabled={busy}
+                              onChange={(value) =>
+                                replace({
+                                  ...line,
+                                  allocations: line.allocations?.map((item) =>
+                                    item.requestLineId ===
+                                    allocation.requestLineId
+                                      ? { ...item, baseQuantity: value }
+                                      : item,
+                                  ),
+                                })
+                              }
+                              onRemove={() =>
+                                replace({
+                                  ...line,
+                                  allocations: line.allocations?.filter(
+                                    (item) =>
+                                      item.requestLineId !==
+                                      allocation.requestLineId,
+                                  ),
+                                })
+                              }
+                            />
+                          ))}
+                          <ReferencePicker<AllocationOption>
+                            label={t(ui('addAllocation'))}
+                            queryPath={`${apiPath}/requestOptions`}
+                            query={{
+                              subjectId: draft.subjectId,
+                              skuId: line.selection.skuId,
+                              ...(orderId ? { excludeOrderId: orderId } : {}),
+                            }}
+                            value=''
+                            disabled={busy}
+                            isOptionDisabled={(option) =>
+                              option.remainingQuantity === '0' ||
+                              !!line.allocations?.some(
+                                (item) => item.requestLineId === option.id,
+                              )
+                            }
+                            renderOption={(option) => (
+                              <span>
+                                {option.code} · {option.material.name}
+                                <span className='block text-xs text-muted-foreground'>
+                                  {t(ui('remainingQuantity'))}:{' '}
+                                  {formatStockQuantity(
+                                    option.remainingQuantity,
+                                    i18n.language,
+                                  )}
+                                </span>
+                              </span>
+                            )}
+                            onChange={(_id, option) => {
+                              if (option)
+                                replace({
+                                  ...line,
+                                  allocations: [
+                                    ...(line.allocations ?? []),
+                                    {
+                                      requestId: option.requestId,
+                                      requestLineId: option.id,
+                                      requestVersionId: option.requestVersionId,
+                                      baseQuantity:
+                                        option.remainingQuantity &&
+                                        option.remainingQuantity !== '0'
+                                          ? option.remainingQuantity
+                                          : '',
+                                    },
+                                  ],
+                                });
+                            }}
+                          />
+                        </div>
+                      )}
+                    <div className='grid gap-4 sm:grid-cols-2'>
+                      {isOrder(config) && (
+                        <Field data-invalid={!!errors[`${prefix}unitPrice`]}>
+                          <FieldLabel htmlFor={`${prefix}unitPrice`}>
+                            {t(ui('unitPrice'))}
                           </FieldLabel>
                           <Input
-                            id={`${prefix}rejectedQuantity`}
+                            id={`${prefix}unitPrice`}
                             inputMode='decimal'
-                            value={line.rejectedQuantity ?? '0'}
-                            disabled={busy}
-                            onChange={(event) =>
+                            value={line.unitPrice ?? ''}
+                            disabled={busy || !unitPriceWritable}
+                            aria-invalid={!!errors[`${prefix}unitPrice`]}
+                            onChange={(event) => {
+                              manualPricesRef.current.add(line.id);
+                              autoPricesRef.current.delete(line.id);
+                              setUnpricedLines((old) =>
+                                old[line.id]
+                                  ? { ...old, [line.id]: false }
+                                  : old,
+                              );
                               updateField(
                                 line,
-                                'rejectedQuantity',
-                                event.target.value,
+                                'unitPrice',
+                                event.target.value || null,
+                              );
+                            }}
+                          />
+                          {errors[`${prefix}unitPrice`] && (
+                            <FieldError>
+                              {t(ui(errors[`${prefix}unitPrice`]))}
+                            </FieldError>
+                          )}
+                          {config.kind === 'salesOrders' &&
+                            unitPriceWritable &&
+                            unpricedLines[line.id] &&
+                            !line.unitPrice && (
+                              <p className='text-xs text-muted-foreground'>
+                                {t(ui('noPriceListHint'))}
+                              </p>
+                            )}
+                          {config.kind === 'salesOrders' &&
+                          draft.subjectId &&
+                          draft.warehouseId &&
+                          line.selection?.skuId ? (
+                            <SalesLineStockHint
+                              subjectId={draft.subjectId}
+                              warehouseId={draft.warehouseId}
+                              skuId={line.selection.skuId}
+                            />
+                          ) : null}
+                          {(() => {
+                            const qty = Number(
+                              line.selection?.quantity ?? line.quantity ?? '',
+                            );
+                            const price = Number(line.unitPrice ?? '');
+                            if (
+                              !line.unitPrice ||
+                              !Number.isFinite(qty) ||
+                              !Number.isFinite(price) ||
+                              qty <= 0 ||
+                              price < 0
+                            )
+                              return null;
+                            const subtotal =
+                              Math.round(qty * price * 100) / 100;
+                            return (
+                              <p className='text-xs text-muted-foreground tabular-nums'>
+                                {t(ui('amount'))}: {subtotal.toLocaleString()}{' '}
+                                {draft.currency}
+                              </p>
+                            );
+                          })()}
+                        </Field>
+                      )}
+                      {!isOrder(config) &&
+                        !count &&
+                        config.kind !== 'stockTransfers' &&
+                        [
+                          'initial',
+                          'loss',
+                          'productionReceipt',
+                          'productionIssue',
+                          'purchaseReceipt',
+                          'purchaseReturn',
+                          'issueReturn',
+                        ].includes(draft.kind) && (
+                          <Field>
+                            <FieldLabel>{t(ui('quality'))}</FieldLabel>
+                            <StaticSelect
+                              label={t(ui('quality'))}
+                              value={line.quality ?? 'qualified'}
+                              disabled={busy}
+                              items={(draft.kind === 'purchaseReceipt' ||
+                              draft.kind === 'productionReceipt'
+                                ? ['qualified', 'inspection']
+                                : ['productionIssue'].includes(draft.kind)
+                                  ? ['qualified']
+                                  : ['qualified', 'inspection', 'frozen']
+                              ).map((value) => ({
+                                value,
+                                label: t(ui(`qualities.${value}`)),
+                              }))}
+                              onChange={(value) =>
+                                updateField(line, 'quality', value)
+                              }
+                            />
+                          </Field>
+                        )}{' '}
+                      {config.kind !== 'stockTransfers' &&
+                        draft.kind === 'purchaseReceipt' &&
+                        !count &&
+                        !countedReceipt &&
+                        !isOrder(config) && (
+                          <Field>
+                            <FieldLabel htmlFor={`${prefix}rejectedQuantity`}>
+                              {t(ui('rejectedQuantity'))}
+                            </FieldLabel>
+                            <Input
+                              id={`${prefix}rejectedQuantity`}
+                              inputMode='decimal'
+                              value={line.rejectedQuantity ?? '0'}
+                              disabled={busy}
+                              onChange={(event) =>
+                                updateField(
+                                  line,
+                                  'rejectedQuantity',
+                                  event.target.value,
+                                )
+                              }
+                            />
+                          </Field>
+                        )}
+                      {['issueReturn', 'salesReturn'].includes(draft.kind) &&
+                        !isOrder(config) && (
+                          <Field data-invalid={!!errors[`${prefix}condition`]}>
+                            <FieldLabel htmlFor={`${prefix}condition`}>
+                              {t(ui('condition'))} *
+                            </FieldLabel>
+                            <Textarea
+                              id={`${prefix}condition`}
+                              maxLength={3000}
+                              value={line.condition ?? ''}
+                              disabled={busy}
+                              aria-invalid={!!errors[`${prefix}condition`]}
+                              onChange={(event) =>
+                                updateField(
+                                  line,
+                                  'condition',
+                                  event.target.value,
+                                )
+                              }
+                            />
+                            {errors[`${prefix}condition`] && (
+                              <FieldError>
+                                {t(ui(errors[`${prefix}condition`]))}
+                              </FieldError>
+                            )}
+                          </Field>
+                        )}
+                      {draft.kind === 'purchaseReturn' && !isOrder(config) && (
+                        <label className='flex items-center gap-2 text-sm'>
+                          <Checkbox
+                            checked={!!line.replenishmentRequested}
+                            disabled={busy}
+                            onCheckedChange={(value) =>
+                              updateField(
+                                line,
+                                'replenishmentRequested',
+                                value === true,
                               )
                             }
                           />
-                        </Field>
+                          {t(ui('replenishmentRequested'))}
+                        </label>
                       )}
-                    {['issueReturn', 'salesReturn'].includes(draft.kind) &&
-                      !isOrder(config) && (
-                        <Field data-invalid={!!errors[`${prefix}condition`]}>
-                          <FieldLabel htmlFor={`${prefix}condition`}>
-                            {t(ui('condition'))} *
-                          </FieldLabel>
-                          <Textarea
-                            id={`${prefix}condition`}
-                            maxLength={3000}
-                            value={line.condition ?? ''}
-                            disabled={busy}
-                            aria-invalid={!!errors[`${prefix}condition`]}
-                            onChange={(event) =>
-                              updateField(line, 'condition', event.target.value)
-                            }
-                          />
-                          {errors[`${prefix}condition`] && (
-                            <FieldError>
-                              {t(ui(errors[`${prefix}condition`]))}
-                            </FieldError>
-                          )}
-                        </Field>
-                      )}
-                    {draft.kind === 'purchaseReturn' && !isOrder(config) && (
-                      <label className='flex items-center gap-2 text-sm'>
-                        <Checkbox
-                          checked={!!line.replenishmentRequested}
+                      <Field className='sm:col-span-2'>
+                        <FieldLabel htmlFor={`${prefix}notes`}>
+                          {t(ui('notes'))}
+                        </FieldLabel>
+                        <Input
+                          id={`${prefix}notes`}
+                          value={line.notes}
+                          maxLength={6000}
                           disabled={busy}
-                          onCheckedChange={(value) =>
-                            updateField(
-                              line,
-                              'replenishmentRequested',
-                              value === true,
-                            )
+                          onChange={(event) =>
+                            updateField(line, 'notes', event.target.value)
                           }
                         />
-                        {t(ui('replenishmentRequested'))}
-                      </label>
-                    )}
-                    <Field className='sm:col-span-2'>
-                      <FieldLabel htmlFor={`${prefix}notes`}>
-                        {t(ui('notes'))}
-                      </FieldLabel>
-                      <Input
-                        id={`${prefix}notes`}
-                        value={line.notes}
-                        maxLength={6000}
-                        disabled={busy}
-                        onChange={(event) =>
-                          updateField(line, 'notes', event.target.value)
-                        }
-                      />
-                    </Field>
-                  </div>
-                </section>
-              );
-            })}
+                      </Field>
+                    </div>
+                  </section>
+                );
+              })}
           {count && draft.lines.length > pageSize && (
             <Pagination
               page={page}
@@ -1148,36 +1172,40 @@ export function LineEditor({
               onPage={setPage}
             />
           )}
-          {isOrder(config) && draft.lines.length > 0 && (() => {
-            const total = draft.lines.reduce((acc, row) => {
-              const qty = Number(row.selection?.quantity ?? row.quantity ?? '');
-              const price = Number(row.unitPrice ?? '');
-              if (
-                !row.unitPrice ||
-                !Number.isFinite(qty) ||
-                !Number.isFinite(price) ||
-                qty <= 0 ||
-                price < 0
-              )
-                return acc;
-              return acc + Math.round(qty * price * 100);
-            }, 0);
-            if (total <= 0) return null;
-            return (
-              <div className='flex items-center justify-end gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm font-medium tabular-nums'>
-                <span className='text-muted-foreground'>
-                  {t(ui('orderTotal'))}:
-                </span>
-                <span>
-                  {(total / 100).toLocaleString(i18n.language, {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  {draft.currency}
-                </span>
-              </div>
-            );
-          })()}
+          {isOrder(config) &&
+            draft.lines.length > 0 &&
+            (() => {
+              const total = draft.lines.reduce((acc, row) => {
+                const qty = Number(
+                  row.selection?.quantity ?? row.quantity ?? '',
+                );
+                const price = Number(row.unitPrice ?? '');
+                if (
+                  !row.unitPrice ||
+                  !Number.isFinite(qty) ||
+                  !Number.isFinite(price) ||
+                  qty <= 0 ||
+                  price < 0
+                )
+                  return acc;
+                return acc + Math.round(qty * price * 100);
+              }, 0);
+              if (total <= 0) return null;
+              return (
+                <div className='flex items-center justify-end gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm font-medium tabular-nums'>
+                  <span className='text-muted-foreground'>
+                    {t(ui('orderTotal'))}:
+                  </span>
+                  <span>
+                    {(total / 100).toLocaleString(i18n.language, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    {draft.currency}
+                  </span>
+                </div>
+              );
+            })()}
         </CardContent>
       </Card>
       {discard.dialog}

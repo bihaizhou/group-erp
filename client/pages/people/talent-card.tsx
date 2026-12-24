@@ -359,14 +359,20 @@ export function TalentCard({
                   {table.map((r) => (
                     <TableRow key={r.id}>
                       <TableCell>{r.name}</TableCell>
-                      <TableCell data-figure='key' className='text-right tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='text-right tabular-nums'
+                      >
                         {r.score === null
                           ? t('people.unrated')
                           : r.score.toLocaleString(i18n.language, {
                               minimumFractionDigits: 1,
                             })}
                       </TableCell>
-                      <TableCell data-figure='value' className='text-right tabular-nums'>
+                      <TableCell
+                        data-figure='value'
+                        className='text-right tabular-nums'
+                      >
                         {r.target ?? '—'}
                       </TableCell>
                       <TableCell>

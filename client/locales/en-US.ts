@@ -31,13 +31,16 @@ import { org, erp } from './organization-en.js';
 
 const enUS = {
   handoff: {
-    reviewReturns: 'Posted purchase returns this period · {{count}}. Check original orders, payable balances and refund or credit records. Returning stock does not record a refund.',
+    reviewReturns:
+      'Posted purchase returns this period · {{count}}. Check original orders, payable balances and refund or credit records. Returning stock does not record a refund.',
     invalidPayment: 'Enter a positive amount with up to two decimal places.',
     excessPayment: 'Payment exceeds the balance on this line.',
-    retryPayment: 'Check payment history. Retry unchanged details if the receipt was interrupted.',
+    retryPayment:
+      'Check payment history. Retry unchanged details if the receipt was interrupted.',
     noPending: 'No tickets awaiting pricing in this scope.',
     weights: 'Net {{net}} t · Dry {{dry}} t',
-    issueCost: 'Net issues ¥{{amount}} provisionally assigned to expenses. Review usage and accounts before export.',
+    issueCost:
+      'Net issues ¥{{amount}} provisionally assigned to expenses. Review usage and accounts before export.',
     plan: 'Workforce plans',
     evaluate: 'Talent evaluations',
     issues: 'Issues',
@@ -56,8 +59,10 @@ const enUS = {
     removed: 'Removed',
     follow: 'Follow up',
     gap: 'Feed less metal and sand {{tons}} t',
-    gapReason: 'Check moisture, work in progress and other outputs before classifying losses.',
-    attendance: 'Attendance missing for {{people}}. Check before handover or ask the supervisor to reopen.',
+    gapReason:
+      'Check moisture, work in progress and other outputs before classifying losses.',
+    attendance:
+      'Attendance missing for {{people}}. Check before handover or ask the supervisor to reopen.',
     explain: 'Add a reason, owner and follow-up time to the shift notes.',
     locked: '{{state}} · Locked. Contact the supervisor for corrections.',
     shipment: 'Shipment due {{amount}} {{currency}}',
@@ -66,19 +71,23 @@ const enUS = {
     pending: 'Unpriced',
     allBills: 'Show all tickets',
     legacy: 'Verify legacy zero',
-    savedPending: 'Ticket {{no}} saved. Finance pricing required before settlement.',
+    savedPending:
+      'Ticket {{no}} saved. Finance pricing required before settlement.',
     owner: 'Finance · Due today',
     late: 'Finance · Overdue',
-    pendingHint: 'No valid contract. Save the weight now. Finance must price it before settlement.',
+    pendingHint:
+      'No valid contract. Save the weight now. Finance must price it before settlement.',
     priceState: 'Pricing state',
     retryPrice: 'Apply contract and settle',
     repriced: 'Contract applied. Check the ledger.',
     fixPrice: 'Check source, direction and effective dates, then retry.',
     cancelled: 'Receipt cancelled',
     checkStock: 'Verify receipt',
-    pendingCount: '{{num}} unpriced tickets in scope. Affected months cannot be closed.',
+    pendingCount:
+      '{{num}} unpriced tickets in scope. Affected months cannot be closed.',
     goPrice: 'Review tickets',
-    formula: 'Tax inclusive, including inventory purchases. Base {{tons}} t, greater of intake and processing.',
+    formula:
+      'Tax inclusive, including inventory purchases. Base {{tons}} t, greater of intake and processing.',
     noBase: 'No tonnage',
     soldCost: 'Net cost of sales shipments ¥{{amount}}',
     missing: 'Quantity basis. Missing prices for {{skus}}',
@@ -94,7 +103,8 @@ const enUS = {
     counts: 'Stock counts',
     people: 'Personnel',
     draft: 'Receipt pending posting',
-    basis: 'Returns offset original line costs in the return month. Vouchers use month end.',
+    basis:
+      'Returns offset original line costs in the return month. Vouchers use month end.',
     matched: 'Active contract matched',
     priced: 'Priced',
     unknown: 'Unmarked',
@@ -184,9 +194,11 @@ const enUS = {
     positionPermissionsHint:
       'Match positions to role permission sets and sync them to active account holders.',
     dingtalk: 'DingTalk & IM Integration',
-    dingtalkHint: 'Configure DingTalk SSO, work notices, alert bots, and user bindings.',
+    dingtalkHint:
+      'Configure DingTalk SSO, work notices, alert bots, and user bindings.',
     auditCenter: 'Global Audit Logs',
-    auditCenterHint: 'Search IAM, finance, sales pricing, and organization audit trails.',
+    auditCenterHint:
+      'Search IAM, finance, sales pricing, and organization audit trails.',
   },
   identityPreview: {
     title: 'Staff identity preview',

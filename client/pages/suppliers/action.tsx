@@ -332,15 +332,18 @@ function ActionBody({
                 </Button>
               )}
             {partnerRole === 'supplier' &&
-              !(error instanceof ApiClientError && error.reason === 'SUPPLIER_IN_USE') && (
-              <PurchaseReferenceNotice
-                domain='suppliers'
-                kind={global ? 'applicability' : 'company'}
-                id={partnerId}
-                subjectId={global ? undefined : subjectId}
-                busy={busy}
-              />
-            )}
+              !(
+                error instanceof ApiClientError &&
+                error.reason === 'SUPPLIER_IN_USE'
+              ) && (
+                <PurchaseReferenceNotice
+                  domain='suppliers'
+                  kind={global ? 'applicability' : 'company'}
+                  id={partnerId}
+                  subjectId={global ? undefined : subjectId}
+                  busy={busy}
+                />
+              )}
             <Field data-invalid={invalid}>
               <FieldLabel htmlFor='supplier-action-reason'>
                 {t('procurement.reason')} *

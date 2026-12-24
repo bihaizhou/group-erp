@@ -30,13 +30,16 @@ import { org, erp } from './organization-zh.js';
 
 const zhCN: AppResource = {
   handoff: {
-    reviewReturns: '本期已过账 {{count}} 张采购退货单。请核对原采购单、应付余额和退款或抵扣凭据。仓库退货不会自动登记退款。',
+    reviewReturns:
+      '本期已过账 {{count}} 张采购退货单。请核对原采购单、应付余额和退款或抵扣凭据。仓库退货不会自动登记退款。',
     invalidPayment: '请输入大于零的金额，最多保留两位小数。',
     excessPayment: '回款金额不能超过本行未收余额。',
-    retryPayment: '请核对回款记录。若未收到确认，保留原内容重试可防止重复入账。',
+    retryPayment:
+      '请核对回款记录。若未收到确认，保留原内容重试可防止重复入账。',
     noPending: '当前公司范围内没有待定价磅单。',
     weights: '净重 {{net}} 吨 · 折干 {{dry}} 吨',
-    issueCost: '当期一般领用净成本 ¥{{amount}}，凭证草稿暂列日常费用，导出前请复核领用用途和科目。',
+    issueCost:
+      '当期一般领用净成本 ¥{{amount}}，凭证草稿暂列日常费用，导出前请复核领用用途和科目。',
     plan: '人力规划',
     evaluate: '人才评价',
     issues: '异常督办',
@@ -56,7 +59,8 @@ const zhCN: AppResource = {
     follow: '待跟进',
     gap: '投料减金属和砂料 {{tons}} 吨',
     gapReason: '请核对水分、在制品和其他去向，差额不能直接认定为损耗。',
-    attendance: '考勤待补 {{people}} 人。班长交班前核对，已锁定请联系主管复核重开。',
+    attendance:
+      '考勤待补 {{people}} 人。班长交班前核对，已锁定请联系主管复核重开。',
     explain: '请在备注中说明差量或缺勤记录的原因、跟进人和补录时间。',
     locked: '{{state}} · 填报已锁定，如需更正请联系生产主管。',
     shipment: '整单待收 {{amount}} {{currency}}',
@@ -77,7 +81,8 @@ const zhCN: AppResource = {
     checkStock: '入库待核实',
     pendingCount: '当前公司范围内有 {{num}} 张磅单待定价，相关月份暂停结账。',
     goPrice: '处理待定价磅单',
-    formula: '含税，含未耗用采购。按进厂净重和处理量中的较大值 {{tons}} 吨估算。',
+    formula:
+      '含税，含未耗用采购。按进厂净重和处理量中的较大值 {{tons}} 吨估算。',
     noBase: '缺少吨数',
     soldCost: '当期销售出库净成本 ¥{{amount}}',
     missing: '整批按数量分摊，缺价物料 {{skus}}',
@@ -172,8 +177,7 @@ const zhCN: AppResource = {
     defaultAccessHint: '补充已有操作权限的用户能访问哪些记录。',
     identityPreview: '员工身份预览',
     identityPreviewHint: '以某位在职员工的身份查看业务页面，无需新建员工档案。',
-    positionPermissionsHint:
-      '将岗位与角色权限集匹配，并自动同步到在岗账号。',
+    positionPermissionsHint: '将岗位与角色权限集匹配，并自动同步到在岗账号。',
     dingtalk: '钉钉与消息集成',
     dingtalkHint: '配置钉钉免登、审批工作通知、告警机器人及员工绑定。',
     auditCenter: '全局审计日志',

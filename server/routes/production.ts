@@ -279,10 +279,14 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           c.req.valid('query'),
           await scoped(c),
         );
-        const policies = await pageFieldPoliciesFor(database, {
-          type: 'user',
-          id: c.get('auth')!.user.id,
-        }, 'production-report');
+        const policies = await pageFieldPoliciesFor(
+          database,
+          {
+            type: 'user',
+            id: c.get('auth')!.user.id,
+          },
+          'production-report',
+        );
         const hiddenFields = new Set(
           (await resourceFieldNames(database, materialResource)).filter(
             (field) =>
@@ -329,10 +333,14 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', productionReportSave),
       async (c) => {
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(database, {
-          type: 'user',
-          id: c.get('auth')!.user.id,
-        }, 'production-report');
+        const policies = await pageFieldPoliciesFor(
+          database,
+          {
+            type: 'user',
+            id: c.get('auth')!.user.id,
+          },
+          'production-report',
+        );
         const quantityWritable =
           accessFor(policies, materialResource, 'quantity') === 'write';
         const stockWritable =
@@ -1074,8 +1082,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           action: 'cancel',
           actorUserId: String(authUser.id),
           actorName,
-          comment:
-            typeof payload.reason === 'string' ? payload.reason : null,
+          comment: typeof payload.reason === 'string' ? payload.reason : null,
           detailUrl: `/functions/production/shift-reports${reportSid ? `?subjectId=${encodeURIComponent(reportSid)}` : ''}`,
           initiatorUserId:
             reportRow && typeof reportRow.enteredBy === 'string'
@@ -1137,7 +1144,10 @@ export const productionRoutes: AppApiRouteContribution<Application> =
         const reportId = c.req.valid('param').id;
         const reportRow = (await database
           .repository('prdShiftReports')
-          .findOne({ filter: { id: reportId } })) as Record<string, unknown> | null;
+          .findOne({ filter: { id: reportId } })) as Record<
+          string,
+          unknown
+        > | null;
         if (
           reportRow &&
           typeof reportRow.subjectId === 'string' &&

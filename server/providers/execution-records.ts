@@ -350,8 +350,18 @@ export class ExecutionRecords {
       });
     return {
       data: q.projection
-        ? await this.listRows(c, kind, rows, p, company, warehouses, q.projection)
-        : await Promise.all(rows.map((row) => this.view(c, kind, text(row.id), p))),
+        ? await this.listRows(
+            c,
+            kind,
+            rows,
+            p,
+            company,
+            warehouses,
+            q.projection,
+          )
+        : await Promise.all(
+            rows.map((row) => this.view(c, kind, text(row.id), p)),
+          ),
       meta: {
         page: q.page,
         pageSize: q.pageSize,
@@ -372,20 +382,34 @@ export class ExecutionRecords {
     projection: 'list' | 'links',
   ) {
     if (!rows.length) return [];
-    const byWarehouse = new Map(warehouses.map((item) => [text(item.id), item]));
+    const byWarehouse = new Map(
+      warehouses.map((item) => [text(item.id), item]),
+    );
     for (const row of rows) {
       if (
         !text(row.id) ||
         !text(row.subjectId) ||
-        !('warehouseId' in row && 'status' in row && 'revision' in row && 'lifecycleVersion' in row) ||
-        !(byWarehouse.has(text(row.warehouseId)) ||
-          (kind === 'stockTransfers' && byWarehouse.has(text(row.destinationWarehouseId))))
-      ) return fail('STOCK_FORBIDDEN');
+        !(
+          'warehouseId' in row &&
+          'status' in row &&
+          'revision' in row &&
+          'lifecycleVersion' in row
+        ) ||
+        !(
+          byWarehouse.has(text(row.warehouseId)) ||
+          (kind === 'stockTransfers' &&
+            byWarehouse.has(text(row.destinationWarehouseId)))
+        )
+      )
+        return fail('STOCK_FORBIDDEN');
     }
     const pick = (row: RepositoryRecord, keys: readonly string[]) =>
-      Object.fromEntries(keys.filter((key) => key in row).map((key) => [key, row[key]]));
+      Object.fromEntries(
+        keys.filter((key) => key in row).map((key) => [key, row[key]]),
+      );
     const linkFields = ['id', 'code', 'kind', 'status'];
-    if (projection === 'links') return rows.map((row) => json(pick(row, linkFields)));
+    if (projection === 'links')
+      return rows.map((row) => json(pick(row, linkFields)));
 
     const [table, parent] = executionLineCollections[kind];
     const readable = !!p[table] && p[table].read !== false;
@@ -393,9 +417,18 @@ export class ExecutionRecords {
     if (readable) {
       const ids = rows.map((row) => text(row.id));
       const lineFields = [
-        'id', 'materialSnapshot', 'quantity', 'baseQuantity', 'actualQuantity',
-        'fulfilledQuantity', 'returnedQuantity', 'replacementQuantity', 'closedQuantity',
-        'dispatchedQuantity', 'receivedQuantity', 'discrepancyQuantity',
+        'id',
+        'materialSnapshot',
+        'quantity',
+        'baseQuantity',
+        'actualQuantity',
+        'fulfilledQuantity',
+        'returnedQuantity',
+        'replacementQuantity',
+        'closedQuantity',
+        'dispatchedQuantity',
+        'receivedQuantity',
+        'discrepancyQuantity',
       ];
       // Counts may have thousands of lines. Bound each read to the same
       // maximum as the detail page and preserve the order within each record.
@@ -403,11 +436,16 @@ export class ExecutionRecords {
       for (let i = 0; i < ids.length; i += batchSize) {
         const batch = ids.slice(i, i + batchSize);
         const lines = await repo(c, table, p).findMany({
-          filter: (f) => f.and([
-            materialIdFilter(f, parent, batch),
-            ...(kind === 'stockCounts' ? [] : [f.string('status').eq('active')]),
-          ]),
-          sort: (s) => [s.field(kind === 'stockCounts' ? 'id' : 'lineNo').asc()],
+          filter: (f) =>
+            f.and([
+              materialIdFilter(f, parent, batch),
+              ...(kind === 'stockCounts'
+                ? []
+                : [f.string('status').eq('active')]),
+            ]),
+          sort: (s) => [
+            s.field(kind === 'stockCounts' ? 'id' : 'lineNo').asc(),
+          ],
           limit: kind === 'stockCounts' ? 10000 : batch.length * 100,
         });
         for (const line of lines) {
@@ -415,7 +453,9 @@ export class ExecutionRecords {
           if (!key) {
             // Some policies allow reading lines but hide their parent key.
             // Let the original scoped view associate them in that case.
-            return Promise.all(rows.map((row) => this.view(c, kind, text(row.id), p)));
+            return Promise.all(
+              rows.map((row) => this.view(c, kind, text(row.id), p)),
+            );
           }
           const group = groups.get(key) ?? [];
           group.push(pick(line, lineFields));
@@ -423,13 +463,18 @@ export class ExecutionRecords {
         }
       }
     }
-    const partnerIds = [...new Set(rows.map((row) => text(row.partnerId)).filter(Boolean))];
-    const partners = partnerIds.length && p.businessPartners && p.businessPartners.read !== false
-      ? await repo(c, 'businessPartners', p).findMany({
-          filter: (f) => materialIdFilter(f, 'id', partnerIds),
-          limit: partnerIds.length,
-        })
-      : [];
+    const partnerIds = [
+      ...new Set(rows.map((row) => text(row.partnerId)).filter(Boolean)),
+    ];
+    const partners =
+      partnerIds.length &&
+      p.businessPartners &&
+      p.businessPartners.read !== false
+        ? await repo(c, 'businessPartners', p).findMany({
+            filter: (f) => materialIdFilter(f, 'id', partnerIds),
+            limit: partnerIds.length,
+          })
+        : [];
     const byPartner = new Map(partners.map((item) => [text(item.id), item]));
     const ref = (item?: RepositoryRecord) =>
       item && typeof item.name === 'string'
@@ -440,20 +485,34 @@ export class ExecutionRecords {
           }
         : null;
     const fields = [
-      ...linkFields, 'subjectId', 'warehouseId', 'destinationWarehouseId', 'revision',
-      'totalAmount', 'currency', 'occurredOn', 'deliveryOn', 'baselineAt', 'updatedAt', 'notes',
+      ...linkFields,
+      'subjectId',
+      'warehouseId',
+      'destinationWarehouseId',
+      'revision',
+      'totalAmount',
+      'currency',
+      'occurredOn',
+      'deliveryOn',
+      'baselineAt',
+      'updatedAt',
+      'notes',
     ];
-    return rows.map((row) => json({
-      ...pick(row, fields),
-      lines: groups.get(text(row.id)) ?? [],
-      linesRestricted: !readable,
-      display: {
-        company: ref(company),
-        warehouse: ref(byWarehouse.get(text(row.warehouseId))),
-        destinationWarehouse: ref(byWarehouse.get(text(row.destinationWarehouseId))),
-        partner: ref(byPartner.get(text(row.partnerId))),
-      },
-    }));
+    return rows.map((row) =>
+      json({
+        ...pick(row, fields),
+        lines: groups.get(text(row.id)) ?? [],
+        linesRestricted: !readable,
+        display: {
+          company: ref(company),
+          warehouse: ref(byWarehouse.get(text(row.warehouseId))),
+          destinationWarehouse: ref(
+            byWarehouse.get(text(row.destinationWarehouseId)),
+          ),
+          partner: ref(byPartner.get(text(row.partnerId))),
+        },
+      }),
+    );
   }
   private async reviewContext(
     c: DatabaseConnection,

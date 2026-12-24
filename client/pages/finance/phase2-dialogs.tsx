@@ -49,15 +49,15 @@ type SkuCostRow = {
 };
 
 type CostReport = {
-  allocation: {date:string;basis:string;missing:string[]}[];
+  allocation: { date: string; basis: string; missing: string[] }[];
   subjectId: string;
   period: string | null;
   items: SkuCostRow[];
   purchaseReturnCount?: number;
   totals: {
-    periodSalesCost:number;
-    periodIssueCost:number;
-    periodPurchaseReturnCost?:number;
+    periodSalesCost: number;
+    periodIssueCost: number;
+    periodPurchaseReturnCost?: number;
     inboundCost: number;
     outboundCost: number;
     endingValue: number;
@@ -165,15 +165,39 @@ export function MovingAverageCostDialog({
         </DialogHeader>
         {report?.purchaseReturnCount ? (
           <p className='rounded-lg border border-(--status-warning)/30 bg-(--status-warning)/10 p-3 text-sm'>
-            {t('handoff.reviewReturns', { count: report.purchaseReturnCount })}
-            {' '}{t('finance.returns.cost',{ amount:formatMoney(report.totals.periodPurchaseReturnCost ?? 0) })}
+            {t('handoff.reviewReturns', { count: report.purchaseReturnCount })}{' '}
+            {t('finance.returns.cost', {
+              amount: formatMoney(report.totals.periodPurchaseReturnCost ?? 0),
+            })}
           </p>
         ) : null}
-        {report && <div className='space-y-1 rounded-lg bg-muted p-3 text-sm md:max-h-32 md:overflow-y-auto'>
-          <strong>{t('handoff.soldCost',{amount:formatMoney(report.totals.periodSalesCost)})}</strong> · {t('handoff.basis')}
-          {report.totals.periodIssueCost !== 0 && <p>{t('handoff.issueCost',{amount:formatMoney(report.totals.periodIssueCost)})}</p>}
-          {report.allocation.filter(a=>!report.period || a.date.startsWith(report.period)).map(a=><p key={a.date}>{a.date} · {a.missing.length ? t('handoff.missing',{skus:a.missing.join(', ')}) : t('handoff.market')}</p>)}
-        </div>}
+        {report && (
+          <div className='space-y-1 rounded-lg bg-muted p-3 text-sm md:max-h-32 md:overflow-y-auto'>
+            <strong>
+              {t('handoff.soldCost', {
+                amount: formatMoney(report.totals.periodSalesCost),
+              })}
+            </strong>{' '}
+            · {t('handoff.basis')}
+            {report.totals.periodIssueCost !== 0 && (
+              <p>
+                {t('handoff.issueCost', {
+                  amount: formatMoney(report.totals.periodIssueCost),
+                })}
+              </p>
+            )}
+            {report.allocation
+              .filter((a) => !report.period || a.date.startsWith(report.period))
+              .map((a) => (
+                <p key={a.date}>
+                  {a.date} ·{' '}
+                  {a.missing.length
+                    ? t('handoff.missing', { skus: a.missing.join(', ') })
+                    : t('handoff.market')}
+                </p>
+              ))}
+          </div>
+        )}
         <div className='flex flex-wrap items-end justify-between gap-2'>
           <label className='grid gap-1 text-xs'>
             <span className='text-muted-foreground'>
@@ -317,7 +341,10 @@ export function MovingAverageCostDialog({
                         ¥{formatMoney(r.endingAvgUnitCost)}
                         {r.unitName ? `/${r.unitName}` : ''}
                       </TableCell>
-                      <TableCell data-figure='key' className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='whitespace-nowrap px-2.5 text-right text-xs tabular-nums'
+                      >
                         ¥{formatMoney(r.endingValue)}
                       </TableCell>
                     </TableRow>
@@ -354,7 +381,9 @@ export function VoucherWorkbenchDialog({
     enabled: open && Boolean(subjectId),
     queryKey: ['finance-vouchers', subjectId, period],
     queryFn: ({ signal }) =>
-      api.request<{ data: { items: VoucherRow[]; returnReviewCount?: number } }>({
+      api.request<{
+        data: { items: VoucherRow[]; returnReviewCount?: number };
+      }>({
         path: 'finance/vouchers',
         query: { subjectId, ...(period ? { period } : {}) },
         signal,
@@ -495,7 +524,9 @@ export function VoucherWorkbenchDialog({
 
         {!!listQuery.data?.data.returnReviewCount && (
           <p className='rounded-md border bg-muted p-3 text-sm'>
-            {t('finance.returns.voucherNotice', { count:listQuery.data.data.returnReviewCount })}
+            {t('finance.returns.voucherNotice', {
+              count: listQuery.data.data.returnReviewCount,
+            })}
           </p>
         )}
         {listQuery.error ? (

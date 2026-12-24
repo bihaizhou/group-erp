@@ -38,9 +38,7 @@ export function collapseProductionShiftNavigation(
     const activeRouteKeys = shiftItems.flatMap((child) =>
       child.activeRouteKeys?.length
         ? child.activeRouteKeys
-        : [
-            `${child.route.packageName}:${child.route.path}:${child.route.id}`,
-          ],
+        : [`${child.route.packageName}:${child.route.path}:${child.route.id}`],
     );
     const merged: RouteNavigationItem = {
       route: {

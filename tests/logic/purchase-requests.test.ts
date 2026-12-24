@@ -126,14 +126,10 @@ test('persists source provenance fields on the request and rejects malformed per
   expect(draft.sourceRef).toBe('PO-2026-001');
   expect(draft.sourceDoc).toBe('From procurement plan');
   expect(draft.period).toBe('2026-11');
-  const bad = await send(
-    f.applicant.session,
-    '/procurement/requests',
-    {
-      content: { ...f.content(), period: '2026/11' },
-      requestKey: randomUUID(),
-    },
-  );
+  const bad = await send(f.applicant.session, '/procurement/requests', {
+    content: { ...f.content(), period: '2026/11' },
+    requestKey: randomUUID(),
+  });
   expect(bad.status).toBe(400);
 });
 
@@ -794,7 +790,9 @@ test('PostgreSQL: a concurrent purchase waits for organization changes and valid
   const response = await pending!;
   expect(waited).toBe(true);
   expect(response.status).toBe(400);
-  expect((await response.json()).error.reason).toBe('PURCHASE_COMPANY_UNAVAILABLE');
+  expect((await response.json()).error.reason).toBe(
+    'PURCHASE_COMPANY_UNAVAILABLE',
+  );
   expect(await database.repository('purchaseRequests').count({})).toBe(before);
   expect(
     await database.repository('supplyChainActionRequests').count({

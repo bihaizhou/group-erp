@@ -701,8 +701,7 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   // productionReceipt (outputs) and productionIssue (feedstock/auxiliary)
   // warehouse documents ready for direct warehouse posting.
   const documentId = confirmed.outputs?.[0]?.stockDocumentId as
-    | string
-    | undefined;
+    string | undefined;
   expect(documentId).toBeTruthy();
   expect(
     confirmed.outputs.every(
@@ -726,7 +725,9 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
       period: workDate.slice(0, 7),
     });
     expect(response.status).toBe(409);
-    expect((await response.json()).error.reason).toBe('PRODUCTION_POSTING_PENDING');
+    expect((await response.json()).error.reason).toBe(
+      'PRODUCTION_POSTING_PENDING',
+    );
   };
   await checkClose();
 
@@ -960,8 +961,7 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
     expect.objectContaining({ outputType: 'metal', quantity: '2.1' }),
   );
   const reconfirmedDocId = reconfirmed.outputs?.[0]?.stockDocumentId as
-    | string
-    | undefined;
+    string | undefined;
   expect(reconfirmedDocId).toBeTruthy();
   expect(reconfirmedDocId).not.toBe(correctionAutoDocId);
 

@@ -369,12 +369,14 @@ it('keeps scope metadata while ungranted without creating a grant or selecting i
   expect(enabled.scopes?.[0]?.level).toBe('mine');
 });
 
-
 describe('isReadOnlyGrants', () => {
   it('treats access/read/report grants as read-only and write actions as editable', () => {
     expect(
       isReadOnlyGrants([
-        { resource: { type: 'page', id: 'assets' }, actions: [{ action: 'access' }] },
+        {
+          resource: { type: 'page', id: 'assets' },
+          actions: [{ action: 'access' }],
+        },
         {
           resource: { type: 'settings', id: 'assets' },
           actions: [{ action: 'read' }, { action: 'readAll' }],

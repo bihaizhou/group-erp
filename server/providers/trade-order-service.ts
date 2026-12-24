@@ -163,7 +163,9 @@ export class TradeOrderService {
             const lines = await this.records.lines(c, kind, id);
             if (
               action === 'cancel' &&
-              lines.some((line) => stockMicros(text(line.fulfilledQuantity)) > 0n)
+              lines.some(
+                (line) => stockMicros(text(line.fulfilledQuantity)) > 0n,
+              )
             )
               return fail('STOCK_ORDER_FULFILLED');
             if (
@@ -729,7 +731,9 @@ export class TradeOrderService {
               : {}),
             partnerSnapshot: resolved.partner,
             totalAmount: resolved.totalAmount,
-            supersedesId: copyFrom ? copySupersedesId : (head?.supersedesId ?? null),
+            supersedesId: copyFrom
+              ? copySupersedesId
+              : (head?.supersedesId ?? null),
           };
           if (!head)
             head = await this.records.create(c, kind, values, actor, p);
@@ -1019,7 +1023,10 @@ export class TradeOrderService {
     if (operation === 'revise') {
       const [table] = executionLineCollections[kind];
       for (const line of lines)
-        if (stockMicros(text(line.fulfilledQuantity)) === 0n && stockMicros(text(line.closedQuantity)) > 0n)
+        if (
+          stockMicros(text(line.fulfilledQuantity)) === 0n &&
+          stockMicros(text(line.closedQuantity)) > 0n
+        )
           await c.repository(table).updateOne({
             filter: { id: text(line.id) },
             values: {

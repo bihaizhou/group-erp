@@ -151,11 +151,14 @@ function formatSignedSessionCookie(
   const encoded = encodeURIComponent(`${token}.${sig}`);
   const parts = [`${name}=${encoded}`];
   if (attributes.path) parts.push(`Path=${attributes.path}`);
-  if (attributes.maxAge !== undefined) parts.push(`Max-Age=${attributes.maxAge}`);
+  if (attributes.maxAge !== undefined)
+    parts.push(`Max-Age=${attributes.maxAge}`);
   if (attributes.httpOnly !== false) parts.push('HttpOnly');
   if (attributes.secure) parts.push('Secure');
   const ss = attributes.sameSite ?? 'Lax';
-  parts.push(`SameSite=${ss.charAt(0).toUpperCase()}${ss.slice(1).toLowerCase()}`);
+  parts.push(
+    `SameSite=${ss.charAt(0).toUpperCase()}${ss.slice(1).toLowerCase()}`,
+  );
   return parts.join('; ');
 }
 
@@ -282,14 +285,10 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
     ): Promise<void> => {
       const baCtx =
         (await auth.administrationContext()) as unknown as BetterAuthAdminContext;
-      const created = await baCtx.internalAdapter.createSession(
-        userId,
-        false,
-        {
-          ipAddress: c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? '',
-          userAgent: c.req.header('user-agent') ?? 'DingTalk-SSO',
-        },
-      );
+      const created = await baCtx.internalAdapter.createSession(userId, false, {
+        ipAddress: c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? '',
+        userAgent: c.req.header('user-agent') ?? 'DingTalk-SSO',
+      });
       const cookieDef = baCtx.authCookies.sessionToken;
       const maxAge = baCtx.sessionConfig.expiresIn;
       const cookieHeader = formatSignedSessionCookie(
@@ -315,7 +314,8 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       '/public-config',
       describeRoute({
         operationId: 'getDingtalkPublicConfig',
-        summary: 'Read non-sensitive DingTalk SSO availability for sign-in page',
+        summary:
+          'Read non-sensitive DingTalk SSO availability for sign-in page',
         tags: ['DingTalk'],
         responses: { '200': dataResponse(object) },
       }),
@@ -331,10 +331,10 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
             ),
             jsapiReady: Boolean(
               cfg.enabled &&
-                cfg.enableSso &&
-                cfg.corpId &&
-                cfg.appKey &&
-                cfg.appSecret,
+              cfg.enableSso &&
+              cfg.corpId &&
+              cfg.appKey &&
+              cfg.appSecret,
             ),
           },
         });
@@ -348,7 +348,10 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         operationId: 'startDingtalkOAuth',
         summary: 'Redirect browser to DingTalk OAuth2 login page',
         tags: ['DingTalk'],
-        responses: { '302': { description: 'Redirect to DingTalk OAuth2' }, ...errors },
+        responses: {
+          '302': { description: 'Redirect to DingTalk OAuth2' },
+          ...errors,
+        },
       }),
       async (c) => {
         const cfg = await resolveDingtalkConfig(database);
@@ -363,7 +366,9 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         const state = randomBytes(16).toString('hex');
         const returnTo = c.req.query('returnTo') || '/';
         const safeReturn =
-          returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/';
+          returnTo.startsWith('/') && !returnTo.startsWith('//')
+            ? returnTo
+            : '/';
         const nowMs = Date.now();
         for (const [k, v] of oauthStates) {
           if (v.expiresAt <= nowMs) oauthStates.delete(k);
@@ -377,8 +382,7 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
           returnTo: safeReturn,
         });
         const origin =
-          cfg.appBaseUrl.replace(/\/+$/u, '') ||
-          new URL(c.req.url).origin;
+          cfg.appBaseUrl.replace(/\/+$/u, '') || new URL(c.req.url).origin;
         const originWithBase =
           basePath && !origin.endsWith(basePath)
             ? `${origin}${basePath}`
@@ -400,7 +404,10 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         operationId: 'completeDingtalkOAuth',
         summary: 'Complete DingTalk OAuth2 callback and issue ERP session',
         tags: ['DingTalk'],
-        responses: { '302': { description: 'Redirect back to ERP' }, ...errors },
+        responses: {
+          '302': { description: 'Redirect back to ERP' },
+          ...errors,
+        },
       }),
       apiValidator('query', oauthCallbackQuery),
       async (c) => {
@@ -476,7 +483,8 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       '/jsapi-login',
       describeRoute({
         operationId: 'dingtalkJsapiLogin',
-        summary: 'Exchange DingTalk JSAPI authCode for an authenticated ERP session',
+        summary:
+          'Exchange DingTalk JSAPI authCode for an authenticated ERP session',
         tags: ['DingTalk'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -729,7 +737,8 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       '/config',
       describeRoute({
         operationId: 'saveDingtalkConfig',
-        summary: 'Save DingTalk SSO, Work Notice, Todo, and Webhook integration settings',
+        summary:
+          'Save DingTalk SSO, Work Notice, Todo, and Webhook integration settings',
         tags: ['DingTalk'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1009,7 +1018,8 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       '/test-webhook',
       describeRoute({
         operationId: 'testDingtalkWebhook',
-        summary: 'Send a safe test alert to the configured DingTalk/WeCom webhook',
+        summary:
+          'Send a safe test alert to the configured DingTalk/WeCom webhook',
         tags: ['DingTalk'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1076,7 +1086,8 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
       '/push-approval',
       describeRoute({
         operationId: 'pushApprovalToDingtalk',
-        summary: 'Send an approval reminder notification to approvers via DingTalk',
+        summary:
+          'Send an approval reminder notification to approvers via DingTalk',
         tags: ['DingTalk'],
         responses: { '200': dataResponse(object), ...errors },
       }),
@@ -1092,8 +1103,7 @@ export const dingtalkRoutes: AppApiRouteContribution<Application> =
         }
         const input = c.req.valid('json');
         const safeActionPath =
-          input.actionPath.startsWith('/') &&
-          !input.actionPath.startsWith('//')
+          input.actionPath.startsWith('/') && !input.actionPath.startsWith('//')
             ? input.actionPath
             : '/inbox?tab=approvals';
         const selfUserId = String(c.get('auth')!.user.id);

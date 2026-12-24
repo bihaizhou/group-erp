@@ -79,9 +79,7 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
               <Field
                 label={t('hse.fields.environmentalRelease')}
                 value={
-                  incident.environmentalRelease
-                    ? t('hse.yes')
-                    : t('hse.no')
+                  incident.environmentalRelease ? t('hse.yes') : t('hse.no')
                 }
               />
               <Field label={t('hse.fields.owner')} value={incident.ownerName} />
@@ -129,13 +127,12 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
                   </p>
                 </div>
               ) : null}
-              <Field
-                label={t('hse.fields.location')}
-                value={hazard.location}
-              />
+              <Field label={t('hse.fields.location')} value={hazard.location} />
               <Field
                 label={t('hse.fields.owner')}
-                value={hazard.ownerId ? hazard.ownerName : t('hse.pendingAssignment')}
+                value={
+                  hazard.ownerId ? hazard.ownerName : t('hse.pendingAssignment')
+                }
               />
               {hazard.dueAt ? (
                 <Field
@@ -153,13 +150,13 @@ export function HseDetailDialog({ kind, row, onClose }: Props) {
           />
         </div>
         {incident?.rootCause ? (
-          <Field
-            label={t('hse.fields.rootCause')}
-            value={incident.rootCause}
-          />
+          <Field label={t('hse.fields.rootCause')} value={incident.rootCause} />
         ) : null}
         {incident?.actions ? (
-          <Field label={t('hse.fields.correctiveActions')} value={incident.actions} />
+          <Field
+            label={t('hse.fields.correctiveActions')}
+            value={incident.actions}
+          />
         ) : null}
         {hazard?.rectification ? (
           <Field

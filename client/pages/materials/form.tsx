@@ -11,7 +11,13 @@ import {
   useNavigationGuard,
 } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router';
 import { Plus, Trash2 } from 'lucide-react';
 import { RouteDialog } from '#components/route-dialog';
 import { RouteChildPage } from '#components/route-child-page';
@@ -157,7 +163,10 @@ export default function MaterialFormPage({
     <p>{t('materials.http403')}</p>
   ) : record.isError ? (
     <ErrorNotice error={record.error} retry={() => void record.refetch()} />
-  ) : id && record.data && !record.isFetching && !canEdit(kind, record.data.data) ? (
+  ) : id &&
+    record.data &&
+    !record.isFetching &&
+    !canEdit(kind, record.data.data) ? (
     <p role='status'>{t('materials.errors.MATERIAL_USE_DRAFT')}</p>
   ) : (id && (!record.data || record.isFetching)) ||
     (fromRequest &&
@@ -371,8 +380,7 @@ function RecordForm({
   const activeFieldSpec = fields[kind].find(
     (spec) => spec.key === activeSearchField,
   );
-  const activeFieldSource =
-    activeFieldSpec?.source ?? text(values.targetKind);
+  const activeFieldSource = activeFieldSpec?.source ?? text(values.targetKind);
   const activeFieldTruncated = Boolean(
     activeFieldSource && options.data?.data[activeFieldSource]?.truncated,
   );

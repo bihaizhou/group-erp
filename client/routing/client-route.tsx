@@ -150,7 +150,11 @@ function ClientPageDenied(inputProps: ClientRouteProps): ReactElement {
           })}
         </p>
         <div>
-          <Button variant='outline' nativeButton={false} render={<Link to='/' />}>
+          <Button
+            variant='outline'
+            nativeButton={false}
+            render={<Link to='/' />}
+          >
             {t('navigation.backHome', { defaultValue: '返回首页' })}
           </Button>
         </div>

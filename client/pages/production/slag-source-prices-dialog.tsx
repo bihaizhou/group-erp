@@ -264,7 +264,9 @@ export function SlagSourcePricesDialog({
               <Input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder={t('production.weighbillUi.contractNotesPlaceholder')}
+                placeholder={t(
+                  'production.weighbillUi.contractNotesPlaceholder',
+                )}
               />
             </label>
             <div className='flex items-end justify-end gap-2'>
@@ -349,7 +351,10 @@ export function SlagSourcePricesDialog({
                             : t('production.weighbillUi.modePurchase')}
                         </StatusBadge>
                       </TableCell>
-                      <TableCell data-figure='key' className='text-right font-mono tabular-nums'>
+                      <TableCell
+                        data-figure='key'
+                        className='text-right font-mono tabular-nums'
+                      >
                         {row.unitPrice !== null ? `¥${row.unitPrice}` : '—'}
                       </TableCell>
                       <TableCell className='whitespace-nowrap text-xs text-muted-foreground'>

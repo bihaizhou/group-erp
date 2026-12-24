@@ -76,7 +76,11 @@ export async function resolveDingtalkConfig(
   const envAppSecret = (process.env.DINGTALK_APP_SECRET ?? '').trim();
   const envWebhookUrl = (process.env.IM_WEBHOOK_URL ?? '').trim();
   const envWebhookSecret = (process.env.IM_WEBHOOK_SECRET ?? '').trim();
-  const envBaseUrl = (process.env.APP_PUBLIC_ORIGIN ?? process.env.APP_BASE_URL ?? '').trim();
+  const envBaseUrl = (
+    process.env.APP_PUBLIC_ORIGIN ??
+    process.env.APP_BASE_URL ??
+    ''
+  ).trim();
 
   if (dbRow) {
     const webhookUrl = text(dbRow.webhookUrl).trim() || envWebhookUrl;
@@ -186,15 +190,18 @@ export async function getDingtalkAccessToken(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch('https://api.dingtalk.com/v1.0/oauth2/accessToken', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          appKey: cfg.appKey,
-          appSecret: cfg.appSecret,
-        }),
-        signal: controller.signal,
-      });
+      const res = await fetch(
+        'https://api.dingtalk.com/v1.0/oauth2/accessToken',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            appKey: cfg.appKey,
+            appSecret: cfg.appSecret,
+          }),
+          signal: controller.signal,
+        },
+      );
       const body = (await res.json()) as {
         accessToken?: string;
         expireIn?: number;
@@ -203,7 +210,8 @@ export async function getDingtalkAccessToken(
       if (!res.ok || !body.accessToken) {
         return {
           ok: false,
-          error: body.message || `获取钉钉 AccessToken 失败 (HTTP ${res.status})`,
+          error:
+            body.message || `获取钉钉 AccessToken 失败 (HTTP ${res.status})`,
         };
       }
       const ttlMs = Math.max(300, (body.expireIn ?? 7200) - 300) * 1000;
@@ -231,7 +239,13 @@ export async function exchangeDingtalkJsapiAuthCode(
   cfg: DingtalkEffectiveConfig,
   authCode: string,
 ): Promise<
-  | { ok: true; dingtalkUserId: string; name?: string; unionId?: string; mobile?: string }
+  | {
+      ok: true;
+      dingtalkUserId: string;
+      name?: string;
+      unionId?: string;
+      mobile?: string;
+    }
   | { ok: false; error: string }
 > {
   const tokenRes = await getDingtalkAccessToken(cfg);
@@ -277,7 +291,13 @@ export async function exchangeDingtalkOAuthCode(
   cfg: DingtalkEffectiveConfig,
   authCode: string,
 ): Promise<
-  | { ok: true; unionId: string; nick?: string; mobile?: string; email?: string }
+  | {
+      ok: true;
+      unionId: string;
+      nick?: string;
+      mobile?: string;
+      email?: string;
+    }
   | { ok: false; error: string }
 > {
   if (!cfg.appKey || !cfg.appSecret) {
@@ -307,9 +327,12 @@ export async function exchangeDingtalkOAuthCode(
         error: tokenBody.message || '钉钉 OAuth2 换取令牌失败。',
       };
     }
-    const meRes = await fetch('https://api.dingtalk.com/v1.0/contact/users/me', {
-      headers: { 'x-acs-dingtalk-access-token': tokenBody.accessToken },
-    });
+    const meRes = await fetch(
+      'https://api.dingtalk.com/v1.0/contact/users/me',
+      {
+        headers: { 'x-acs-dingtalk-access-token': tokenBody.accessToken },
+      },
+    );
     const me = (await meRes.json()) as {
       unionId?: string;
       nick?: string;
@@ -405,7 +428,9 @@ export async function sendDingtalkWorkNotice(
       .repository('userDingtalkBindings')
       .findMany({
         filter: (f) =>
-          f.or(params.recipientUserIds.map((uid) => f.string('userId').eq(uid))),
+          f.or(
+            params.recipientUserIds.map((uid) => f.string('userId').eq(uid)),
+          ),
         limit: Math.max(params.recipientUserIds.length, 1),
       })
       .catch(() => [])) as unknown as Row[]
@@ -435,9 +460,7 @@ export async function sendDingtalkWorkNotice(
 
   const baseUrl = cfg.appBaseUrl.replace(/\/+$/u, '');
   const resolveUrl = (path: string) =>
-    baseUrl
-      ? `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`
-      : path;
+    baseUrl ? `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}` : path;
   const singleUrl = resolveUrl(params.actionPath);
   const workbenchUrl = resolveUrl('/inbox?tab=approvals');
 
@@ -859,7 +882,8 @@ export async function getDingtalkJsapiSignature(
       }
       ticket = {
         ticket: body.jsapiTicket,
-        expiresAt: Date.now() + Math.max(300, (body.expireIn ?? 7200) - 300) * 1000,
+        expiresAt:
+          Date.now() + Math.max(300, (body.expireIn ?? 7200) - 300) * 1000,
       };
       jsapiTicketCache.set(cacheKey, ticket);
     } catch (err) {
@@ -904,7 +928,11 @@ export async function createDingtalkTodoTasks(
   },
 ): Promise<{ created: number; failed: number; skipped: number }> {
   const cfg = await resolveDingtalkConfig(database);
-  if (!cfg.enabled || !cfg.enableTodoPush || params.recipientUserIds.length === 0) {
+  if (
+    !cfg.enabled ||
+    !cfg.enableTodoPush ||
+    params.recipientUserIds.length === 0
+  ) {
     return { created: 0, failed: 0, skipped: params.recipientUserIds.length };
   }
   const tokenRes = await getDingtalkAccessToken(cfg);

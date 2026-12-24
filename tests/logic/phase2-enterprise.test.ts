@@ -7,7 +7,12 @@ import {
   formatVouchersForExternalErp,
   runMovingWeightedAverage,
 } from '../../server/providers/cost-voucher-service.js';
-import { formatMoney, formatTons, toCents, toMilliTons } from '../../server/providers/decimal.js';
+import {
+  formatMoney,
+  formatTons,
+  toCents,
+  toMilliTons,
+} from '../../server/providers/decimal.js';
 import {
   buildImWebhookPayload,
   dispatchImNotification,
@@ -81,14 +86,43 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         { id: 'sku-sand', code: 'SAND-ECO', name: '环保再生砂' },
       ],
       purchaseOrderLines: [
-        { id: 'pol-chem', subjectId: 'co-1', skuId: 'sku-chem', unitPrice: '1800.00' },
-        { id: 'pol-liner', subjectId: 'co-1', skuId: 'sku-liner', unitPrice: '2500.00' },
+        {
+          id: 'pol-chem',
+          subjectId: 'co-1',
+          skuId: 'sku-chem',
+          unitPrice: '1800.00',
+        },
+        {
+          id: 'pol-liner',
+          subjectId: 'co-1',
+          skuId: 'sku-liner',
+          unitPrice: '2500.00',
+        },
         // Rogue subsidiary price MUST NOT leak into co-1 costing
-        { id: 'pol-rogue', subjectId: 'co-2', skuId: 'sku-chem', unitPrice: '999999.00' },
+        {
+          id: 'pol-rogue',
+          subjectId: 'co-2',
+          skuId: 'sku-chem',
+          unitPrice: '999999.00',
+        },
       ],
       salesPriceLists: [
-        {id:'future',subjectId:'co-1',skuId:'sku-iron',status:'active',unitPrice:'8000',effectiveFrom:'2027-01-01'},
-        {id:'past',subjectId:'co-1',skuId:'sku-al',status:'active',unitPrice:'10',effectiveTo:'2026-11-30'},
+        {
+          id: 'future',
+          subjectId: 'co-1',
+          skuId: 'sku-iron',
+          status: 'active',
+          unitPrice: '8000',
+          effectiveFrom: '2027-01-01',
+        },
+        {
+          id: 'past',
+          subjectId: 'co-1',
+          skuId: 'sku-al',
+          status: 'active',
+          unitPrice: '10',
+          effectiveTo: '2026-11-30',
+        },
         {
           id: 'pl-iron',
           subjectId: 'co-1',
@@ -113,7 +147,12 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
       ],
       salesOrderLines: [
         // Rogue subsidiary sales price MUST NOT leak into co-1 joint-cost market reference
-        { id: 'sol-rogue', subjectId: 'co-2', skuId: 'sku-iron', unitPrice: '999999.00' },
+        {
+          id: 'sol-rogue',
+          subjectId: 'co-2',
+          skuId: 'sku-iron',
+          unitPrice: '999999.00',
+        },
       ],
       prdSlagWeighbills: [
         {
@@ -178,7 +217,12 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
         },
       ],
       stockDocumentLines: [
-        { subjectId: 'co-1', documentId: 'doc-wb-in', skuId: 'sku-slag', quantity: '50' },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-wb-in',
+          skuId: 'sku-slag',
+          quantity: '50',
+        },
         {
           subjectId: 'co-1',
           documentId: 'doc-po-in',
@@ -193,13 +237,48 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
           quantity: '4',
           purchaseOrderLineId: 'pol-liner',
         },
-        { subjectId: 'co-1', documentId: 'doc-req-issue', skuId: 'sku-liner', quantity: '2' },
-        { subjectId: 'co-1', documentId: 'doc-prod-issue', skuId: 'sku-slag', quantity: '50' },
-        { subjectId: 'co-1', documentId: 'doc-prod-issue', skuId: 'sku-chem', quantity: '0.5' },
-        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-iron', quantity: '4' },
-        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-al', quantity: '1' },
-        { subjectId: 'co-1', documentId: 'doc-prod-rcpt', skuId: 'sku-sand', quantity: '35' },
-        { subjectId: 'co-1', documentId: 'doc-sales-ship', skuId: 'sku-iron', quantity: '2' },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-req-issue',
+          skuId: 'sku-liner',
+          quantity: '2',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-prod-issue',
+          skuId: 'sku-slag',
+          quantity: '50',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-prod-issue',
+          skuId: 'sku-chem',
+          quantity: '0.5',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-prod-rcpt',
+          skuId: 'sku-iron',
+          quantity: '4',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-prod-rcpt',
+          skuId: 'sku-al',
+          quantity: '1',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-prod-rcpt',
+          skuId: 'sku-sand',
+          quantity: '35',
+        },
+        {
+          subjectId: 'co-1',
+          documentId: 'doc-sales-ship',
+          skuId: 'sku-iron',
+          quantity: '2',
+        },
       ],
     };
 
@@ -229,14 +308,26 @@ describe('Phase 2: Moving Weighted Average inventory costing', () => {
       'co-1',
       '2026-12',
     );
-    expect(report.allocation[0]).toMatchObject({basis:'market',missing:[]});
+    expect(report.allocation[0]).toMatchObject({
+      basis: 'market',
+      missing: [],
+    });
     expect(report.totals.periodSalesCost).toBeGreaterThan(0);
     expect(report.totals.periodIssueCost).toBe(5000);
-    const draft=carryoverDraft('2026-12',report.totals)!;
-    expect(draft.lines.find(l=>l.accountCode==='6602')?.debitCents).toBe(500000n);
-    expect(draft.lines.find(l=>l.accountCode==='1403.02')?.creditCents).toBe(500000n);
-    expect(Number(draft.lines.find(l=>l.accountCode==='6401')?.debitCents)/100).toBe(report.totals.periodSalesCost);
-    expect(Number(assertVoucherBalanced(draft).totalDebitCents)/100).toBe(report.totals.periodOutboundCost);
+    const draft = carryoverDraft('2026-12', report.totals)!;
+    expect(draft.lines.find((l) => l.accountCode === '6602')?.debitCents).toBe(
+      500000n,
+    );
+    expect(
+      draft.lines.find((l) => l.accountCode === '1403.02')?.creditCents,
+    ).toBe(500000n);
+    expect(
+      Number(draft.lines.find((l) => l.accountCode === '6401')?.debitCents) /
+        100,
+    ).toBe(report.totals.periodSalesCost);
+    expect(Number(assertVoucherBalanced(draft).totalDebitCents) / 100).toBe(
+      report.totals.periodOutboundCost,
+    );
     const byCode = new Map(report.items.map((r) => [r.skuCode, r]));
 
     // Maintenance spare issue ('issue' kind) recognized: 2 of 4 liners issued = 5000.00
@@ -350,11 +441,15 @@ describe('Phase 2: Double-entry GL voucher guard & Kingdee/Yonyou CSV export', (
     ];
     const kingdee = formatVouchersForExternalErp('kingdee', 'QWCL', vouchers);
     expect(kingdee.startsWith('\ufeff账簿编码,凭证日期,凭证字')).toBe(true);
-    expect(kingdee).toContain('QWCL,2026-12-28,记,PZ-202612-0001,1,焚烧厂处置费,1122.01');
+    expect(kingdee).toContain(
+      'QWCL,2026-12-28,记,PZ-202612-0001,1,焚烧厂处置费,1122.01',
+    );
 
     const yonyou = formatVouchersForExternalErp('yonyou', 'QWCL', vouchers);
     expect(yonyou.startsWith('\ufeff账套号,制单日期,凭证类别')).toBe(true);
-    expect(yonyou).toContain('QWCL,2026-12-28,记,PZ-202612-0001,2,确认收入,6001.01');
+    expect(yonyou).toContain(
+      'QWCL,2026-12-28,记,PZ-202612-0001,2,确认收入,6001.01',
+    );
   });
 });
 
@@ -367,7 +462,9 @@ describe('Phase 2: WeCom / DingTalk IM webhook notifications', () => {
       summary: '2026-11 已锁账',
     });
     expect(wecom.msgtype).toBe('markdown');
-    expect((wecom.markdown as { content: string }).content).toContain('2026-11 已锁账');
+    expect((wecom.markdown as { content: string }).content).toContain(
+      '2026-11 已锁账',
+    );
 
     const ding = buildImWebhookPayload('dingtalk', {
       title: '重大隐患',
@@ -376,8 +473,12 @@ describe('Phase 2: WeCom / DingTalk IM webhook notifications', () => {
       summary: '破碎机防护罩缺失',
       details: { 地点: '一号车间' },
     });
-    expect((ding.markdown as { title: string; text: string }).title).toContain('高危告警');
-    expect((ding.markdown as { title: string; text: string }).text).toContain('一号车间');
+    expect((ding.markdown as { title: string; text: string }).title).toContain(
+      '高危告警',
+    );
+    expect((ding.markdown as { title: string; text: string }).text).toContain(
+      '一号车间',
+    );
 
     const signed = signDingTalkUrl(
       'https://oapi.dingtalk.com/robot/send?access_token=abc',

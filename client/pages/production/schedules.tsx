@@ -377,9 +377,7 @@ export default function ProductionSchedulesPage() {
                 variant='outline'
                 size='sm'
                 disabled={
-                  !access.canManage ||
-                  !selectedUnit ||
-                  copyYesterday.isPending
+                  !access.canManage || !selectedUnit || copyYesterday.isPending
                 }
                 onClick={() => copyYesterday.mutate()}
               >

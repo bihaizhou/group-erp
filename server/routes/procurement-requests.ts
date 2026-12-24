@@ -193,9 +193,9 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
           (field) => field in content && isProvided(content[field]),
         ),
       );
-      const lines = (Array.isArray(content.lines)
-        ? content.lines
-        : []) as Record<string, unknown>[];
+      const lines = (
+        Array.isArray(content.lines) ? content.lines : []
+      ) as Record<string, unknown>[];
       for (const line of lines) {
         const values = lineFieldValues(line);
         assertFieldsWritable(
@@ -487,7 +487,11 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
           actor(c),
           access(c).policies,
         );
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'procurement-requests');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'procurement-requests',
+        );
         return c.json({
           ...result,
           data: redactRows(result.data, policies, HEAD_RESOURCE),
@@ -541,11 +545,12 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', purchaseCreate),
       async (c) => {
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'procurement-requests-new');
-        await assertContentWritable(
-          policies,
-          input.content,
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'procurement-requests-new',
         );
+        await assertContentWritable(policies, input.content);
         return c.json(
           {
             data: await service.create(input, actor(c), access(c)),
@@ -638,14 +643,21 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', purchaseUpdate),
       async (c) => {
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal(c), pageKeyForRequest(c, 'procurement-requests-list-edit', 'procurement-requests-edit'));
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          pageKeyForRequest(
+            c,
+            'procurement-requests-list-edit',
+            'procurement-requests-edit',
+          ),
+        );
         const current = await service.detail(
           c.req.valid('param').id,
           access(c).policies,
         );
-        const currentLines = (
-          current as unknown as Record<string, unknown>
-        ).lines;
+        const currentLines = (current as unknown as Record<string, unknown>)
+          .lines;
         await assertContentWritable(
           policies,
           input.content,
@@ -677,11 +689,12 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', purchaseUpdate),
       async (c) => {
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal(c), 'procurement-requests-new');
-        await assertContentWritable(
-          policies,
-          input.content,
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal(c),
+          'procurement-requests-new',
         );
+        await assertContentWritable(policies, input.content);
         return c.json(
           {
             data: await service.copy(
@@ -774,7 +787,9 @@ export const procurementRequestRoutes: AppApiRouteContribution<Application> =
           const rec = data as unknown as Record<string, unknown>;
           const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
           const code =
-            typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
+            typeof rec.code === 'string' && rec.code
+              ? rec.code
+              : id.slice(0, 8);
           const title =
             (typeof rec.usage === 'string' && rec.usage) ||
             (typeof rec.notes === 'string' && rec.notes) ||

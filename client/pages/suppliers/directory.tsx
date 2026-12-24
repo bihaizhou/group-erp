@@ -86,7 +86,12 @@ export default function SupplierDirectory() {
             <>
               <div className='grid gap-4 lg:grid-cols-2'>
                 {records.data?.data.map((row) => (
-                  <DirectoryCard key={row.id} row={row} pageFields={pageFields} sales={sales} />
+                  <DirectoryCard
+                    key={row.id}
+                    row={row}
+                    pageFields={pageFields}
+                    sales={sales}
+                  />
                 ))}
               </div>
               {!records.data?.data.length && (

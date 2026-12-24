@@ -37,7 +37,6 @@ export interface PageFieldVisibilityConfig {
   fields: PageFieldVisibilityRow[];
 }
 
-
 /**
  * Some records have two edit entries that render the same form: one opened
  * from the list (`-list-edit`, or plain `-edit` on older modules) and one
@@ -437,13 +436,11 @@ export async function rebuildFieldPoliciesFromPages(
   userId: string,
 ): Promise<void> {
   const rows = await database.repository('appPageFieldVisibilities').findMany({
-    filter: (filter) =>
-      filter.string('permissionSetKey').eq(permissionSetKey),
+    filter: (filter) => filter.string('permissionSetKey').eq(permissionSetKey),
     limit: 5000,
   });
   const existing = await database.repository('appFieldPolicies').findMany({
-    filter: (filter) =>
-      filter.string('permissionSetKey').eq(permissionSetKey),
+    filter: (filter) => filter.string('permissionSetKey').eq(permissionSetKey),
     limit: 5000,
   });
   const ladderModel = existing.some(

@@ -69,10 +69,22 @@ export default function HseOverviewPage() {
   const stats = result
     ? (
         [
-          ['incidentsOpen', result.counts.incidentsOpen, '/functions/hse/incidents'],
-          ['incidentsLti', result.counts.incidentsLti, '/functions/hse/incidents'],
+          [
+            'incidentsOpen',
+            result.counts.incidentsOpen,
+            '/functions/hse/incidents',
+          ],
+          [
+            'incidentsLti',
+            result.counts.incidentsLti,
+            '/functions/hse/incidents',
+          ],
           ['hazardsOpen', result.counts.hazardsOpen, '/functions/hse/hazards'],
-          ['hazardsOverdue', result.counts.hazardsOverdue, '/functions/hse/hazards'],
+          [
+            'hazardsOverdue',
+            result.counts.hazardsOverdue,
+            '/functions/hse/hazards',
+          ],
           [
             'workPermitsActive',
             result.counts.workPermitsActive ?? 0,
@@ -145,7 +157,10 @@ export default function HseOverviewPage() {
         <HseLoading />
       ) : (
         <>
-          <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+          <div
+            data-metric-strip=''
+            className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'
+          >
             {stats.map(([key, value, to]) => (
               <Link
                 key={String(key)}

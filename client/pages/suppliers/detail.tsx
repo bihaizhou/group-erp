@@ -45,8 +45,11 @@ export default function SupplierDetail() {
     sales = pathname.includes('/sales/customers'),
     pageKey = sales ? 'sales-customers-detail' : 'procurement-suppliers-detail',
     pageFields = usePageFieldVisibility(pageKey),
-    identityResource = sales ? 'sales.customer' : 'procurement.supplier.identity',
-    showIdentity = (field: string) => pageFields.visible(identityResource, field);
+    identityResource = sales
+      ? 'sales.customer'
+      : 'procurement.supplier.identity',
+    showIdentity = (field: string) =>
+      pageFields.visible(identityResource, field);
   const { t } = useTranslation(),
     { partnerId } = useParams(),
     [params] = useSearchParams(),

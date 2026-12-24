@@ -71,7 +71,8 @@ export const enterprise = {
     reviewRetry: 'Retry',
     reviewStep: 'Step {{current}} of {{total}} · {{stage}}',
     reviewWaiting: 'Waiting for {{names}}',
-    waitingForSigners: 'Your vote was recorded. Other reviewers still need to sign.',
+    waitingForSigners:
+      'Your vote was recorded. Other reviewers still need to sign.',
     reopenCountersigned:
       'Your approval was recorded. The period remains locked until the other reviewers approve.',
     transfer: 'Transfer',
@@ -151,8 +152,10 @@ export const enterprise = {
       editTitle: 'Edit approval rule',
       cancelEdit: 'Cancel editing',
       updated: 'Approval rule updated',
-      scopeHint: 'Company rules take precedence over group rules for the same amount. Both limits are inclusive. Changes apply to future submissions.',
-      finalReviewerHint: 'Final reviewers also need document review permission and must meet the company’s review rules.',
+      scopeHint:
+        'Company rules take precedence over group rules for the same amount. Both limits are inclusive. Changes apply to future submissions.',
+      finalReviewerHint:
+        'Final reviewers also need document review permission and must meet the company’s review rules.',
       approvers: 'Stage Approvers',
       ccUsers: 'CC Recipients (optional)',
       save: 'Save Rule',
@@ -647,7 +650,8 @@ export const enterprise = {
   },
   salesAnalytics: {
     configure: 'Futures settings',
-    configHelp: 'Choose a product from the material center and link a continuous contract for this company. Select a mapping to edit or remove it.',
+    configHelp:
+      'Choose a product from the material center and link a continuous contract for this company. Select a mapping to edit or remove it.',
     contract: 'Futures contract',
     unlinked: 'Unlinked',
     saveMapping: 'Save mapping',
@@ -656,7 +660,8 @@ export const enterprise = {
     configError: 'Could not load mappings. Refresh the dashboard.',
     futuresLabel: '{{name}} {{symbol}} monthly mean (CNY/t)',
     perTon: 'CNY/t',
-    quoteSource: 'Sina Finance · Mean daily close of the continuous most-active contract through {{date}}, including month to date. Futures use the far-right scale.',
+    quoteSource:
+      'Sina Finance · Mean daily close of the continuous most-active contract through {{date}}, including month to date. Futures use the far-right scale.',
     loadingQuotes: 'Loading quotes…',
     noQuotes: 'No quotes available. Refresh later.',
     CU0: 'Shanghai copper',

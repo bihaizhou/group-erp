@@ -30,13 +30,7 @@ import {
   permissionScopeVisible,
   permissionWorkspaceCatalog,
 } from './permission-workspace.js';
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   useLocation,
   useNavigate,
@@ -72,9 +66,7 @@ import {
   type PageFieldState,
   type PageFieldStateValue,
 } from './page-field-state.js';
-import {
-  pageIdFromPermissionRow,
-} from './field-permission-pages.js';
+import { pageIdFromPermissionRow } from './field-permission-pages.js';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
@@ -393,16 +385,12 @@ function RoleEditor(): ReactElement {
       } satisfies PageFieldStateValue,
     ]),
   );
-  const activeDraft = selectedPageKey
-    ? pageDrafts[selectedPageKey]
-    : undefined;
+  const activeDraft = selectedPageKey ? pageDrafts[selectedPageKey] : undefined;
   const catalogResources = fieldCatalog.data?.data.resources ?? [];
   const pageFieldResources = selectedTarget
     ? pageFieldResourcesForTarget(selectedTarget, catalogResources)
     : [];
-  const pageFieldBaseKey = pageFieldVisibilityBaseKey(
-    selectedTarget?.pageKey,
-  );
+  const pageFieldBaseKey = pageFieldVisibilityBaseKey(selectedTarget?.pageKey);
   const lockedFields = new Set(
     PAGE_REQUIRED_FIELDS[pageFieldBaseKey ?? ''] ?? [],
   );
@@ -472,17 +460,16 @@ function RoleEditor(): ReactElement {
     if (!selectedTarget || !selectedPageKey) return;
     const fieldKey = fieldPolicyKey(resource, field);
     setPageDrafts((current) => {
-      const existing = current[selectedPageKey]?.fields ?? Object.fromEntries(
-        pageFieldResources.flatMap((item) =>
-          item.fields.map((entry) => {
-            const entryKey = fieldPolicyKey(item.resource, entry.field);
-            return [
-              entryKey,
-              baselineOf(entryKey),
-            ] as const;
-          }),
-        ),
-      );
+      const existing =
+        current[selectedPageKey]?.fields ??
+        Object.fromEntries(
+          pageFieldResources.flatMap((item) =>
+            item.fields.map((entry) => {
+              const entryKey = fieldPolicyKey(item.resource, entry.field);
+              return [entryKey, baselineOf(entryKey)] as const;
+            }),
+          ),
+        );
       const next: Record<string, PageFieldStateValue> = {
         ...existing,
         [fieldKey]: valueOfState(state),
@@ -920,7 +907,10 @@ function RoleEditor(): ReactElement {
           }
         />
         <SettingsError error={request.error} retry={request.reload} />
-        <SettingsError error={options.error} retry={() => void options.refetch()} />
+        <SettingsError
+          error={options.error}
+          retry={() => void options.refetch()}
+        />
         {error instanceof Error &&
           'status' in error &&
           error.status === 409 && (

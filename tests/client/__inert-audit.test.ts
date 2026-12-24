@@ -10,10 +10,13 @@ import { canonicalPageKey } from '../../client/pages/settings/page-keys.js';
 const application = resolveAppClientContributions([
   { packageName: 'inert', source: 'application', routes: applicationRoutes },
 ]);
-const flatten = (routes: readonly AppClientRegisteredRoute[]): AppClientRegisteredRoute[] =>
+const flatten = (
+  routes: readonly AppClientRegisteredRoute[],
+): AppClientRegisteredRoute[] =>
   routes.flatMap((route) => [route, ...flatten(route.children ?? [])]);
 const isSettings = (r: AppClientRegisteredRoute) =>
-  r.source === 'application' && ['settings', 'systemManagement'].includes(r.name);
+  r.source === 'application' &&
+  ['settings', 'systemManagement'].includes(r.name);
 const pages = flatten(application.routes).filter(
   (r) =>
     r.componentLoader &&

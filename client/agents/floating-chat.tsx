@@ -2,7 +2,13 @@ import {
   useChatApi,
   useChatPanel,
 } from '@nocobase/app-plugin-agents/client/chat';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { useLocation } from 'react-router';
 
 import { ChatPanel } from '#extensions/nocobase-agent-chat/chat-panel';
@@ -168,7 +174,9 @@ export function FloatingChat(): ReactElement | null {
   // Hide module-specific chat when the current route renders an access-denied surface.
   useEffect(() => {
     const check = () =>
-      setDeniedPage(Boolean(document.querySelector('[data-access-denied="true"]')));
+      setDeniedPage(
+        Boolean(document.querySelector('[data-access-denied="true"]')),
+      );
     const frame = requestAnimationFrame(check);
     const observer = new MutationObserver(check);
     observer.observe(document.body, { childList: true, subtree: true });

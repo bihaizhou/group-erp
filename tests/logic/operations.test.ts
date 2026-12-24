@@ -573,9 +573,7 @@ test('masks record-limited composite sources in the operations overview', async 
         },
         {
           resource: { type: 'composite', id: 'warehouse.inventory' },
-          actions: [
-            { action: 'read', policy: { type: 'composite', scopes } },
-          ],
+          actions: [{ action: 'read', policy: { type: 'composite', scopes } }],
         },
         ...extraGrants,
       ],
@@ -613,9 +611,7 @@ test('masks record-limited composite sources in the operations overview', async 
     'Unrestricted warehouse viewer',
     warehouseScopes(null),
   );
-  const unrestrictedResponse = await unrestricted.fetch(
-    '/operations/overview',
-  );
+  const unrestrictedResponse = await unrestricted.fetch('/operations/overview');
   expect(unrestrictedResponse.status).toBe(200);
   const unrestrictedOverview = (await unrestrictedResponse.json()).data;
   expect(unrestrictedOverview.warehouse).toEqual({
@@ -691,9 +687,7 @@ test('reports truncated sources only when a load exceeds its limit', async () =>
   expect(over.notes.truncated).toContain('production:reports');
 });
 
-test('loads company cards for more than 100 companies', async ({
-  testApp,
-}) => {
+test('loads company cards for more than 100 companies', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const create = async (path: string, body: unknown) => {
     const response = await admin.fetch(path, {

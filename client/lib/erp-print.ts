@@ -59,7 +59,9 @@ export interface PrintableDocumentInput {
 export function printExecutionDocument(doc: PrintableDocumentInput): void {
   const showMoney = doc.lines.some(
     (l) =>
-      (l.unitPrice !== undefined && l.unitPrice !== null && l.unitPrice !== '') ||
+      (l.unitPrice !== undefined &&
+        l.unitPrice !== null &&
+        l.unitPrice !== '') ||
       (l.amount !== undefined && l.amount !== null && l.amount !== ''),
   );
   const L = doc.labels;
@@ -67,7 +69,9 @@ export function printExecutionDocument(doc: PrintableDocumentInput): void {
   const metaPairs: [string, string][] = [
     [L.code, doc.code || '—'],
     [L.status, doc.statusLabel || '—'],
-    ...(doc.companyName ? [[L.company, doc.companyName] as [string, string]] : []),
+    ...(doc.companyName
+      ? [[L.company, doc.companyName] as [string, string]]
+      : []),
     ...(doc.partnerName && doc.partnerLabel
       ? [[doc.partnerLabel, doc.partnerName] as [string, string]]
       : []),

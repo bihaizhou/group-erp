@@ -93,7 +93,9 @@ test('exports every incident and hazard in scope and rejects unauthorised reader
   expect(incidentPage.meta).toEqual({ total: 2, truncated: false });
   expect(incidentPage.data[0].subjectName).toBe('HSE export company');
   expect(
-    incidentPage.data.every((row: { ownerName?: string }) => row.ownerName === ''),
+    incidentPage.data.every(
+      (row: { ownerName?: string }) => row.ownerName === '',
+    ),
   ).toBe(true);
 
   const hazards = await send(

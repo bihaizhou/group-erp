@@ -287,7 +287,9 @@ export default function WarehouseOverviewPage() {
             ? [
                 {
                   label: t('dashboard.warehouse.todo.transfers'),
-                  to: withCompany('/functions/warehouse/transfers?status=pending'),
+                  to: withCompany(
+                    '/functions/warehouse/transfers?status=pending',
+                  ),
                   icon: ArrowLeftRight,
                   count: pendingTransfers.data,
                 },

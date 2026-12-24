@@ -48,7 +48,8 @@ export const dashboard = {
   },
   people: {
     title: '人事看板',
-    description: '当前权限范围内的员工档案、劳动合同与人事异动概览，直接进入日常办理。',
+    description:
+      '当前权限范围内的员工档案、劳动合同与人事异动概览，直接进入日常办理。',
     metrics: {
       activeEmployees: '在职员工',
       pendingChanges: '待审异动',
@@ -150,8 +151,10 @@ export const dashboard = {
       totals: '全部产品 · 所选周期合计',
       noProduct: '所选公司在此期间没有该产品的销售记录。',
       allAvg: '全部项目均价',
-      avgHelp: '虚线为全部可见项目同一产品按计价销量加权的月均价，不随公司勾选变化。',
-      tonHelp: '吨渣产值估算 = 当月已确认班报的该产品产量 × 同月销售加权均价 ÷ 当月已确认的炉渣处理吨数。',
+      avgHelp:
+        '虚线为全部可见项目同一产品按计价销量加权的月均价，不随公司勾选变化。',
+      tonHelp:
+        '吨渣产值估算 = 当月已确认班报的该产品产量 × 同月销售加权均价 ÷ 当月已确认的炉渣处理吨数。',
       tonMissing: '无生产数据权限、缺少匹配班报或销售价、处理量为零时不计算。',
       missing: '该时段暂无可对比的数据',
       interval: '对比周期',
@@ -162,7 +165,8 @@ export const dashboard = {
       metric_qty: '销量',
       metric_perTon: '吨渣产值估算（元/吨）',
       metric_futures: '期货价',
-      settingsHelp: '产品、指标和周期按账号保存在本机，销售看板与运营总览共用。',
+      settingsHelp:
+        '产品、指标和周期按账号保存在本机，销售看板与运营总览共用。',
       openSales: '查看销售明细',
       operations: '销售与产值',
       price: '销售价（元/{{unit}}）',

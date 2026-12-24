@@ -1018,10 +1018,20 @@ export default function HomePage() {
           pendingError={unifiedPending.isError}
           pendingByDomain={pendingByDomain}
           reviewer={canReview}
-          selfService={!isPending && modules.length === 0 && !profileFeedback && Boolean(essProfile?.employee)}
-          profileFeedback={isPending || modules.length ? null : profileFeedback ?? (
-            !essProfile?.employee && <p className='text-sm'>{t('enterprise.ess.unassigned')}</p>
-          )}
+          selfService={
+            !isPending &&
+            modules.length === 0 &&
+            !profileFeedback &&
+            Boolean(essProfile?.employee)
+          }
+          profileFeedback={
+            isPending || modules.length
+              ? null
+              : (profileFeedback ??
+                (!essProfile?.employee && (
+                  <p className='text-sm'>{t('enterprise.ess.unassigned')}</p>
+                )))
+          }
           overtime={openOvertime}
           hazard={openHazard}
         />
@@ -1078,7 +1088,9 @@ export default function HomePage() {
             <CardDescription>{t('enterprise.ess.description')}</CardDescription>
           </CardHeader>
           <CardContent className='space-y-4'>
-            {profileFeedback ? profileFeedback : essProfile?.employee ? (
+            {profileFeedback ? (
+              profileFeedback
+            ) : essProfile?.employee ? (
               <>
                 <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
                   <div className='rounded-lg border p-3'>
@@ -1129,11 +1141,7 @@ export default function HomePage() {
 
                 {/* Frontline Self-Service Quick Actions */}
                 <div className='flex flex-wrap items-center gap-2'>
-                  <Button
-                    type='button'
-                    size='sm'
-                    onClick={openOvertime}
-                  >
+                  <Button type='button' size='sm' onClick={openOvertime}>
                     <Clock className='size-3.5' />
                     {t('enterprise.ess.quickOvertime')}
                   </Button>
@@ -1328,9 +1336,7 @@ export default function HomePage() {
                   {t(('enterprise.inbox.domain.' + domain) as never, {
                     defaultValue: t('enterprise.inbox.tabApprovals'),
                   })}
-                  <span data-figure='key'>
-                    {count}
-                  </span>
+                  <span data-figure='key'>{count}</span>
                 </Button>
               ))}
             </CardContent>

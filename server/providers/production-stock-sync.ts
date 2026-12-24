@@ -104,7 +104,8 @@ export async function syncShiftReportInbounds(params: {
           productionEvidence: {
             reference: draft.report.id,
             title: reportTitle,
-            description: '由生产班报确认后自动生成，免二次审批，待仓库核对过账。',
+            description:
+              '由生产班报确认后自动生成，免二次审批，待仓库核对过账。',
             occurredOn: draft.report.reportDate,
             shiftReportId: draft.report.id,
           },
@@ -197,15 +198,15 @@ export async function syncShiftReportConsumeOutbounds(params: {
   }
   // Idempotent short-circuit if all consumed lines already point to active outbound documents
   const existingDocIds = [
-    ...new Set(
-      consumed.map((m) => text(m.stockDocumentId)).filter(Boolean),
-    ),
+    ...new Set(consumed.map((m) => text(m.stockDocumentId)).filter(Boolean)),
   ];
   const activeDocIds = new Set<string>();
   if (existingDocIds.length > 0) {
     const existingDocs = await Promise.all(
       existingDocIds.map((docId) =>
-        database.repository('stockDocuments').findOne({ filter: { id: docId } }),
+        database
+          .repository('stockDocuments')
+          .findOne({ filter: { id: docId } }),
       ),
     );
     for (const d of existingDocs) {
@@ -223,12 +224,10 @@ export async function syncShiftReportConsumeOutbounds(params: {
   const pendingConsumed = consumed.filter(
     (m) => !activeDocIds.has(text(m.stockDocumentId)),
   );
-  const unitConfigs = await database
-    .repository('prdUnitMaterials')
-    .findMany({
-      filter: { unitId: text(report.unitId) },
-      limit: 100,
-    });
+  const unitConfigs = await database.repository('prdUnitMaterials').findMany({
+    filter: { unitId: text(report.unitId) },
+    limit: 100,
+  });
   const whBySku = new Map(
     unitConfigs.map((u) => [text(u.skuId), text(u.defaultWarehouseId)]),
   );

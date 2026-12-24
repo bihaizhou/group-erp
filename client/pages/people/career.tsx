@@ -432,7 +432,9 @@ function TimelineBody({
       {attendance || certs.length > 0 ? (
         <div className='grid gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2'>
           <div className='space-y-1 text-sm'>
-            <p className='font-medium'>近 {attendance?.days ?? 30} 天考勤与加班</p>
+            <p className='font-medium'>
+              近 {attendance?.days ?? 30} 天考勤与加班
+            </p>
             {attendance && attendance.total > 0 ? (
               <p className='text-xs text-muted-foreground tabular-nums'>
                 出勤 {attendance.present} 次 · 缺勤 {attendance.absent} · 请假{' '}
@@ -440,7 +442,9 @@ function TimelineBody({
                 {(attendance.overtimeMinutes / 60).toFixed(1)} 小时
               </p>
             ) : (
-              <p className='text-xs text-muted-foreground'>暂无近 30 天考勤记录</p>
+              <p className='text-xs text-muted-foreground'>
+                暂无近 30 天考勤记录
+              </p>
             )}
           </div>
           <div className='space-y-1 text-sm'>
@@ -465,7 +469,9 @@ function TimelineBody({
                 ))}
               </div>
             ) : (
-              <p className='text-xs text-muted-foreground'>暂无个人安全持证记录</p>
+              <p className='text-xs text-muted-foreground'>
+                暂无个人安全持证记录
+              </p>
             )}
           </div>
         </div>

@@ -6,14 +6,34 @@ import {
   computeMovingWeightedCostReport,
 } from '../../server/providers/cost-voucher-service.js';
 
-type Entry = [id: string, kind: string, day: string, quantity: string, originalLineId?: string, unitPrice?: string];
+type Entry = [
+  id: string,
+  kind: string,
+  day: string,
+  quantity: string,
+  originalLineId?: string,
+  unitPrice?: string,
+];
 
 function report(entries: Entry[], period = '2026-12') {
   const rows: Record<string, unknown[]> = {
-    stockDocuments: entries.map(([id, kind, occurredOn]) => ({ id, kind, occurredOn, status: 'posted' })),
-    stockDocumentLines: entries.map(([id, , , quantity, originalLineId, unitPrice]) => ({
-      id, documentId: id, skuId: 'liner', originalLineId, originalDocumentId: originalLineId, quantity, unitPrice,
+    stockDocuments: entries.map(([id, kind, occurredOn]) => ({
+      id,
+      kind,
+      occurredOn,
+      status: 'posted',
     })),
+    stockDocumentLines: entries.map(
+      ([id, , , quantity, originalLineId, unitPrice]) => ({
+        id,
+        documentId: id,
+        skuId: 'liner',
+        originalLineId,
+        originalDocumentId: originalLineId,
+        quantity,
+        unitPrice,
+      }),
+    ),
   };
   const db = {
     repository(name: string) {
@@ -24,7 +44,14 @@ function report(entries: Entry[], period = '2026-12') {
 }
 
 const day = '2026-12-15';
-const receipt: Entry = ['in', 'purchaseReceipt', '2026-12-01', '10', undefined, '1200'];
+const receipt: Entry = [
+  'in',
+  'purchaseReceipt',
+  '2026-12-01',
+  '10',
+  undefined,
+  '1200',
+];
 
 it('uses the cost of the actual issue when a same-day return appears before its source', async () => {
   const result = await report([
@@ -41,7 +68,8 @@ it('uses the cost of the actual issue when a same-day return appears before its 
 
 it('restores shipment cost across periods without using the new purchase price', async () => {
   const entries: Entry[] = [
-    receipt, ['ship', 'salesShipment', day, '3'],
+    receipt,
+    ['ship', 'salesShipment', day, '3'],
     ['in2', 'purchaseReceipt', '2027-01-01', '2', undefined, '2000'],
     ['ret', 'salesReturn', '2027-01-02', '0.1', 'ship'],
   ];
@@ -51,7 +79,9 @@ it('restores shipment cost across periods without using the new purchase price',
   expect(january.items[0].endingValue).toBe(12520);
   const draft = carryoverDraft('2027-01', january.totals)!;
   expect(assertVoucherBalanced(draft).totalCreditCents).toBe(12000n);
-  expect(draft.lines.find(line => line.accountCode === '6401')?.creditCents).toBe(12000n);
+  expect(
+    draft.lines.find((line) => line.accountCode === '6401')?.creditCents,
+  ).toBe(12000n);
 });
 
 it('keeps every cent on a split return, including after one return is reversed', async () => {
@@ -71,8 +101,13 @@ it('keeps every cent on a split return, including after one return is reversed',
 
 it('stops a missing or over-returned line from silently diluting the moving average', async () => {
   for (const original of ['missing', 'out']) {
-    await expect(report([receipt, ['out', 'issue', day, '1'], ['ret', 'issueReturn', day, '2', original]]))
-      .rejects.toMatchObject({ reason: 'INVALID_COST_RETURN' });
+    await expect(
+      report([
+        receipt,
+        ['out', 'issue', day, '1'],
+        ['ret', 'issueReturn', day, '2', original],
+      ]),
+    ).rejects.toMatchObject({ reason: 'INVALID_COST_RETURN' });
   }
 });
 
@@ -82,20 +117,23 @@ it('counts posted purchase returns by document and reporting period', async () =
   expect(result.purchaseReturnCount).toBe(1);
   expect(result.totals.periodPurchaseReturnCost).toBe(1200);
   expect(result.items[0].endingValue).toBe(10800);
-  expect(carryoverDraft('2026-12',result.totals)).toBeNull();
-  const withIssue=await report([...entries,['use','issue',day,'1']]);
-  const draft=carryoverDraft('2026-12',withIssue.totals)!;
+  expect(carryoverDraft('2026-12', result.totals)).toBeNull();
+  const withIssue = await report([...entries, ['use', 'issue', day, '1']]);
+  const draft = carryoverDraft('2026-12', withIssue.totals)!;
   expect(assertVoucherBalanced(draft).totalDebitCents).toBe(120000n);
-  expect(draft.lines.map(l=>l.accountCode)).toEqual(['6602','1403.02']);
+  expect(draft.lines.map((l) => l.accountCode)).toEqual(['6602', '1403.02']);
   expect((await report(entries, '2027-01')).purchaseReturnCount).toBe(0);
-  const reversal = await report([
-    ...entries,
-    ['in2','purchaseReceipt','2027-01-01','1',undefined,'2000'],
-    ['reversed','reversal','2027-01-02','1','pr','9999'],
-  ], '2027-01');
+  const reversal = await report(
+    [
+      ...entries,
+      ['in2', 'purchaseReceipt', '2027-01-01', '1', undefined, '2000'],
+      ['reversed', 'reversal', '2027-01-02', '1', 'pr', '9999'],
+    ],
+    '2027-01',
+  );
   expect(reversal.totals.periodPurchaseReturnCost).toBe(-1200);
   expect(reversal.items[0].endingValue).toBe(14000);
-  expect(carryoverDraft('2027-01',reversal.totals)).toBeNull();
+  expect(carryoverDraft('2027-01', reversal.totals)).toBeNull();
   const sameDayReversal = await report([
     ...entries,
     ['reversed-same-day', 'reversal', day, '1', 'pr'],

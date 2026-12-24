@@ -63,8 +63,7 @@ export const assets = {
   chooseEmployee: 'Choose custodian',
   scrapNote: 'Please provide the disposal reason; it needs approval',
   actionTitle: 'Asset action',
-  actionHint:
-    'The action records the operator, timestamp and change details.',
+  actionHint: 'The action records the operator, timestamp and change details.',
   status: {
     in_stock: 'In stock',
     assigned: 'Assigned',

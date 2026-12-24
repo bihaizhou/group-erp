@@ -352,7 +352,10 @@ function UnitEditor({
           </Button>
         </div>
         <div className='overflow-x-auto rounded-xl border'>
-          <table data-mobile-ledger className='w-full text-sm max-md:[&_select]:w-full max-md:[&_input]:w-full'>
+          <table
+            data-mobile-ledger
+            className='w-full text-sm max-md:[&_select]:w-full max-md:[&_input]:w-full'
+          >
             <thead className='bg-muted/50 text-left'>
               <tr>
                 <th className='px-3 py-2'>{t('production.setupFields.sku')}</th>
@@ -457,8 +460,7 @@ function UnitEditor({
                         value={row.outputType ?? 'metal'}
                         onChange={(event) => {
                           const nextOutputType = event.target.value as
-                            | 'metal'
-                            | 'sand';
+                            'metal' | 'sand';
                           updateRow(index, {
                             outputType: nextOutputType,
                             ...(!row.warehouseAuto
@@ -487,7 +489,9 @@ function UnitEditor({
                     <td className='px-3 py-2'>
                       <select
                         className={`${nativeSelectClass} min-w-0 md:min-w-40`}
-                        aria-label={t('production.setupFields.defaultWarehouse')}
+                        aria-label={t(
+                          'production.setupFields.defaultWarehouse',
+                        )}
                         value={row.defaultWarehouseId}
                         onChange={(event) =>
                           updateRow(index, {

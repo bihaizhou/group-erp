@@ -693,7 +693,15 @@ export function DemandLines({ lines }: { lines: StoredLine[] }) {
                 className='grid min-w-0 gap-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4'
               >
                 <dt className='text-muted-foreground'>{t(ui(key!))}</dt>
-                <dd data-figure={key === 'quantity' ? 'key' : key?.endsWith('Quantity') ? 'value' : undefined}>
+                <dd
+                  data-figure={
+                    key === 'quantity'
+                      ? 'key'
+                      : key?.endsWith('Quantity')
+                        ? 'value'
+                        : undefined
+                  }
+                >
                   {value ? <LongText>{value}</LongText> : '—'}
                 </dd>
               </div>

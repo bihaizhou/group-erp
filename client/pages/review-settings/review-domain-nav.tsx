@@ -39,12 +39,30 @@ const DOMAINS = [
 export function ReviewDomainNav() {
   const { t } = useTranslation();
   const location = useLocation();
-  const c0 = useCan({ resource: { type: 'page', id: DOMAINS[0].pageId }, action: 'access' });
-  const c1 = useCan({ resource: { type: 'page', id: DOMAINS[1].pageId }, action: 'access' });
-  const c2 = useCan({ resource: { type: 'page', id: DOMAINS[2].pageId }, action: 'access' });
-  const c3 = useCan({ resource: { type: 'page', id: DOMAINS[3].pageId }, action: 'access' });
-  const c4 = useCan({ resource: { type: 'page', id: DOMAINS[4].pageId }, action: 'access' });
-  const c5 = useCan({ resource: { type: 'page', id: DOMAINS[5].pageId }, action: 'access' });
+  const c0 = useCan({
+    resource: { type: 'page', id: DOMAINS[0].pageId },
+    action: 'access',
+  });
+  const c1 = useCan({
+    resource: { type: 'page', id: DOMAINS[1].pageId },
+    action: 'access',
+  });
+  const c2 = useCan({
+    resource: { type: 'page', id: DOMAINS[2].pageId },
+    action: 'access',
+  });
+  const c3 = useCan({
+    resource: { type: 'page', id: DOMAINS[3].pageId },
+    action: 'access',
+  });
+  const c4 = useCan({
+    resource: { type: 'page', id: DOMAINS[4].pageId },
+    action: 'access',
+  });
+  const c5 = useCan({
+    resource: { type: 'page', id: DOMAINS[5].pageId },
+    action: 'access',
+  });
   const checks = [c0, c1, c2, c3, c4, c5];
 
   const visible = DOMAINS.filter((_, idx) => {

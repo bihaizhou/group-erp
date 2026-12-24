@@ -351,43 +351,46 @@ export async function resolveDefaultApproversForDomain(
     candidateIds?: readonly string[];
   },
 ): Promise<string[]> {
-  const resourceMap: Record<string, { type: string; id: string; action: string }> =
-    {
-      pr: { type: 'composite', id: 'procurement.requests', action: 'review' },
-      po: { type: 'composite', id: 'procurement.orders', action: 'review' },
-      requisition: {
-        type: 'composite',
-        id: 'requisitions.requests',
-        action: 'review',
-      },
-      so: { type: 'composite', id: 'sales.orders', action: 'review' },
-      inbound: {
-        type: 'composite',
-        id: 'warehouse.documents',
-        action: 'review',
-      },
-      outbound: {
-        type: 'composite',
-        id: 'warehouse.documents',
-        action: 'review',
-      },
-      transfer: {
-        type: 'composite',
-        id: 'warehouse.transfers',
-        action: 'review',
-      },
-      count: { type: 'composite', id: 'warehouse.counts', action: 'review' },
-      hse_permit: { type: 'settings', id: 'hse', action: 'approve' },
-      asset_scrap: { type: 'settings', id: 'assets', action: 'approve' },
-      shift_report: { type: 'settings', id: 'production', action: 'approve' },
-      overtime: { type: 'settings', id: 'production', action: 'approve' },
-      period_reopen: { type: 'settings', id: 'finance', action: 'approve' },
-      org_change: { type: 'settings', id: 'organization', action: 'approve' },
-    };
+  const resourceMap: Record<
+    string,
+    { type: string; id: string; action: string }
+  > = {
+    pr: { type: 'composite', id: 'procurement.requests', action: 'review' },
+    po: { type: 'composite', id: 'procurement.orders', action: 'review' },
+    requisition: {
+      type: 'composite',
+      id: 'requisitions.requests',
+      action: 'review',
+    },
+    so: { type: 'composite', id: 'sales.orders', action: 'review' },
+    inbound: {
+      type: 'composite',
+      id: 'warehouse.documents',
+      action: 'review',
+    },
+    outbound: {
+      type: 'composite',
+      id: 'warehouse.documents',
+      action: 'review',
+    },
+    transfer: {
+      type: 'composite',
+      id: 'warehouse.transfers',
+      action: 'review',
+    },
+    count: { type: 'composite', id: 'warehouse.counts', action: 'review' },
+    hse_permit: { type: 'settings', id: 'hse', action: 'approve' },
+    asset_scrap: { type: 'settings', id: 'assets', action: 'approve' },
+    shift_report: { type: 'settings', id: 'production', action: 'approve' },
+    overtime: { type: 'settings', id: 'production', action: 'approve' },
+    period_reopen: { type: 'settings', id: 'finance', action: 'approve' },
+    org_change: { type: 'settings', id: 'organization', action: 'approve' },
+  };
 
-  const target = params.candidateId && params.domain === 'people_change'
-    ? { type: 'page', id: 'people-approvals', action: 'access' }
-    : resourceMap[params.domain];
+  const target =
+    params.candidateId && params.domain === 'people_change'
+      ? { type: 'page', id: 'people-approvals', action: 'access' }
+      : resourceMap[params.domain];
   if (!target) return [];
 
   try {
@@ -404,7 +407,10 @@ export async function resolveDefaultApproversForDomain(
         ? database
             .repository('personnelEmployees')
             .findMany({
-              filter: { subjectId: params.subjectId, status: 'active' } as never,
+              filter: {
+                subjectId: params.subjectId,
+                status: 'active',
+              } as never,
               limit: 1000,
             })
             .catch(() => [] as Row[])
@@ -734,53 +740,57 @@ export async function onApprovalSubmitted(
         `- **发起人**：${params.initiatorName || params.initiatorUserId}${amountLine}${stageLine}`,
       ].join('\n');
 
-      await deliverAfterCommit(tx, () => Promise.all([
-        sendDingtalkWorkNotice(database, {
-          recipientUserIds: expanded.recipientIds,
-          title: `待审批：${domainLabel} ${params.code}`,
-          markdown,
-          actionPath: params.detailUrl,
-          category: 'approval_submit',
-          subjectId: params.subjectId,
-        }).catch(() => undefined),
-        createDingtalkTodoTasks(database, {
-          domain: params.domain,
-          entityId: params.entityId,
-          recipientUserIds: expanded.recipientIds,
-          subject: `[待审批] ${domainLabel} ${params.code}`,
-          description: `${params.title}（发起人：${params.initiatorName || params.initiatorUserId}）`,
-          actionPath: params.detailUrl,
-          dueTimeMs: slaDueAt ? new Date(slaDueAt).getTime() : undefined,
-          subjectId: params.subjectId,
-        }).catch(() => undefined),
-        deliverInAppSafe(
-          params.inAppStore,
-          expanded.recipientIds,
-          `待审批：${domainLabel} ${params.code}`,
-          `${params.initiatorName || params.initiatorUserId} 提交了 ${params.title}`,
-          `approval-submit:${params.domain}:${params.entityId}`,
-        ),
-      ]));
+      await deliverAfterCommit(tx, () =>
+        Promise.all([
+          sendDingtalkWorkNotice(database, {
+            recipientUserIds: expanded.recipientIds,
+            title: `待审批：${domainLabel} ${params.code}`,
+            markdown,
+            actionPath: params.detailUrl,
+            category: 'approval_submit',
+            subjectId: params.subjectId,
+          }).catch(() => undefined),
+          createDingtalkTodoTasks(database, {
+            domain: params.domain,
+            entityId: params.entityId,
+            recipientUserIds: expanded.recipientIds,
+            subject: `[待审批] ${domainLabel} ${params.code}`,
+            description: `${params.title}（发起人：${params.initiatorName || params.initiatorUserId}）`,
+            actionPath: params.detailUrl,
+            dueTimeMs: slaDueAt ? new Date(slaDueAt).getTime() : undefined,
+            subjectId: params.subjectId,
+          }).catch(() => undefined),
+          deliverInAppSafe(
+            params.inAppStore,
+            expanded.recipientIds,
+            `待审批：${domainLabel} ${params.code}`,
+            `${params.initiatorName || params.initiatorUserId} 提交了 ${params.title}`,
+            `approval-submit:${params.domain}:${params.entityId}`,
+          ),
+        ]),
+      );
     }
 
     if (ccUserIds.length > 0) {
-      await deliverAfterCommit(tx, () => Promise.all([
-        deliverInAppSafe(
-          params.inAppStore,
-          ccUserIds,
-          `[抄送] ${domainLabel} ${params.code}`,
-          `${params.initiatorName || params.initiatorUserId} 发起的 ${params.title} 已抄送给您知悉`,
-          `approval-cc:${params.domain}:${params.entityId}`,
-        ),
-        sendDingtalkWorkNotice(database, {
-          recipientUserIds: ccUserIds,
-          title: `[抄送] ${domainLabel} ${params.code}`,
-          markdown: `### [抄送知悉] ${domainLabel} ${params.code}\n\n- **摘要**：${params.title}\n- **发起人**：${params.initiatorName || params.initiatorUserId}`,
-          actionPath: params.detailUrl,
-          category: 'approval_cc',
-          subjectId: params.subjectId,
-        }).catch(() => undefined),
-      ]));
+      await deliverAfterCommit(tx, () =>
+        Promise.all([
+          deliverInAppSafe(
+            params.inAppStore,
+            ccUserIds,
+            `[抄送] ${domainLabel} ${params.code}`,
+            `${params.initiatorName || params.initiatorUserId} 发起的 ${params.title} 已抄送给您知悉`,
+            `approval-cc:${params.domain}:${params.entityId}`,
+          ),
+          sendDingtalkWorkNotice(database, {
+            recipientUserIds: ccUserIds,
+            title: `[抄送] ${domainLabel} ${params.code}`,
+            markdown: `### [抄送知悉] ${domainLabel} ${params.code}\n\n- **摘要**：${params.title}\n- **发起人**：${params.initiatorName || params.initiatorUserId}`,
+            actionPath: params.detailUrl,
+            category: 'approval_cc',
+            subjectId: params.subjectId,
+          }).catch(() => undefined),
+        ]),
+      );
     }
 
     return { instanceId, approverIds: expanded.recipientIds };
@@ -841,10 +851,14 @@ export async function onApprovalDecided(
 
     await appendApprovalHistory(store, {
       instanceId: instance ? text(instance.id) : null,
-      subjectId: params.subjectId ?? (instance ? text(instance.subjectId) || null : null),
+      subjectId:
+        params.subjectId ??
+        (instance ? text(instance.subjectId) || null : null),
       domain: params.domain,
       entityId: params.entityId,
-      code: params.code || (instance ? text(instance.code) : params.entityId.slice(0, 8)),
+      code:
+        params.code ||
+        (instance ? text(instance.code) : params.entityId.slice(0, 8)),
       title: params.title || (instance ? text(instance.title) : domainLabel),
       stageIndex: currentIdx,
       stageName: currentStage?.name ?? `${domainLabel}审批`,
@@ -877,13 +891,16 @@ export async function onApprovalDecided(
       );
 
     const effectiveInitiator =
-      params.initiatorUserId || (instance ? text(instance.initiatorUserId) : '');
+      params.initiatorUserId ||
+      (instance ? text(instance.initiatorUserId) : '');
     const effectiveCode =
-      params.code || (instance ? text(instance.code) : params.entityId.slice(0, 8));
+      params.code ||
+      (instance ? text(instance.code) : params.entityId.slice(0, 8));
     const effectiveTitle =
       params.title || (instance ? text(instance.title) : domainLabel);
     const effectiveUrl =
-      params.detailUrl || (instance ? text(instance.detailUrl) : '/inbox?tab=approvals');
+      params.detailUrl ||
+      (instance ? text(instance.detailUrl) : '/inbox?tab=approvals');
 
     // Multi-stage progression when an intermediate stage approves
     if (instance && params.action === 'approve' && currentStage) {
@@ -941,32 +958,34 @@ export async function onApprovalDecided(
             `- **上一节点审批人**：${params.actorName || params.actorUserId}`,
             `- **摘要**：${effectiveTitle}`,
           ].join('\n');
-          await deliverAfterCommit(tx, () => Promise.all([
-            sendDingtalkWorkNotice(database, {
-              recipientUserIds: expandedNext.recipientIds,
-              title: `待审批(${nextStage.name})：${domainLabel} ${effectiveCode}`,
-              markdown,
-              actionPath: effectiveUrl,
-              category: 'approval_next_stage',
-              subjectId: params.subjectId,
-            }).catch(() => undefined),
-            createDingtalkTodoTasks(database, {
-              domain: params.domain,
-              entityId: params.entityId,
-              recipientUserIds: expandedNext.recipientIds,
-              subject: `[${nextStage.name}] ${domainLabel} ${effectiveCode}`,
-              description: effectiveTitle,
-              actionPath: effectiveUrl,
-              subjectId: params.subjectId,
-            }).catch(() => undefined),
-            deliverInAppSafe(
-              params.inAppStore,
-              expandedNext.recipientIds,
-              `待审批(${nextStage.name})：${domainLabel} ${effectiveCode}`,
-              `${effectiveTitle} 已流转至本节点，请及时处理`,
-              `approval-stage:${params.domain}:${params.entityId}:${currentIdx + 1}`,
-            ),
-          ]));
+          await deliverAfterCommit(tx, () =>
+            Promise.all([
+              sendDingtalkWorkNotice(database, {
+                recipientUserIds: expandedNext.recipientIds,
+                title: `待审批(${nextStage.name})：${domainLabel} ${effectiveCode}`,
+                markdown,
+                actionPath: effectiveUrl,
+                category: 'approval_next_stage',
+                subjectId: params.subjectId,
+              }).catch(() => undefined),
+              createDingtalkTodoTasks(database, {
+                domain: params.domain,
+                entityId: params.entityId,
+                recipientUserIds: expandedNext.recipientIds,
+                subject: `[${nextStage.name}] ${domainLabel} ${effectiveCode}`,
+                description: effectiveTitle,
+                actionPath: effectiveUrl,
+                subjectId: params.subjectId,
+              }).catch(() => undefined),
+              deliverInAppSafe(
+                params.inAppStore,
+                expandedNext.recipientIds,
+                `待审批(${nextStage.name})：${domainLabel} ${effectiveCode}`,
+                `${effectiveTitle} 已流转至本节点，请及时处理`,
+                `approval-stage:${params.domain}:${params.entityId}:${currentIdx + 1}`,
+              ),
+            ]),
+          );
         }
 
         return {
@@ -1021,26 +1040,28 @@ export async function onApprovalDecided(
           : finalStatus === 'rejected'
             ? '已被驳回'
             : '已被退回修改';
-      await deliverAfterCommit(tx, () => Promise.all([
-        notifyInitiatorDecisionToDingtalk(database, {
-          initiatorUserId: effectiveInitiator,
-          domainLabel,
-          code: effectiveCode,
-          title: effectiveTitle,
-          action: finalStatus,
-          actorName: params.actorName || params.actorUserId,
-          reason: params.comment ?? undefined,
-          actionPath: effectiveUrl,
-          subjectId: params.subjectId,
-        }),
-        deliverInAppSafe(
-          params.inAppStore,
-          [effectiveInitiator],
-          `${domainLabel} ${effectiveCode} ${verb}`,
-          `审批人：${params.actorName || params.actorUserId}${params.comment ? `；意见：${params.comment}` : ''}`,
-          `approval-receipt:${params.domain}:${params.entityId}:${finalStatus}`,
-        ),
-      ]));
+      await deliverAfterCommit(tx, () =>
+        Promise.all([
+          notifyInitiatorDecisionToDingtalk(database, {
+            initiatorUserId: effectiveInitiator,
+            domainLabel,
+            code: effectiveCode,
+            title: effectiveTitle,
+            action: finalStatus,
+            actorName: params.actorName || params.actorUserId,
+            reason: params.comment ?? undefined,
+            actionPath: effectiveUrl,
+            subjectId: params.subjectId,
+          }),
+          deliverInAppSafe(
+            params.inAppStore,
+            [effectiveInitiator],
+            `${domainLabel} ${effectiveCode} ${verb}`,
+            `审批人：${params.actorName || params.actorUserId}${params.comment ? `；意见：${params.comment}` : ''}`,
+            `approval-receipt:${params.domain}:${params.entityId}:${finalStatus}`,
+          ),
+        ]),
+      );
     }
 
     return { stageAdvanced: false, fullyCompleted: true };
@@ -1332,9 +1353,10 @@ export async function enforceDirectApproveStageGate(
     );
   const callerIsSuperAdmin =
     params.isSuperAdmin ??
-    (await isSuperAdmin(database, { type: 'user', id: params.actorUserId }).catch(
-      () => false,
-    ));
+    (await isSuperAdmin(database, {
+      type: 'user',
+      id: params.actorUserId,
+    }).catch(() => false));
   const evalRes = evaluateStageAccess({
     stages,
     currentIdx,
@@ -1375,9 +1397,7 @@ export async function enforceDirectApproveStageGate(
       onBehalfOfName,
       comment: params.comment ?? null,
       detailUrl:
-        params.detailUrl ||
-        text(instance.detailUrl) ||
-        '/inbox?tab=approvals',
+        params.detailUrl || text(instance.detailUrl) || '/inbox?tab=approvals',
       initiatorUserId: text(instance.initiatorUserId) || null,
       inAppStore: params.inAppStore,
     });
@@ -1848,10 +1868,7 @@ export async function runSlaEscalationSweep(
       amount: text(inst.amount) || null,
     });
     const targets = [
-      ...new Set([
-        ...currentApprovers,
-        ...(matched?.escalateToUserIds ?? []),
-      ]),
+      ...new Set([...currentApprovers, ...(matched?.escalateToUserIds ?? [])]),
     ];
 
     if (targets.length > 0) {

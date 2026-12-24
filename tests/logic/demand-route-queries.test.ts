@@ -105,7 +105,8 @@ for (const [area, domain] of [
     try {
       await invalidateDemandQueries(cache, domain);
       expect(read).not.toHaveBeenCalled();
-      for (const key of lifecycle) expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
+      for (const key of lifecycle)
+        expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
       for (const key of [view, edit, copy, rows]) {
         expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
       }

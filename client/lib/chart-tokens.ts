@@ -75,7 +75,10 @@ export function resolveChartTokens(): ChartTokens {
   const root = document.documentElement;
   const styles = window.getComputedStyle(root);
   const readVar = (name: string, fallback: string) =>
-    resolveCanvasColor(styles.getPropertyValue(name).trim() || fallback, fallback);
+    resolveCanvasColor(
+      styles.getPropertyValue(name).trim() || fallback,
+      fallback,
+    );
   const isDark =
     root.classList.contains('dark') ||
     root.getAttribute('data-theme') === 'dark';
@@ -105,7 +108,10 @@ export function useChartThemeVersion(): number {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+    if (
+      typeof document === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
       return;
     }
     const root = document.documentElement;

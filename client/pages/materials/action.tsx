@@ -87,9 +87,8 @@ function Action({
     : [];
   const defaultLinkedSkuId =
     transition === 'resolve'
-      ? ((
-          linkedSkus.find((item) => item.status === 'active') ?? linkedSkus[0]
-        )?.id ?? '')
+      ? ((linkedSkus.find((item) => item.status === 'active') ?? linkedSkus[0])
+          ?.id ?? '')
       : '';
   const [reason, setReason] = useState(''),
     [selectedSku, setSelectedSku] = useState<string | null>(null),
@@ -379,12 +378,13 @@ function Action({
       </Field>
     </form>
   );
-  const title = row?.name && permitted
-    ? t('materials.actionTitle', {
-        action: t(`materials.transitions.${transition}`),
-        name: row.name,
-      })
-    : t('materials.detail');
+  const title =
+    row?.name && permitted
+      ? t('materials.actionTitle', {
+          action: t(`materials.transitions.${transition}`),
+          name: row.name,
+        })
+      : t('materials.detail');
   return allowed && ['deactivate', 'withdraw'].includes(transition) ? (
     <AlertDialog
       open
@@ -404,11 +404,7 @@ function Action({
       </AlertDialogContent>
     </AlertDialog>
   ) : (
-    <RouteDialog
-      title={title}
-      beforeClose={() => !busy}
-      footer={buttons}
-    >
+    <RouteDialog title={title} beforeClose={() => !busy} footer={buttons}>
       {content}
     </RouteDialog>
   );

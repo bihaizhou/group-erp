@@ -304,7 +304,9 @@ describe.skipIf(!enabled)('role matrix', () => {
         const disabled = await api(admin, `users/${userId}/disable`, {
           method: 'POST',
         });
-        expect(disabled.ok, `disable probe user: ${disabled.status}`).toBe(true);
+        expect(disabled.ok, `disable probe user: ${disabled.status}`).toBe(
+          true,
+        );
         const account = await api(admin, `users/${userId}`);
         expect(account.ok).toBe(true);
         expect(await account.json()).toMatchObject({

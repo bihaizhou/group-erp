@@ -728,21 +728,30 @@ function RequestProgress({
                   <TableCell>
                     {line.materialSnapshot?.name ?? line.originalName}
                   </TableCell>
-                  <TableCell data-figure='key' className='text-right tabular-nums'>
+                  <TableCell
+                    data-figure='key'
+                    className='text-right tabular-nums'
+                  >
                     {formatStockQuantity(
                       item?.baseQuantity ?? line.baseQuantity ?? '0',
                       i18n.language,
                     )}{' '}
                     {unit}
                   </TableCell>
-                  <TableCell data-figure='value' className='text-right tabular-nums'>
+                  <TableCell
+                    data-figure='value'
+                    className='text-right tabular-nums'
+                  >
                     {formatStockQuantity(
                       item?.orderedBaseQuantity ?? '0',
                       i18n.language,
                     )}{' '}
                     {unit}
                   </TableCell>
-                  <TableCell data-figure='value' className='text-right tabular-nums'>
+                  <TableCell
+                    data-figure='value'
+                    className='text-right tabular-nums'
+                  >
                     {formatStockQuantity(
                       item?.receivedBaseQuantity ?? '0',
                       i18n.language,

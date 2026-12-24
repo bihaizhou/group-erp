@@ -121,9 +121,7 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
             db,
             { type: 'user', id: user.id },
             pageKey,
-            fallbackPageKey
-              ? canonicalPageKey(fallbackPageKey)
-              : undefined,
+            fallbackPageKey ? canonicalPageKey(fallbackPageKey) : undefined,
           ),
         });
       },
@@ -142,7 +140,8 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
         await check(c, 'read');
         const { permissionSetKey } = c.req.valid('query');
         const rows = await db.repository('appPageFieldVisibilities').findMany({
-          filter: (filter) => filter.string('permissionSetKey').eq(permissionSetKey),
+          filter: (filter) =>
+            filter.string('permissionSetKey').eq(permissionSetKey),
           limit: 5000,
         });
         return c.json({
@@ -192,8 +191,13 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
       apiValidator('json', saveBody),
       async (c) => {
         await check(c, 'update');
-        const { permissionSetKey, pageKey: rawPageKey, fallbackPageKey, mode, fields } =
-          c.req.valid('json');
+        const {
+          permissionSetKey,
+          pageKey: rawPageKey,
+          fallbackPageKey,
+          mode,
+          fields,
+        } = c.req.valid('json');
         const pageKey = canonicalPageKey(rawPageKey);
         const set = await db
           .repository('authorizationPermissionSets')
@@ -203,7 +207,12 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
         // Deduplicate (resource, field) entries and normalize writable=false when hidden.
         const deduped = new Map<
           string,
-          { resource: string; field: string; visible: boolean; writable: boolean }
+          {
+            resource: string;
+            field: string;
+            visible: boolean;
+            writable: boolean;
+          }
         >();
         for (const item of fields) {
           if (item.resource === '$default') continue;
@@ -224,22 +233,24 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
           if (mode !== 'inherit') {
             const now = new Date();
             for (const item of deduped.values()) {
-              await connection.repository('appPageFieldVisibilities').createOne({
-                values: {
-                  id: randomUUID(),
-                  permissionSetKey,
-                  pageKey,
-                  resource: item.resource,
-                  field: item.field,
-                  visible: item.visible,
-                  writable: item.writable,
-                  version: 1,
-                  createdBy: userId,
-                  updatedBy: userId,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              });
+              await connection
+                .repository('appPageFieldVisibilities')
+                .createOne({
+                  values: {
+                    id: randomUUID(),
+                    permissionSetKey,
+                    pageKey,
+                    resource: item.resource,
+                    field: item.field,
+                    visible: item.visible,
+                    writable: item.writable,
+                    version: 1,
+                    createdBy: userId,
+                    updatedBy: userId,
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                });
             }
           }
           await rebuildFieldPoliciesFromPages(
@@ -265,9 +276,7 @@ export const pageFieldVisibilityRoutes: AppApiRouteContribution<Application> =
             db,
             permissionSetKey,
             pageKey,
-            fallbackPageKey
-              ? canonicalPageKey(fallbackPageKey)
-              : undefined,
+            fallbackPageKey ? canonicalPageKey(fallbackPageKey) : undefined,
           ),
         });
       },

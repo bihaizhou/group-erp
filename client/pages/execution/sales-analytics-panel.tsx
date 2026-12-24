@@ -91,7 +91,13 @@ export function SalesAnalyticsPanel({
   );
 
   const query = useSalesAnalytics(
-    subjectId, enabled, months, metricMode, groupMode, skuId, customerId,
+    subjectId,
+    enabled,
+    months,
+    metricMode,
+    groupMode,
+    skuId,
+    customerId,
   );
   const data = query.data?.data;
   const priceMasked = data?.priceMasked ?? false;
@@ -298,15 +304,20 @@ export function SalesAnalyticsPanel({
     const yAxes: EChartsOption['yAxis'] = priceMasked
       ? {
           type: 'value',
-          name: data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
+          name:
+            data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
           nameTextStyle: { color: tokens.mutedColor, fontSize: 11 },
           axisLabel: { color: tokens.mutedColor, fontSize: 11 },
-          splitLine: { lineStyle: { color: tokens.borderColor, opacity: 0.35 } },
+          splitLine: {
+            lineStyle: { color: tokens.borderColor, opacity: 0.35 },
+          },
         }
       : [
           {
             type: 'value',
-            name: data?.summary.unitName || t('enterprise.salesAnalytics.seriesQty'),
+            name:
+              data?.summary.unitName ||
+              t('enterprise.salesAnalytics.seriesQty'),
             nameTextStyle: { color: tokens.mutedColor, fontSize: 11 },
             axisLabel: { color: tokens.mutedColor, fontSize: 11 },
             splitLine: {
@@ -402,7 +413,10 @@ export function SalesAnalyticsPanel({
         { key: 'quantity', label: t('enterprise.salesAnalytics.colQty') },
         ...(!priceMasked
           ? [
-              { key: 'amount', label: t('enterprise.salesAnalytics.colAmount') },
+              {
+                key: 'amount',
+                label: t('enterprise.salesAnalytics.colAmount'),
+              },
               {
                 key: 'avgUnitPrice',
                 label: t('enterprise.salesAnalytics.colAvgPrice'),
@@ -431,7 +445,10 @@ export function SalesAnalyticsPanel({
     () => ({
       fileName: `sales-cross-company-${months}m`,
       columns: [
-        { key: 'companyName', label: t('enterprise.salesAnalytics.colCompany') },
+        {
+          key: 'companyName',
+          label: t('enterprise.salesAnalytics.colCompany'),
+        },
         { key: 'orderCount', label: t('enterprise.salesAnalytics.colOrders') },
         { key: 'quantity', label: t('enterprise.salesAnalytics.colQty') },
         {
@@ -440,7 +457,10 @@ export function SalesAnalyticsPanel({
         },
         ...(!priceMasked
           ? [
-              { key: 'amount', label: t('enterprise.salesAnalytics.colAmount') },
+              {
+                key: 'amount',
+                label: t('enterprise.salesAnalytics.colAmount'),
+              },
               {
                 key: 'avgUnitPrice',
                 label: t('enterprise.salesAnalytics.colAvgPrice'),
@@ -551,9 +571,14 @@ export function SalesAnalyticsPanel({
               <option value=''>{t('enterprise.salesAnalytics.allSkus')}</option>
               {(data?.skuOptions ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
-                  {[s.code, s.name, s.specification].filter(Boolean).join(' · ')}
+                  {[s.code, s.name, s.specification]
+                    .filter(Boolean)
+                    .join(' · ')}
                   {s.unitName ? ` (${s.unitName})` : ''}
-                  {linkedSymbols.get(s.id) ? ' · ' + t('enterprise.salesAnalytics.' + linkedSymbols.get(s.id)) : ''}
+                  {linkedSymbols.get(s.id)
+                    ? ' · ' +
+                      t('enterprise.salesAnalytics.' + linkedSymbols.get(s.id))
+                    : ''}
                 </option>
               ))}
             </select>
@@ -733,9 +758,11 @@ export function SalesAnalyticsPanel({
                         ? t('enterprise.salesAnalytics.quoteSource', {
                             date: benchmark.lastDate,
                           })
-                        : t(futures.loading
-                            ? 'enterprise.salesAnalytics.loadingQuotes'
-                            : 'enterprise.salesAnalytics.noQuotes')}
+                        : t(
+                            futures.loading
+                              ? 'enterprise.salesAnalytics.loadingQuotes'
+                              : 'enterprise.salesAnalytics.noQuotes',
+                          )}
                     </span>
                   )}
                 </CardDescription>
@@ -870,7 +897,9 @@ export function SalesAnalyticsPanel({
                                 size='sm'
                                 className='ml-2'
                               >
-                                {t('enterprise.salesAnalytics.currentCompanyBadge')}
+                                {t(
+                                  'enterprise.salesAnalytics.currentCompanyBadge',
+                                )}
                               </StatusBadge>
                             ) : null}
                           </TableCell>
@@ -993,7 +1022,9 @@ export function SalesAnalyticsPanel({
                         return (
                           <TableRow
                             key={item.skuId}
-                            title={t('enterprise.salesAnalytics.clickToFilterSku')}
+                            title={t(
+                              'enterprise.salesAnalytics.clickToFilterSku',
+                            )}
                             className={`cursor-pointer hover:bg-muted/50 ${
                               active ? 'bg-muted/70' : ''
                             }`}

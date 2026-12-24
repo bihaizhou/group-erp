@@ -223,12 +223,19 @@ export default function ProductionOverviewPage() {
         </p>
       ) : (
         <>
-          {todayReportsQuery.isSuccess && todayReportRows.length===0 && unitName && <p className='rounded-lg border bg-muted/40 p-3 text-sm'>{t('handoff.when',{date:today,unit:unitName})}</p>}
+          {todayReportsQuery.isSuccess &&
+            todayReportRows.length === 0 &&
+            unitName && (
+              <p className='rounded-lg border bg-muted/40 p-3 text-sm'>
+                {t('handoff.when', { date: today, unit: unitName })}
+              </p>
+            )}
           <DashboardMetricGrid>
             {showField('processed') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.processed')}
-                value={totals.processed} unit={t('operations.unitTon')}
+                value={totals.processed}
+                unit={t('operations.unitTon')}
                 isLoading={todayReportsQuery.isPending}
                 icon={ClipboardCheck}
               />
@@ -252,7 +259,8 @@ export default function ProductionOverviewPage() {
             {showField('runtime') ? (
               <DashboardMetric
                 label={t('dashboard.production.metrics.runtime')}
-                value={totals.runtime} unit={t('production.minuteUnit')}
+                value={totals.runtime}
+                unit={t('production.minuteUnit')}
                 isLoading={todayReportsQuery.isPending}
                 icon={CalendarDays}
               />

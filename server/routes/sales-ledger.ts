@@ -38,8 +38,14 @@ import {
 } from '../providers/field-access.js';
 import { businessDate } from '../providers/business-date.js';
 import { randomUUID } from 'node:crypto';
-import { boardLayouts, catalog as boardCatalog } from '../providers/product-board.js';
-import { loadProjectInputs, salesProjectCards } from '../providers/sales-project-cards.js';
+import {
+  boardLayouts,
+  catalog as boardCatalog,
+} from '../providers/product-board.js';
+import {
+  loadProjectInputs,
+  salesProjectCards,
+} from '../providers/sales-project-cards.js';
 import { symbols, futuresQuotes } from '../providers/sales-futures.js';
 import {
   executionCompany,
@@ -85,7 +91,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       authz = app.container.resolve(authorizationToken),
       service = app.container.resolve(salesLedgerServiceToken),
       actor = (c: Context<Env>) => ({ id: c.get('auth')!.user.id }),
-      principal = (c: Context<Env>) => ({ type: 'user', id: c.get('auth')!.user.id }),
+      principal = (c: Context<Env>) => ({
+        type: 'user',
+        id: c.get('auth')!.user.id,
+      }),
       policies = (c: Context<Env>) => c.get('executionPolicies'),
       errors = {
         ...apiErrorResponses,
@@ -241,7 +250,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           if (!rows.length) break;
           const skus = await conn.repository('materialSkus').findMany({
             filter: (f) =>
-              f.or(rows.map((row) => f.string('id').eq(executionText(row.skuId)))),
+              f.or(
+                rows.map((row) => f.string('id').eq(executionText(row.skuId))),
+              ),
             limit: 100,
           });
           for (const row of rows) {
@@ -283,11 +294,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         await executionCompany(conn, subjectId, policies(c));
         if (
           symbol &&
-          !(await conn
-            .repository('materialSkus')
-            .findOne({
-              filter: { id: skuId, status: 'active', managementMode: 'stock' },
-            }))
+          !(await conn.repository('materialSkus').findOne({
+            filter: { id: skuId, status: 'active', managementMode: 'stock' },
+          }))
         )
           return fail('STOCK_MATERIAL_UNAVAILABLE', 'skuId');
         const repo = conn.repository('salesFutures');
@@ -375,10 +384,16 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           isSuperAdmin(database, userPrincipal),
           c
             .get('authz')
-            .can({ resource: { type: 'settings', id: 'operations' }, action: 'readAll' }),
+            .can({
+              resource: { type: 'settings', id: 'operations' },
+              action: 'readAll',
+            }),
           c
             .get('authz')
-            .can({ resource: { type: 'settings', id: 'finance' }, action: 'readAll' }),
+            .can({
+              resource: { type: 'settings', id: 'finance' },
+              action: 'readAll',
+            }),
         ]);
 
         const conn = database.connection();
@@ -410,12 +425,18 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           }
           return rows;
         };
-        const scopedCompanies = await findAll('orgSubjects', { status: 'active' });
+        const scopedCompanies = await findAll('orgSubjects', {
+          status: 'active',
+        });
         const textOf = (v: unknown) => (typeof v === 'string' ? v : '');
         const companyNameById = new Map<string, string>();
         for (const co of scopedCompanies) {
           const cid = textOf(co.id);
-          if (cid) companyNameById.set(cid, textOf(co.name) || textOf(co.code) || cid.slice(0, 8));
+          if (cid)
+            companyNameById.set(
+              cid,
+              textOf(co.name) || textOf(co.code) || cid.slice(0, 8),
+            );
         }
 
         const accessibleCompanyIds = new Set(companyNameById.keys());
@@ -453,7 +474,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         // Build current & previous month buckets in business timezone (Asia/Shanghai)
         const todayBiz = query.boardDate ?? businessDate(timeZone);
         const [todayYear, todayMonth] = todayBiz.split('-').map(Number);
-        const buildMonths = (endOffsetBack: number, count: number): string[] => {
+        const buildMonths = (
+          endOffsetBack: number,
+          count: number,
+        ): string[] => {
           const out: string[] = [];
           for (let i = count - 1; i >= 0; i--) {
             const d = new Date(
@@ -507,13 +531,16 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           const pid = textOf(o.partnerId);
           let snapName = '';
           if (o.partnerSnapshot && typeof o.partnerSnapshot === 'object') {
-            snapName = textOf((o.partnerSnapshot as Record<string, unknown>).name);
+            snapName = textOf(
+              (o.partnerSnapshot as Record<string, unknown>).name,
+            );
           }
           orderById.set(oid, {
             id: oid,
             subjectId: sid,
             partnerId: pid,
-            partnerName: partnerNameById.get(pid) || snapName || pid.slice(0, 8),
+            partnerName:
+              partnerNameById.get(pid) || snapName || pid.slice(0, 8),
             occurredOn,
             month,
           });
@@ -526,7 +553,11 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           if (typeof raw === 'string') {
             try {
               const parsed: unknown = JSON.parse(raw);
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              if (
+                parsed &&
+                typeof parsed === 'object' &&
+                !Array.isArray(parsed)
+              ) {
                 return parsed as Record<string, unknown>;
               }
             } catch {
@@ -562,7 +593,8 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           const baseQty = Number(l.baseQuantity) || rawQty;
           const shippedBase = Math.max(
             0,
-            (Number(l.fulfilledQuantity) || 0) - (Number(l.returnedQuantity) || 0),
+            (Number(l.fulfilledQuantity) || 0) -
+              (Number(l.returnedQuantity) || 0),
           );
           const qty = query.metricMode === 'shipped' ? shippedBase : baseQty;
           if (qty <= 0) continue;
@@ -573,11 +605,15 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
               ? Number(l.unitPrice)
               : null;
           const validRawPrice =
-            rawUnitPrice !== null && Number.isFinite(rawUnitPrice) && rawUnitPrice >= 0
+            rawUnitPrice !== null &&
+            Number.isFinite(rawUnitPrice) &&
+            rawUnitPrice >= 0
               ? rawUnitPrice
               : null;
           const lineOrderedAmount =
-            validRawPrice !== null && rawQty > 0 ? rawQty * validRawPrice : null;
+            validRawPrice !== null && rawQty > 0
+              ? rawQty * validRawPrice
+              : null;
           const normUnitPrice =
             lineOrderedAmount !== null && baseQty > 0
               ? lineOrderedAmount / baseQty
@@ -587,9 +623,14 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           const snap = parseSnapshot(l.materialSnapshot);
           const skuId = textOf(l.skuId);
           const skuCode = textOf(snap.code);
-          const skuName = textOf(snap.name) || textOf(snap.standardName) || skuCode || skuId.slice(0, 8);
+          const skuName =
+            textOf(snap.name) ||
+            textOf(snap.standardName) ||
+            skuCode ||
+            skuId.slice(0, 8);
           const specification = textOf(snap.specification);
-          const unitName = textOf(snap.baseUnitName) || textOf(snap.unitName) || '';
+          const unitName =
+            textOf(snap.baseUnitName) || textOf(snap.unitName) || '';
 
           normLines.push({
             orderId: order.id,
@@ -684,7 +725,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           : null;
 
         // 1. Group-wide monthly benchmark & current-window company comparison (filtered by skuId only)
-        const groupMonthAgg = new Map<string, { pricedQty: number; amount: number }>();
+        const groupMonthAgg = new Map<
+          string,
+          { pricedQty: number; amount: number }
+        >();
         for (const mk of monthKeys) {
           groupMonthAgg.set(mk, { pricedQty: 0, amount: 0 });
         }
@@ -705,12 +749,18 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         let groupTotalAmount = 0;
 
         // Group SKU average price map (for SKU breakdown comparison)
-        const groupSkuPriceMap = new Map<string, { pricedQty: number; amount: number }>();
+        const groupSkuPriceMap = new Map<
+          string,
+          { pricedQty: number; amount: number }
+        >();
 
         for (const line of normLines) {
           if (!currentMonthSet.has(line.month)) continue;
           if (line.skuId && line.amount !== null) {
-            const gs = groupSkuPriceMap.get(line.skuId) ?? { pricedQty: 0, amount: 0 };
+            const gs = groupSkuPriceMap.get(line.skuId) ?? {
+              pricedQty: 0,
+              amount: 0,
+            };
             gs.pricedQty += line.qty;
             gs.amount += line.amount;
             groupSkuPriceMap.set(line.skuId, gs);
@@ -767,7 +817,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           .map((cb) => {
             const avg = cb.pricedQty > 0 ? cb.amount / cb.pricedQty : null;
             const diff =
-              avg !== null && groupAvgPrice !== null ? avg - groupAvgPrice : null;
+              avg !== null && groupAvgPrice !== null
+                ? avg - groupAvgPrice
+                : null;
             const pct =
               diff !== null && groupAvgPrice !== null && groupAvgPrice > 0
                 ? (diff / groupAvgPrice) * 100
@@ -776,21 +828,24 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
               subjectId: cb.subjectId,
               companyName: cb.companyName,
               isCurrentCompany:
-                Boolean(effectiveSubjectId) && cb.subjectId === effectiveSubjectId,
+                Boolean(effectiveSubjectId) &&
+                cb.subjectId === effectiveSubjectId,
               canDrillDown: accessibleCompanyIds.has(cb.subjectId),
               orderCount: cb.orderIds.size,
               quantity: round2(cb.qty),
               amount: priceMasked ? null : round2(cb.amount),
-              avgUnitPrice:
-                priceMasked || avg === null ? null : round2(avg),
+              avgUnitPrice: priceMasked || avg === null ? null : round2(avg),
               minUnitPrice:
-                priceMasked || cb.minPrice === null ? null : round2(cb.minPrice),
+                priceMasked || cb.minPrice === null
+                  ? null
+                  : round2(cb.minPrice),
               maxUnitPrice:
-                priceMasked || cb.maxPrice === null ? null : round2(cb.maxPrice),
+                priceMasked || cb.maxPrice === null
+                  ? null
+                  : round2(cb.maxPrice),
               vsGroupPriceDiff:
                 priceMasked || diff === null ? null : round2(diff),
-              vsGroupPricePct:
-                priceMasked || pct === null ? null : round1(pct),
+              vsGroupPricePct: priceMasked || pct === null ? null : round1(pct),
               shareOfGroupQtyPct:
                 groupTotalQty > 0 ? round1((cb.qty / groupTotalQty) * 100) : 0,
             };
@@ -959,8 +1014,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           const mb = monthBuckets.get(mk)!;
           const gm = groupMonthAgg.get(mk);
           const avg = mb.pricedQty > 0 ? mb.amount / mb.pricedQty : null;
-          const gAvg =
-            gm && gm.pricedQty > 0 ? gm.amount / gm.pricedQty : null;
+          const gAvg = gm && gm.pricedQty > 0 ? gm.amount / gm.pricedQty : null;
           return {
             month: mk,
             quantity: round2(mb.qty),
@@ -1018,30 +1072,85 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
 
         // Cards lead to order pages. Broader financial/operational benchmark
         // permissions must not turn into additional sales company choices.
-        const showCards = query.scope !== 'group' && !query.skuId &&
-          !query.customerId && query.metricMode === 'ordered';
+        const showCards =
+          query.scope !== 'group' &&
+          !query.skuId &&
+          !query.customerId &&
+          query.metricMode === 'ordered';
         const projects = showCards
-          ? (readAll ? await findAll('orgSubjects', { status: 'active' }, true) : scopedCompanies)
-              .filter(co => co.type === 'company' && accessibleCompanyIds.has(textOf(co.id)))
-              .map(co => ({id: textOf(co.id), name: textOf(co.name), code: textOf(co.code)}))
+          ? (readAll
+              ? await findAll('orgSubjects', { status: 'active' }, true)
+              : scopedCompanies
+            )
+              .filter(
+                (co) =>
+                  co.type === 'company' &&
+                  accessibleCompanyIds.has(textOf(co.id)),
+              )
+              .map((co) => ({
+                id: textOf(co.id),
+                name: textOf(co.name),
+                code: textOf(co.code),
+              }))
           : [];
 
-        const projectIds = projects.map(project=>project.id);
-        let productionIds:string[]=[];
-        if(projectIds.length && !priceMasked) {
-          const [prodAll,prodRead,opsRead,prodFields,shiftFields,opsFields] = await Promise.all([
-            c.get('authz').can({resource:{type:'settings',id:'production'},action:'readAll'}),
-            c.get('authz').can({resource:{type:'settings',id:'production'},action:'read'}),
-            c.get('authz').can({resource:{type:'settings',id:'operations'},action:'read'}),
-            pageFieldPoliciesFor(database,userPrincipal,'production-report'),
-            pageFieldPoliciesFor(database,userPrincipal,'production-shift-reports'),
-            pageFieldPoliciesFor(database,userPrincipal,'operations-overview'),
+        const projectIds = projects.map((project) => project.id);
+        let productionIds: string[] = [];
+        if (projectIds.length && !priceMasked) {
+          const [
+            prodAll,
+            prodRead,
+            opsRead,
+            prodFields,
+            shiftFields,
+            opsFields,
+          ] = await Promise.all([
+            c
+              .get('authz')
+              .can({
+                resource: { type: 'settings', id: 'production' },
+                action: 'readAll',
+              }),
+            c
+              .get('authz')
+              .can({
+                resource: { type: 'settings', id: 'production' },
+                action: 'read',
+              }),
+            c
+              .get('authz')
+              .can({
+                resource: { type: 'settings', id: 'operations' },
+                action: 'read',
+              }),
+            pageFieldPoliciesFor(database, userPrincipal, 'production-report'),
+            pageFieldPoliciesFor(
+              database,
+              userPrincipal,
+              'production-shift-reports',
+            ),
+            pageFieldPoliciesFor(
+              database,
+              userPrincipal,
+              'operations-overview',
+            ),
           ]);
-          const quantitiesVisible=accessFor(prodFields,'production.report.material','quantity')!=='hidden'
-            && accessFor(shiftFields,'production.shiftReport','processedQuantity')!=='hidden'
-            && ['processed','metal','sand'].every(key=>accessFor(opsFields,'operations.overview',key)!=='hidden');
-          if(quantitiesVisible && (superAdmin||prodRead||opsRead)){
-            productionIds = projectIds.filter(id=>superAdmin||prodAll||opsReadAll||id===ownCompany);
+          const quantitiesVisible =
+            accessFor(prodFields, 'production.report.material', 'quantity') !==
+              'hidden' &&
+            accessFor(
+              shiftFields,
+              'production.shiftReport',
+              'processedQuantity',
+            ) !== 'hidden' &&
+            ['processed', 'metal', 'sand'].every(
+              (key) =>
+                accessFor(opsFields, 'operations.overview', key) !== 'hidden',
+            );
+          if (quantitiesVisible && (superAdmin || prodRead || opsRead)) {
+            productionIds = projectIds.filter(
+              (id) => superAdmin || prodAll || opsReadAll || id === ownCompany,
+            );
           }
         }
         const boards =
@@ -1212,7 +1321,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           principal(c),
           'sales-price-lists',
         );
-        const catalogFields = await resourceFieldNames(database, 'sales.priceList');
+        const catalogFields = await resourceFieldNames(
+          database,
+          'sales.priceList',
+        );
         assertFieldsWritable(
           fp,
           'sales.priceList',
@@ -1221,7 +1333,11 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           ),
         );
         const user = actor(c);
-        const created = await service.createPriceList(payload, policies(c), user);
+        const created = await service.createPriceList(
+          payload,
+          policies(c),
+          user,
+        );
         await recordSystemAudit(database, {
           subjectId: payload.subjectId,
           module: 'sales',
@@ -1259,7 +1375,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           principal(c),
           'sales-price-lists',
         );
-        const catalogFields = await resourceFieldNames(database, 'sales.priceList');
+        const catalogFields = await resourceFieldNames(
+          database,
+          'sales.priceList',
+        );
         assertFieldsWritable(
           fp,
           'sales.priceList',
@@ -1268,9 +1387,15 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           ),
         );
         const user = actor(c);
-        const updated = await service.updatePriceList(id, payload, policies(c), user);
+        const updated = await service.updatePriceList(
+          id,
+          payload,
+          policies(c),
+          user,
+        );
         await recordSystemAudit(database, {
-          subjectId: typeof updated.subjectId === 'string' ? updated.subjectId : null,
+          subjectId:
+            typeof updated.subjectId === 'string' ? updated.subjectId : null,
           module: 'sales',
           entityType: 'salesPriceList',
           entityId: id,
@@ -1371,7 +1496,8 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         const needle = (query.q ?? '').toLowerCase();
         const p = policies(c);
         const orgPolicy = p.orgSubjects;
-        if (!orgPolicy || orgPolicy.read === false) return fail('STOCK_FORBIDDEN');
+        if (!orgPolicy || orgPolicy.read === false)
+          return fail('STOCK_FORBIDDEN');
         const company = await database
           .repository('orgSubjects')
           .withPolicy(orgPolicy)
@@ -1381,12 +1507,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           database
             .repository('businessPartners')
             .findMany({ filter: { status: 'active' }, limit: 500 }),
-          database
-            .repository('partnerRolePolicies')
-            .findMany({
-              filter: { partnerRole: 'customer', status: 'active' },
-              limit: 500,
-            }),
+          database.repository('partnerRolePolicies').findMany({
+            filter: { partnerRole: 'customer', status: 'active' },
+            limit: 500,
+          }),
           database
             .repository('partnerCompanyScopes')
             .findMany({ filter: { subjectId: query.subjectId }, limit: 500 }),
@@ -1440,9 +1564,25 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           'sales-receivables',
         );
         return c.json({
-          data: redactRows(data, fp, 'sales.receivable').map(row=>{
-            if(fp.some(p=>p.resource==='sales.receivable' && p.access==='hidden' &&
-              ['customerId','customer','documentId','document','currency','amount','paid','paidAmount','outstanding'].includes(p.field))) {
+          data: redactRows(data, fp, 'sales.receivable').map((row) => {
+            if (
+              fp.some(
+                (p) =>
+                  p.resource === 'sales.receivable' &&
+                  p.access === 'hidden' &&
+                  [
+                    'customerId',
+                    'customer',
+                    'documentId',
+                    'document',
+                    'currency',
+                    'amount',
+                    'paid',
+                    'paidAmount',
+                    'outstanding',
+                  ].includes(p.field),
+              )
+            ) {
               delete row.shipmentOutstanding;
             }
             return row;

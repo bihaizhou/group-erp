@@ -6,7 +6,8 @@ export const assets = {
   create: '新建资产',
   createHint: '先登记资产，再分配保管人；离职前必须先归还或调拨名下资产。',
   edit: '编辑资产',
-  editHint: '修改资产名称、类别、存放地点等信息；资产编号与保管人请通过调拨操作变更。',
+  editHint:
+    '修改资产名称、类别、存放地点等信息；资产编号与保管人请通过调拨操作变更。',
   allCustodians: '全部保管人',
   detail: '详情',
   detailTitle: '资产详情',

@@ -236,7 +236,9 @@ export function EChartBox({
     );
   }
 
-  const showTools = Boolean(exportFileName || (csvExport && csvExport.rows.length > 0));
+  const showTools = Boolean(
+    exportFileName || (csvExport && csvExport.rows.length > 0),
+  );
 
   return (
     <div className={`group relative w-full min-w-0 ${className}`.trim()}>

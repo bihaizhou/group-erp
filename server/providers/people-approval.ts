@@ -207,7 +207,11 @@ export function defaultChecklists(): ChecklistTemplates {
     entry: [
       { key: 'entry-pickup', title: '领取办公物品与设备', owner: '行政' },
       { key: 'entry-accounts', title: '开通账号与系统权限', owner: 'IT' },
-      { key: 'entry-onboarding', title: '工作对接与入职引导', owner: '用人部门' },
+      {
+        key: 'entry-onboarding',
+        title: '工作对接与入职引导',
+        owner: '用人部门',
+      },
       { key: 'entry-contract', title: '签署劳动合同', owner: '人事' },
     ],
     transfer: [
@@ -232,13 +236,21 @@ export function defaultChecklists(): ChecklistTemplates {
         assets: true,
       },
       { key: 'exit-access', title: '账号与系统权限回收', owner: 'IT' },
-      { key: 'exit-settlement', title: '最后一笔工资与补偿结算', owner: '财务' },
+      {
+        key: 'exit-settlement',
+        title: '最后一笔工资与补偿结算',
+        owner: '财务',
+      },
       { key: 'exit-social', title: '社保与公积金减员', owner: '人事' },
       { key: 'exit-certificate', title: '开具离职证明', owner: '人事' },
     ],
     regularize: [
       { key: 'regularize-review', title: '转正评估与面谈', owner: '用人部门' },
-      { key: 'regularize-paperwork', title: '转正手续与合同变更', owner: '人事' },
+      {
+        key: 'regularize-paperwork',
+        title: '转正手续与合同变更',
+        owner: '人事',
+      },
     ],
   };
 }
@@ -784,8 +796,7 @@ export class PeopleApproval {
       ? normalizeParameterValues(peopleApprovalGroup, current.values)
       : peopleApprovalDefaults;
     const parsed = parseChecklists(values.checklists) as unknown as
-      | ChecklistTemplates
-      | JsonObject;
+      ChecklistTemplates | JsonObject;
     return (parsed as ChecklistTemplates)[type as ApprovalChangeType] ?? [];
   }
   async settings(c: DatabaseConnection) {

@@ -52,15 +52,27 @@ export function applyPlate(
   return {
     ...current,
     plateNo,
-    sourceName: sourceEdited ? current.sourceName : match?.sourceName || initial.sourceName,
-    tareTons: touched.has('tareTons') ? current.tareTons : String(match?.tareTons ?? initial.tareTons),
-    moisturePct: sourceEdited || touched.has('moisturePct')
-      ? current.moisturePct : String(match?.moisturePct ?? initial.moisturePct),
-    settlementMode: sourceEdited || touched.has('settlementMode')
-      ? current.settlementMode : match?.settlementMode ?? initial.settlementMode,
-    warehouseId: touched.has('warehouseId') ? current.warehouseId
-      : warehouseId && warehouses.some(w => w.id === warehouseId) ? warehouseId : initial.warehouseId,
-    unitPrice: sourceEdited || touched.has('unitPrice') ? current.unitPrice : '0',
+    sourceName: sourceEdited
+      ? current.sourceName
+      : match?.sourceName || initial.sourceName,
+    tareTons: touched.has('tareTons')
+      ? current.tareTons
+      : String(match?.tareTons ?? initial.tareTons),
+    moisturePct:
+      sourceEdited || touched.has('moisturePct')
+        ? current.moisturePct
+        : String(match?.moisturePct ?? initial.moisturePct),
+    settlementMode:
+      sourceEdited || touched.has('settlementMode')
+        ? current.settlementMode
+        : (match?.settlementMode ?? initial.settlementMode),
+    warehouseId: touched.has('warehouseId')
+      ? current.warehouseId
+      : warehouseId && warehouses.some((w) => w.id === warehouseId)
+        ? warehouseId
+        : initial.warehouseId,
+    unitPrice:
+      sourceEdited || touched.has('unitPrice') ? current.unitPrice : '0',
   };
 }
 
@@ -68,6 +80,16 @@ export function ticketWeights(grossText: string, tareText: string) {
   const gross = Number(grossText);
   const tare = Number(tareText);
   const grossValid = Number.isFinite(gross) && gross > 0;
-  const tareValid = tareText.trim() !== '' && Number.isFinite(tare) && tare >= 0 && (!grossValid || tare < gross);
-  return { gross, tare, grossValid, tareValid, weightsValid: grossValid && tareValid };
+  const tareValid =
+    tareText.trim() !== '' &&
+    Number.isFinite(tare) &&
+    tare >= 0 &&
+    (!grossValid || tare < gross);
+  return {
+    gross,
+    tare,
+    grossValid,
+    tareValid,
+    weightsValid: grossValid && tareValid,
+  };
 }

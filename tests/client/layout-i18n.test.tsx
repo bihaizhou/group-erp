@@ -102,13 +102,16 @@ vi.mock(
 describe('shell translations', () => {
   it('translates the mobile task navigation without mounting desktop menus', async () => {
     const runtime = await setup(<AppLayout routes={[overview]} />, true);
-    expect(screen.getByRole('navigation', { name: 'Mobile quick navigation' })).toBeVisible();
+    expect(
+      screen.getByRole('navigation', { name: 'Mobile quick navigation' }),
+    ).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
     await act(() => runtime.changeLanguage('zh-CN'));
-    expect(screen.getByRole('navigation', { name: '移动端快捷导航' })).toHaveTextContent('审批');
+    expect(
+      screen.getByRole('navigation', { name: '移动端快捷导航' }),
+    ).toHaveTextContent('审批');
     expect(screen.queryByRole('button', { name: '展开或收起导航' })).toBeNull();
   });
-
 
   it('updates header, footer and accessible labels without remounting', async () => {
     const runtime = await setup(<AppLayout routes={[overview]} />);

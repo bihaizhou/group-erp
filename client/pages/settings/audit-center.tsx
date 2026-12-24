@@ -72,7 +72,12 @@ export default function GlobalAuditCenterPage() {
     queryKey: ['global-audit-center', moduleFilter, q, page],
     queryFn: ({ signal }) =>
       api.request<{
-        data: { items: AuditRow[]; total: number; page: number; pageSize: number };
+        data: {
+          items: AuditRow[];
+          total: number;
+          page: number;
+          pageSize: number;
+        };
       }>({
         path: 'audit-center/logs',
         query: {

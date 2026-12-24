@@ -102,7 +102,10 @@ export const materialSourceRoutes = defineApiRoutes<Application>((app) => {
           'Read material identification sources within the current parent request scope',
         tags: ['Material request sources'],
         responses: {
-          200: listResponse(projection, z.object({ canReadHistory: z.boolean() })),
+          200: listResponse(
+            projection,
+            z.object({ canReadHistory: z.boolean() }),
+          ),
           ...apiErrorResponses,
         },
       }),

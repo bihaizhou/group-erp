@@ -113,7 +113,10 @@ export default function ExecutionReadonly() {
           title={<span className='wrap-anywhere'>{heading}</span>}
           description={t(ui('readOnly'))}
         />
-        {absent || (versionId && error instanceof ApiClientError && error.status === 404) ? (
+        {absent ||
+        (versionId &&
+          error instanceof ApiClientError &&
+          error.status === 404) ? (
           <EmptyState type='missingVersion' />
         ) : error ? (
           <ErrorNotice
@@ -149,15 +152,15 @@ export default function ExecutionReadonly() {
                         pageFields.visible('execution.document', key!),
                       )
                       .map(([key, value]) => (
-                      <div key={key}>
-                        <dt className='text-sm text-muted-foreground'>
-                          {t(ui(key!))}
-                        </dt>
-                        <dd className='mt-1 whitespace-pre-wrap break-words text-sm'>
-                          {value || '—'}
-                        </dd>
-                      </div>
-                    ))}
+                        <div key={key}>
+                          <dt className='text-sm text-muted-foreground'>
+                            {t(ui(key!))}
+                          </dt>
+                          <dd className='mt-1 whitespace-pre-wrap break-words text-sm'>
+                            {value || '—'}
+                          </dd>
+                        </div>
+                      ))}
                   </dl>
                 </CardContent>
               </Card>
@@ -221,8 +224,12 @@ function ReadOnlyLines({
               <TableHeader>
                 <TableRow>
                   <TableHead>{t(ui('material'))}</TableHead>
-                  <TableHead className='text-right'>{t(ui('quantity'))}</TableHead>
-                  <TableHead className='text-right'>{t(ui('baseQuantity'))}</TableHead>
+                  <TableHead className='text-right'>
+                    {t(ui('quantity'))}
+                  </TableHead>
+                  <TableHead className='text-right'>
+                    {t(ui('baseQuantity'))}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -236,14 +243,26 @@ function ReadOnlyLines({
                         {line.materialSnapshot?.code ?? '—'}
                       </p>
                     </TableCell>
-                    <TableCell data-figure='key' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='key'
+                      className='text-right tabular-nums'
+                    >
                       {line.quantity
-                        ? [formatStockQuantity(line.quantity, locale), line.materialSnapshot?.unitName].join(' ')
+                        ? [
+                            formatStockQuantity(line.quantity, locale),
+                            line.materialSnapshot?.unitName,
+                          ].join(' ')
                         : '—'}
                     </TableCell>
-                    <TableCell data-figure='value' className='text-right tabular-nums'>
+                    <TableCell
+                      data-figure='value'
+                      className='text-right tabular-nums'
+                    >
                       {line.baseQuantity
-                        ? [formatStockQuantity(line.baseQuantity, locale), line.materialSnapshot?.baseUnitName].join(' ')
+                        ? [
+                            formatStockQuantity(line.baseQuantity, locale),
+                            line.materialSnapshot?.baseUnitName,
+                          ].join(' ')
                         : '—'}
                     </TableCell>
                   </TableRow>

@@ -206,7 +206,11 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       apiValidator('query', assetQuery),
       async (c) => {
         const principal = actor(c);
-        const policies = await pageFieldPoliciesFor(db, principal, 'assets-list');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'assets-list',
+        );
         const result = await service.list(
           principal,
           c.req.valid('query'),
@@ -234,7 +238,11 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       apiValidator('param', assetIdParams),
       async (c) => {
         const principal = actor(c);
-        const policies = await pageFieldPoliciesFor(db, principal, 'assets-list');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'assets-list',
+        );
         return c.json({
           data: redactRecord(
             await service.detail(
@@ -262,13 +270,19 @@ export const assetRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const principal = actor(c);
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal, 'assets-list');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'assets-list',
+        );
         const catalogFields = await resourceFieldNames(db, ASSET_RESOURCE);
         assertFieldsWritable(
           policies,
           ASSET_RESOURCE,
           catalogFields.filter(
-            (field) => field in input && isProvided((input as Record<string, unknown>)[field]),
+            (field) =>
+              field in input &&
+              isProvided((input as Record<string, unknown>)[field]),
           ),
         );
         return c.json(
@@ -295,7 +309,11 @@ export const assetRoutes: AppApiRouteContribution<Application> =
         const id = c.req.valid('param').id;
         const input = c.req.valid('json');
         const scope = await scoped(c);
-        const policies = await pageFieldPoliciesFor(db, principal, 'assets-list');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'assets-list',
+        );
         // Reject a patch that would change a field this account may not
         // write, following the people contacts pattern: compare the patch
         // against the current record so unchanged read-only fields still save.
@@ -448,8 +466,7 @@ export const assetRoutes: AppApiRouteContribution<Application> =
         const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
         const code =
           typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
-        const title =
-          (typeof rec.name === 'string' && rec.name) || code;
+        const title = (typeof rec.name === 'string' && rec.name) || code;
         const authUser = c.get('auth')!.user;
         const actorName =
           (typeof authUser.name === 'string' && authUser.name) ||
@@ -537,8 +554,7 @@ export const assetRoutes: AppApiRouteContribution<Application> =
         const sid = typeof rec.subjectId === 'string' ? rec.subjectId : null;
         const code =
           typeof rec.code === 'string' && rec.code ? rec.code : id.slice(0, 8);
-        const title =
-          (typeof rec.name === 'string' && rec.name) || code;
+        const title = (typeof rec.name === 'string' && rec.name) || code;
         await onApprovalDecided(db, {
           domain: 'asset_scrap',
           entityId: id,

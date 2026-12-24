@@ -99,82 +99,96 @@ describe('every page and every field is reachable from permission management', (
     expect(repeated).toEqual([]);
   });
 
-  it.skipIf(!hasRuntimeCollections)('offers every collection column, including newly migrated untitled ones', async () => {
-    const catalog = await fieldCatalog(database);
-    const byResource = new Map(catalog.map((entry) => [entry.resource, entry]));
-    const missing: string[] = [];
-    for (const resource of FIELD_CATALOG_RESOURCES) {
-      const entry = byResource.get(resource.resource);
-      expect(entry, `目录缺少资源 ${resource.resource}`).toBeDefined();
-      const names = new Set(entry!.fields.map(({ field }) => field));
-      expect(
-        new Set(entry!.fields.map(({ field }) => field)).size,
-        `${resource.resource} 有重复字段`,
-      ).toBe(entry!.fields.length);
-      if (resource.manual?.length) {
-        for (const field of resource.manual) {
-          if (!names.has(field.field))
-            missing.push(`${resource.resource}.${field.field}`);
+  it.skipIf(!hasRuntimeCollections)(
+    'offers every collection column, including newly migrated untitled ones',
+    async () => {
+      const catalog = await fieldCatalog(database);
+      const byResource = new Map(
+        catalog.map((entry) => [entry.resource, entry]),
+      );
+      const missing: string[] = [];
+      for (const resource of FIELD_CATALOG_RESOURCES) {
+        const entry = byResource.get(resource.resource);
+        expect(entry, `目录缺少资源 ${resource.resource}`).toBeDefined();
+        const names = new Set(entry!.fields.map(({ field }) => field));
+        expect(
+          new Set(entry!.fields.map(({ field }) => field)).size,
+          `${resource.resource} 有重复字段`,
+        ).toBe(entry!.fields.length);
+        if (resource.manual?.length) {
+          for (const field of resource.manual) {
+            if (!names.has(field.field))
+              missing.push(`${resource.resource}.${field.field}`);
+          }
+          continue;
         }
-        continue;
-      }
-      for (const field of resource.only ?? []) {
-        if (!names.has(field)) missing.push(`${resource.resource}.${field}`);
-      }
-      if (resource.collection) {
-        const excluded = new Set(resource.exclude ?? []);
-        for (const field of collection(resource.collection)) {
-          if (
-            !/^(id|createdBy|updatedBy|createdAt|updatedAt|version|revision|deletedAt)$/.test(
-              field.name,
-            ) &&
-            !excluded.has(field.name) &&
-            !INTERNAL_FIELD_NAMES.has(field.name) &&
-            !names.has(field.name)
-          ) {
-            missing.push(`${resource.resource}.${field.name}`);
+        for (const field of resource.only ?? []) {
+          if (!names.has(field)) missing.push(`${resource.resource}.${field}`);
+        }
+        if (resource.collection) {
+          const excluded = new Set(resource.exclude ?? []);
+          for (const field of collection(resource.collection)) {
+            if (
+              !/^(id|createdBy|updatedBy|createdAt|updatedAt|version|revision|deletedAt)$/.test(
+                field.name,
+              ) &&
+              !excluded.has(field.name) &&
+              !INTERNAL_FIELD_NAMES.has(field.name) &&
+              !names.has(field.name)
+            ) {
+              missing.push(`${resource.resource}.${field.name}`);
+            }
           }
         }
       }
-    }
-    expect(
-      missing,
-      '字段目录必须自动覆盖集合里的每一个内容字段；仅结构/内部字段可加入 exclude。',
-    ).toEqual([]);
-  });
+      expect(
+        missing,
+        '字段目录必须自动覆盖集合里的每一个内容字段；仅结构/内部字段可加入 exclude。',
+      ).toEqual([]);
+    },
+  );
 
-  it.skipIf(!hasRuntimeCollections)('adds a newly migrated untitled column without editing the catalogue', async () => {
-    const catalog = await fieldCatalog(database);
-    const supplier = catalog.find(
-      (entry) => entry.resource === 'procurement.supplier.identity',
-    );
-    expect(
-      supplier?.fields.some(({ field }) => field === 'registrationCode'),
-      '未登记的新列也必须自动出现在字段目录里。',
-    ).toBe(true);
-  });
-
-  it.skipIf(!hasRuntimeCollections)('keeps internal governance columns out of the catalogue', async () => {
-    const catalog = await fieldCatalog(database);
-    const leaked = catalog.flatMap((entry) =>
-      entry.fields
-        .filter(({ field }) => INTERNAL_FIELD_NAMES.has(field))
-        .map(({ field }) => `${entry.resource}.${field}`),
-    );
-    expect(leaked).toEqual([]);
-  });
-
-  it.skipIf(!hasRuntimeCollections)('keeps every curated field pointing at a real collection column', () => {
-    const bad: string[] = [];
-    for (const resource of FIELD_CATALOG_RESOURCES) {
-      if (!resource.collection) continue;
-      const fields = new Set(
-        collection(resource.collection).map(({ name }) => name),
+  it.skipIf(!hasRuntimeCollections)(
+    'adds a newly migrated untitled column without editing the catalogue',
+    async () => {
+      const catalog = await fieldCatalog(database);
+      const supplier = catalog.find(
+        (entry) => entry.resource === 'procurement.supplier.identity',
       );
-      for (const field of resource.only ?? []) {
-        if (!fields.has(field)) bad.push(`${resource.resource}.${field}`);
+      expect(
+        supplier?.fields.some(({ field }) => field === 'registrationCode'),
+        '未登记的新列也必须自动出现在字段目录里。',
+      ).toBe(true);
+    },
+  );
+
+  it.skipIf(!hasRuntimeCollections)(
+    'keeps internal governance columns out of the catalogue',
+    async () => {
+      const catalog = await fieldCatalog(database);
+      const leaked = catalog.flatMap((entry) =>
+        entry.fields
+          .filter(({ field }) => INTERNAL_FIELD_NAMES.has(field))
+          .map(({ field }) => `${entry.resource}.${field}`),
+      );
+      expect(leaked).toEqual([]);
+    },
+  );
+
+  it.skipIf(!hasRuntimeCollections)(
+    'keeps every curated field pointing at a real collection column',
+    () => {
+      const bad: string[] = [];
+      for (const resource of FIELD_CATALOG_RESOURCES) {
+        if (!resource.collection) continue;
+        const fields = new Set(
+          collection(resource.collection).map(({ name }) => name),
+        );
+        for (const field of resource.only ?? []) {
+          if (!fields.has(field)) bad.push(`${resource.resource}.${field}`);
+        }
       }
-    }
-    expect(bad).toEqual([]);
-  });
+      expect(bad).toEqual([]);
+    },
+  );
 });

@@ -19,7 +19,10 @@ import {
 } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { randomUuid } from '#lib/random-id';
-import { demandQueryKey, invalidateDemandQueries } from '#lib/demand-route-queries';
+import {
+  demandQueryKey,
+  invalidateDemandQueries,
+} from '#lib/demand-route-queries';
 import type { Capabilities, IssueRequest } from './model.js';
 export const ui = (key: string) => `requisitions.requestUi.${key}`;
 export function useIssueCan(action: string, settings = false) {
@@ -88,7 +91,13 @@ export function useIssueQuery<T>(
   };
 }
 export const useRequest = (id?: string, pageKey?: string) =>
-  useIssueQuery<{ data: IssueRequest }>(`requests/${id}`, {}, !!id, false, pageKey);
+  useIssueQuery<{ data: IssueRequest }>(
+    `requests/${id}`,
+    {},
+    !!id,
+    false,
+    pageKey,
+  );
 export const useCapabilities = (id?: string) =>
   useIssueQuery<{ data: Capabilities }>(
     `requests/${id}/capabilities`,

@@ -432,8 +432,16 @@ export default function ProductionShiftReportsPage() {
                     });
                   }
                 }
-                const docLabel = (id:string) => ' · ' + ((row.materials ?? []).filter(m=>m.stockDocumentId===id)
-                  .map(m=>[m.skuName || m.skuCode,m.quantity,m.unit].filter(Boolean).join(' ')).join(' / ') || id.slice(-6));
+                const docLabel = (id: string) =>
+                  ' · ' +
+                  ((row.materials ?? [])
+                    .filter((m) => m.stockDocumentId === id)
+                    .map((m) =>
+                      [m.skuName || m.skuCode, m.quantity, m.unit]
+                        .filter(Boolean)
+                        .join(' '),
+                    )
+                    .join(' / ') || id.slice(-6));
                 const linkedInbounds = [...inboundMap.values()];
                 const linkedOutbounds = [...outboundMap.values()];
                 const hasConsumedMaterials = (row.materials ?? []).some(
@@ -607,7 +615,9 @@ export default function ProductionShiftReportsPage() {
                                         : 'production.inboundDraftBadge',
                                     )}
                                   </StatusBadge>
-                                  <span className='text-xs text-muted-foreground'>{docLabel(doc.stockDocumentId)}</span>
+                                  <span className='text-xs text-muted-foreground'>
+                                    {docLabel(doc.stockDocumentId)}
+                                  </span>
                                 </button>
                               ),
                             )
@@ -625,7 +635,8 @@ export default function ProductionShiftReportsPage() {
                             {t('production.createInboundDraft')}
                           </Button>
                         ) : null}
-                        {row.status === 'confirmed' && linkedOutbounds.length > 0
+                        {row.status === 'confirmed' &&
+                        linkedOutbounds.length > 0
                           ? linkedOutbounds.map((doc) =>
                               canViewOutbounds ? (
                                 <Link
@@ -660,7 +671,9 @@ export default function ProductionShiftReportsPage() {
                                         : 'production.outboundDraftBadge',
                                     )}
                                   </StatusBadge>
-                                  <span className='text-xs text-muted-foreground'>{docLabel(doc.stockDocumentId)}</span>
+                                  <span className='text-xs text-muted-foreground'>
+                                    {docLabel(doc.stockDocumentId)}
+                                  </span>
                                 </button>
                               ),
                             )
@@ -770,9 +783,7 @@ export default function ProductionShiftReportsPage() {
           canViewInbounds={canViewInbounds}
           canViewOutbounds={canViewOutbounds}
           companySuffix={
-            urlSubjectId
-              ? `?subjectId=${encodeURIComponent(urlSubjectId)}`
-              : ''
+            urlSubjectId ? `?subjectId=${encodeURIComponent(urlSubjectId)}` : ''
           }
           confirming={confirm.isPending}
           onConfirm={(target) => {
@@ -851,7 +862,10 @@ export default function ProductionShiftReportsPage() {
   );
 }
 
-function stockDiff(stock: string | null | undefined, book: string | null | undefined) {
+function stockDiff(
+  stock: string | null | undefined,
+  book: string | null | undefined,
+) {
   if (!stock || book === null || book === undefined) return '—';
   const value = Number(stock) - Number(book);
   if (!Number.isFinite(value)) return '—';
@@ -894,9 +908,7 @@ function ShiftReportDetailDialog({
       }),
   });
   const current = detail.data?.data ?? row;
-  const groups = (
-    ['feedstock', 'auxiliary', 'product', 'byproduct'] as const
-  )
+  const groups = (['feedstock', 'auxiliary', 'product', 'byproduct'] as const)
     .map((role) => ({
       role,
       rows: (current.materials ?? []).filter((m) => m.role === role),
@@ -1033,10 +1045,18 @@ function ShiftReportDetailDialog({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t('production.materialName')}</TableHead>
-                    <TableHead className='text-right'>{t('production.materialQuantity')}</TableHead>
-                    <TableHead className='text-right'>{t('production.materialStock')}</TableHead>
-                    <TableHead className='text-right'>{t('production.materialBook')}</TableHead>
-                    <TableHead className='text-right'>{t('production.materialDifference')}</TableHead>
+                    <TableHead className='text-right'>
+                      {t('production.materialQuantity')}
+                    </TableHead>
+                    <TableHead className='text-right'>
+                      {t('production.materialStock')}
+                    </TableHead>
+                    <TableHead className='text-right'>
+                      {t('production.materialBook')}
+                    </TableHead>
+                    <TableHead className='text-right'>
+                      {t('production.materialDifference')}
+                    </TableHead>
                     <TableHead>{t('production.linkedStockDoc')}</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -1066,7 +1086,9 @@ function ShiftReportDetailDialog({
                         <TableCell className='text-right' data-figure='key'>
                           {m.quantity}
                         </TableCell>
-                        <TableCell className='text-right' data-figure='value'>{m.stockQuantity ?? '—'}</TableCell>
+                        <TableCell className='text-right' data-figure='value'>
+                          {m.stockQuantity ?? '—'}
+                        </TableCell>
                         <TableCell className='text-right' data-figure='note'>
                           {m.bookQuantity ?? '—'}
                         </TableCell>
@@ -1147,10 +1169,7 @@ function ShiftReportDetailDialog({
         </div>
         <DialogFooter className='shrink-0 border-t pt-3'>
           {current.status === 'draft' && canApprove ? (
-            <Button
-              disabled={confirming}
-              onClick={() => onConfirm(current)}
-            >
+            <Button disabled={confirming} onClick={() => onConfirm(current)}>
               <CheckCircle2 className='size-4' />
               {t('production.confirmShiftReport')}
             </Button>
