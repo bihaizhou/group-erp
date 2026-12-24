@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
+import { databaseManagerToken } from '@nocobase/db';
+import { sourceSeries } from '../../server/providers/talent-facts.js';
 import { createAppTest } from '@nocobase/app-testing/server';
 import {
   DEFAULT_ADMIN_CREDENTIALS,
@@ -268,6 +270,15 @@ test('creates employees, applies entry atomically and keeps evaluation standards
     expect(res.status,JSON.stringify(value.errors)).toBe(200);
     return value.data.companies.find((c:{id:string})=>c.id===subject.id);
   };
+  const date = businessDate(), period=date.slice(0,7);
+  const db = testApp.application.container.resolve(databaseManagerToken);
+  const meta = {subjectId:subject.id,unitId:unit.id,shift:'day',createdBy:'test',updatedBy:'test',createdAt:new Date(),updatedAt:new Date(),version:1};
+  await db.repository('prdShiftReports').createOne({values:{...meta,id:randomUUID(),reportDate:date,status:'confirmed',processedQuantity:'17.5',metalQuantity:'1',sandQuantity:'14',tailingsQuantity:'2.5',runtimeMinutes:480,downtimeMinutes:0,notes:'',confirmedBy:'test',confirmedAt:new Date()}});
+  await db.repository('prdAttendanceRecords').createOne({values:{...meta,id:randomUUID(),personId:employee.id,positionId:position.id,workDate:date,status:'present'}});
+  const access=(allow:boolean)=>({production:()=>allow,attendance:()=>allow,financial:()=>allow});
+  const live=await sourceSeries(db,[subject.id],access(true),period,date);
+  expect(live.get(subject.id+'/'+period)).toMatchObject({processed:17.5,shifts:1,extra:0});
+  expect((await sourceSeries(db,[subject.id],access(false),period,date)).size).toBe(0);
   const before=await getBoard();
   expect(before.summary.facts.staff).toBe(1);
   expect(before.summary.facts.reviewed).toBe(1);

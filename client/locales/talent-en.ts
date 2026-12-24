@@ -1,4 +1,7 @@
 export const talent = {
+  newTab: 'Open profile in a new tab',
+  stale:
+    'Refresh failed. Showing the last successful result. Refresh before editing.',
   column: 'Compare column',
   staff: 'Primary staff',
   average: 'Average headcount',
@@ -8,7 +11,16 @@ export const talent = {
   partTime: 'Secondary assignments',
   managers: 'Managers',
   entered: 'Entries',
-  left: 'Source',
+  left: 'Exits',
+  operand: 'Source',
+  certificateRate: 'Valid certification rate',
+  viewFile: 'View profile',
+  mandatory: 'Required',
+  yearDelta: 'Change vs last year',
+  unassigned: 'Unassigned',
+  dataMissing: 'There are no shared headline metrics. Select a company.',
+  archiveConfirm:
+    'Archiving locks this month. Check all scores and published data first.',
   early: 'Early exits',
   newHires: 'Mature hire cohort',
   internal: 'Internal moves',

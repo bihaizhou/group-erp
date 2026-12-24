@@ -4,6 +4,8 @@ import {
   type Metric,
   type Company,
 } from '../../../../shared/talent.js';
+import { createContext } from 'react';
+export const ProfileAccess = createContext(false);
 export function useTalent() {
   const { t, i18n } = useTranslation();
   const tr = (k: string) => String(t(('talent.' + k) as never));

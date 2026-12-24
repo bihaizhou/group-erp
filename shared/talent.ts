@@ -70,6 +70,8 @@ export const metricSchema = z.strictObject({
   direction: z.enum(['below', 'above']),
   target: num.nullable(),
   threshold: num.nullable(),
+  owner: label.optional(),
+  deadline: date.optional(),
   visible: z.boolean(),
   headline: z.boolean(),
   column: z.boolean().optional(),

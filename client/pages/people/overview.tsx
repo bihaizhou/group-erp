@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useApiClient } from '@nocobase/app-client';
+import { ApiClientError, useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { PageContainer } from '#components/page-container';
@@ -21,7 +21,7 @@ import {
   type Company,
 } from '../../../shared/talent.js';
 import { Box, Nav, Grid, Pick, Notice } from './insights/ui.js';
-import { useTalent, sameMetric } from './insights/use-talent.js';
+import { useTalent, sameMetric, ProfileAccess } from './insights/use-talent.js';
 import {
   Trend,
   Attention,
@@ -59,8 +59,14 @@ function Shortcut({ kind }: { kind: string }) {
 export default function PeopleOverviewPage() {
   const api = useApiClient(),
     { tr, t, num, fmt, title } = useTalent();
+  const { can: viewProfiles } = useCan({
+    resource: { type: 'page', id: 'people-profiles' },
+    action: 'access',
+  });
   const [params, set] = useSearchParams();
-  const [edit, setEdit] = useState<{ data: Insights; co: Company } | null>(null);
+  const [edit, setEdit] = useState<{ data: Insights; co: Company } | null>(
+    null,
+  );
   const [saved, setSaved] = useState(false);
   const period = params.get('month') ?? '',
     subject = params.get('subjectId') ?? '',
@@ -84,7 +90,10 @@ export default function PeopleOverviewPage() {
         signal,
       }),
   });
-  const data = query.data?.data,
+  const accessDenied =
+    query.error instanceof ApiClientError &&
+    (query.error.status === 401 || query.error.status === 403);
+  const data = accessDenied ? undefined : query.data?.data,
     all = data?.companies ?? [],
     co = all.find((c) => c.id === subject);
   const cs = co ? [co] : subject ? [] : all;
@@ -110,6 +119,13 @@ export default function PeopleOverviewPage() {
     metrics,
     select: (k: string) => change('measure', k),
   };
+  async function startEdit(id: string) {
+    const current = await query.refetch();
+    const fresh = current.data?.data;
+    const project = fresh?.companies.find((c) => c.id === id);
+    if (!current.isError && fresh && project?.canEdit)
+      setEdit({ co: project, data: fresh });
+  }
   const facts = sumFacts(cs.map((c) => c.summary.facts));
   const end = data
     ? data.month === data.today.slice(0, 7)
@@ -137,13 +153,18 @@ export default function PeopleOverviewPage() {
         <TalentEditor
           co={edit.co}
           data={edit.data}
-          done={(ok) => {
+          done={async (ok) => {
+            if (!ok) {
+              setEdit(null);
+              return;
+            }
+            setSaved(false);
+            const result = await query.refetch();
+            setSaved(!result.isError);
             setEdit(null);
-            setSaved(ok);
-            if (ok) void query.refetch();
           }}
         />
-      ) : query.isError ? (
+      ) : query.isError && !data ? (
         <PeopleErrorNotice
           error={query.error}
           retry={() => void query.refetch()}
@@ -152,6 +173,15 @@ export default function PeopleOverviewPage() {
         <PeopleLoading />
       ) : (
         <>
+          {query.isError && (
+            <>
+              <Notice>{tr('stale')}</Notice>
+              <PeopleErrorNotice
+                error={query.error}
+                retry={() => void query.refetch()}
+              />
+            </>
+          )}
           <div className='flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3'>
             <div className='w-64 max-w-full'>
               <Pick
@@ -174,7 +204,7 @@ export default function PeopleOverviewPage() {
               }}
             />
             <div className='ml-auto flex flex-wrap items-center gap-3'>
-              {saved && (
+              {saved && !query.isError && (
                 <span role='status' className='text-sm'>
                   {tr('saved')}
                 </span>
@@ -183,7 +213,8 @@ export default function PeopleOverviewPage() {
                 <Button
                   variant='outline'
                   size='sm'
-                  onClick={() => setEdit({ co, data })}
+                  disabled={query.isFetching}
+                  onClick={() => void startEdit(co.id)}
                 >
                   {tr('manage')}
                 </Button>
@@ -197,7 +228,8 @@ export default function PeopleOverviewPage() {
             </div>
           </div>
           {first && selected ? (
-            <>
+            <ProfileAccess.Provider value={!!viewProfiles}>
+              {!heads.length && <Notice>{tr('dataMissing')}</Notice>}
               <DashboardMetricGrid>
                 {heads.map((m) => (
                   <DashboardMetric
@@ -293,7 +325,7 @@ export default function PeopleOverviewPage() {
               {active === 'skills' && (
                 <Skills cs={cs} dimensions={data.dimensions} />
               )}
-            </>
+            </ProfileAccess.Provider>
           ) : (
             <Box title={tr('overview')}>
               <Notice>{tr('free')}</Notice>

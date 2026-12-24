@@ -1,6 +1,12 @@
-import { useTalent, sameMetric } from './use-talent.js';
-import { useState, type ReactNode } from 'react';
+import { useTalent, sameMetric, ProfileAccess } from './use-talent.js';
+import { useState, useContext, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { LongText } from '#components/long-text';
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '#components/ui/collapsible';
 import { Button } from '#components/ui/button';
 import { EChartBox } from '#components/echart-box';
 import {
@@ -61,6 +67,8 @@ export function Attention({
             tr(m.direction) +
             ' ' +
             fmt(m.threshold, m),
+          m.owner || tr('unassigned'),
+          m.deadline ?? '',
         );
     }
     for (const j of jobs) {
@@ -176,7 +184,11 @@ export function Trend({
             current != null && prev != null ? current - prev : null,
           ],
           [tr('lastYear'), local[0]],
-          [tr('mean'), total[12]],
+          [
+            tr('yearDelta'),
+            current != null && local[0] != null ? current - local[0] : null,
+          ],
+          ...(companies.length === 1 ? [[tr('mean'), total[12]] as const] : []),
           ...(group ? [[tr('peers'), peers[12]] as const] : []),
           ...(target != null ? [[tr('target'), target] as const] : []),
         ].map(([key, v]) => (
@@ -203,7 +215,7 @@ export function Trend({
           legend: { bottom: 0 },
           tooltip: { trigger: 'axis', renderMode: 'richText' },
           xAxis: { type: 'category', data: keys.slice(1), boundaryGap: false },
-          yAxis: { type: 'value' },
+          yAxis: { type: 'value', scale: true },
           series: lines.map((s) => ({
             type: 'line' as const,
             ...s,
@@ -358,17 +370,21 @@ type Person = { p: Member; c: Company };
 const list = (cs: Company[]) =>
   cs.flatMap((c) => c.summary.members.map((p) => ({ p, c })));
 const job = ({ c, p }: Person) => c.summary.jobs.find((j) => j.id === p.job);
-function Name({ row }: { row: Person }) {
+function Name({ row, compact = false }: { row: Person; compact?: boolean }) {
   const { p } = row;
-  return p.profileId ? (
+  const { tr } = useTalent();
+  const can = useContext(ProfileAccess);
+  if (!can || !p.profileId) return <span>{compact ? '—' : p.name}</span>;
+  return (
     <Link
       className='font-medium hover:underline'
+      target='_blank'
+      rel='noopener noreferrer'
+      title={tr('newTab')}
       to={'/human-resources/profiles/' + p.profileId}
     >
-      {p.name}
+      {compact ? tr('viewFile') : p.name}
     </Link>
-  ) : (
-    <span>{p.name}</span>
   );
 }
 export function Structure({ cs, end }: { cs: Company[]; end: string }) {
@@ -560,30 +576,38 @@ export function Matrix({
                 <span>{person.p.period}</span>
               </div>
               <Notice>
-                {tr('evidence')} · {person.p.evidence || '—'}
+                <LongText lines={3}>
+                  {tr('evidence') + ' · ' + (person.p.evidence || '—')}
+                </LongText>
               </Notice>
               <Grid
-                heads={['dimension', 'score', 'goal', 'weight'].map(tr)}
+                heads={['dimension', 'axis', 'score', 'goal', 'weight'].map(tr)}
                 rows={person.c.layout.axes.map((a) => [
                   dimensions.find((d) => d.id === a.id)?.name ?? '—',
+                  tr(a.axis),
                   person.p.skills[a.id],
                   a.target,
                   a.weight,
                 ])}
-                nums={[1, 2, 3]}
-                keys={[1]}
+                nums={[2, 3, 4]}
+                keys={[2]}
                 limit={4}
               />
-              <details>
-                <summary className='cursor-pointer text-sm'>
+              <Collapsible key={person.p.id}>
+                <CollapsibleTrigger
+                  render={<Button variant='outline' size='sm' />}
+                >
                   {tr('history')} · {person.p.history.length}
-                </summary>
-                {person.p.history.map((h, i) => (
-                  <Notice key={i}>
-                    {h.period} · {h.ratings}
-                  </Notice>
-                ))}
-              </details>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  {!person.p.history.length && <Notice>{tr('none')}</Notice>}
+                  {person.p.history.map((h, i) => (
+                    <Notice key={i}>
+                      {h.period} · {h.ratings}
+                    </Notice>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
               <Notice>
                 {tr('plan')} ·{' '}
                 {person.p.plans.map((v) => v.name + ' ' + v.due).join(' / ') ||
@@ -626,7 +650,7 @@ export function Matrix({
             num(r.p.performance, 2),
             num(r.p.potential, 2),
             tr(r.p.cell === 'unrated' ? 'unrated' : 'cell' + r.p.cell),
-            <Name key={r.p.id} row={r} />,
+            <Name key={r.p.id} row={r} compact />,
           ])}
         />
       </Box>
@@ -715,7 +739,7 @@ export function Skills({
       <Box
         title={tr('skills')}
         hint={
-          tr('certified') +
+          tr('certificateRate') +
           ' ' +
           pct(f.certified, f.certRequired) +
           ' · ' +

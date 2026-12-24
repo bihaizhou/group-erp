@@ -1,5 +1,17 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
-import { ApiClientError, useApiClient } from '@nocobase/app-client';
+import {
+  ApiClientError,
+  useApiClient,
+  useNavigationGuard,
+} from '@nocobase/app-client';
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+} from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Checkbox } from '#components/ui/checkbox';
@@ -60,9 +72,9 @@ export function TalentEditor({
 }: {
   data: Insights;
   co: Company;
-  done: (saved: boolean) => void;
+  done: (saved: boolean) => Promise<void>;
 }) {
-  const { tr, title } = useTalent(),
+  const { tr, title, t } = useTalent(),
     api = useApiClient(),
     errorText = usePeopleError(),
     discard = useDiscardConfirm();
@@ -75,6 +87,10 @@ export function TalentEditor({
     [error, setError] = useState('');
   const messageRef = useRef<HTMLDivElement>(null);
   const dirty = layout !== co.layout || !!reason || freeze;
+  const [archiving, setArchiving] = useState(false);
+  useNavigationGuard(
+    () => !pending && (!dirty || window.confirm(t('people.unsaved'))),
+  );
   const [baseline] = useState({
     month: data.month,
     version: co.version,
@@ -114,7 +130,30 @@ export function TalentEditor({
       name: ['/', '*', '+', '-'].includes(id) ? id : tr(id),
     }));
   const field = (k: string, node: ReactNode) => (
-    <Field key={k} name={tr(k)}>
+    <Field
+      key={k}
+      name={
+        tr(k) +
+        ([
+          'reason',
+          'job',
+          'category',
+          'dimension',
+          'weight',
+          'goal',
+          'evidence',
+          'person',
+          'factor',
+          'mid',
+          'high',
+          'earlyDays',
+          'reviewMonths',
+        ].includes(k) ||
+        (k === 'basis' && Object.values(layout.inputs).some((v) => v != null))
+          ? ' · ' + tr('mandatory')
+          : '')
+      }
+    >
       {node}
     </Field>
   );
@@ -250,11 +289,24 @@ export function TalentEditor({
     });
     setIndex(next);
   };
-  function problem(msg: string) {
+  const fieldsRef = useRef<HTMLFieldSetElement>(null);
+  function problem(msg: string, field?: string) {
     setError(msg);
-    requestAnimationFrame(() =>
-      messageRef.current?.scrollIntoView({ block: 'nearest' }),
-    );
+    requestAnimationFrame(() => {
+      const el = field
+        ? Array.from(
+            fieldsRef.current?.querySelectorAll<HTMLElement>('[aria-label]') ??
+              [],
+          ).find((n) => n.getAttribute('aria-label') === tr(field))
+        : null;
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: 'nearest' });
+      } else {
+        messageRef.current?.focus();
+        messageRef.current?.scrollIntoView({ block: 'nearest' });
+      }
+    });
   }
   async function save() {
     const check = layoutSchema.safeParse(layout);
@@ -265,16 +317,38 @@ export function TalentEditor({
         selectSection(k);
         setIndex(Number(issue.path[1]) || 0);
       }
+      const fieldNames: Record<string, string> = {
+        personId: 'person',
+        management: 'manager',
+        critical: 'key',
+        target: k === 'axes' ? 'goal' : 'target',
+        left: 'operand',
+        id: k === 'axes' ? 'dimension' : k === 'people' ? 'person' : 'job',
+        skills: 'skillLevel',
+      };
+      const field = String(issue.path.at(-1));
+      const key = fieldNames[field] ?? field;
+      if (['performance', 'potential', 'reviewMonths'].includes(k))
+        selectSection('axes');
+      if (k === 'basis') selectSection('inputs');
+      if (['shiftHours', 'group', 'warnDays', 'earlyDays'].includes(k))
+        selectSection('metrics');
       const label = issue.path
-        .map((k) =>
-          typeof k === 'number'
-            ? String(k + 1)
-            : tr(k === 'id' ? 'select' : String(k)),
+        .map((v) =>
+          typeof v === 'number'
+            ? String(v + 1)
+            : tr(fieldNames[String(v)] ?? String(v)),
         )
         .join(' · ');
-      return problem(tr('invalid') + ' — ' + label);
+      return problem(tr('invalid') + ' — ' + label, key);
     }
-    if (!reason.trim()) return problem(tr('invalid') + ' — ' + tr('reason'));
+    if (!reason.trim())
+      return problem(tr('invalid') + ' — ' + tr('reason'), 'reason');
+    if (freeze && !archiving) {
+      setArchiving(true);
+      return;
+    }
+    setArchiving(false);
     setPending(true);
     try {
       await api.request({
@@ -288,7 +362,7 @@ export function TalentEditor({
           reason,
         },
       });
-      done(true);
+      await done(true);
     } catch (e) {
       problem(
         e instanceof ApiClientError && e.status === 409
@@ -305,7 +379,22 @@ export function TalentEditor({
         title={tr('manage') + ' · ' + co.name + ' · ' + data.month}
         hint={tr('settingsNote')}
       >
-        <fieldset disabled={pending} className='min-w-0 space-y-4'>
+        <fieldset
+          ref={fieldsRef}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              (e.ctrlKey || e.metaKey) &&
+              !e.nativeEvent.isComposing &&
+              !pending
+            ) {
+              e.preventDefault();
+              void save();
+            }
+          }}
+          disabled={pending}
+          className='flex flex-col gap-4 min-w-0'
+        >
           <Nav keys={sections} value={section} set={selectSection} />
           {section === 'inputs' ? (
             <>
@@ -425,7 +514,7 @@ export function TalentEditor({
                       (v) => change((d) => (d.metrics[index].name = v)),
                       title(m),
                     )}
-                    {pick('left', m.left, options(sources), (v) =>
+                    {pick('operand', m.left, options(sources), (v) =>
                       change(
                         (d) => (d.metrics[index].left = v as typeof m.left),
                       ),
@@ -468,6 +557,12 @@ export function TalentEditor({
                     )}
                     {number('threshold', m.threshold, (v) =>
                       change((d) => (d.metrics[index].threshold = v)),
+                    )}
+                    {text('owner', m.owner ?? '', (v) =>
+                      change((d) => (d.metrics[index].owner = v)),
+                    )}
+                    {date('deadline', m.deadline ?? null, (v) =>
+                      change((d) => (d.metrics[index].deadline = v)),
                     )}
                     {tick('visible', m.visible, (v) =>
                       change((d) => (d.metrics[index].visible = v)),
@@ -631,6 +726,7 @@ export function TalentEditor({
               <div
                 className='text-sm text-destructive'
                 ref={messageRef}
+                tabIndex={-1}
                 role='alert'
               >
                 {error}
@@ -640,10 +736,10 @@ export function TalentEditor({
               <Button
                 variant='outline'
                 onClick={() => {
-                  if (!dirty) done(false);
+                  if (!dirty) void done(false);
                   else
                     void discard.confirm().then((ok) => {
-                      if (ok) done(false);
+                      if (ok) void done(false);
                     });
                 }}
               >
@@ -656,6 +752,26 @@ export function TalentEditor({
           </div>
         </fieldset>
         {discard.dialog}
+        <AlertDialog open={archiving} onOpenChange={setArchiving}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {tr('archive')} · {co.name} · {data.month}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {tr('archiveConfirm')}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <Button variant='outline' onClick={() => setArchiving(false)}>
+                {tr('cancel')}
+              </Button>
+              <Button variant='destructive' onClick={() => void save()}>
+                {tr('archive')}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </Box>
     </div>
   );
