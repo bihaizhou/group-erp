@@ -2669,7 +2669,7 @@ export class PeopleService {
     });
     if (assignments.length > 100000) return fail('PEOPLE_TOO_MANY_RECORDS');
     const current = assignments.filter((r) => this.isCurrent(asRow(r)));
-    counts.activePeople = new Set(current.map((r) => r.personId)).size;
+    counts.activePeople = new Set(current.filter(r=>(r.data as Record<string,unknown>).type==='primary').map((r) => r.personId)).size;
     counts.partTime = current.filter(
       (r) => (r.data as Record<string, unknown>).type === 'partTime',
     ).length;
@@ -2680,7 +2680,7 @@ export class PeopleService {
       company[key] ??= { primary: new Set(), partTime: 0 };
       if ((r.data as Record<string, unknown>).type === 'primary')
         company[key].primary.add(scalar(r.personId));
-      else company[key].partTime++;
+      else if ((r.data as Record<string,unknown>).type==='partTime') company[key].partTime++;
     }
     return {
       counts,

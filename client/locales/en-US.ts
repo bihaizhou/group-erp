@@ -7,6 +7,7 @@ import { requisitions } from './requisitions-en.js';
 import { purchaseReferences } from './purchase-reference-en.js';
 import { materials } from './materials-en.js';
 import { procurement } from './procurement-en.js';
+import { talent } from './talent-en.js';
 import { people } from './people-en.js';
 import { hse } from './hse-en.js';
 import { production } from './production-en.js';
@@ -341,6 +342,7 @@ const enUS = {
   procurement,
   requisitions,
   people,
+  talent,
   hse,
   production,
   assets,

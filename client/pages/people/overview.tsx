@@ -1,192 +1,318 @@
-import { textValue } from './model.js';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
+import { Button } from '#components/ui/button';
+import { Input } from '#components/ui/input';
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from '#components/ui/card';
+  DashboardMetric,
+  DashboardMetricGrid,
+} from '#components/module-dashboard/dashboard';
 import { PeopleLoading, PeopleErrorNotice, PeopleRefresh } from './controls.js';
-import { PeopleCompanyHeadcountChart } from '#components/module-charts';
-import { usePeopleOptions } from './hooks.js';
+import {
+  evaluate,
+  metricKey,
+  sumFacts,
+  monthEnd,
+  type Insights,
+  type Company,
+} from '../../../shared/talent.js';
+import { Box, Nav, Grid, Pick, Notice } from './insights/ui.js';
+import { useTalent, sameMetric } from './insights/use-talent.js';
+import {
+  Trend,
+  Attention,
+  Productivity,
+  Structure,
+  Matrix,
+  Skills,
+  Bench,
+} from './insights/analysis.js';
+import { TalentEditor } from './insights/editor.js';
 
-export default function PeopleOverviewPage() {
-  const { t, i18n } = useTranslation(),
-    api = useApiClient(),
-    options = usePeopleOptions('profiles');
-  const data = useQuery({
-    retry: false,
-    queryKey: ['people-overview'],
-    queryFn: ({ signal }) =>
-      api.request<{
-        data: {
-          counts: Record<string, number>;
-          companies: { subjectId: string; primary: number; partTime: number }[];
-          asOf: string;
-        };
-      }>({ path: 'people/overview', signal }),
+const sections = [
+  'overview',
+  'staffing',
+  'analytics',
+  'grid',
+  'bench',
+  'skills',
+];
+function Shortcut({ kind }: { kind: string }) {
+  const { t } = useTalent();
+  const { can } = useCan({
+    resource: { type: 'page', id: 'people-' + kind },
+    action: 'access',
   });
-  const result = data.data?.data;
+  return can ? (
+    <Link
+      className='rounded-md border bg-card px-3 py-2 text-sm font-medium hover:bg-muted'
+      to={'/human-resources/' + kind}
+    >
+      {t(('people.' + kind) as never)}
+    </Link>
+  ) : null;
+}
+export default function PeopleOverviewPage() {
+  const api = useApiClient(),
+    { tr, t, num, fmt, title } = useTalent();
+  const [params, set] = useSearchParams();
+  const [edit, setEdit] = useState<{ data: Insights; co: Company } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const period = params.get('month') ?? '',
+    subject = params.get('subjectId') ?? '',
+    section = params.get('view') ?? 'overview';
+  const active = sections.includes(section) ? section : 'overview';
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    set(next, { replace: true });
+    setSaved(false);
+  }
+  const query = useQuery({
+    queryKey: ['people-insights', period],
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) =>
+      api.request<{ data: Insights }>({
+        path: 'people/insights',
+        query: period ? { month: period } : {},
+        signal,
+      }),
+  });
+  const data = query.data?.data,
+    all = data?.companies ?? [],
+    co = all.find((c) => c.id === subject);
+  const cs = co ? [co] : subject ? [] : all;
+  const first = cs[0];
+  const metrics = (
+    co ? co.layout.metrics : all.flatMap((c) => c.layout.metrics)
+  )
+    .filter((m) => m.visible)
+    .filter(
+      (m, i, arr) => arr.findIndex((v) => metricKey(v) === metricKey(m)) === i,
+    );
+  const columns = metrics.filter((m) => m.column ?? m.headline);
+  const heads = metrics
+    .filter((m) => m.headline && (co || cs.every((c) => sameMetric(c, m))))
+    .slice(0, 6);
+  const selected =
+    metrics.find((m) => metricKey(m) === params.get('measure')) ?? metrics[0];
+  const choose = (s: string) => change('subjectId', s);
+  const trend = {
+    companies: cs,
+    all,
+    metric: selected,
+    metrics,
+    select: (k: string) => change('measure', k),
+  };
+  const facts = sumFacts(cs.map((c) => c.summary.facts));
+  const end = data
+    ? data.month === data.today.slice(0, 7)
+      ? data.today
+      : monthEnd(data.month)
+    : '';
   return (
-    <PageContainer className='performance-board space-y-4'>
+    <PageContainer
+      className='performance-board space-y-4'
+      data-talent-overview=''
+    >
       <PageHeader
         title={t('people.overview')}
-        description={t('people.overviewDescription')}
+        description={tr('subtitle')}
         actions={
-          <PeopleRefresh
-            busy={data.isFetching || options.isFetching}
-            onClick={() => {
-              void data.refetch();
-              void options.refetch();
-            }}
-          />
+          !edit && (
+            <PeopleRefresh
+              busy={query.isFetching}
+              onClick={() => void query.refetch()}
+            />
+          )
         }
       />
-      {data.isError || options.isError ? (
-        <PeopleErrorNotice
-          error={data.error ?? options.error}
-          retry={() => {
-            void data.refetch();
-            void options.refetch();
+      {edit ? (
+        <TalentEditor
+          co={edit.co}
+          data={edit.data}
+          done={(ok) => {
+            setEdit(null);
+            setSaved(ok);
+            if (ok) void query.refetch();
           }}
         />
-      ) : !result ? (
+      ) : query.isError ? (
+        <PeopleErrorNotice
+          error={query.error}
+          retry={() => void query.refetch()}
+        />
+      ) : !data ? (
         <PeopleLoading />
       ) : (
         <>
-          <div data-metric-strip='' className='grid gap-4 sm:grid-cols-2 xl:grid-cols-5'>
-            {[
-              'activePeople',
-              'profiles',
-              'evaluations',
-              'developmentPlans',
-              'workforcePlans',
-            ].map((key) => (
-              <Card key={key}>
-                <CardHeader>
-                  <CardDescription>
-                    {t(`people.metrics.${textValue(key)}`)}
-                  </CardDescription>
-                  <CardTitle className='text-3xl tabular-nums'>
-                    {(result.counts[key] ?? 0).toLocaleString(i18n.language)}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-            ))}
-          </div>
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('people.companyDistribution')}</CardTitle>
-              <CardDescription>
-                {t('people.companyDistributionDescription', {
-                  date: result.asOf,
-                })}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className='flex flex-col gap-4'>
-              {result.companies.length ? (
-                <>
-                  <PeopleCompanyHeadcountChart
-                    companies={result.companies.map((c) => ({
-                      name:
-                        options.data?.data.orgSubjects?.rows.find(
-                          (r) => r.id === c.subjectId,
-                        )?.name ?? c.subjectId,
-                      primary: c.primary,
-                      partTime: c.partTime,
-                    }))}
-                  />
-                  <div className='flex items-center justify-between gap-3 border-b pb-2 text-xs text-muted-foreground'>
-                    <span>{t('people.companyColumn')}</span>
-                    <div className='flex gap-x-6 pr-1'>
-                      <span className='w-16 text-right'>
-                        {t('people.primaryColumn')}
-                      </span>
-                      <span className='w-16 text-right'>
-                        {t('people.partTimeColumn')}
-                      </span>
-                    </div>
-                  </div>
-                  {result.companies.map((company) => (
-                    <div
-                      key={company.subjectId}
-                      className='flex flex-wrap items-center justify-between gap-3 border-b pb-3 last:border-0'
-                    >
-                      <span className='text-sm font-medium'>
-                        {options.data?.data.orgSubjects?.rows.find(
-                          (r) => r.id === company.subjectId,
-                        )?.name ?? company.subjectId}
-                      </span>
-                      <div className='flex gap-x-6 pr-1 text-sm tabular-nums text-muted-foreground'>
-                        <span data-figure='key' className='w-16 text-right'>
-                          {company.primary}
-                        </span>
-                        <span className='w-16 text-right'>
-                          {company.partTime}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              ) : (
-                <p className='text-sm text-muted-foreground'>
-                  {t('people.noAssignmentData')}
-                </p>
+          <div className='flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3'>
+            <div className='w-64 max-w-full'>
+              <Pick
+                value={co?.id ?? ''}
+                set={choose}
+                items={all}
+                empty={tr('all')}
+                label={tr('project')}
+              />
+            </div>
+            <Input
+              type='month'
+              className='w-44'
+              aria-label={tr('month')}
+              value={data.month}
+              max={data.today.slice(0, 7)}
+              onChange={(e) => {
+                if (e.target.value && e.target.value <= data.today.slice(0, 7))
+                  change('month', e.target.value);
+              }}
+            />
+            <div className='ml-auto flex flex-wrap items-center gap-3'>
+              {saved && (
+                <span role='status' className='text-sm'>
+                  {tr('saved')}
+                </span>
               )}
-              <Link
-                className='text-sm text-primary hover:underline'
-                to='/human-resources/profiles'
-              >
-                {t('people.viewAll')}
-              </Link>
-            </CardContent>
-          </Card>
-          <div className='grid gap-4 md:grid-cols-2'>
-            <Card>
-              <CardHeader>
-                <CardTitle>{t('people.talentFoundation')}</CardTitle>
-                <CardDescription>
-                  {t('people.talentFoundationDescription')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='flex flex-wrap gap-4'>
-                {['dimensions', 'models', 'profiles'].map((kind) => (
-                  <Link
-                    key={kind}
-                    className='rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted'
-                    to={`/human-resources/${kind}`}
-                  >
-                    {t(`people.${kind}`)}
-                  </Link>
-                ))}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>{t('people.strategicPlanning')}</CardTitle>
-                <CardDescription>
-                  {t('people.strategicPlanningDescription')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='flex flex-wrap gap-4'>
-                {['developmentPlans', 'workforcePlans'].map((kind) => (
-                  <Link
-                    key={kind}
-                    className='rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted'
-                    to={`/human-resources/${kind}`}
-                  >
-                    {t(`people.${kind}`)}
-                  </Link>
-                ))}
-              </CardContent>
-            </Card>
+              {co?.canEdit ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={() => setEdit({ co, data })}
+                >
+                  {tr('manage')}
+                </Button>
+              ) : co?.frozen ? (
+                <span className='text-xs text-muted-foreground'>
+                  {tr('locked')}
+                </span>
+              ) : (
+                !co && <Notice>{tr('configure')}</Notice>
+              )}
+            </div>
           </div>
+          {first && selected ? (
+            <>
+              <DashboardMetricGrid>
+                {heads.map((m) => (
+                  <DashboardMetric
+                    key={metricKey(m)}
+                    label={title(m)}
+                    value={num(evaluate(m, facts), m.digits)}
+                    unit={m.unit}
+                    hint={
+                      co && m.target != null
+                        ? tr('target') + ' ' + fmt(m.target, m)
+                        : undefined
+                    }
+                  />
+                ))}
+              </DashboardMetricGrid>
+              <Nav
+                keys={sections}
+                value={active}
+                set={(v) => change('view', v)}
+              />
+              {active === 'overview' && (
+                <>
+                  {co ? (
+                    <Box title={tr('jobList')} hint={tr('jobHelp')}>
+                      <Grid
+                        heads={[
+                          'job',
+                          'category',
+                          'budget',
+                          'staff',
+                          'vacant',
+                          'excess',
+                          'now',
+                        ].map(tr)}
+                        nums={[2, 3, 4, 5, 6]}
+                        keys={[3, 4]}
+                        rows={co.summary.jobs.map((j) => [
+                          j.name,
+                          j.category || '—',
+                          j.budget,
+                          j.staff,
+                          j.budget == null
+                            ? null
+                            : Math.max(0, j.budget - j.staff),
+                          j.budget == null
+                            ? null
+                            : Math.max(0, j.staff - j.budget),
+                          j.critical ? j.ready : '—',
+                        ])}
+                        limit={6}
+                      />
+                    </Box>
+                  ) : (
+                    <Box title={tr('compare')} hint={tr('locations')}>
+                      <Grid
+                        heads={[tr('project'), ...columns.map(title)]}
+                        nums={columns.map((_, i) => i + 1)}
+                        keys={columns.flatMap((m, i) =>
+                          m.headline ? [i + 1] : [],
+                        )}
+                        rows={cs.map((c) => [
+                          <Button
+                            key={c.id}
+                            variant='link'
+                            className='h-auto p-0'
+                            onClick={() => choose(c.id)}
+                          >
+                            {c.name}
+                          </Button>,
+                          ...columns.map((m) =>
+                            sameMetric(c, m)
+                              ? fmt(evaluate(m, c.summary.facts), m)
+                              : '—',
+                          ),
+                        ])}
+                      />
+                    </Box>
+                  )}
+                  <Trend {...trend} />
+                  <Attention companies={cs} end={end} choose={choose} />
+                </>
+              )}
+              {active === 'analytics' && <Productivity cs={cs} {...trend} />}
+              {active === 'staffing' && <Structure cs={cs} end={end} />}
+              {active === 'grid' && (
+                <Matrix
+                  key={subject + data.month}
+                  cs={cs}
+                  dimensions={data.dimensions}
+                />
+              )}
+              {active === 'bench' && <Bench cs={cs} />}
+              {active === 'skills' && (
+                <Skills cs={cs} dimensions={data.dimensions} />
+              )}
+            </>
+          ) : (
+            <Box title={tr('overview')}>
+              <Notice>{tr('free')}</Notice>
+            </Box>
+          )}
+          <Box title={tr('ref')}>
+            <div className='flex flex-wrap gap-2'>
+              {[
+                'dimensions',
+                'models',
+                'profiles',
+                'evaluations',
+                'developmentPlans',
+                'workforcePlans',
+              ].map((k) => (
+                <Shortcut key={k} kind={k} />
+              ))}
+            </div>
+          </Box>
         </>
       )}
     </PageContainer>

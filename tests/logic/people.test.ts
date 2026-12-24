@@ -32,6 +32,7 @@ test('protects people routes before validation and separates personnel from tale
   request,
 }) => {
   expect((await request('/people/employees')).status).toBe(401);
+  expect((await request('/people/insights')).status).toBe(401);
   const users = testApp.application.container.resolve(
     userAdministrationServiceToken,
   );
@@ -51,6 +52,7 @@ test('protects people routes before validation and separates personnel from tale
   });
   expect((await client.fetch('/people/employees')).status).toBe(200);
   expect((await client.fetch('/people/profiles')).status).toBe(403);
+  expect((await client.fetch('/people/insights')).status).toBe(403);
   expect(
     (
       await client.fetch('/people/employees', {
@@ -260,6 +262,29 @@ test('creates employees, applies entry atomically and keeps evaluation standards
   const overview = await (await admin.fetch('/people/overview')).json();
   expect(overview.data.counts.activePeople).toBe(1);
   expect(overview.data.counts.evaluations).toBe(1);
+  const getBoard=async()=>{
+    const res=await admin.fetch('/people/insights');
+    const value=await res.json();
+    expect(res.status,JSON.stringify(value.errors)).toBe(200);
+    return value.data.companies.find((c:{id:string})=>c.id===subject.id);
+  };
+  const before=await getBoard();
+  expect(before.summary.facts.staff).toBe(1);
+  expect(before.summary.facts.reviewed).toBe(1);
+  expect(before.summary.facts.budget).toBeNull();
+  const input={subjectId:subject.id,month:businessDate().slice(0,7),version:0,baseVersion:'',layout:{...before.layout,jobs:[{id:position.id,category:'Production',budget:4,critical:true,management:false,owner:'Supervisor',deadline:null,certificate:''}]},reason:'Monthly capacity check',freeze:false};
+  const put=(body:unknown)=>send('/people/insights',body,'PUT');
+  expect((await put({...input,subjectId:randomUUID()})).status).toBe(403);
+  expect((await put({...input,layout:{...input.layout,axes:[{id:dimension.id,axis:'potential',weight:0,target:3}]}})).status).toBe(400);
+  const saved=await put(input);
+  expect(saved.status,await saved.text()).toBe(200);
+  expect((await put(input)).status).toBe(409);
+  const next=await getBoard();
+  expect(next.summary.facts.vacant).toBe(3);
+  const archive={...input,version:1,baseVersion:next.baseVersion,freeze:true};
+  expect((await put(archive)).status).toBe(200);
+  expect((await getBoard()).frozen).toBe(true);
+  expect((await put(archive)).status).toBe(409);
   await create('/people/evaluations', {
     code: 'EV-DRAFT',
     name: 'Unconfirmed draft',

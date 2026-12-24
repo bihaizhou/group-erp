@@ -7,6 +7,7 @@ import { requisitions } from './requisitions-zh.js';
 import { purchaseReferences } from './purchase-reference-zh.js';
 import { materials } from './materials-zh.js';
 import { procurement } from './procurement-zh.js';
+import { talent } from './talent-zh.js';
 import { people } from './people-zh.js';
 import { hse } from './hse-zh.js';
 import { production } from './production-zh.js';
@@ -326,6 +327,7 @@ const zhCN: AppResource = {
   procurement,
   requisitions,
   people,
+  talent,
   hse,
   production,
   assets,

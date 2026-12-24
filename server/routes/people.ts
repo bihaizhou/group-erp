@@ -55,6 +55,10 @@ import {
 } from '../providers/people-model.js';
 import type { PeoplePolicies } from '../providers/people-service.js';
 
+import {insights,saveTalent} from '../providers/talent-board.js';
+import {talentAccess} from '../providers/talent-facts.js';
+import {month,saveInsights} from '../../shared/talent.js';
+
 const idParam = z.object({ id: z.string().uuid() });
 const version = z.number().int().positive();
 const reason = z.string().trim().min(1).max(1000);
@@ -250,6 +254,24 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
         });
       },
     );
+    const talentScope=async(ctx:AuthorizationContext,userId:string)=>{
+      if(!await ctx.can({resource:{type:'page',id:'people-overview'},action:'access'}))throw new PeopleError('PEOPLE_FORBIDDEN');
+      const read=await authorize(ctx,'profiles','read');
+      const edit=await optionalAuthorize(ctx,'profiles','update');
+      const access=await talentAccess(database,ctx,userId,app.config.get<string>('people.timeZone')??'Asia/Shanghai');
+      return {read,edit,access}
+    };
+    router.get('/people/insights',describeRoute({tags:['People'],operationId:'peopleInsights',summary:'Scoped talent, staffing, development and workforce trends',responses:{'200':dataResponse(output),...responses}}),
+    apiValidator('query',z.object({month:month.optional()})),async c=>{
+      const scope=await talentScope(c.get('authz'),actor(c).id);
+      const today=service.businessDate();
+      return c.json({data:await insights(database,scope,scope.access,today,c.req.valid('query').month??today.slice(0,7))});
+    });
+    router.put('/people/insights',describeRoute({tags:['People'],operationId:'peopleInsightsSave',summary:'Versioned project staffing, succession and talent configuration',responses:{'200':dataResponse(output),...responses}}),
+    apiValidator('json',saveInsights),async c=>{
+      const who=actor(c),scope=await talentScope(c.get('authz'),who.id);
+      return c.json({data:await saveTalent(database,scope,who,service.businessDate(),c.req.valid('json'))});
+    });
     router.get(
       '/people/overview',
       describeRoute({
