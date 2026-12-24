@@ -1,3 +1,6 @@
 patches/*.patch text eol=lf
 /config.example.yml text eol=lf
 /database/main/permissions/page-catalog.ts text eol=lf
+# Source checksums must be identical in Windows and Linux release worktrees.
+/database/main/migrations/*.ts text eol=lf
+/database/main/seeds/*.ts text eol=lf
