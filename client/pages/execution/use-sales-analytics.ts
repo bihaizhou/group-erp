@@ -31,6 +31,15 @@ export interface SalesProject extends ProjectMetrics {
 }
 
 interface SalesAnalyticsResponse {
+  boardItems?: import('../operations/product-model.js').Item[];
+  boardLinks?: Record<string, string>;
+  boards?: Record<
+    string,
+    {
+      version: number;
+      layout: import('../operations/product-model.js').Layout | null;
+    }
+  >;
   projectCards: SalesProject[];
   months: number;
   scope: 'company' | 'group';
@@ -125,18 +134,20 @@ export function useSalesAnalytics(
   skuId = '',
   customerId = '',
   cardsOnly = false,
+  boardDate?: string,
 ) {
   const api = useApiClient();
   const { identity, ready } = useReadIdentity();
   return useQuery<{ data: SalesAnalyticsResponse }>({
     // Only the project directory is common across companies. The detail
     // panel must never display the previous company's data during a switch.
-    placeholderData: cardsOnly
-      ? (previous, query) =>
-          query && hashKey([query.queryKey.at(-1)]) === hashKey([identity])
-            ? previous
-            : undefined
-      : undefined,
+    placeholderData:
+      cardsOnly && !boardDate
+        ? (previous, query) =>
+            query && hashKey([query.queryKey.at(-1)]) === hashKey([identity])
+              ? previous
+              : undefined
+        : undefined,
     retry: false,
     staleTime: 60_000,
     enabled: ready && enabled && (cardsOnly || Boolean(subjectId)),
@@ -150,12 +161,14 @@ export function useSalesAnalytics(
       metricMode,
       skuId,
       customerId,
+      ...(boardDate ? [boardDate] : []),
       identity,
     ],
     queryFn: ({ signal }) =>
       api.request<{ data: SalesAnalyticsResponse }>({
         path: 'sales/analytics',
         query: {
+          ...(boardDate ? { boardDate } : {}),
           ...(subjectId ? { subjectId } : {}),
           scope: groupMode ? 'group' : 'company',
           months,

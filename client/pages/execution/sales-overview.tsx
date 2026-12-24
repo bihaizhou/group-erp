@@ -20,6 +20,8 @@ import {
 import { TableCell, TableRow } from '#components/ui/table';
 import { SalesOverviewCharts } from '#components/module-charts';
 import { useCurrentCompany } from '../../company/use-company-scope.js';
+import { ProductBoard } from '../operations/product-board.js';
+import { businessDate } from '#hooks/business-date';
 import { SalesProjectCards } from './sales-project-cards.js';
 import { SalesAnalyticsPanel } from './sales-analytics-panel.js';
 
@@ -94,6 +96,7 @@ export default function SalesOverviewPage() {
         description={t('dashboard.sales.description')}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
+      {orders.can && <ProductBoard key={subjectId} salesOnly subjectId={subjectId} date={businessDate()}/>}
       {orders.can && <SalesProjectCards subjectId={subjectId} />}
       <h2
         id='sales-company-detail'

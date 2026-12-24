@@ -38,6 +38,7 @@ import {
 } from '../providers/field-access.js';
 import { businessDate } from '../providers/business-date.js';
 import { randomUUID } from 'node:crypto';
+import { boardLayouts, catalog as boardCatalog } from '../providers/product-board.js';
 import { loadProjectInputs, salesProjectCards } from '../providers/sales-project-cards.js';
 import { symbols, futuresQuotes } from '../providers/sales-futures.js';
 import {
@@ -351,6 +352,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         z.object({
           subjectId: z.string().uuid().optional(),
           scope: z.enum(['company', 'group']).optional(),
+          boardDate: z.iso.date().optional(),
           months: z.coerce.number().int().min(3).max(24).default(6),
           skuId: z.string().uuid().optional(),
           customerId: z.string().uuid().optional(),
@@ -449,7 +451,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           effectiveScope === 'company' ? requestedSubjectId : null;
 
         // Build current & previous month buckets in business timezone (Asia/Shanghai)
-        const todayBiz = businessDate(timeZone);
+        const todayBiz = query.boardDate ?? businessDate(timeZone);
         const [todayYear, todayMonth] = todayBiz.split('-').map(Number);
         const buildMonths = (endOffsetBack: number, count: number): string[] => {
           const out: string[] = [];
@@ -496,6 +498,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           const status = textOf(o.status);
           if (status === 'cancelled' || status === 'draft') continue;
           const occurredOn = textOf(o.occurredOn).slice(0, 10);
+          if (query.boardDate && occurredOn > todayBiz) continue;
           const month = occurredOn.slice(0, 7);
           if (!month || month < earliestMonth) continue;
           const oid = textOf(o.id);
@@ -1041,10 +1044,47 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
             productionIds = projectIds.filter(id=>superAdmin||prodAll||opsReadAll||id===ownCompany);
           }
         }
-        const inputs = await loadProjectInputs(conn,priceMasked?[]:projectIds,productionIds,monthKeys[0]+'-01',todayBiz);
+        const boards =
+          query.boardDate && !priceMasked
+            ? await boardLayouts(conn, projectIds)
+            : null;
+        const boardItems = boards
+          ? await boardCatalog(conn, [
+              ...new Set(
+                [...boards.values()].flatMap(
+                  (board) =>
+                    board.layout?.products
+                      .filter((p) => p.visible)
+                      .map((p) => p.id) ?? [],
+                ),
+              ),
+            ])
+          : [];
+        const inputs = await loadProjectInputs(
+          conn,
+          priceMasked ? [] : projectIds,
+          query.boardDate ? [] : productionIds,
+          monthKeys[0] + '-01',
+          todayBiz,
+        );
         return c.json({
           data: {
-            projectCards: showCards ? salesProjectCards(projects,monthKeys,normLines,priceMasked,inputs) : [],
+            ...(boards
+              ? {
+                  boards: Object.fromEntries(boards),
+                  boardItems,
+                  boardLinks: Object.fromEntries(inputs.links),
+                }
+              : {}),
+            projectCards: showCards
+              ? salesProjectCards(
+                  projects,
+                  monthKeys,
+                  normLines,
+                  priceMasked,
+                  inputs,
+                )
+              : [],
             months: query.months,
             scope: effectiveScope,
             subjectId: effectiveSubjectId,
@@ -1079,9 +1119,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                   ? null
                   : round2(prevAvgPrice),
               priceChangePct:
-                priceMasked ||
-                currAvgPrice === null ||
-                prevAvgPrice === null
+                priceMasked || currAvgPrice === null || prevAvgPrice === null
                   ? null
                   : pctDelta(currAvgPrice, prevAvgPrice),
               minUnitPrice:
@@ -1103,7 +1141,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                 groupAvgPrice === null ||
                 groupAvgPrice <= 0
                   ? null
-                  : round1(((currAvgPrice - groupAvgPrice) / groupAvgPrice) * 100),
+                  : round1(
+                      ((currAvgPrice - groupAvgPrice) / groupAvgPrice) * 100,
+                    ),
               unitName: dominantUnit,
             },
             monthlyTrend,

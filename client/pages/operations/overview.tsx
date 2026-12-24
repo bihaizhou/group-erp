@@ -3,6 +3,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ProductBoard } from './product-board.js';
 import { SalesProjectCards } from '../execution/sales-project-cards.js';
 import { Link, useSearchParams } from 'react-router';
 import {
@@ -1617,9 +1618,11 @@ export default function OperationsOverviewPage() {
   const queryClient = useQueryClient();
   const refresh = () => {
     void overview.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['product-board'] });
+    void queryClient.invalidateQueries({ queryKey: ['moduleDashboard', 'sales'] });
     void queryClient.invalidateQueries({ queryKey: ['slag-trends'] });
     if (view === 'companies') void companies.refetch();
-    if (view === 'sales') void queryClient.invalidateQueries({queryKey:['moduleDashboard','sales']});
+
   };
   const selectCompany = (id: string) => {
     setParams(
@@ -1742,7 +1745,10 @@ export default function OperationsOverviewPage() {
           {overview.isPending ? (
             <SummarySkeleton />
           ) : overview.data ? (
-            <SummaryView data={overview.data.data} showField={showField} />
+            <>
+              <ProductBoard key={subjectId} subjectId={subjectId} date={date}/>
+              <SummaryView data={overview.data.data} showField={showField} />
+            </>
           ) : null}
         </TabsContent>
 

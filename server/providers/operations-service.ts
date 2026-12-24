@@ -234,6 +234,35 @@ export class OperationsService {
     return company;
   }
 
+  async boardCompanies(
+    principal: OperationsPrincipal,
+    scope: OperationsScope,
+    target?: string,
+  ) {
+    const company = await this.resolveSubject(
+      principal,
+      target,
+      scope,
+      !!target,
+    );
+    const subjects = await this.database.repository('orgSubjects').findMany({
+      filter: {
+        type: 'company',
+        status: 'active',
+        ...(company ? { id: company } : {}),
+      },
+      sort: (s) => [s.field('sortOrder').asc(), s.field('code').asc()],
+      limit: 1000,
+    });
+    if (target && (!scope.manage || !subjects.some((r) => r.id === target)))
+      throw new OperationsError('OPERATIONS_FORBIDDEN');
+    return subjects.map((r) => ({
+      id: text(r.id),
+      name: text(r.name),
+      code: text(r.code),
+    }));
+  }
+
   async companies(
     principal: OperationsPrincipal,
     query: OperationsCompanyQuery,
@@ -831,7 +860,9 @@ export class OperationsService {
     const limit = addDays(today, 90);
     const expiringCertificates = certificates.filter((row) => {
       const expiry = day(row.expiresAt);
-      return text(row.status) === 'active' && Boolean(expiry) && expiry <= limit;
+      return (
+        text(row.status) === 'active' && Boolean(expiry) && expiry <= limit
+      );
     });
     const orderOpenMap = (lines: Record<string, unknown>[]) => {
       const byOrder = new Map<string, { total: number; open: number }>();

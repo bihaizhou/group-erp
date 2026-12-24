@@ -10,8 +10,10 @@ export async function loadProjectInputs(
   productionIds: string[],
   from: string,
   to: string,
+  day?: string,
 ) {
   const production: Production = new Map();
+  const daily = new Map<string, Map<string, number>>();
   const links = new Map<string, string>();
   for (let i = 0; i < projectIds.length; i += 80) {
     const ids = projectIds.slice(i, i + 80);
@@ -49,7 +51,7 @@ export async function loadProjectInputs(
       if (!reports.length) break;
       const byId = new Map<
         string,
-        { subjectId: string; month: ProductionMonth }
+        { subjectId: string; month: ProductionMonth; onDay: boolean }
       >();
       for (const r of reports) {
         const subjectId = text(r.subjectId);
@@ -63,7 +65,11 @@ export async function loadProjectInputs(
         month.tons += Number(r.processedQuantity) || 0;
         months.set(key, month);
         production.set(subjectId, months);
-        byId.set(text(r.id), { subjectId, month });
+        byId.set(text(r.id), {
+          subjectId,
+          month,
+          onDay: !!day && text(r.reportDate).slice(0, 10) === day,
+        });
       }
       for (let skip = 0; ; skip += 500) {
         const mats = await conn.repository('prdShiftReportMaterials').findMany({
@@ -82,6 +88,11 @@ export async function loadProjectInputs(
           )
             continue;
           const id = text(row.skuId);
+          if (r.onDay) {
+            const totals = daily.get(r.subjectId) ?? new Map<string, number>();
+            totals.set(id, (totals.get(id) ?? 0) + (Number(row.quantity) || 0));
+            daily.set(r.subjectId, totals);
+          }
           r.month.output.set(
             id,
             (r.month.output.get(id) ?? 0) + (Number(row.quantity) || 0),
@@ -92,7 +103,7 @@ export async function loadProjectInputs(
       if (reports.length < 80) break;
     }
   }
-  return { links, production };
+  return { links, production, daily };
 }
 
 interface SalesLine {

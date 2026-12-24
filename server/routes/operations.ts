@@ -15,6 +15,7 @@ import {
   apiValidator,
   dataResponse,
   defineApiRoutes,
+  executeIdempotentMutation,
   describeRoute,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -39,12 +40,15 @@ import {
 } from '../providers/operations-service.js';
 import {
   assertFieldsWritable,
+  accessFor,
   redactRecord,
   redactRows,
   type FieldPolicyView,
 } from '../providers/field-access.js';
 import { resourceFieldNames } from '../providers/field-catalog.js';
 import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
+
+import { catalog, productBoard, saveBoardInput, saveBoard } from '../providers/product-board.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 /** Field-policy resources covering the operations catalog fields. */
@@ -157,6 +161,8 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
     const authz = app.container.resolve(authorizationToken);
     const router = new Hono<Env>();
     for (const path of [
+      '/product-board',
+      '/product-board/catalog',
       '/overview',
       '/company-overview',
       '/companies',
@@ -280,6 +286,134 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         return apiErrorHandler(toApiError(error), c);
       return apiErrorHandler(error, c);
     });
+
+    const boardAccess = async (c: Context<Env>) => {
+      const user = actor(c);
+      const ctx = c.get('authz');
+      const [scope, ops, report, shift, stock, orders, canSell, canView] =
+        await Promise.all([
+          scoped(c),
+          pageFieldPoliciesFor(db, user, 'operations-overview'),
+          pageFieldPoliciesFor(db, user, 'production-report'),
+          pageFieldPoliciesFor(db, user, 'production-shift-reports'),
+          pageFieldPoliciesFor(db, user, 'warehouse-inventory'),
+          pageFieldPoliciesFor(db, user, 'sales-orders'),
+          ctx.can({
+            resource: { type: 'page', id: 'sales-overview' },
+            action: 'access',
+          }),
+          ctx.can({
+            resource: { type: 'page', id: 'operations-overview' },
+            action: 'access',
+          }),
+        ]);
+      if (!canView) throw new OperationsError('OPERATIONS_FORBIDDEN');
+      const visible = (fields: string[]) =>
+        fields.every(
+          (k) => accessFor(ops, 'operations.overview', k) !== 'hidden',
+        );
+      return {
+        scope,
+        access: {
+          manage: !!scope.manage,
+          production:
+            !!scope.sources?.production &&
+            visible(['metal', 'sand', 'metalRate', 'processed']) &&
+            accessFor(report, 'production.report.material', 'quantity') !==
+              'hidden' &&
+            accessFor(shift, 'production.shiftReport', 'processedQuantity') !==
+              'hidden',
+          stock:
+            !!scope.sources?.warehouse &&
+            visible(['stockMetal', 'stockSand']) &&
+            accessFor(stock, 'warehouse.inventory.balance', 'quantity') !==
+              'hidden',
+          sales:
+            canSell &&
+            visible(['salesOpen']) &&
+            (await ctx.can({
+              resource: { type: 'composite', id: 'sales.orders' },
+              action: 'read',
+            })) &&
+            accessFor(orders, 'execution.document.line', 'unitPrice') !==
+              'hidden' &&
+            accessFor(orders, 'execution.document', 'totalAmount') !== 'hidden',
+        },
+      };
+    };
+    router.get(
+      '/product-board',
+      allowed,
+      describe('operationsProducts', 'Read product performance by project'),
+      apiValidator(
+        'query',
+        z.object({
+          date: z.iso.date(),
+          months: z.coerce.number().int().min(1).max(12).default(1),
+        }),
+      ),
+      async (c) => {
+        const { scope, access } = await boardAccess(c);
+        const companies =
+          access.production || access.sales || access.stock || access.manage
+            ? await service.boardCompanies(actor(c), scope)
+            : [];
+        const { date, months } = c.req.valid('query');
+        return c.json({
+          data: await productBoard(
+            db.connection(),
+            companies,
+            date,
+            months,
+            access,
+          ),
+        });
+      },
+    );
+    router.get(
+      '/product-board/catalog',
+      allowed,
+      canManage,
+      describe('operationsProductsCatalog', 'Choose active material SKUs'),
+      apiValidator('query', z.object({ subjectId: z.string().uuid() })),
+      async (c) => {
+        const { scope } = await boardAccess(c);
+        await service.boardCompanies(
+          actor(c),
+          scope,
+          c.req.valid('query').subjectId,
+        );
+        return c.json({ data: { items: await catalog(db.connection()) } });
+      },
+    );
+    router.put(
+      '/product-board',
+      allowed,
+      canManage,
+      describe('operationsProductsSave', 'Save the project product board'),
+      apiValidator('header', z.object({ 'idempotency-key': z.string() })),
+      apiValidator('json', saveBoardInput),
+      async (c) => {
+        const input = c.req.valid('json');
+        const principal = actor(c);
+        const authorize = async () => {
+          const { scope } = await boardAccess(c);
+          await service.boardCompanies(principal, scope, input.subjectId);
+        };
+        const result = await executeIdempotentMutation({
+          connection: db.connection(),
+          key: c.req.valid('header')['idempotency-key'],
+          principal: principal.id,
+          operation: 'operations/product-board/' + input.subjectId,
+          input,
+          authorize,
+          authorizeReplay: authorize,
+          execute: (tx) => saveBoard(tx, principal.id, input),
+        });
+        c.header('Idempotency-Replayed', String(result.replayed));
+        return c.json({ data: result.data });
+      },
+    );
 
     router.get(
       '/options',
