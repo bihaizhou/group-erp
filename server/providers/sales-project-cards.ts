@@ -242,6 +242,7 @@ export function salesProjectCards(
               price: price === null ? null : Number(price.toFixed(2)),
               amount: p?.qty ? Number(p.amount.toFixed(2)) : null,
               qty: p ? Number(p.sold.toFixed(4)) : null,
+              pricedQty: p?.qty ?? null,
               avg: group?.qty
                 ? Number((group.amount / group.qty).toFixed(2))
                 : null,

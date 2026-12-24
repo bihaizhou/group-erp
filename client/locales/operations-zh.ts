@@ -1,5 +1,11 @@
 export const operations = {
+  allProjects: '全部项目公司',
+  rawTrend: '班报趋势 · 进厂量、处理量与综合回收率',
   board: {
+    participants: '项目数',
+    overall: '按产品汇总各项目共同显示的指标，单价和产率按业务量加权。',
+    configureOne: '选择一家项目公司后可配置看板。',
+    noShared: '项目之间没有同口径的可见指标，请切换到按公司查看。',
     title: '产品经营明细',
     settings: '配置看板',
     description:
@@ -125,6 +131,8 @@ export const operations = {
   procurementReceived: '今日已过账到货 {{count}} 张',
   peopleActive: '在岗人数',
   peopleProduction: '其中生产岗位 {{count}} 人',
+  pendingIssues: '待办运营问题',
+  lateIssues: '其中已逾期',
   issueOpen: '未闭问题',
   issueOverdue: '其中逾期 {{count}} 项',
   maintenanceOpen: '维修中工单',
@@ -264,7 +272,7 @@ export const operations = {
   maskedDescription: '当前角色未获相应模块数据的查看权限，相关指标已隐藏。',
   maskedHint: '无权限查看',
   companiesDescription:
-    '按当日口径卡片式呈现各公司已授权模块的运营状态；点击任意公司卡片即可进入该公司汇总看板。',
+    '各公司按已配置的产品和指标展示。点击“进入公司汇总”查看趋势和配置。',
   noCompaniesDescription: '公司产生运营数据后，这里会显示各公司运营卡片。',
   companyDetail: '查看 {{name}} 的运营汇总',
   enterCompanySummary: '进入公司汇总',

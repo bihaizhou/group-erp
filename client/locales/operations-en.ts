@@ -1,5 +1,13 @@
 export const operations = {
+  allProjects: 'All projects',
+  rawTrend: 'Shift report trends · Intake, throughput and overall recovery',
   board: {
+    participants: 'Projects',
+    overall:
+      'Shared metrics by product. Prices and yields use volume weighting.',
+    configureOne: 'Choose one project to configure its board.',
+    noShared:
+      'No shared metrics. Switch to the company cards to view separate definitions.',
     title: 'Product performance',
     settings: 'Configure board',
     description:
@@ -129,6 +137,8 @@ export const operations = {
   procurementReceived: '{{count}} receipt(s) posted today',
   peopleActive: 'Active headcount',
   peopleProduction: '{{count}} in production roles',
+  pendingIssues: 'Open operations issues',
+  lateIssues: 'Of which overdue',
   issueOpen: 'Open issues',
   issueOverdue: '{{count}} overdue',
   maintenanceOpen: 'Open work orders',
@@ -275,7 +285,7 @@ export const operations = {
     'Your role cannot view the corresponding module data; metrics are hidden.',
   maskedHint: 'No permission',
   companiesDescription:
-    'Card view of authorized operations metrics across companies; click any company card to open its summary.',
+    'Products and metrics follow each company’s settings. Open a company to view trends and settings.',
   noCompaniesDescription:
     'Companies appear here once they have operations data.',
   companyDetail: 'Open operations summary for {{name}}',

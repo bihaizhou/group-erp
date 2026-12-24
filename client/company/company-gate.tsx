@@ -96,15 +96,21 @@ export function CompanyGate({
     exhaustive &&
     !companies.some((item) => item.id === subjectId);
 
+  // The overview can aggregate the exact project list returned by its own
+  // endpoint. An absent subjectId means all authorized projects on this route.
+  const portfolio = endpoint === 'operations/projects';
+  const showAll = portfolio && companies.length > 1 && !subjectId;
+
   // The account's home company is a default, never an authorisation: only use
   // it when the module's own list contains it. Wait for it before choosing the
   // first company, so a signed-in employee does not briefly land elsewhere.
-  const needsDefault = !subjectId || invalid;
+  const needsDefault = !showAll && (!subjectId || invalid);
   const account = useAccountCompanyId(needsDefault);
 
   useDefaultCompany({
     subjectId,
-    ready: Boolean(query.data) && !(needsDefault && account.isPending),
+    ready:
+      !showAll && Boolean(query.data) && !(needsDefault && account.isPending),
     companies,
     preferredId: account.companyId,
     exhaustive,
@@ -169,7 +175,11 @@ export function CompanyGate({
     );
   }
 
-  if (!subjectId || invalid || (needsDefault && account.isPending)) {
+  if (
+    (!subjectId && !showAll) ||
+    invalid ||
+    (needsDefault && account.isPending)
+  ) {
     return (
       <div className='px-6 py-8'>
         <CompanyEmpty type='loading' />
@@ -182,6 +192,7 @@ export function CompanyGate({
     <CompanyScopeContext.Provider
       value={{
         id: subjectId,
+        ...(portfolio ? { projects: companies } : {}),
         code: current?.code,
         name: current?.name,
       }}

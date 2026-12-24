@@ -18,7 +18,8 @@ export const operationsRoutes: AppClientRouteDefinition[] = [
     children: [
       {
         name: 'operations-overview',
-        companyScope: 'operations/companies',
+        companyScope: 'operations/projects',
+        lockCompany: true,
         path: '/functions/operations/overview',
         auth: 'required',
         authz: {

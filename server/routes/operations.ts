@@ -48,7 +48,12 @@ import {
 import { resourceFieldNames } from '../providers/field-catalog.js';
 import { pageFieldPoliciesFor } from '../providers/page-field-visibility.js';
 
-import { catalog, productBoard, saveBoardInput, saveBoard } from '../providers/product-board.js';
+import {
+  catalog,
+  productBoard,
+  saveBoardInput,
+  saveBoard,
+} from '../providers/product-board.js';
 
 type Env = AuthEnv & AuthorizationEnv;
 /** Field-policy resources covering the operations catalog fields. */
@@ -148,7 +153,9 @@ export function compositeSourceGranted(
   const policies = Object.values(database);
   if (policies.length === 0) return false;
   if (allowCompanyScoped) {
-    return policies.every((policy) => policy.read !== false && policy.read != null);
+    return policies.every(
+      (policy) => policy.read !== false && policy.read != null,
+    );
   }
   return policies.every((policy) => unrestrictedReadPolicy(policy.read));
 }
@@ -166,6 +173,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       '/overview',
       '/company-overview',
       '/companies',
+      '/projects',
       '/options',
       '/issues',
       '/issues/:id',
@@ -424,6 +432,22 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
     );
 
     router.get(
+      '/projects',
+      allowed,
+      describe(
+        'operationsProjects',
+        'List the authorized operating projects for the overview',
+      ),
+      async (c) => {
+        const projects = await service.boardCompanies(
+          actor(c),
+          await scoped(c),
+        );
+        return c.json({ data: projects, meta: { total: projects.length } });
+      },
+    );
+
+    router.get(
       '/companies',
       allowed,
       describe('operationsCompanies', 'List companies in the operations scope'),
@@ -481,7 +505,11 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       apiValidator('query', operationsIssueQuery),
       async (c) => {
         const principal = actor(c);
-        const policies = await pageFieldPoliciesFor(db, principal, 'operations-issues');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'operations-issues',
+        );
         const result = await service.listIssues(
           principal,
           c.req.valid('query'),
@@ -503,7 +531,11 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       apiValidator('query', operationsTargetQuery),
       async (c) => {
         const principal = actor(c);
-        const policies = await pageFieldPoliciesFor(db, principal, 'operations-targets');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'operations-targets',
+        );
         const result = await service.listTargets(
           principal,
           c.req.valid('query'),
@@ -526,7 +558,11 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const principal = actor(c);
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal, 'operations-targets');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'operations-targets',
+        );
         if (policies.length) {
           // Targets are an upsert: diff an existing row so an unchanged
           // read-only value can still be resubmitted, but treat a new row as
@@ -559,7 +595,11 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const principal = actor(c);
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal, 'operations-issues');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'operations-issues',
+        );
         await rejectHiddenWrites(policies, ISSUE_RESOURCE, input);
         const created = await service.createIssue(
           principal,
@@ -583,7 +623,11 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         const principal = actor(c);
         const id = c.req.valid('param').id;
         const input = c.req.valid('json');
-        const policies = await pageFieldPoliciesFor(db, principal, 'operations-issues');
+        const policies = await pageFieldPoliciesFor(
+          db,
+          principal,
+          'operations-issues',
+        );
         if (policies.length) {
           const raw = await requestBody(c);
           const previous = (await db

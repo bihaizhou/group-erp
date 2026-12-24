@@ -2,23 +2,26 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ProductBoard } from './product-board.js';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCurrentCompany } from '../../company/use-company-scope.js';
+import { useReadIdentity } from '#hooks/use-read-identity';
+import { nativeSelectClass } from '#components/native-controls';
+import { ProductBoard, ProjectProducts } from './product-board.js';
+import { useProductSnapshot } from './use-product-snapshot.js';
 import { SalesProjectCards } from '../execution/sales-project-cards.js';
 import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
-  Boxes,
+  ChartNoAxesCombined,
+  LayoutGrid,
+  PanelsTopLeft,
   Building2,
   ChevronRight,
   CircleAlert,
   CircleCheck,
   ClipboardList,
   FileBadge,
-  Gauge,
-  Gem,
   Info,
-  Mountain,
   RefreshCw,
   ShieldAlert,
   ShoppingCart,
@@ -32,14 +35,13 @@ import {
 import { cn } from 'cn';
 import { PageContainer } from '#components/page-container';
 import { businessDate } from '#hooks/business-date';
-import { PageHeader } from '#components/page-header';
+import {
+  DashboardBanner,
+  type BannerMetric,
+} from '#components/dashboard-banner';
 import { StatusBadge } from '#components/status-badge';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
-import {
-  DashboardMetric,
-  DashboardMetricGrid,
-  DashboardViewAll,
-} from '#components/module-dashboard/index';
+import { DashboardViewAll } from '#components/module-dashboard/index';
 import {
   Alert,
   AlertAction,
@@ -73,10 +75,7 @@ import {
   TableHeader,
   TableRow,
 } from '#components/ui/table';
-import {
-  CompanyComparisonChart,
-  OperationsTrendChart,
-} from './trend-charts.js';
+import { OperationsTrendChart } from './trend-charts.js';
 import type { OperationsCompanyOverview, OperationsOverview } from './model.js';
 
 const displayNumber = (
@@ -88,14 +87,6 @@ const displayNumber = (
   return Number.isFinite(numeric)
     ? numeric.toLocaleString(language)
     : String(value);
-};
-
-const displayRate = (
-  value: string | null | undefined,
-  language: string,
-): string => {
-  if (value === null || value === undefined || value === '') return '—';
-  return `${displayNumber(value, language)}%`;
 };
 
 const shiftDate = (base: string, days: number): string => {
@@ -121,8 +112,7 @@ function ErrorNotice({
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
-  const detail =
-    error instanceof Error && error.message ? error.message : null;
+  const detail = error instanceof Error && error.message ? error.message : null;
   return (
     <Alert variant='destructive'>
       <CircleAlert aria-hidden />
@@ -160,31 +150,6 @@ function EmptyPanel({
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
     </Empty>
-  );
-}
-
-function MetricSkeleton({
-  label,
-  icon: Icon,
-}: {
-  label: string;
-  icon: LucideIcon;
-}) {
-  return (
-    <Card className='h-full'>
-      <CardHeader>
-        <div className='flex items-start justify-between gap-3'>
-          <div className='min-w-0 flex-1 space-y-1.5'>
-            <CardDescription>{label}</CardDescription>
-            <Skeleton className='h-9 w-24' />
-            <Skeleton className='h-3 w-28' />
-          </div>
-          <span className='grid size-10 shrink-0 place-items-center rounded-lg bg-primary/8 text-primary'>
-            <Icon aria-hidden className='size-5' />
-          </span>
-        </div>
-      </CardHeader>
-    </Card>
   );
 }
 
@@ -266,26 +231,9 @@ function GroupSkeleton() {
   );
 }
 
-const metricSkeletons = [
-  { key: 'processed', icon: Boxes },
-  { key: 'metal', icon: Gem },
-  { key: 'sand', icon: Mountain },
-  { key: 'metalRate', icon: Gauge },
-] as const;
-
 function SummarySkeleton() {
-  const { t } = useTranslation();
   return (
     <div aria-busy='true' className='space-y-4'>
-      <DashboardMetricGrid>
-        {metricSkeletons.map(({ key, icon }) => (
-          <MetricSkeleton
-            key={key}
-            label={t(`operations.${key}`)}
-            icon={icon}
-          />
-        ))}
-      </DashboardMetricGrid>
       <div className='grid gap-4 lg:grid-cols-3'>
         <TableSkeleton
           className='min-h-80 lg:col-span-2'
@@ -541,21 +489,9 @@ function UnitOutputCard({
                     {t('operations.processed')}
                   </TableHead>
                 ) : null}
-                {showField('metal') ? (
-                  <TableHead scope='col' className='text-right'>
-                    {t('operations.metal')}
-                  </TableHead>
-                ) : null}
-                {showField('sand') ? (
-                  <TableHead scope='col' className='text-right'>
-                    {t('operations.sand')}
-                  </TableHead>
-                ) : null}
-                {showField('metalRate') ? (
-                  <TableHead scope='col' className='text-right'>
-                    {t('operations.metalRate')}
-                  </TableHead>
-                ) : null}
+                <TableHead className='text-right'>
+                  {t('operations.reports')}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -585,21 +521,9 @@ function UnitOutputCard({
                         </span>
                       </TableCell>
                     ) : null}
-                    {showField('metal') ? (
-                      <TableCell className='text-right tabular-nums'>
-                        {displayNumber(unit.metal, i18n.language)}
-                      </TableCell>
-                    ) : null}
-                    {showField('sand') ? (
-                      <TableCell className='text-right tabular-nums'>
-                        {displayNumber(unit.sand, i18n.language)}
-                      </TableCell>
-                    ) : null}
-                    {showField('metalRate') ? (
-                      <TableCell className='text-right tabular-nums'>
-                        {displayRate(unit.metalRate, i18n.language)}
-                      </TableCell>
-                    ) : null}
+                    <TableCell className='text-right tabular-nums'>
+                      {unit.reports}
+                    </TableCell>
                   </TableRow>
                 );
               })}
@@ -698,7 +622,6 @@ function SummaryView({
   const { t, i18n } = useTranslation();
   const language = i18n.language;
   const production = data.production;
-  const rate = production?.metalRate ?? null;
   const { can: canOpenWarehouse } = useCan({
     resource: { type: 'page', id: 'warehouse-overview' },
     action: 'access',
@@ -743,92 +666,6 @@ function SummaryView({
     resource: { type: 'page', id: 'hse-certificates' },
     action: 'access',
   });
-  const drillSuffix = data.subjectId
-    ? `?subjectId=${encodeURIComponent(data.subjectId)}`
-    : '';
-
-  const productionMetrics: ReactNode[] = [];
-  if (production !== null) {
-    if (showField('processed')) {
-      productionMetrics.push(
-        <DashboardMetric
-          key='processed'
-          label={t('operations.processed')}
-          value={
-            production.reports === 0
-              ? t('handoff.noReport')
-              : `${displayNumber(production.processed, language)} ${t('operations.unitTon')}`
-          }
-          hint={t('operations.reportsCount', {
-            count: production.reports.toLocaleString(language),
-          })}
-          icon={Boxes}
-          to={
-            canOpenShiftReports
-              ? `/functions/production/shift-reports${drillSuffix}`
-              : undefined
-          }
-        />,
-      );
-    }
-    if (showField('metal')) {
-      productionMetrics.push(
-        <DashboardMetric
-          key='metal'
-          label={t('operations.metal')}
-          value={
-            production.reports === 0
-              ? t('handoff.noReport')
-              : `${displayNumber(production.metal, language)} ${t('operations.unitTon')}`
-          }
-          icon={Gem}
-          to={
-            canOpenShiftReports
-              ? `/functions/production/shift-reports${drillSuffix}`
-              : undefined
-          }
-        />,
-      );
-    }
-    if (showField('sand')) {
-      productionMetrics.push(
-        <DashboardMetric
-          key='sand'
-          label={t('operations.sand')}
-          value={
-            production.reports === 0
-              ? t('handoff.noReport')
-              : `${displayNumber(production.sand, language)} ${t('operations.unitTon')}`
-          }
-          icon={Mountain}
-          to={
-            canOpenShiftReports
-              ? `/functions/production/shift-reports${drillSuffix}`
-              : undefined
-          }
-        />,
-      );
-    }
-    if (showField('metalRate')) {
-      productionMetrics.push(
-        <DashboardMetric
-          key='metalRate'
-          label={t('operations.metalRate')}
-          value={displayRate(rate, language)}
-          hint={
-            rate === null ? t('operations.rateEmpty') : t('operations.rateHint')
-          }
-          icon={Gauge}
-          to={
-            canOpenTargets
-              ? `/functions/operations/targets${drillSuffix}`
-              : undefined
-          }
-        />,
-      );
-    }
-  }
-
   const groupCards: ReactNode[] = [];
   if (data.warehouse !== null) {
     groupCards.push(
@@ -843,18 +680,6 @@ function SummaryView({
         icon={Warehouse}
         stats={[
           {
-            label: t('operations.stockMetal'),
-            value: data.warehouse.stockConfigured
-              ? displayNumber(data.warehouse.stockMetal, language)
-              : t('handoff.unset'),
-          },
-          {
-            label: t('operations.stockSand'),
-            value: data.warehouse.stockConfigured
-              ? displayNumber(data.warehouse.stockSand, language)
-              : t('handoff.unset'),
-          },
-          {
             label: t('operations.receiptDraft'),
             value: displayNumber(data.warehouse.receiptDraft, language),
           },
@@ -868,7 +693,10 @@ function SummaryView({
             ? [
                 {
                   label: t('operations.openWarehouse'),
-                  to: withSubject('/functions/warehouse/overview', data.subjectId),
+                  to: withSubject(
+                    '/functions/warehouse/overview',
+                    data.subjectId,
+                  ),
                 },
               ]
             : []
@@ -1015,14 +843,6 @@ function SummaryView({
 
   return (
     <div className='space-y-4'>
-      {productionMetrics.length > 0 ? (
-        <DashboardMetricGrid>{productionMetrics}</DashboardMetricGrid>
-      ) : null}
-
-      {production !== null ? (
-        <OperationsTrendChart subjectId={data.subjectId} />
-      ) : null}
-
       {production !== null ? (
         <div className='grid gap-4 lg:grid-cols-3'>
           <UnitOutputCard
@@ -1035,6 +855,17 @@ function SummaryView({
       ) : (
         riskCard
       )}
+      {production &&
+        ['processed', 'metal', 'metalRate', 'sand'].every(showField) && (
+          <details className='rounded-lg border bg-card p-3'>
+            <summary className='cursor-pointer text-sm font-medium'>
+              {t('operations.rawTrend')}
+            </summary>
+            <div className='mt-3'>
+              <OperationsTrendChart subjectId={data.subjectId} />
+            </div>
+          </details>
+        )}
 
       {groupCards.length > 0 ? (
         <div
@@ -1051,12 +882,27 @@ function SummaryView({
   );
 }
 
+function projectRows(
+  data: OperationsCompanyOverview | undefined,
+  subjectId: string,
+) {
+  return (data?.items ?? []).filter(
+    (item) =>
+      (!item.subjectType || item.subjectType === 'company') &&
+      (!subjectId || item.subjectId === subjectId),
+  );
+}
+
 function CompanyComparison({
+  date,
+  subjectId,
   data,
   loading,
   onSelect,
   showField,
 }: {
+  date: string;
+  subjectId: string;
   data: OperationsCompanyOverview | undefined;
   loading: boolean;
   onSelect: (subjectId: string) => void;
@@ -1064,12 +910,10 @@ function CompanyComparison({
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.language;
-  const items = data?.items ?? [];
-
+  const snapshot = useProductSnapshot(date);
+  const items = projectRows(data, subjectId);
   const partial = (isNull: (item: OperationsOverview) => boolean) =>
-    Boolean(
-      items.length > 1 && items.some(isNull) && !items.every(isNull),
-    );
+    Boolean(items.length > 1 && items.some(isNull) && !items.every(isNull));
   const totalsPartiallyMasked =
     partial((item) => item.production === null) ||
     partial((item) => item.warehouse === null) ||
@@ -1077,136 +921,21 @@ function CompanyComparison({
     partial((item) => item.procurement === null) ||
     partial((item) => item.people === null);
 
-  const totalProcessed = items.reduce(
-    (sum, item) => sum + (Number(item.production?.processed ?? 0) || 0),
-    0,
-  );
-  const totalMetal = items.reduce(
-    (sum, item) => sum + (Number(item.production?.metal ?? 0) || 0),
-    0,
-  );
-  const totalSand = items.reduce(
-    (sum, item) => sum + (Number(item.production?.sand ?? 0) || 0),
-    0,
-  );
-  const totalReports = items.reduce(
-    (sum, item) => sum + (item.production?.reports ?? 0),
-    0,
-  );
-  const groupMetalRate =
-    totalProcessed > 0 ? ((totalMetal / totalProcessed) * 100).toFixed(1) : null;
-  const totalOpenIssues = items.reduce(
-    (sum, item) => sum + item.issues.open,
-    0,
-  );
-  const totalOverdueIssues = items.reduce(
-    (sum, item) => sum + item.issues.overdue,
-    0,
-  );
-  const totalOpenHazards = items.reduce(
-    (sum, item) => sum + (item.hse?.hazardsOpen ?? 0),
-    0,
-  );
-  const totalOverdueHazards = items.reduce(
-    (sum, item) => sum + (item.hse?.hazardsOverdue ?? 0),
-    0,
-  );
-  const prodItems = items.filter((item) => item.production !== null);
-  const allProdMasked = items.length > 0 && prodItems.length === 0;
-  const allHseMasked =
-    items.length > 0 && items.every((item) => item.hse === null);
-
   return (
     <div className='space-y-5'>
-      {!loading && items.length > 1 ? (
-        <DashboardMetricGrid>
-          {!allProdMasked ? (
-            <>
-              <DashboardMetric
-                label={`${t('operations.companiesTotal')} · ${t('operations.processed')}`}
-                value={`${displayNumber(Math.round(totalProcessed * 100) / 100, language)} ${t('operations.unitTon')}`}
-                hint={t('operations.reportsCount', {
-                  count: totalReports.toLocaleString(language),
-                })}
-                icon={Boxes}
-              />
-              <DashboardMetric
-                label={`${t('operations.companiesTotal')} · ${t('operations.metal')}`}
-                value={`${displayNumber(Math.round(totalMetal * 1000) / 1000, language)} ${t('operations.unitTon')}`}
-                hint={
-                  groupMetalRate !== null
-                    ? `${t('operations.metalRate')} ${displayRate(groupMetalRate, language)}`
-                    : t('operations.rateEmpty')
-                }
-                icon={Gem}
-              />
-              <DashboardMetric
-                label={`${t('operations.companiesTotal')} · ${t('operations.sand')}`}
-                value={`${displayNumber(Math.round(totalSand * 100) / 100, language)} ${t('operations.unitTon')}`}
-                icon={Mountain}
-              />
-              <DashboardMetric
-                label={
-                  allHseMasked
-                    ? t('operations.issueOpen')
-                    : `${t('operations.issueOpen')} / ${t('operations.hazardsOpen')}`
-                }
-                value={
-                  allHseMasked
-                    ? totalOpenIssues.toLocaleString(language)
-                    : `${totalOpenIssues.toLocaleString(language)} / ${totalOpenHazards.toLocaleString(language)}`
-                }
-                hint={
-                  totalsPartiallyMasked
-                    ? t('operations.companiesTotalPartial')
-                    : allHseMasked && totalOverdueIssues > 0
-                      ? t('operations.issueOverdue', {
-                          count: totalOverdueIssues.toLocaleString(language),
-                        })
-                      : undefined
-                }
-                icon={ShieldAlert}
-              />
-            </>
-          ) : (
-            <>
-              <DashboardMetric
-                label={`${t('operations.companiesTotal')} · ${t('operations.issueOpen')}`}
-                value={totalOpenIssues.toLocaleString(language)}
-                hint={
-                  totalOverdueIssues > 0
-                    ? t('operations.issueOverdue', {
-                        count: totalOverdueIssues.toLocaleString(language),
-                      })
-                    : totalsPartiallyMasked
-                      ? t('operations.companiesTotalPartial')
-                      : undefined
-                }
-                icon={CircleAlert}
-              />
-              {!allHseMasked ? (
-                <DashboardMetric
-                  label={`${t('operations.companiesTotal')} · ${t('operations.hazardsOpen')}`}
-                  value={totalOpenHazards.toLocaleString(language)}
-                  hint={
-                    totalOverdueHazards > 0
-                      ? t('operations.hazardsOverdueHint', {
-                          count: totalOverdueHazards.toLocaleString(language),
-                        })
-                      : undefined
-                  }
-                  icon={ShieldAlert}
-                />
-              ) : null}
-            </>
-          )}
-        </DashboardMetricGrid>
-      ) : null}
-
-      {!loading && prodItems.length > 0 ? (
-        <CompanyComparisonChart items={prodItems} onSelectCompany={onSelect} />
-      ) : null}
-
+      {snapshot.failed && (
+        <div role='alert' className='flex flex-wrap items-center gap-2 text-sm'>
+          {t('operations.board.failed')}
+          <Button variant='outline' size='sm' onClick={snapshot.retry}>
+            {t('operations.retry')}
+          </Button>
+        </div>
+      )}
+      {snapshot.wantSales && snapshot.sales.isError && (
+        <p role='alert' className='text-sm'>
+          {t('operations.board.salesFailed')}
+        </p>
+      )}
       <div className='space-y-3'>
         <div className='flex flex-wrap items-baseline justify-between gap-2'>
           <div>
@@ -1231,7 +960,12 @@ function CompanyComparison({
             ))}
           </div>
         ) : items.length > 0 ? (
-          <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-3'>
+          <div
+            className={cn(
+              'grid min-w-0 gap-4',
+              items.length > 1 && 'xl:grid-cols-2',
+            )}
+          >
             {items.map((item) => {
               const openRisks =
                 item.issues.open +
@@ -1241,7 +975,7 @@ function CompanyComparison({
                 item.issues.overdue + (item.hse?.hazardsOverdue ?? 0);
               const companyName =
                 item.subjectName ?? t('operations.allCompanies');
-              const isGroup = item.subjectType === 'group';
+
               const primaryCells: ReactNode[] = [];
               if (item.production !== null && showField('processed')) {
                 primaryCells.push(
@@ -1262,39 +996,6 @@ function CompanyComparison({
                   </div>,
                 );
               }
-              if (item.production !== null && showField('metalRate')) {
-                primaryCells.push(
-                  <div key='metalRate'>
-                    <div className='text-[11px] text-muted-foreground'>
-                      {t('operations.metalRate')}
-                    </div>
-                    <div className='mt-0.5 text-lg font-semibold text-primary tabular-nums'>
-                      {item.production.reports === 0
-                        ? t('handoff.noReport')
-                        : displayRate(item.production.metalRate, language)}
-                    </div>
-                    <div className='text-[11px] text-muted-foreground tabular-nums'>
-                      {item.production.reports === 0
-                        ? t('handoff.noReport')
-                        : `${t('operations.metal')} ${displayNumber(item.production.metal, language)} ${t('operations.unitTon')}`}
-                    </div>
-                  </div>,
-                );
-              }
-              if (item.production !== null && showField('sand')) {
-                primaryCells.push(
-                  <div key='sand'>
-                    <div className='text-[11px] text-muted-foreground'>
-                      {t('operations.sand')}
-                    </div>
-                    <div className='mt-0.5 text-sm font-medium tabular-nums'>
-                      {item.production.reports === 0
-                        ? t('handoff.noReport')
-                        : `${displayNumber(item.production.sand, language)} ${t('operations.unitTon')}`}
-                    </div>
-                  </div>,
-                );
-              }
               if (item.people !== null && showField('peopleActive')) {
                 primaryCells.push(
                   <div key='peopleActive'>
@@ -1309,40 +1010,6 @@ function CompanyComparison({
               }
 
               const secondaryRows: ReactNode[] = [];
-              if (item.warehouse !== null && showField('stockMetal')) {
-                secondaryRows.push(
-                  <div
-                    key='stockMetal'
-                    className='flex items-center justify-between gap-2'
-                  >
-                    <span className='text-muted-foreground'>
-                      {t('operations.stockMetal')}
-                    </span>
-                    <span className='font-medium tabular-nums'>
-                      {item.warehouse.stockConfigured
-                        ? `${displayNumber(item.warehouse.stockMetal, language)} ${t('operations.unitTon')}`
-                        : t('handoff.unset')}
-                    </span>
-                  </div>,
-                );
-              }
-              if (item.warehouse !== null && showField('stockSand')) {
-                secondaryRows.push(
-                  <div
-                    key='stockSand'
-                    className='flex items-center justify-between gap-2'
-                  >
-                    <span className='text-muted-foreground'>
-                      {t('operations.stockSand')}
-                    </span>
-                    <span className='font-medium tabular-nums'>
-                      {item.warehouse.stockConfigured
-                        ? `${displayNumber(item.warehouse.stockSand, language)} ${t('operations.unitTon')}`
-                        : t('handoff.unset')}
-                    </span>
-                  </div>,
-                );
-              }
               if (item.sales !== null && showField('salesOpen')) {
                 secondaryRows.push(
                   <div
@@ -1415,14 +1082,10 @@ function CompanyComparison({
               }
 
               return (
-                <button
-                  key={item.subjectId ?? item.subjectName ?? item.date}
-                  type='button'
-                  onClick={() => onSelect(item.subjectId ?? '')}
-                  aria-label={t('operations.companyDetail', {
-                    name: companyName,
-                  })}
-                  className='group flex h-full w-full flex-col rounded-xl border bg-card p-5 text-left transition-all hover:border-primary/50 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                <article
+                  key={item.subjectId ?? item.subjectName}
+                  data-company-card={item.subjectId}
+                  className='flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4'
                 >
                   {/* Card Header */}
                   <div className='flex items-start justify-between gap-3'>
@@ -1436,16 +1099,10 @@ function CompanyComparison({
                         </h3>
                         <div className='mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
                           {item.subjectCode ? (
-                            <span className='font-mono'>{item.subjectCode}</span>
+                            <span className='font-mono'>
+                              {item.subjectCode}
+                            </span>
                           ) : null}
-                          <StatusBadge
-                            tone={isGroup ? 'neutral' : 'info'}
-                            size='sm'
-                          >
-                            {isGroup
-                              ? t('operations.companyTypeGroup')
-                              : t('operations.companyTypeCompany')}
-                          </StatusBadge>
                         </div>
                       </div>
                     </div>
@@ -1473,16 +1130,23 @@ function CompanyComparison({
 
                   {/* Primary KPI Panel (only authorized metrics) */}
                   {primaryCells.length > 0 ? (
-                    <div className='mt-4 grid grid-cols-2 gap-3 rounded-lg bg-muted/35 p-3.5'>
+                    <div className='company-kpis grid grid-cols-2 gap-3 rounded-lg bg-muted/35 px-3 py-2'>
                       {primaryCells}
                     </div>
                   ) : null}
 
+                  {item.subjectId && !snapshot.failed && (
+                    <ProjectProducts
+                      snapshot={snapshot}
+                      subjectId={item.subjectId}
+                      compact
+                    />
+                  )}
                   {/* Secondary Cross-Module Snapshot (only authorized modules) */}
                   {secondaryRows.length > 0 ? (
                     <div
                       className={cn(
-                        'mt-3.5 grid gap-x-4 gap-y-2 text-xs',
+                        'grid gap-x-4 gap-y-2 text-xs',
                         secondaryRows.length === 1
                           ? 'grid-cols-1'
                           : 'grid-cols-2',
@@ -1492,22 +1156,23 @@ function CompanyComparison({
                     </div>
                   ) : null}
 
-                  {/* Card Footer Drill-down CTA */}
-                  <div className='mt-auto pt-3.5'>
-                    <div className='flex items-center justify-between border-t pt-3.5 text-xs'>
-                      <span className='text-muted-foreground tabular-nums'>
-                        {item.date}
-                      </span>
-                      <span className='inline-flex items-center gap-1 font-medium text-primary'>
-                        {t('operations.enterCompanySummary')}
-                        <ChevronRight
-                          aria-hidden
-                          className='size-3.5 transition-transform group-hover:translate-x-0.5'
-                        />
-                      </span>
-                    </div>
+                  <div className='mt-auto flex items-center justify-between border-t pt-2'>
+                    <span className='text-xs text-muted-foreground'>
+                      {item.date}
+                    </span>
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      aria-label={t('operations.companyDetail', {
+                        name: companyName,
+                      })}
+                      onClick={() => onSelect(item.subjectId ?? '')}
+                    >
+                      {t('operations.enterCompanySummary')}
+                      <ChevronRight aria-hidden />
+                    </Button>
                   </div>
-                </button>
+                </article>
               );
             })}
           </div>
@@ -1558,26 +1223,42 @@ const hasHiddenSource = (item: OperationsOverview): boolean =>
   item.downtime === null;
 
 export default function OperationsOverviewPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const api = useApiClient();
   const pageFields = usePageFieldVisibility('operations-overview');
   const showField = (field: string) =>
     pageFields.visible('operations.overview', field);
   const [params, setParams] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
-  const salesPage = useCan({ resource: {type:'page',id:'sales-overview'},action:'access' });
-  const salesOrders = useCan({ resource: {type:'composite',id:'sales.orders'},action:'read' });
-  const canCompareSales = salesPage.can && salesOrders.can && showField('salesOpen');
-  const [view, setView] = useState<'summary' | 'companies' | 'sales'>('summary');
-  const [drilledFromCards, setDrilledFromCards] = useState(false);
+  const salesPage = useCan({
+    resource: { type: 'page', id: 'sales-overview' },
+    action: 'access',
+  });
+  const salesOrders = useCan({
+    resource: { type: 'composite', id: 'sales.orders' },
+    action: 'read',
+  });
+  const canCompareSales =
+    salesPage.can && salesOrders.can && showField('salesOpen');
+  const [view, setView] = useState<'summary' | 'companies' | 'sales'>(
+    'summary',
+  );
+  const [returnScope, setReturnScope] = useState<string | null>(null);
+  const { identity } = useReadIdentity();
+  const current = useCurrentCompany();
+  const projects = current?.projects ?? [];
+  const canOpenShifts = useCan({
+    resource: { type: 'page', id: 'production-shift-reports' },
+    action: 'access',
+  });
+
   const todayStr = businessDate();
   const yesterdayStr = shiftDate(todayStr, -1);
   const [date, setDate] = useState(() => todayStr);
   const overview = useQuery<{ data: OperationsOverview }>({
     retry: false,
-    placeholderData: (previous, query) =>
-      query?.queryKey[1] === subjectId ? previous : undefined,
-    queryKey: ['operations-overview', subjectId, date],
+    placeholderData: undefined,
+    queryKey: ['operations-overview', subjectId, date, identity],
     queryFn: ({ signal }) =>
       api.request<{ data: OperationsOverview }>({
         path: 'operations/overview',
@@ -1591,8 +1272,8 @@ export default function OperationsOverviewPage() {
   const companies = useQuery({
     retry: false,
     enabled: view === 'companies',
-    placeholderData: keepPreviousData,
-    queryKey: ['operations-company-overview', date],
+    placeholderData: undefined,
+    queryKey: ['operations-company-overview', date, identity],
     queryFn: ({ signal }) =>
       api.request<{ data: OperationsCompanyOverview }>({
         path: 'operations/company-overview',
@@ -1619,29 +1300,91 @@ export default function OperationsOverviewPage() {
   const refresh = () => {
     void overview.refetch();
     void queryClient.invalidateQueries({ queryKey: ['product-board'] });
-    void queryClient.invalidateQueries({ queryKey: ['moduleDashboard', 'sales'] });
+    void queryClient.invalidateQueries({
+      queryKey: ['moduleDashboard', 'sales'],
+    });
     void queryClient.invalidateQueries({ queryKey: ['slag-trends'] });
     if (view === 'companies') void companies.refetch();
-
+  };
+  const switchProject = (id: string) => {
+    const next = new URLSearchParams();
+    if (id) next.set('subjectId', id);
+    setParams(next, { replace: true });
   };
   const selectCompany = (id: string) => {
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        if (id) next.set('subjectId', id);
-        else next.delete('subjectId');
-        return next;
-      },
-      { replace: true },
-    );
-    setDrilledFromCards(true);
+    setReturnScope(subjectId);
+    switchProject(id);
     setView('summary');
   };
+  const rows =
+    view === 'companies'
+      ? projectRows(companies.data?.data, subjectId)
+      : view === 'summary' && overview.data
+        ? [overview.data.data]
+        : [];
+  const metrics: BannerMetric[] = [];
+  const sum = (fn: (row: OperationsOverview) => number) =>
+    rows.reduce((n, row) => n + fn(row), 0);
+  const format = (v: number) => displayNumber(v, i18n.language);
+  const label = (key: string) =>
+    rows.length > 1
+      ? t('operations.companiesTotal') + ' · ' + t('operations.' + key)
+      : t('operations.' + key);
+  if (rows.some((r) => r.production) && showField('processed')) {
+    const reports = sum((r) => r.production?.reports ?? 0);
+    metrics.push(
+      {
+        label: label('processed'),
+        value: reports ? (
+          <>
+            {format(sum((r) => Number(r.production?.processed ?? 0)))}{' '}
+            <small>{t('operations.unitTon')}</small>
+          </>
+        ) : (
+          t('handoff.noReport')
+        ),
+        to: canOpenShifts.can
+          ? withSubject('/functions/production/shift-reports', subjectId)
+          : undefined,
+      },
+      { label: t('operations.reports'), value: format(reports) },
+    );
+  }
+  if (rows.length && showField('issueOpen')) {
+    const open = sum((r) => r.issues.open);
+    const overdue = sum((r) => r.issues.overdue);
+    metrics.push(
+      {
+        label:
+          rows.length > 1 ? label('issueOpen') : t('operations.pendingIssues'),
+        value: format(open),
+        attention: open > 0,
+      },
+      {
+        label: t('operations.lateIssues'),
+        value: format(overdue),
+        attention: overdue > 0,
+      },
+    );
+  }
+  const scope = subjectId
+    ? current?.name || current?.code || overview.data?.data.subjectName
+    : t('operations.allProjects');
   return (
-    <PageContainer>
-      <PageHeader
+    <PageContainer
+      className='performance-board space-y-4'
+      data-operations-dashboard=''
+    >
+      <DashboardBanner
+        kind='operations'
         title={t('operations.overview')}
-        description={t('operations.overviewDescription')}
+        scope={[
+          scope,
+          view === 'sales' ? t('dashboard.sales.projects.operations') : date,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        metrics={metrics}
         actions={
           <Button
             type='button'
@@ -1660,59 +1403,116 @@ export default function OperationsOverviewPage() {
       <Tabs
         className='gap-4'
         value={view}
-        onValueChange={(value) =>
-          setView(value === 'sales' ? 'sales' : value === 'companies' ? 'companies' : 'summary')
-        }
+        onValueChange={(value) => {
+          setReturnScope(null);
+          setView(
+            value === 'sales'
+              ? 'sales'
+              : value === 'companies'
+                ? 'companies'
+                : 'summary',
+          );
+        }}
       >
-        <div className='flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'>
-          {view !== 'sales' && <div className='flex flex-wrap items-center gap-2'>
-            <div className='w-full sm:w-40'>
-              <DatePicker
-                value={date}
-                label={t('operations.date')}
-                onChange={(next) => {
-                  if (next) setDate(next);
-                }}
-              />
-            </div>
-            <div className='inline-flex items-center gap-1'>
-              <Button
-                type='button'
-                size='sm'
-                variant={date === yesterdayStr ? 'secondary' : 'outline'}
-                onClick={() => setDate(yesterdayStr)}
-              >
-                {t('operations.yesterday')}
-              </Button>
-              <Button
-                type='button'
-                size='sm'
-                variant={date === todayStr ? 'secondary' : 'outline'}
-                onClick={() => setDate(todayStr)}
-              >
-                {t('operations.today')}
-              </Button>
-            </div>
-          </div>}
+        <div className='board-controls flex flex-wrap items-center justify-between gap-3'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            {projects.length > 0 && (
+              <label className='board-project inline-flex max-w-full items-center gap-2 text-sm font-medium'>
+                <Building2 className='size-4 shrink-0 text-muted-foreground' />
+                <span className='shrink-0'>
+                  {t('operations.board.company')}
+                </span>
+                <select
+                  className={cn(
+                    nativeSelectClass,
+                    'w-auto max-w-64 bg-card font-medium',
+                  )}
+                  aria-label={t('operations.board.company')}
+                  value={subjectId}
+                  onChange={(e) => {
+                    setReturnScope(null);
+                    switchProject(e.target.value);
+                  }}
+                >
+                  {projects.length > 1 && (
+                    <option value=''>{t('operations.allProjects')}</option>
+                  )}
+                  {projects.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name || c.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {view !== 'sales' && (
+              <>
+                <div className='w-full sm:w-40'>
+                  <DatePicker
+                    value={date}
+                    label={t('operations.date')}
+                    onChange={(next) => {
+                      if (next) setDate(next);
+                    }}
+                  />
+                </div>
+                <div className='inline-flex items-center gap-1'>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant={date === yesterdayStr ? 'secondary' : 'outline'}
+                    aria-pressed={date === yesterdayStr}
+                    onClick={() => setDate(yesterdayStr)}
+                  >
+                    {t('operations.yesterday')}
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant={date === todayStr ? 'secondary' : 'outline'}
+                    aria-pressed={date === todayStr}
+                    onClick={() => setDate(todayStr)}
+                  >
+                    {t('operations.today')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
           <TabsList
             className='w-full sm:w-fit'
             aria-label={t('operations.viewLabel')}
           >
             <TabsTrigger value='summary'>
+              <PanelsTopLeft aria-hidden />
               {t('operations.viewSummary')}
             </TabsTrigger>
             <TabsTrigger value='companies'>
+              <LayoutGrid aria-hidden />
               {t('operations.viewCompanies')}
             </TabsTrigger>
-            {canCompareSales && <TabsTrigger value='sales'>{t('dashboard.sales.projects.operations')}</TabsTrigger>}
+            {canCompareSales && (
+              <TabsTrigger value='sales'>
+                <ChartNoAxesCombined aria-hidden />
+                {t('dashboard.sales.projects.operations')}
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
 
-        {canCompareSales && <TabsContent value='sales'>
-          {view==='sales' && <SalesProjectCards subjectId={subjectId} compact/>}
-        </TabsContent>}
+        {canCompareSales && (
+          <TabsContent value='sales'>
+            {view === 'sales' && (
+              <SalesProjectCards
+                key={subjectId}
+                subjectId={subjectId}
+                compact
+              />
+            )}
+          </TabsContent>
+        )}
         <TabsContent value='summary' className='space-y-4'>
-          {drilledFromCards && overview.data?.data.subjectName ? (
+          {returnScope !== null && overview.data?.data.subjectName ? (
             <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-sm'>
               <div className='flex items-center gap-2 font-medium'>
                 <Building2 aria-hidden className='size-4 text-primary' />
@@ -1727,7 +1527,8 @@ export default function OperationsOverviewPage() {
                 size='sm'
                 variant='outline'
                 onClick={() => {
-                  setDrilledFromCards(false);
+                  switchProject(returnScope);
+                  setReturnScope(null);
                   setView('companies');
                 }}
               >
@@ -1746,7 +1547,7 @@ export default function OperationsOverviewPage() {
             <SummarySkeleton />
           ) : overview.data ? (
             <>
-              <ProductBoard key={subjectId} subjectId={subjectId} date={date}/>
+              <ProductBoard key={subjectId} subjectId={subjectId} date={date} />
               <SummaryView data={overview.data.data} showField={showField} />
             </>
           ) : null}
@@ -1760,6 +1561,8 @@ export default function OperationsOverviewPage() {
             />
           ) : (
             <CompanyComparison
+              date={date}
+              subjectId={subjectId}
               data={companies.data?.data}
               loading={companies.isPending}
               onSelect={selectCompany}

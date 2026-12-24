@@ -94,7 +94,7 @@ describe('app client routes', () => {
       ['/functions/hse/training-records', 'hse/companies'],
       ['/functions/hse/work-permits', 'hse/companies'],
       ['/functions/operations/issues', 'operations/companies'],
-      ['/functions/operations/overview', 'operations/companies'],
+      ['/functions/operations/overview', 'operations/projects'],
       ['/functions/operations/targets', 'operations/companies'],
       ['/functions/procurement/orders', 'procurement/orders/companies'],
       ['/functions/procurement/overview', 'procurement/requestCompanies'],

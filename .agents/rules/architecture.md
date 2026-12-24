@@ -31,6 +31,8 @@
 
 ## 公司作用域
 
+运营总览使用 `operations/projects` 返回授权项目公司。该路由通过 `lockCompany` 隐藏外层切换器，由门禁向日期栏提供同一份公司列表，所有标签页共用 URL 中的 `subjectId`。多公司时缺省表示全部可见项目，单公司和无效编号仍由门禁校验。跨公司产品按 SKU 及基本单位归并，不依据名称匹配。
+
 - 公司门禁是路由级：页面在路由定义上声明 `companyScope: '<模块公司端点>'`，`client/company/route-scopes.ts` 从路由树收集，`client/routing/client-route.tsx` 据此套 `CompanyGate`。新页面只需在路由上声明，不要自己再包一层门禁。
 - `CompanyGate` 用当前路由对应的模块端点取列表并完成选择/失效校验；页面从 URL 读 `subjectId`（公司唯一来源），不再请求公司列表，也不另建公司内存态。
 - 页面不得自己写“先选择公司”的 `<p>`、`Popover + ChoicePicker` 或第二套公司列表请求；`CompanyScope` 已删除，页面级门禁没有合法用法。

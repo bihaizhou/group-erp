@@ -3,10 +3,11 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { Link, useSearchParams } from 'react-router';
 import { Handshake, Truck, Users } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
-import { PageHeader } from '#components/page-header';
 import {
-  DashboardMetric,
-  DashboardMetricGrid,
+  DashboardBanner,
+  type BannerMetric,
+} from '#components/dashboard-banner';
+import {
   DashboardRefresh,
   DashboardStatus,
   DashboardTableCard,
@@ -89,14 +90,59 @@ export default function SalesOverviewPage() {
   const withCompany = (path: string) =>
     `${path}${path.includes('?') ? '&' : '?'}subjectId=${subjectId}`;
 
+  const metrics: BannerMetric[] = [];
+  const count = (n: number | null | undefined, loading: boolean) =>
+    loading ? '…' : (n?.toLocaleString(i18n.language) ?? '—');
+  if (orders.can)
+    metrics.push(
+      {
+        label: t('dashboard.sales.metrics.orders'),
+        value: count(recentOrders.total, recentOrders.isPending),
+        to: withCompany('/functions/sales/orders'),
+      },
+      {
+        label: t('dashboard.sales.metrics.pendingOrders'),
+        value: count(pendingOrders.data, pendingOrders.isPending),
+        attention: !!pendingOrders.data,
+        to: withCompany('/functions/sales/orders?status=pending'),
+      },
+      {
+        label: t('dashboard.sales.metrics.approvedOrders'),
+        value: count(approvedOrders.data, approvedOrders.isPending),
+        to: withCompany('/functions/sales/orders?status=approved'),
+      },
+    );
+  if (customers.can)
+    metrics.push({
+      label: t('dashboard.sales.metrics.customers'),
+      value: count(customerCount.data, customerCount.isPending),
+      to: withCompany('/functions/sales/customers'),
+    });
+
   return (
-    <PageContainer>
-      <PageHeader
+    <PageContainer
+      className='performance-board space-y-4'
+      data-sales-dashboard=''
+    >
+      <DashboardBanner
+        kind='sales'
         title={t('dashboard.sales.title')}
-        description={t('dashboard.sales.description')}
+        scope={
+          current?.name ||
+          current?.code ||
+          t('dashboard.sales.projects.current')
+        }
+        metrics={metrics}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
-      {orders.can && <ProductBoard key={subjectId} salesOnly subjectId={subjectId} date={businessDate()}/>}
+      {orders.can && (
+        <ProductBoard
+          key={subjectId}
+          salesOnly
+          subjectId={subjectId}
+          date={businessDate()}
+        />
+      )}
       {orders.can && <SalesProjectCards subjectId={subjectId} />}
       <h2
         id='sales-company-detail'
@@ -109,44 +155,6 @@ export default function SalesOverviewPage() {
             t('dashboard.sales.projects.current'),
         })}
       </h2>
-      <DashboardMetricGrid>
-        {orders.can ? (
-          <DashboardMetric
-            label={t('dashboard.sales.metrics.orders')}
-            value={recentOrders.total}
-            isLoading={recentOrders.isPending}
-            icon={Handshake}
-            to={withCompany('/functions/sales/orders')}
-          />
-        ) : null}
-        {orders.can ? (
-          <DashboardMetric
-            label={t('dashboard.sales.metrics.pendingOrders')}
-            value={pendingOrders.data}
-            isLoading={pendingOrders.isPending}
-            icon={Handshake}
-            to={withCompany('/functions/sales/orders?status=pending')}
-          />
-        ) : null}
-        {orders.can ? (
-          <DashboardMetric
-            label={t('dashboard.sales.metrics.approvedOrders')}
-            value={approvedOrders.data}
-            isLoading={approvedOrders.isPending}
-            icon={Handshake}
-            to={withCompany('/functions/sales/orders?status=approved')}
-          />
-        ) : null}
-        {customers.can ? (
-          <DashboardMetric
-            label={t('dashboard.sales.metrics.customers')}
-            value={customerCount.data}
-            isLoading={customerCount.isPending}
-            icon={Users}
-            to={withCompany('/functions/sales/customers')}
-          />
-        ) : null}
-      </DashboardMetricGrid>
       <SalesAnalyticsPanel
         key={JSON.stringify([
           subjectId,

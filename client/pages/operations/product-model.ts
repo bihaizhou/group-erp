@@ -211,3 +211,72 @@ export function benchmark(
   }
   return weights ? sum / weights : null;
 }
+
+// Summaries group on the material id. Never add ratios or average unlike contracts.
+export function projectSummary(layouts: Layout[]): Layout {
+  const included = layouts.filter((l) => l.products.some((p) => p.visible));
+  const bySku = new Map<string, Layout['products'][number]>();
+  for (const l of included)
+    for (const p of l.products) if (p.visible) bySku.set(p.id, p);
+  const signature = (m: Metric) =>
+    JSON.stringify([
+      m.name,
+      m.left,
+      m.op,
+      m.op === 'value' ? null : m.right,
+      m.factor,
+      m.unit,
+    ]);
+  const keys = included.map(
+    (l) => new Set(l.metrics.filter((m) => m.visible).map(signature)),
+  );
+  const metrics = (included[0]?.metrics ?? []).filter(
+    (m) => m.visible && keys.every((s) => s.has(signature(m))),
+  );
+  return { categories: [], products: [...bySku.values()], metrics };
+}
+
+export function projectTotals(
+  rows: { values: Values; symbol: string | null; pricedQty?: number | null }[],
+): Values {
+  const sum = (k: Source) => {
+    const amounts = rows.flatMap(({ values }) =>
+      values[k] == null ? [] : [values[k]],
+    );
+    return amounts.length ? amounts.reduce((a, b) => a + b, 0) : null;
+  };
+  const weighted = (key: 'price' | 'rate' | 'perTon') => {
+    let amount = 0,
+      weight = 0;
+    for (const row of rows) {
+      const value = row.values[key];
+      const w =
+        key === 'price'
+          ? (row.pricedQty ?? row.values.qty)
+          : row.values.processed;
+      if (value == null || w == null || w <= 0) continue;
+      amount +=
+        key === 'price' && row.values.amount !== null
+          ? row.values.amount
+          : value * w;
+      weight += w;
+    }
+    return weight > 0 ? amount / weight : null;
+  };
+  const contracts = new Set(rows.map((r) => r.symbol).filter(Boolean));
+  return {
+    day: sum('day'),
+    output: sum('output'),
+    processed: sum('processed'),
+    qty: sum('qty'),
+    amount: sum('amount'),
+    stock: sum('stock'),
+    rate: weighted('rate'),
+    price: weighted('price'),
+    perTon: weighted('perTon'),
+    futures:
+      contracts.size === 1
+        ? (rows.find((r) => r.values.futures !== null)?.values.futures ?? null)
+        : null,
+  };
+}

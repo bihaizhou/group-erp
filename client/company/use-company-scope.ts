@@ -8,6 +8,7 @@ export interface CompanyScopeValue {
   readonly id: string;
   readonly code?: string;
   readonly name?: string;
+  readonly projects?: readonly { id: string; code?: string; name?: string }[];
 }
 
 export const CompanyScopeContext = createContext<CompanyScopeValue | null>(

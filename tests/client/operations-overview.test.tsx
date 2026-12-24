@@ -7,6 +7,7 @@ import { answerApi } from '@nocobase/app-testing/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { CompanyScopeContext } from '../../client/company/use-company-scope.js';
 import { businessDate } from '../../client/hooks/business-date.js';
 import {
   defaultMetric,
@@ -85,7 +86,11 @@ async function renderOverview({
         })
       }
     >
-      <OperationsOverviewPage />
+      <CompanyScopeContext.Provider
+        value={{ id: '', projects: board?.companies ?? [] }}
+      >
+        <OperationsOverviewPage />
+      </CompanyScopeContext.Provider>
     </QueryClientProvider>,
     {
       route: '/functions/operations/overview',
@@ -322,7 +327,21 @@ test('new products, user-defined metrics and filters follow the selected company
   const month = date.slice(0, 7);
   const { user } = await renderOverview({
     summary: makeOverview(),
-    companies: [],
+    companies: ['One', 'Two'].map((subjectId) =>
+      makeOverview({
+        subjectId,
+        subjectName: 'Project ' + subjectId,
+        subjectType: 'company',
+        date,
+        production: {
+          reports: 2,
+          processed: '100',
+          metal: '88',
+          metalRate: '88',
+          sand: '1',
+        },
+      }),
+    ),
     board: {
       date,
       periods: [month],
@@ -362,12 +381,19 @@ test('new products, user-defined metrics and filters follow the selected company
           day: null,
           stock: null,
           symbol: null,
-          series: [{ month, processed: 100, output: id === 'A' ? 1 : 2 }],
+          series: [
+            { month, processed: 100, output: id === 'A' ? 1 : 2 + 2 * i },
+          ],
         })),
       })),
     },
   });
   expect(await screen.findByText('Output per 1,000')).toBeVisible();
+  expect(screen.getByText('30.000')).toBeVisible();
+  await user.selectOptions(
+    screen.getByLabelText(en.operations.board.company),
+    'One',
+  );
   expect(screen.queryByText('Private price')).toBeNull();
   expect(screen.getByText('10.000')).toBeVisible();
   await user.selectOptions(
@@ -382,4 +408,32 @@ test('new products, user-defined metrics and filters follow the selected company
   );
   expect(screen.queryByText('Product A')).toBeNull();
   expect(screen.queryByText(en.operations.board.settings)).toBeNull();
+  await user.click(
+    screen.getByRole('tab', { name: en.operations.viewCompanies }),
+  );
+  expect(await screen.findByText('Project Two')).toBeVisible();
+  expect(screen.queryByText('Project One')).toBeNull();
+  expect(screen.getByText('40.000')).toBeVisible();
+  await user.selectOptions(
+    screen.getByLabelText(en.operations.board.company),
+    '',
+  );
+  expect(await screen.findByText('Project One')).toBeVisible();
+  expect(screen.getAllByText('Product B')).toHaveLength(2);
+  expect(screen.getAllByText('Product A')).toHaveLength(1);
+  expect(screen.getByText('20.000')).toBeVisible();
+  expect(screen.queryByText(en.operations.metal)).toBeNull();
+  expect(screen.queryByText(en.operations.metalRate)).toBeNull();
+  await user.click(
+    screen.getByRole('button', { name: /summary for Project One/ }),
+  );
+  expect(
+    await screen.findByRole('button', { name: en.operations.backToCompanies }),
+  ).toBeVisible();
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('One');
+  await user.click(
+    screen.getByRole('button', { name: en.operations.backToCompanies }),
+  );
+  expect(await screen.findByText('Project Two')).toBeVisible();
+  expect(screen.getByLabelText(en.operations.board.company)).toHaveValue('');
 });

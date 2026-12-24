@@ -232,9 +232,13 @@ export function SalesProjectCards({
     );
   const { projectCards: projects, priceMasked } = report.data.data;
   if (!projects?.length) return null;
-  const selected = params
-    .getAll('project')
-    .filter((id) => projects.some((co) => co.id === id));
+  const selected = compact
+    ? subjectId
+      ? [subjectId]
+      : []
+    : params
+        .getAll('project')
+        .filter((id) => projects.some((co) => co.id === id));
   const matches = projects.filter((co) =>
     (co.name + ' ' + co.code)
       .toLowerCase()
@@ -250,7 +254,7 @@ export function SalesProjectCards({
     ? [current, ...visible.filter((co) => co !== current)]
     : visible;
   const grouped = new Map<string, SalesProject['products'][number]>();
-  for (const co of projects)
+  for (const co of compact ? visible : projects)
     for (const product of co.products) {
       if (!grouped.has(product.id) || product.symbol)
         grouped.set(product.id, product);
@@ -293,10 +297,14 @@ export function SalesProjectCards({
     setActiveOnly(false);
   }
   return (
-    <section aria-label={t(key + 'title')} className='space-y-3'>
+    <section
+      data-sales-projects=''
+      aria-label={t(key + 'title')}
+      className='space-y-3'
+    >
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div>
-          <h2 className='text-base font-semibold'>
+          <h2 className='board-section text-base font-semibold'>
             {t(key + 'title')}{' '}
             <span className='text-sm font-normal text-muted-foreground'>
               {t(key + 'count', {
@@ -326,52 +334,54 @@ export function SalesProjectCards({
               </option>
             ))}
           </select>
-          <Popover>
-            <PopoverTrigger render={<Button variant='outline' size='sm' />}>
-              <SlidersHorizontal />
-              {selected.length
-                ? t(key + 'selected', { count: selected.length })
-                : t(key + 'choose')}
-            </PopoverTrigger>
-            <PopoverContent align='end' className='w-80 max-w-[92vw]'>
-              <Input
-                aria-label={t(key + 'search')}
-                placeholder={t(key + 'search')}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <Button
-                variant='ghost'
-                size='sm'
-                onClick={() => {
-                  select([], subjectId);
-                  setActiveOnly(false);
-                  setSearch('');
-                }}
-              >
-                {t(key + 'reset')}
-              </Button>
-              <div className='max-h-64 overflow-auto'>
-                {matches.map((co) => (
-                  <label
-                    key={co.id}
-                    className='flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 hover:bg-muted'
-                  >
-                    <Checkbox
-                      checked={selected.includes(co.id)}
-                      onCheckedChange={() => toggle(co.id)}
-                    />
-                    <span>{co.name || co.code}</span>
-                  </label>
-                ))}
-                {!matches.length && (
-                  <p className='p-2 text-muted-foreground'>
-                    {t(key + 'noMatch')}
-                  </p>
-                )}
-              </div>
-            </PopoverContent>
-          </Popover>
+          {!compact && (
+            <Popover>
+              <PopoverTrigger render={<Button variant='outline' size='sm' />}>
+                <SlidersHorizontal />
+                {selected.length
+                  ? t(key + 'selected', { count: selected.length })
+                  : t(key + 'choose')}
+              </PopoverTrigger>
+              <PopoverContent align='end' className='w-80 max-w-[92vw]'>
+                <Input
+                  aria-label={t(key + 'search')}
+                  placeholder={t(key + 'search')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  onClick={() => {
+                    select([], subjectId);
+                    setActiveOnly(false);
+                    setSearch('');
+                  }}
+                >
+                  {t(key + 'reset')}
+                </Button>
+                <div className='max-h-64 overflow-auto'>
+                  {matches.map((co) => (
+                    <label
+                      key={co.id}
+                      className='flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 hover:bg-muted'
+                    >
+                      <Checkbox
+                        checked={selected.includes(co.id)}
+                        onCheckedChange={() => toggle(co.id)}
+                      />
+                      <span>{co.name || co.code}</span>
+                    </label>
+                  ))}
+                  {!matches.length && (
+                    <p className='p-2 text-muted-foreground'>
+                      {t(key + 'noMatch')}
+                    </p>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
           <Button
             size='sm'
             variant={activeOnly ? 'secondary' : 'outline'}
@@ -380,7 +390,7 @@ export function SalesProjectCards({
           >
             {t(key + 'only')}
           </Button>
-          {(selected.length > 0 || activeOnly) && (
+          {((!compact && selected.length > 0) || activeOnly) && (
             <Button
               size='sm'
               variant='ghost'

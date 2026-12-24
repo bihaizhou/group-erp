@@ -24,6 +24,7 @@ export interface SalesProject extends ProjectMetrics {
       avg: number | null;
       amount: number | null;
       qty: number | null;
+      pricedQty?: number | null;
       perTon: number | null;
     }[];
   }[];

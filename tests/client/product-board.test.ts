@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import {
   autoLayout,
+  projectSummary,
+  projectTotals,
   benchmark,
   calculate,
   defaultMetric,
@@ -98,4 +100,61 @@ test('cross-project ratios are denominator weighted; nullable observations are e
   expect(benchmark(defaultMetric('price', 'price'), rows, 18.5)).toBe(18.5);
   expect(benchmark(defaultMetric('qty', 'sales'), rows)).toBe(18);
   expect(benchmark(defaultMetric('qty', 'sales'), [])).toBeNull();
+});
+
+test('project totals do not combine contracts or average unweighted price and recovery', () => {
+  const total = projectTotals([
+    { values, pricedQty: 12, symbol: 'AL0' },
+    {
+      values: {
+        ...values,
+        day: null,
+        output: 2400,
+        processed: 600,
+        rate: 0.4,
+        price: 20,
+        amount: 600,
+        qty: 45,
+        stock: 50,
+        perTon: 80,
+      },
+      pricedQty: 30,
+      symbol: 'Z0',
+    },
+  ]);
+  expect(total).toMatchObject({
+    day: 50,
+    output: 2800,
+    stock: 550,
+    qty: 57,
+    amount: 720,
+    perTon: 65,
+    futures: null,
+  });
+  expect(total.price).toBeCloseTo(720 / 42);
+  expect(total.rate).toBeCloseTo(0.35);
+  expect(projectTotals([])).toMatchObject({
+    day: null,
+    price: null,
+    stock: null,
+    output: null,
+  });
+});
+test('different SKUs stay separate and hidden products and inconsistent formulas are excluded', () => {
+  const a = autoLayout(co, sales, (k) => k);
+  const b = {
+    ...a,
+    products: [
+      ...a.products,
+      { ...a.products[0], id: 'other' },
+      { ...a.products[0], id: 'hidden', visible: false },
+    ],
+    metrics: a.metrics.map((m) =>
+      m.left === 'output' ? { ...m, factor: 2 } : m,
+    ),
+  };
+  const all = projectSummary([a, b]);
+  expect(all.products.map((p) => p.id)).toEqual(['sku', 'other']);
+  expect(all.metrics.some((m) => m.left === 'output')).toBe(false);
+  expect(all.metrics.some((m) => m.left === 'day')).toBe(true);
 });

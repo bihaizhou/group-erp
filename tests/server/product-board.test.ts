@@ -33,6 +33,15 @@ test('product board scopes, validates and shares versioned product and metric la
   );
   expect(anon.status).toBe(401);
   expect((await f.reviewer.session.fetch(query)).status).toBe(403);
+  expect((await f.reviewer.session.fetch('/operations/projects')).status).toBe(
+    403,
+  );
+  const choices = await f.admin.fetch('/operations/projects');
+  const directory = await choices.json();
+  expect(directory.data.map((row: { id: string }) => row.id)).toEqual(
+    expect.arrayContaining([id, f.b.id]),
+  );
+  expect(directory.meta.total).toBe(directory.data.length);
   const options = await f.admin.fetch(path + '/catalog?subjectId=' + id);
   expect(options.status).toBe(200);
   expect(

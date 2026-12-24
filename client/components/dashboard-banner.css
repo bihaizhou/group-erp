@@ -1,0 +1,288 @@
+.performance-board {
+  --board-blue: #155dc2;
+  --board-teal: #037e78;
+  --board-future: #b75309;
+  --board-line: color-mix(in srgb, var(--board-blue) 8%, var(--border));
+  --board-tint: color-mix(in srgb, var(--board-blue) 5%, var(--card));
+  --board-shadow: 0 3px 12px rgb(17 58 107 / 4%);
+  background: color-mix(in srgb, var(--board-blue) 4%, var(--background));
+  min-height: 100%;
+  container-type: inline-size;
+}
+:is(.dark, [data-theme='dark']) .performance-board {
+  --board-blue: #80bbff;
+  --board-teal: #54dccc;
+  --board-future: #ffad6f;
+}
+.board-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  color: #f6faff;
+  background:
+    linear-gradient(90deg, #8fceff0b 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(#8fceff0b 1px, transparent 1px) 0 0 / 28px 28px,
+    radial-gradient(ellipse at 78% 165%, #0c8b9e 0%, transparent 50%),
+    linear-gradient(110deg, #102441 0%, #153d75 55%, #0a4056);
+  box-shadow: 0 4px 12px #08234112;
+}
+.board-heading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.board-mark {
+  width: 49px;
+  flex: none;
+  filter: drop-shadow(0 3px 10px #02c6ff33);
+}
+.board-heading header > div {
+  min-width: 0;
+}
+.board-heading h1 {
+  color: inherit;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+}
+.board-heading header p {
+  color: #c2d9f7;
+  font-size: 13px;
+  margin-top: 4px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.board-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 2 1 auto;
+  gap: 12px 0;
+}
+.board-metrics > div {
+  flex: 1 1 auto;
+  border-left: 1px solid #cae0ff36;
+  padding: 0 clamp(12px, 1.7cqw, 34px);
+}
+.board-metrics dt {
+  font-size: 13px;
+  color: #cde3fe;
+}
+.board-metrics dd {
+  font-variant-numeric: tabular-nums;
+  margin-top: 6px;
+  font-size: clamp(20px, 2cqw, 30px);
+  line-height: 1.16;
+  font-weight: 650;
+}
+.board-metrics small {
+  font-size: 13px;
+  font-weight: 500;
+}
+.board-metrics a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.board-metrics > div:first-child dd {
+  color: #6ffff0;
+}
+.board-metrics > [data-attention] dd {
+  color: #ffcd83;
+}
+.board-actions button {
+  background: #ffffff0c;
+  color: #ecf6ff;
+  border: 1px solid #d3eaff57;
+  box-shadow: none;
+}
+.board-actions button:hover {
+  color: white;
+  background: #ffffff26;
+}
+.board-controls,
+.performance-board [data-company-card],
+.performance-board [data-slot='card'] {
+  border: 1px solid var(--board-line);
+  box-shadow: var(--board-shadow);
+  border-radius: 14px;
+  min-width: 0;
+}
+.board-controls {
+  background: var(--card);
+  padding: 12px 16px;
+}
+.board-project > svg,
+.board-project > span {
+  color: var(--board-blue);
+}
+.board-project select {
+  border: 1px solid color-mix(in srgb, var(--board-blue) 36%, var(--card));
+  color: var(--board-blue);
+  background-color: var(--board-tint);
+  min-width: min(170px, 50vw);
+}
+.board-controls [role='tablist'] {
+  background: var(--board-tint);
+  padding: 3px;
+  gap: 2px;
+}
+.board-controls [role='tab'][aria-selected='true'],
+.board-trend-toggle[aria-expanded='true'] {
+  color: white;
+  background: #155dc2;
+  box-shadow: 0 2px 5px #15418e26;
+}
+.board-controls [aria-pressed='true'],
+.board-trend-toggle[aria-expanded='false'] {
+  color: var(--board-blue);
+  background: var(--board-tint);
+  border-color: var(--board-line);
+}
+.board-trend-toggle[aria-expanded='false']:hover,
+.board-controls button:hover:not([aria-selected='true']) {
+  border-color: var(--board-blue);
+}
+.performance-board .board-section,
+.performance-board [data-slot='card-title'],
+.performance-board [data-sales-projects] > [data-slot='card'] h3,
+.performance-board #sales-company-detail {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+}
+.performance-board
+  :is(.board-section, [data-slot='card-title'], #sales-company-detail)::before {
+  content: '';
+  width: 4px;
+  height: 1em;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #1670ed, #17b9c0);
+}
+.performance-board :is([data-company-card], [data-project-card]) {
+  background:
+    linear-gradient(122deg, var(--board-tint), transparent 58%) top / 100% 80px
+      no-repeat,
+    var(--card);
+}
+.performance-board [data-company-card] h3,
+.performance-board [data-project-card] h3 {
+  font-size: 16px;
+}
+.performance-board .company-kpis,
+.performance-board [data-project-card] dl {
+  padding: 10px 14px;
+  background: var(--board-tint);
+  border-radius: 10px;
+}
+.performance-board .company-kpis > div > div:nth-child(2),
+.performance-board [data-project-card] dd {
+  color: var(--board-blue);
+  font-size: 18px;
+  font-weight: 600;
+}
+.performance-board [data-company-card] button {
+  color: var(--board-blue);
+}
+.board-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--board-blue) 42%, var(--card))
+    var(--board-tint);
+  border-color: var(--board-line);
+}
+.board-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.board-scroll thead th {
+  background: var(--board-tint);
+  color: var(--foreground);
+  font-weight: 550;
+  font-size: 13px;
+}
+.board-scroll th:first-child {
+  box-shadow: 1px 0 var(--board-line);
+  z-index: 1;
+}
+.board-scroll tbody :is(td, th) {
+  border-top: 1px solid var(--board-line);
+}
+.board-scroll tbody td {
+  font-weight: 500;
+}
+.board-scroll tbody th {
+  font-weight: 600;
+}
+.board-scroll th:last-child,
+.board-scroll td:last-child {
+  padding-right: 14px;
+}
+.board-scroll tbody tr:nth-child(even) > * {
+  background: color-mix(in srgb, var(--board-tint) 42%, var(--card));
+}
+.board-scroll tbody tr:hover > * {
+  background: var(--board-tint);
+}
+.board-scroll [data-source='day'],
+.board-scroll [data-source='output'] {
+  color: var(--board-teal);
+}
+.board-scroll [data-source='price'] {
+  color: var(--board-blue);
+}
+.board-scroll [data-source='futures'] {
+  color: var(--board-future);
+}
+.board-scroll tbody [data-blank] {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.performance-board [data-compact] .board-scroll :is(td, th) {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+.performance-board [data-compact] .board-scroll th span {
+  font-size: 11px;
+}
+@container (max-width: 915px) {
+  .board-banner {
+    padding: 16px 18px;
+    gap: 14px;
+  }
+  .board-metrics {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .board-metrics > div:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+  .board-metrics > div:last-child {
+    padding-right: 0;
+  }
+  .board-controls [role='tablist'] {
+    width: 100%;
+  }
+}
+@container (max-width: 560px) {
+  .board-metrics > div {
+    flex-basis: 50%;
+  }
+  .board-metrics > div:nth-child(odd) {
+    padding-left: 0;
+    border-left: none;
+  }
+  .board-controls [role='tab'] {
+    padding: 4px;
+    font-size: 12px;
+  }
+  .board-controls [role='tab'] svg {
+    display: none;
+  }
+  .board-mark {
+    width: 32px;
+  }
+}

@@ -22,6 +22,10 @@ export function ProjectPriceChart({
   const { t, i18n } = useTranslation();
   useChartThemeVersion();
   const tokens = resolveChartTokens();
+  const futuresColor = tokens.isDark ? '#ffb35c' : '#d66a10';
+  const salesPalette = tokens.isDark
+    ? ['#67b1ff', '#48dfc9', '#c4a2ff', '#ff829f', '#8acf68']
+    : ['#1462d2', '#008878', '#8157be', '#c5436a', '#608820'];
   const { metric, product } = view;
   const rows = projects.flatMap((co) => {
     const sku = co.products.find((p) => p.id === product);
@@ -85,7 +89,7 @@ export function ProjectPriceChart({
       symbolSize: style === 'dashed' ? (single ? 16 : 9) : single ? 10 : 6,
       z: style === 'dashed' ? 1 : 3,
       yAxisIndex: axis,
-      lineStyle: { width: 2, type: style },
+      lineStyle: { width: style === 'dashed' ? 1.8 : 2.5, type: style },
       itemStyle: color ? { color } : undefined,
       label:
         single && style === 'solid'
@@ -108,7 +112,7 @@ export function ProjectPriceChart({
       first.trend.map((m) => m.avg),
       0,
       'dashed',
-      tokens.palette[3],
+      tokens.mutedColor,
     );
   }
   const notes: string[] = [];
@@ -121,7 +125,7 @@ export function ProjectPriceChart({
         months.map((m) => quote.monthly[m] ?? null),
         overlay ? 1 : 0,
         'solid',
-        symbols.length === 1 ? tokens.palette[4] : undefined,
+        [futuresColor, ...tokens.palette.slice(1)][i % tokens.palette.length],
       );
       notes.push(
         t(k + 'source', { symbol: name + ' ' + symbol, date: quote.lastDate }),
@@ -148,7 +152,7 @@ export function ProjectPriceChart({
   if (metric === 'price' && view.average) notes.push(t(k + 'avgHelp'));
   if (metric === 'perTon') notes.push(t(k + 'tonHelp'));
   const option: EChartsOption = {
-    color: tokens.palette,
+    color: salesPalette,
     tooltip: { trigger: 'axis', confine: true, renderMode: 'richText' },
     legend: {
       type: 'scroll',
@@ -163,6 +167,7 @@ export function ProjectPriceChart({
         scale: true,
         axisLabel: { fontSize: 10 },
         splitNumber: 4,
+        splitLine: { lineStyle: { type: 'dashed', color: tokens.borderColor } },
       },
       ...(overlay && symbols.length
         ? [
@@ -171,7 +176,7 @@ export function ProjectPriceChart({
               position: 'right' as const,
               scale: true,
               splitNumber: 4,
-              axisLabel: { color: tokens.palette[4], fontSize: 10 },
+              axisLabel: { color: futuresColor, fontSize: 10 },
               splitLine: { show: false },
             },
           ]
