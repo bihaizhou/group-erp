@@ -126,12 +126,7 @@ export default function SalesOverviewPage() {
     >
       <DashboardBanner
         title={t('dashboard.sales.title')}
-        scope={
-          current?.name ||
-          current?.code ||
-          t('dashboard.sales.projects.current')
-        }
-        metrics={metrics}
+        metrics={[]}
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       {orders.can && <SalesProjectCards subjectId={subjectId} />}
@@ -146,6 +141,18 @@ export default function SalesOverviewPage() {
             t('dashboard.sales.projects.current'),
         })}
       </h2>
+      {metrics.length > 0 && (
+        <dl data-metric-strip='' className='grid grid-cols-2 lg:grid-cols-4'>
+          {metrics.map(({ label, value, to }) => (
+            <div key={label} className='metric-item'>
+              <dt className='text-xs text-muted-foreground'>{label}</dt>
+              <dd data-metric-value=''>
+                {to ? <Link to={to}>{value}</Link> : value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {orders.can && (
         <ProductBoard
           key={subjectId}

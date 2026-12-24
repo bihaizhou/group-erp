@@ -176,7 +176,7 @@ export function valuesFor(
         : null,
   };
 }
-function massInTons(value: number, unit: string) {
+export function massInTons(value: number, unit: string) {
   switch (unit.trim().toLowerCase()) {
     case 't':
     case '吨':

@@ -1,5 +1,28 @@
 import { useState } from 'react';
 import { useReadIdentity } from '#hooks/use-read-identity';
+import {
+  resolveCanvasColor,
+  resolveChartTokens,
+  useChartThemeVersion,
+} from '#lib/chart-tokens';
+
+export function usePriceColors() {
+  useChartThemeVersion();
+  const theme = resolveChartTokens();
+  const mix = (a: string, b: string, pct: number) =>
+    resolveCanvasColor(
+      'color-mix(in srgb, ' + a + ' ' + pct + '%, ' + b + ')',
+      a,
+    );
+  const ink = mix(theme.textColor, theme.cardBg, 74);
+  const muted = mix(theme.mutedColor, theme.cardBg, 78);
+  const blue = mix(theme.palette[0], theme.mutedColor, 42);
+  return {
+    theme,
+    muted,
+    colors: [blue, ink, ink, mix(blue, theme.cardBg, 73), blue, muted],
+  };
+}
 
 export const metrics = ['price', 'amount', 'perTon', 'qty', 'futures'] as const;
 export type Metric = (typeof metrics)[number];

@@ -12,6 +12,7 @@ export interface SalesProject extends ProjectMetrics {
   id: string;
   code: string;
   name: string;
+  shortName?: string;
   products: {
     id: string;
     name: string;

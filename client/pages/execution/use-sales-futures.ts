@@ -31,7 +31,22 @@ export function useSalesFutures(
   });
   const settings = config.data?.data;
   const symbol = settings?.mappings.find((m) => m.skuId === skuId)?.symbol;
-  const prices = useQuery({
+  const prices = useFuturesPrices(symbol, enabled);
+  return {
+    settings,
+    symbol,
+    quotes: prices.data?.data.quotes,
+    loading: prices.isPending,
+    error: config.isError,
+  };
+}
+
+export function useFuturesPrices(
+  symbol: string | null | undefined,
+  enabled = true,
+) {
+  const api = useApiClient();
+  return useQuery({
     queryKey: ['moduleDashboard', 'sales', 'quotes', symbol],
     enabled: enabled && !!symbol,
     retry: false,
@@ -43,11 +58,4 @@ export function useSalesFutures(
         signal,
       }),
   });
-  return {
-    settings,
-    symbol,
-    quotes: prices.data?.data.quotes,
-    loading: prices.isPending,
-    error: config.isError,
-  };
 }

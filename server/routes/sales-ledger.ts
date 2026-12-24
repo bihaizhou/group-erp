@@ -1073,6 +1073,17 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           !query.skuId &&
           !query.customerId &&
           query.metricMode === 'ordered';
+        const showShortName =
+          showCards &&
+          accessFor(
+            await pageFieldPoliciesFor(
+              database,
+              userPrincipal,
+              'organization-subjects',
+            ),
+            'organization.subject',
+            'shortName',
+          ) !== 'hidden';
         const projects = showCards
           ? (readAll
               ? await findAll('orgSubjects', { status: 'active' }, true)
@@ -1087,6 +1098,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                 id: textOf(co.id),
                 name: textOf(co.name),
                 code: textOf(co.code),
+                ...(showShortName && co.shortName
+                  ? { shortName: textOf(co.shortName) }
+                  : {}),
               }))
           : [];
 

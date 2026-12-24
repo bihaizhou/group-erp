@@ -8,7 +8,7 @@ let colorCanvasCtx: CanvasRenderingContext2D | null | undefined;
  * alpha blending, and hover highlight calculations render faithfully across
  * light and dark themes without hardcoded hex colors.
  */
-function resolveCanvasColor(cssColor: string, fallback: string): string {
+export function resolveCanvasColor(cssColor: string, fallback: string): string {
   const trimmed = cssColor.trim();
   if (!trimmed) return fallback;
   if (typeof document === 'undefined') return trimmed;

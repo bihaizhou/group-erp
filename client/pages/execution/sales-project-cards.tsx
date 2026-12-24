@@ -8,6 +8,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { ProjectPriceChart } from './project-price-chart.js';
+import { SalesPricePanel } from './sales-price-panel.js';
+import { CompanyName } from '../../company/company-names.js';
 import {
   metrics,
   useProjectView,
@@ -81,7 +83,13 @@ function CompanyCard({
       <div className='flex items-start gap-2'>
         <Building2 className='mt-0.5 size-4 shrink-0 text-primary' />
         <h3 className='min-w-0 grow text-sm font-semibold wrap-anywhere'>
-          {project.name || project.code}
+          <CompanyName
+            caption={{
+              label: project.shortName || project.name || project.code,
+              full: project.name,
+              search: '',
+            }}
+          />
         </h3>
         {current && (
           <span className='shrink-0 text-xs font-medium text-primary'>
@@ -201,6 +209,8 @@ export function SalesProjectCards({
   const [search, setSearch] = useState('');
   const [all, setAll] = useState(false);
   const [activeOnly, setActiveOnly] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [secondary, setSecondary] = useState<Metric>('amount');
   const report = useSalesAnalytics(
     subjectId,
     true,
@@ -211,7 +221,10 @@ export function SalesProjectCards({
     '',
     true,
   );
-  if (report.isPending)
+  if (
+    report.isPending ||
+    (report.isPlaceholderData && report.data.data.months !== view.months)
+  )
     return (
       <p role='status' className='text-muted-foreground text-sm'>
         {t(key + 'loading')}
@@ -264,12 +277,20 @@ export function SalesProjectCards({
       Number(!!b.symbol) - Number(!!a.symbol) || a.name.localeCompare(b.name),
   );
   const chosen =
+    (compact
+      ? undefined
+      : grouped.get(params.get('priceSku') ?? params.get('skuId') ?? '')) ??
     grouped.get(view.product) ??
     products.find((p) =>
       ordered.some((co) => co.products.some((item) => item.id === p.id)),
     ) ??
     products[0];
-  const chartView = { ...view, product: chosen?.id ?? '' };
+  const primary = !compact && !priceMasked && !!chosen;
+  const chartView = {
+    ...view,
+    product: chosen?.id ?? '',
+    metric: primary ? secondary : view.metric,
+  };
   const detailParams = new URLSearchParams({
     subjectId: current?.id || ordered[0]?.id || subjectId,
   });
@@ -296,7 +317,19 @@ export function SalesProjectCards({
     setAll(false);
     setActiveOnly(false);
   }
-  return (
+  function choosePrices(ids: string[], product?: string) {
+    const next = new URLSearchParams(params);
+    next.delete('project');
+    // An explicit empty selection must survive a refresh without reverting to the default set.
+    if (!ids.length) next.set('project', '');
+    for (const id of ids) next.append('project', id);
+    if (product) {
+      next.set('priceSku', product);
+      change({ product });
+    }
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
+  const details = (
     <section
       data-sales-projects=''
       aria-label={t(key + 'title')}
@@ -318,23 +351,25 @@ export function SalesProjectCards({
           </p>
         </div>
         <div className='board-project-filters flex flex-wrap items-center gap-2'>
-          <select
-            className={nativeSelectClass + ' h-8 w-auto max-w-32'}
-            aria-label={t(key + 'interval')}
-            value={view.months}
-            onChange={(e) =>
-              change({
-                months: Number(e.target.value) as ProjectView['months'],
-              })
-            }
-          >
-            {[3, 6, 12].map((n) => (
-              <option key={n} value={n}>
-                {t('enterprise.charts.months' + n)}
-              </option>
-            ))}
-          </select>
-          {!compact && (
+          {!primary && (
+            <select
+              className={nativeSelectClass + ' h-8 w-auto max-w-32'}
+              aria-label={t(key + 'interval')}
+              value={view.months}
+              onChange={(e) =>
+                change({
+                  months: Number(e.target.value) as ProjectView['months'],
+                })
+              }
+            >
+              {[3, 6, 12].map((n) => (
+                <option key={n} value={n}>
+                  {t('enterprise.charts.months' + n)}
+                </option>
+              ))}
+            </select>
+          )}
+          {!compact && !primary && (
             <Popover>
               <PopoverTrigger render={<Button variant='outline' size='sm' />}>
                 <SlidersHorizontal />
@@ -408,33 +443,41 @@ export function SalesProjectCards({
         <Card className='gap-3 p-4'>
           <div className='flex flex-wrap items-center gap-3'>
             <h3 className='font-semibold'>{t(key + 'comparison')}</h3>
-            <select
-              aria-label={t(key + 'product')}
-              className={
-                nativeSelectClass + ' h-8 w-auto max-w-full sm:max-w-72'
-              }
-              value={chosen.id}
-              onChange={(e) => change({ product: e.target.value })}
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {[p.name, p.code].filter(Boolean).join(' · ')}
-                </option>
-              ))}
-            </select>
+            {!primary && (
+              <select
+                aria-label={t(key + 'product')}
+                className={
+                  nativeSelectClass + ' h-8 w-auto max-w-full sm:max-w-72'
+                }
+                value={chosen.id}
+                onChange={(e) => change({ product: e.target.value })}
+              >
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {[p.name, p.code].filter(Boolean).join(' · ')}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               aria-label={t(key + 'indicator')}
               className={nativeSelectClass + ' h-8 w-auto max-w-60'}
-              value={view.metric}
-              onChange={(e) => change({ metric: e.target.value as Metric })}
+              value={chartView.metric}
+              onChange={(e) =>
+                primary
+                  ? setSecondary(e.target.value as Metric)
+                  : change({ metric: e.target.value as Metric })
+              }
             >
-              {metrics.map((m) => (
-                <option key={m} value={m}>
-                  {t(key + 'metric_' + m)}
-                </option>
-              ))}
+              {metrics
+                .filter((m) => !primary || (m !== 'price' && m !== 'futures'))
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {t(key + 'metric_' + m)}
+                  </option>
+                ))}
             </select>
-            {view.metric === 'price' && (
+            {chartView.metric === 'price' && (
               <>
                 <label className='flex items-center gap-2 text-xs'>
                   <Checkbox
@@ -462,14 +505,16 @@ export function SalesProjectCards({
             )}
           </div>
           <ProjectPriceChart projects={ordered} view={chartView} />
-          {view.metric === 'perTon' && (
+          {chartView.metric === 'perTon' && (
             <p className='text-xs text-muted-foreground'>
               {t(key + 'tonMissing')}
             </p>
           )}
-          <p className='text-xs text-muted-foreground'>
-            {t(key + 'settingsHelp')}
-          </p>
+          {!primary && (
+            <p className='text-xs text-muted-foreground'>
+              {t(key + 'settingsHelp')}
+            </p>
+          )}
         </Card>
       )}
       {compact && !chosen && (
@@ -516,5 +561,36 @@ export function SalesProjectCards({
         </Button>
       )}
     </section>
+  );
+  if (!primary || !chosen) return details;
+  return (
+    <>
+      <SalesPricePanel
+        key={subjectId}
+        projects={projects}
+        products={products}
+        product={chosen}
+        subjectId={subjectId}
+        selected={params.has('project') ? selected : null}
+        period={view.months}
+        changePeriod={(months) => change({ months })}
+        select={choosePrices}
+        open={(id) => {
+          select(selected, id, chosen.id);
+          document
+            .getElementById('sales-company-detail')
+            ?.scrollIntoView({ block: 'start' });
+        }}
+      />
+      <details
+        className='space-y-3'
+        onToggle={(e) => setShowDetails(e.currentTarget.open)}
+      >
+        <summary className='cursor-pointer text-sm font-medium text-muted-foreground'>
+          {t('dashboard.sales.pricing.more')}
+        </summary>
+        {showDetails && details}
+      </details>
+    </>
   );
 }
