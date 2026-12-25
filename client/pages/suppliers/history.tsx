@@ -235,7 +235,12 @@ function AuditEntry({
       ) : null}
       {reason ? (
         <LongText lines={2} className='text-sm'>
-          {reason}
+          {[
+            'SYSTEM_CUSTOMER_ROLE_ADDED',
+            'SYSTEM_SUPPLIER_ROLE_ADDED',
+          ].includes(reason)
+            ? t('procurement.roleAdded')
+            : reason}
         </LongText>
       ) : null}
       <SupplierAuditChanges

@@ -13,7 +13,7 @@ export default function RequisitionsReviewSettingsPage() {
         description={t('reviewSettings.requisitionsHint')}
       />
       <ReviewDomainNav />
-      <IssueReviewSettingsPanel />
+      <IssueReviewSettingsPanel hideCompanyPicker />
     </PageContainer>
   );
 }

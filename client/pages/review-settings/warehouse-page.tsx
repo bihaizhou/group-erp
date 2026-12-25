@@ -14,7 +14,6 @@ export default function WarehouseReviewSettingsPage() {
       />
       <ReviewDomainNav />
       <QuantitySettingsSection
-        showCompanyPicker
         kinds={['stockDocuments', 'stockTransfers', 'stockCounts']}
       />
     </PageContainer>

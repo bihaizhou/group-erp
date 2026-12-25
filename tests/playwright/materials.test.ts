@@ -100,7 +100,7 @@ test('material maintenance, independent approval, request resolution and a restr
   });
   await page.goto(`${base}${root}`);
   await expect(
-    page.getByRole('heading', { name: '物料中心', exact: true }),
+    page.getByRole('heading', { name: '物料档案', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('link', { name: '黑色中性笔 0.5mm', exact: true }),
@@ -144,12 +144,12 @@ test('material maintenance, independent approval, request resolution and a restr
     path: `${screenshots}/sku-create-structured.png`,
     fullPage: true,
   });
-  await page.getByRole('button', { name: '创建', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/requests/${f.requestId}$`));
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/requests/${f.requestId}/skus/[0-9a-f-]+$`),
+  );
   await expect(
-    page
-      .locator('[data-slot=card-content] span')
-      .filter({ hasText: '黑色中性笔 0.7mm（浏览器验收）' }),
+    page.getByRole('heading', { name: '黑色中性笔 0.7mm（浏览器验收）' }),
   ).toBeVisible();
   const result = await context.request.get(
     `${base}api/materials/skus?q=${encodeURIComponent('浏览器验收')}`,
@@ -157,7 +157,7 @@ test('material maintenance, independent approval, request resolution and a restr
   expect(result.ok()).toBe(true);
   const created = (await result.json()).data[0];
   expect(created).toBeDefined();
-  await page.goto(`${base}${root}/${created.id}`);
+  await expect(page).toHaveURL(new RegExp('/skus/' + created.id + '$'));
   await page.getByRole('button', { name: '提交审核', exact: true }).click();
   const action = page.locator('[data-slot=route-overlay-content]');
   await action
@@ -200,11 +200,11 @@ test('material maintenance, independent approval, request resolution and a restr
   });
   await reviewPage.goto(`${base}${root}/requests/${f.requestId}`);
   await reviewPage
-    .getByRole('button', { name: '关联 SKU 并办结', exact: true })
+    .getByRole('button', { name: '确认匹配', exact: true })
     .click();
   const resolve = reviewPage.locator('[data-slot=route-overlay-content]');
   await resolve
-    .getByRole('combobox', { name: '办理结果 SKU', exact: true })
+    .getByRole('combobox', { name: '匹配物料', exact: true })
     .click();
   await reviewPage
     .getByRole('option', { name: new RegExp('黑色中性笔 0.7mm') })
@@ -212,9 +212,7 @@ test('material maintenance, independent approval, request resolution and a restr
   await resolve
     .getByRole('textbox', { name: /操作原因/ })
     .fill('已关联审核通过的物料');
-  await resolve
-    .getByRole('button', { name: '关联 SKU 并办结', exact: true })
-    .click();
+  await resolve.getByRole('button', { name: '确认匹配', exact: true }).click();
   await expect(resolve).not.toBeVisible();
   await expect(
     reviewPage.locator('dl').getByText('已办结', { exact: true }),
@@ -234,9 +232,9 @@ test('material maintenance, independent approval, request resolution and a restr
   await expect(
     catalog.getByText('找到多个候选物料，请查看具体规格和单位后选择。'),
   ).toBeVisible();
-  await expect(
-    catalog.getByRole('button', { name: '新建物料 SKU' }),
-  ).toHaveCount(0);
+  await expect(catalog.getByRole('button', { name: '新建物料' })).toHaveCount(
+    0,
+  );
   await catalog.screenshot({
     path: `${screenshots}/catalog-reader.png`,
     fullPage: true,
@@ -289,7 +287,7 @@ test('material maintenance, independent approval, request resolution and a restr
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${base}${root}/history`);
   await expect(
-    page.getByRole('heading', { name: '治理记录', exact: true }),
+    page.getByRole('heading', { name: '操作记录', exact: true }),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await expect(page.locator('[data-slot=card]').first()).toBeVisible();
@@ -643,7 +641,10 @@ test('review fixes preserve nested context, conflict input, focus and narrow opt
     'true',
   );
   await page.getByRole('button', { name: '创建', exact: true }).click();
-  await expect(page.locator('#attribute-0-key')).toBeFocused();
+  await expect(page.locator('#attribute-0-key')).toHaveValue(
+    /^attr_[a-z0-9]+$/i,
+  );
+  await expect(page.locator('#attribute-0-title')).toBeFocused();
   await page.locator('#attribute-0-key').fill('size');
   await page.locator('#attribute-0-title').fill('尺寸');
   await page.setViewportSize({ width: 375, height: 812 });
@@ -662,7 +663,7 @@ test('review fixes preserve nested context, conflict input, focus and narrow opt
     await route.fulfill({ response, json: body });
   });
   await page.goto(`${root}/unitRules/new`);
-  await popup.getByRole('combobox', { name: '物料 SKU', exact: true }).click();
+  await popup.getByRole('combobox', { name: '物料', exact: true }).click();
   const option = page.getByRole('option', { name: /超长规格名称/ });
   await expect(option).toBeVisible();
   const measurement = await option

@@ -1,3 +1,5 @@
+import { seedLegacyIssue } from '../../helpers/legacy-issue.js';
+import { supplyChainMaterialServiceToken } from '../../../server/providers/supply-chain.js';
 import path from 'node:path';
 import { mkdir, writeFile, unlink, access } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -121,8 +123,18 @@ const create = async (value = content) => {
 const draft = await create(),
   mixed = await create({
     ...content,
-    lines: [...content.lines, f.line()],
-  } as never);
+    lines: [...content.lines, ...content.lines],
+  });
+const legacy = await seedLegacyIssue(
+  app.application.container.resolve(supplyChainMaterialServiceToken),
+  async () =>
+    create({ ...content, lines: [...content.lines, f.line()] } as never),
+);
+const legacyRetry = await seedLegacyIssue(
+  app.application.container.resolve(supplyChainMaterialServiceToken),
+  async () =>
+    create({ ...content, lines: [...content.lines, f.line()] } as never),
+);
 let pending = await create();
 const submitted = await send(
   f.applicant.session,
@@ -142,25 +154,31 @@ const offered: {
 }[] = [];
 await f.saveRules();
 for (const domain of ['procurement', 'requisitions']) {
-  let row =
-    domain === 'procurement'
-      ? await f.draft()
-      : await create({ ...content, lines: [f.line()] } as never);
-  for (const [action, session] of [
-    ['submit', f.applicant.session],
-    ['approve', f.reviewer.session],
-  ] as const) {
-    const response = await send(
-      session,
-      `/${domain}/requests/${row.id}/${action}`,
-      mutation(row),
-      'POST',
-      origin,
-    );
-    const body = await response.json();
-    assert.equal(response.status, 200, String(body.error?.reason));
-    row = body.data;
-  }
+  const row = await seedLegacyIssue(
+    app.application.container.resolve(supplyChainMaterialServiceToken),
+    async () => {
+      let row =
+        domain === 'procurement'
+          ? await f.draft()
+          : await create({ ...content, lines: [f.line()] } as never);
+      for (const [action, session] of [
+        ['submit', f.applicant.session],
+        ['approve', f.reviewer.session],
+      ] as const) {
+        const response = await send(
+          session,
+          `/${domain}/requests/${row.id}/${action}`,
+          mutation(row),
+          'POST',
+          origin,
+        );
+        const body = await response.json();
+        assert.equal(response.status, 200, String(body.error?.reason));
+        row = body.data;
+      }
+      return row;
+    },
+  );
   const sources = await (
     await f.applicant.session.fetch(`/${domain}/requests/${row.id}/sources`)
   ).json();
@@ -233,6 +251,8 @@ await writeFile(
     draftId: draft.id,
     draftCode: draft.code,
     mixedId: mixed.id,
+    legacyId: legacy.id,
+    legacyRetryId: legacyRetry.id,
     pendingId: pending.id,
     pendingCode: pending.code,
     skuId: m.sku.id,

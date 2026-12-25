@@ -3,6 +3,7 @@ export const dashboard = {
   refresh: 'Refresh',
   viewAll: 'View all',
   empty: 'No records yet',
+  hseRiskEmpty: 'No open incidents, hazards, or overdue corrective actions',
   loadFailed: 'Could not load this section',
   retry: 'Retry',
   status: {
@@ -90,17 +91,18 @@ export const dashboard = {
       activeSkus: 'Active materials',
       names: 'Material names',
       templates: 'Material templates',
-      pendingRequests: 'Materials awaiting governance',
+      pendingRequests: 'Open material requests',
     },
     recentSkus: 'Recently updated materials',
     recentSkusDescription: 'Material master records ordered by update time.',
     requests: 'Recent material requests',
-    requestsDescription: 'New material demands raised by business units.',
+    requestsDescription:
+      'Open a request to check its source and specification.',
     todos: 'Common actions',
-    todosDescription: 'Jump into material governance and requests.',
+    todosDescription: 'Match, create or review materials.',
     todo: {
       newSku: 'Create a material',
-      requests: 'Materials to govern',
+      requests: 'Open material requests',
       names: 'Material names',
       units: 'Units of measure',
     },
@@ -123,8 +125,12 @@ export const dashboard = {
     todos: 'Warehouse actions',
     todosDescription: 'Start the document or check the stock you need.',
     todo: {
-      draftInbounds: 'Draft inbounds to post',
-      draftOutbounds: 'Draft outbounds to post',
+      draftInbounds: 'Inbound drafts',
+      draftOutbounds: 'Outbound drafts',
+      approvedIn: 'Approved receipts',
+      approvedOut: 'Approved issues',
+      executeTransfers: 'Approved transfers (includes completed)',
+      counting: 'Counts in progress',
       inbound: 'Create an inbound document',
       outbound: 'Create an outbound document',
       inventory: 'View stock',
@@ -154,6 +160,33 @@ export const dashboard = {
     },
   },
   sales: {
+    summary: {
+      scope:
+        '{{company}} · {{month}} · By order date, excluding drafts and cancelled orders. Amounts cover priced lines only.',
+      overview: 'Sales overview for {{company}}',
+      amount: 'MTD order value (CNY)',
+      orders: 'Orders this month',
+      previous: 'Last full month {{value}}',
+      allPeriods: 'All periods',
+      breakdown: '{{open}} unpaid · {{partial}} part paid',
+      outstanding: 'Unsettled receivables',
+      incomplete: 'Some figures failed to load. Refresh to try again.',
+      views: 'Sales analysis',
+      view_prices: 'Price comparison',
+      view_products: 'Products',
+      view_analytics: 'Price & volume',
+      view_orders: 'Orders & customers',
+      sampleStatus: '{{company}} · Status of the latest 100 orders.',
+      sample:
+        '{{company}} · Charts use the latest 100 orders. Customer totals exclude drafts and cancelled orders.',
+      stockScope:
+        '{{projects}} accessible projects · {{warehouses}} warehouses',
+      work: 'Needs action ({{count}})',
+      showMore: 'Show all {{count}} quotes',
+      showLess: 'Show fewer quotes',
+      noProducts: 'No product data is available for this scope.',
+      noPrices: 'No sales records are available to compare.',
+    },
     pricing: {
       title: 'Sales price comparison',
       product: 'Product',
@@ -187,6 +220,7 @@ export const dashboard = {
       unitMismatch:
         'Units differ or cannot be converted to tonnes. Only comparable prices are shown.',
       more: 'Sales, volume and project details',
+      avgRef: 'Group avg',
     },
     projects: {
       matrix: 'View monthly comparison table',

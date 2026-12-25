@@ -11,6 +11,26 @@ import { executionText as text } from './execution-access.js';
 type ProductionMonth = { tons: number; output: Map<string, number> };
 type Production = Map<string, Map<string, ProductionMonth>>;
 
+const METAL_PRODUCT_RE =
+  /铜|铝|铁|金属|锌|铅|不锈钢|copper|alumini?um|iron|metal|(?:^|[^a-z])(?:cu|al|fe)(?:[^a-z]|$)/i;
+const SAND_PRODUCT_RE = /砂|沙|石|尾渣|sand/i;
+
+/**
+ * Classifies a slag disposal product by name/code when `prdUnitMaterials`
+ * has no explicit `outputType`. Metal keywords are checked BEFORE sand
+ * keywords so products like `铜砂` classify as `metal`.
+ */
+export function inferProductOutputType(
+  name?: string | null,
+  code?: string | null,
+): 'metal' | 'sand' | '' {
+  const combined = `${name ?? ''} ${code ?? ''}`.trim();
+  if (!combined) return '';
+  if (METAL_PRODUCT_RE.test(combined)) return 'metal';
+  if (SAND_PRODUCT_RE.test(combined)) return 'sand';
+  return '';
+}
+
 export async function loadProjectInputs(
   conn: DatabaseConnection,
   projectIds: string[],
@@ -22,14 +42,53 @@ export async function loadProjectInputs(
   const production: Production = new Map();
   const daily = new Map<string, Map<string, number>>();
   const links = new Map<string, string>();
+  const productTypes = new Map<string, 'metal' | 'sand'>();
   if (projectIds.length) {
-    const products = await productFutures(conn);
+    const [products, unitMaterials] = await Promise.all([
+      productFutures(conn),
+      (async () => {
+        const rows: Record<string, unknown>[] = [];
+        for (let i = 0; i < projectIds.length; i += 80) {
+          const part = projectIds.slice(i, i + 80);
+          for (let offset = 0; ; offset += 500) {
+            const batch = await conn.repository('prdUnitMaterials').findMany({
+              filter: (f) =>
+                f.and([
+                  f.string('status').eq('active'),
+                  f.or(part.map((id) => f.string('subjectId').eq(id))),
+                ]),
+              limit: 500,
+              offset,
+            });
+            rows.push(...batch);
+            if (batch.length < 500) break;
+          }
+        }
+        return rows;
+      })(),
+    ]);
     for (const { skuId, symbol } of products.values()) {
       if (!symbol) continue;
       for (const id of projectIds) links.set(id + '/' + skuId, symbol);
     }
+    for (const row of unitMaterials) {
+      const role = text(row.role);
+      if (role !== 'product' && role !== 'byproduct') continue;
+      const pid = text(row.subjectId);
+      const skuId = text(row.skuId);
+      if (!pid || !skuId) continue;
+      const rawType = text(row.outputType);
+      const resolved: 'metal' | 'sand' =
+        rawType === 'metal' || rawType === 'sand'
+          ? rawType
+          : role === 'product'
+            ? 'metal'
+            : 'sand';
+      productTypes.set(pid + '/' + skuId, resolved);
+    }
   }
-  if (!productionIds.length) return { links, production, daily };
+  if (!productionIds.length)
+    return { links, productTypes, production, daily };
 
   // Read confirmed reports once. Aggregate throughput independently so a report
   // with several outputs (or no output) contributes its tonnage exactly once.
@@ -98,7 +157,7 @@ export async function loadProjectInputs(
       }
     }
   }
-  return { links, production, daily };
+  return { links, productTypes, production, daily };
 }
 
 interface SalesLine {
@@ -126,11 +185,15 @@ function bucket() {
 // Each card has a period total and one bucket per month. Include authorized
 // projects without orders and never sum quantities across different units.
 export function salesProjectCards(
-  projects: { id: string; name: string; code: string }[],
+  projects: { id: string; name: string; code: string; shortName?: string }[],
   months: string[],
   lines: SalesLine[],
   priceMasked: boolean,
-  inputs: { production: Production; links: Map<string, string> },
+  inputs: {
+    production: Production;
+    links: Map<string, string>;
+    productTypes?: Map<string, string>;
+  },
 ) {
   const byCompany = new Map(
     projects.map((project) => [
@@ -190,12 +253,12 @@ export function salesProjectCards(
       }
     }
   }
-  function summary(b: ReturnType<typeof bucket>) {
+  function summary(b: ReturnType<typeof bucket>, singleProduct: boolean) {
     return {
       orderCount: b.orders.size,
       amount: b.priced ? Number(b.amount.toFixed(2)) : null,
       avgUnitPrice:
-        b.pricedQty && b.units.size === 1
+        singleProduct && b.pricedQty && b.units.size === 1
           ? Number((b.amount / b.pricedQty).toFixed(2))
           : null,
       quantities: Array.from(b.units, ([unit, value]) => ({
@@ -222,38 +285,48 @@ export function salesProjectCards(
       const production = inputs.production.get(project.id);
       return {
         ...project,
-        ...summary(total),
-        products: Array.from(products.values(), ({ prices, ...product }) => ({
-          ...product,
-          symbol: inputs.links.get(project.id + '/' + product.id) ?? null,
-          trend: months.map((month) => {
-            const p = prices.get(month);
-            const group = totals.get(product.id + '/' + month);
-            const price = p?.qty ? p.amount / p.qty : null;
-            const report = production?.get(month);
-            const output = report?.output.get(product.id);
-            return {
-              month,
-              price: price === null ? null : Number(price.toFixed(2)),
-              amount: p?.qty ? Number(p.amount.toFixed(2)) : null,
-              qty: p ? Number(p.sold.toFixed(4)) : null,
-              pricedQty: p?.qty ?? null,
-              avg: group?.qty
-                ? Number((group.amount / group.qty).toFixed(2))
-                : null,
-              perTon:
-                price !== null &&
-                report &&
-                report.tons > 0 &&
-                output !== undefined
-                  ? Number(((price * output) / report.tons).toFixed(2))
+        ...summary(total, products.size === 1),
+        products: Array.from(products.values(), ({ prices, ...product }) => {
+          const mappedType = inputs.productTypes?.get(
+            project.id + '/' + product.id,
+          );
+          const outputType =
+            mappedType === 'metal' || mappedType === 'sand'
+              ? mappedType
+              : inferProductOutputType(product.name, product.code);
+          return {
+            ...product,
+            ...(outputType ? { outputType } : {}),
+            symbol: inputs.links.get(project.id + '/' + product.id) ?? null,
+            trend: months.map((month) => {
+              const p = prices.get(month);
+              const group = totals.get(product.id + '/' + month);
+              const price = p?.qty ? p.amount / p.qty : null;
+              const report = production?.get(month);
+              const output = report?.output.get(product.id);
+              return {
+                month,
+                price: price === null ? null : Number(price.toFixed(2)),
+                amount: p?.qty ? Number(p.amount.toFixed(2)) : null,
+                qty: p ? Number(p.sold.toFixed(4)) : null,
+                pricedQty: p?.qty ?? null,
+                avg: group?.qty
+                  ? Number((group.amount / group.qty).toFixed(2))
                   : null,
-            };
-          }),
-        })),
+                perTon:
+                  price !== null &&
+                  report &&
+                  report.tons > 0 &&
+                  output !== undefined
+                    ? Number(((price * output) / report.tons).toFixed(2))
+                    : null,
+              };
+            }),
+          };
+        }),
         monthly: Array.from(monthly, ([month, values]) => ({
           month,
-          ...summary(values),
+          ...summary(values, products.size === 1),
         })),
       };
     },

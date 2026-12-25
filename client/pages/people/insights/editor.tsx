@@ -169,7 +169,7 @@ export function TalentEditor({
         value={v}
         set={fn}
         items={items}
-        empty={v ? undefined : tr('select')}
+        empty={tr('select')}
         label={tr(k)}
       />,
     );

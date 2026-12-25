@@ -73,6 +73,8 @@ type Receivable = {
   shipmentOutstanding?: string | null;
   status: string;
   dueDate: string | null;
+  invoiceReference?: string | null;
+  version: number;
   priced: boolean;
   customer: Choice | null;
   order: Choice | null;
@@ -121,8 +123,9 @@ export default function ReceivablesPage() {
     [page, setPage] = useState(1),
     [detailId, setDetailId] = useState(() => params.get('id') ?? ''),
     [paymentOpen, setPaymentOpen] = useState(false),
-    [editOpen, setEditOpen] = useState(false),
+    [editRow, setEditRow] = useState<Receivable | null>(null),
     [editAmount, setEditAmount] = useState(''),
+    [invoice, setInvoice] = useState(''),
     [editDueDate, setEditDueDate] = useState(''),
     [editNote, setEditNote] = useState(''),
     [amount, setAmount] = useState(''),
@@ -158,18 +161,21 @@ export default function ReceivablesPage() {
     {},
     Boolean(subjectId && detailId),
   );
-  const openEdit = () => {
-    const row = detail.data?.data;
-    if (!row) return;
+  const openEdit = async () => {
+    const loaded = await detail.refetch();
+    const row = loaded.data?.data;
+    if (loaded.isError || !row || row.status === 'void' || row.id !== detailId)
+      return;
     setEditAmount(row.priced ? row.amount : '');
     setEditDueDate(row.dueDate ?? '');
+    setInvoice(row.invoiceReference ?? '');
     setEditNote('');
     setFormError(undefined);
-    setEditOpen(true);
+    setEditRow({ ...row });
   };
   const submitEdit = async () => {
-    const row = detail.data?.data;
-    if (!row) return;
+    const row = editRow;
+    if (!row || row.id !== detailId) return;
     setPending(true);
     setFormError(undefined);
     try {
@@ -180,11 +186,18 @@ export default function ReceivablesPage() {
           ...(!row.priced && editAmount.trim()
             ? { amount: editAmount.trim() }
             : {}),
-          dueDate: editDueDate.trim() || null,
+          version: row.version,
+          ...(pageFields.writable('sales.receivable', 'dueDate')
+            ? { dueDate: editDueDate.trim() || null }
+            : {}),
+          ...(pageFields.writable('sales.receivable', 'invoiceReference') &&
+          invoice.trim() !== (row.invoiceReference ?? '')
+            ? { invoiceReference: invoice.trim() || null }
+            : {}),
           ...(editNote.trim() ? { note: editNote.trim() } : {}),
         },
       });
-      setEditOpen(false);
+      setEditRow(null);
       void refresh();
       toast.show({ type: 'success', title: t(ui('receivables.updatedToast')) });
     } catch (error) {
@@ -606,7 +619,7 @@ export default function ReceivablesPage() {
                   <TableRow key={row.id}>
                     {showField('documentId') && (
                       <TableCell
-                        className='max-w-36 truncate font-mono text-xs'
+                        className='max-w-44 truncate font-mono text-xs'
                         title={
                           row.document?.code ||
                           (showField('orderId') ? row.order?.code : undefined)
@@ -623,16 +636,29 @@ export default function ReceivablesPage() {
                     </TableCell>
                     {showField('customerId') && (
                       <TableCell
-                        className='max-w-36 truncate'
+                        className='max-w-52'
                         title={
                           row.customer
-                            ? `${row.customer.code} · ${row.customer.name}`
+                            ? row.customer.code
+                              ? `${row.customer.name} (${row.customer.code})`
+                              : row.customer.name
                             : undefined
                         }
                       >
-                        {row.customer
-                          ? `${row.customer.code} · ${row.customer.name}`
-                          : '—'}
+                        {row.customer ? (
+                          <div className='min-w-0'>
+                            <div className='truncate font-medium'>
+                              {row.customer.name}
+                            </div>
+                            {row.customer.code ? (
+                              <div className='truncate font-mono text-xs text-muted-foreground'>
+                                {row.customer.code}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          '—'
+                        )}
                       </TableCell>
                     )}
                     {showField('amount') && (
@@ -846,10 +872,22 @@ export default function ReceivablesPage() {
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <h3 className='text-sm font-medium'>
                     {t(ui('receivables.payments'))}
+                    {showField('invoiceReference') &&
+                      detail.data.data.invoiceReference && (
+                        <span className='ml-3 break-all text-muted-foreground'>
+                          {t(ui('receivables.invoiceReference'))} ·{' '}
+                          {detail.data.data.invoiceReference}
+                        </span>
+                      )}
                   </h3>
                   <div className='flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:min-h-10 max-sm:[&>button]:flex-1'>
                     {canWrite && detail.data.data.status !== 'void' ? (
-                      <Button size='sm' variant='outline' onClick={openEdit}>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={pending || detail.isFetching}
+                        onClick={() => void openEdit()}
+                      >
                         {detail.data.data.priced
                           ? t(ui('receivables.editDueDate'))
                           : t(ui('receivables.editAmountAndDueDate'))}
@@ -958,26 +996,30 @@ export default function ReceivablesPage() {
           )}
         </DialogContent>
       </Dialog>
-      <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className='sm:max-w-md'>
+      <Dialog
+        open={!!editRow && editRow.id === detailId}
+        onOpenChange={(v) => {
+          if (!v && !pending) setEditRow(null);
+        }}
+      >
+        <DialogContent className='flex flex-col overflow-hidden sm:max-w-md'>
           <DialogHeader>
             <DialogTitle>
-              {detail.data?.data.priced
+              {editRow?.priced
                 ? t(ui('receivables.editDueDateTitle'))
                 : t(ui('receivables.editAmountTitle'))}
             </DialogTitle>
             <DialogDescription>
-              {detail.data?.data.priced
+              {editRow?.priced
                 ? t(ui('receivables.editDueDateDescription'))
                 : t(ui('receivables.editAmountDescription'))}
             </DialogDescription>
           </DialogHeader>
-          <div className='flex flex-col gap-4'>
-            {!detail.data?.data.priced ? (
+          <div className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
+            {!editRow?.priced ? (
               <div className='flex flex-col gap-2'>
                 <Label htmlFor='receivable-edit-amount'>
-                  {t(ui('receivables.amount'))} (
-                  {detail.data?.data.currency ?? 'CNY'})
+                  {t(ui('receivables.amount'))} ({editRow?.currency ?? 'CNY'})
                 </Label>
                 <Input
                   id='receivable-edit-amount'
@@ -989,6 +1031,23 @@ export default function ReceivablesPage() {
               </div>
             ) : null}
             <div className='flex flex-col gap-2'>
+              {pageFields.writable('sales.receivable', 'invoiceReference') && (
+                <>
+                  <Label htmlFor='receivable-invoice-reference'>
+                    {t(ui('receivables.invoiceReference'))}
+                  </Label>
+                  <Input
+                    id='receivable-invoice-reference'
+                    value={invoice}
+                    disabled={pending}
+                    maxLength={200}
+                    onChange={(e) => setInvoice(e.target.value)}
+                  />
+                  <p className='text-xs text-muted-foreground'>
+                    {t(ui('receivables.invoiceHint'))}
+                  </p>
+                </>
+              )}
               <Label htmlFor='receivable-edit-due'>
                 {t(ui('receivables.dueDate'))}
               </Label>
@@ -1014,15 +1073,17 @@ export default function ReceivablesPage() {
             {formError ? <ErrorNotice error={formError} /> : null}
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setEditOpen(false)}>
+            <Button
+              variant='outline'
+              disabled={pending}
+              onClick={() => setEditRow(null)}
+            >
               {t(ui('cancel'))}
             </Button>
             <Button
               disabled={
                 pending ||
-                (!detail.data?.data.priced &&
-                  !editAmount.trim() &&
-                  !editDueDate.trim())
+                (!editRow?.priced && !editAmount.trim() && !editDueDate.trim())
               }
               onClick={() => void submitEdit()}
             >

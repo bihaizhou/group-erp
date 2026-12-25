@@ -105,7 +105,9 @@ export default function RequestDetail() {
   const data = useRequest(!covered && linked ? id : undefined),
     caps = useCapabilities(!covered && !related ? id : undefined),
     row = data.data?.data,
-    progress = useProgress(!covered && !related && row ? row.id : undefined);
+    progress = useProgress(
+      !covered && !related && row?.status === 'approved' ? row.id : undefined,
+    );
   const workflow = useDocumentReview(
     'pr',
     !covered && row?.status === 'pending' ? row.id : undefined,
@@ -220,7 +222,7 @@ export default function RequestDetail() {
     canCreatePurchaseOrder =
       !related &&
       !covered &&
-      !!row &&
+      row?.status === 'approved' &&
       canCreateOrder &&
       !progress.isFetching &&
       !progress.error &&
@@ -379,7 +381,7 @@ export default function RequestDetail() {
                 <DemandLines lines={row.lines} />
               </DemandGovernance>
             </section>
-            {!related && (
+            {!related && row.status === 'approved' && (
               <RequestProgress row={row} data={progress.data?.data} />
             )}
             <DemandAttachments
@@ -435,7 +437,9 @@ export default function RequestDetail() {
               }}
             />
             <History requestId={row.id} recent={row.recentHistory} />
-            <ApprovalTimeline domain='pr' entityId={row.id} />
+            {row.status !== 'draft' && (
+              <ApprovalTimeline domain='pr' entityId={row.id} />
+            )}
             <DocumentComments
               entityType='purchaseRequest'
               entityId={row.id}

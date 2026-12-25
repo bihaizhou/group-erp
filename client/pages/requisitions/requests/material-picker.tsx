@@ -6,7 +6,7 @@ import {
   useNavigate,
 } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
 import { RouteDialog } from '#components/route-dialog';
 import { Button } from '#components/ui/button';
@@ -46,7 +46,6 @@ export default function MaterialPicker() {
     location = useLocation(),
     navigate = useNavigate(),
     api = useApiClient(),
-    toast = useToaster(),
     confirm = useConfirm();
   const line = parent?.content.lines.find((l) => l.id === lineId),
     original = line?.selection;
@@ -143,14 +142,14 @@ export default function MaterialPicker() {
     )
       return;
     parent.setSelection(lineId, selection, preview.data.data);
-    toast.show({ type: 'success', title: t(ui('notSavedSelection')) });
+
     void navigate(back, { replace: true, relative: 'route' });
   };
   return (
     <>
       <RouteDialog
         title={t(ui('selectMaterial'))}
-        description={t(ui('notSavedSelection'))}
+        description={t(ui('stockOnly'))}
         beforeClose={() =>
           !dirty ||
           confirm.ask(
@@ -226,7 +225,15 @@ export default function MaterialPicker() {
                     >
                       <RadioGroupItem value={item.id} />
                       <span className='break-words'>
-                        {[item.code, item.standardName, item.name]
+                        {[
+                          item.code,
+                          item.standardName === item.name
+                            ? ''
+                            : item.standardName,
+                          item.name,
+                          ...Object.values(item.attributeValues ?? {}),
+                          item.baseUnitName,
+                        ]
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
@@ -264,7 +271,13 @@ export default function MaterialPicker() {
             {material && (
               <div className='flex flex-col gap-4 rounded-lg border p-4'>
                 <p className='font-medium'>
-                  {[material.code, material.standardName, material.name]
+                  {[
+                    material.code,
+                    material.standardName === material.name
+                      ? null
+                      : material.standardName,
+                    material.name,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
@@ -272,7 +285,7 @@ export default function MaterialPicker() {
                   {Object.entries(material.attributeValues ?? {})
                     .map(
                       ([k, v]) =>
-                        `${material.attributeLabels?.[k]?.title ?? k}: ${v}`,
+                        `${material.attributeLabels?.[k]?.title ?? (k === 'specification' ? t('materials.flow.specification') : k)}: ${v}`,
                     )
                     .join(' · ')}
                 </p>

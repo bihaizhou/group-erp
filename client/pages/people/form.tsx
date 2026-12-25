@@ -1,7 +1,8 @@
 import { PurchaseReferenceNotice } from '#components/purchase-reference-notice';
 import { AccessDenied } from '#components/access-denied';
+import { businessDate as clientBusinessDate } from '#lib/business-date';
 import { revealFormError } from '#lib/form-feedback';
-import { textValue } from './model.js';
+import { assignmentLabel, showChangeField, textValue } from './model.js';
 import { BackButton } from '#components/back-button';
 import { useDiscardConfirm } from './use-discard-confirm.js';
 import { createPortal } from 'react-dom';
@@ -235,7 +236,7 @@ function RecordForm({
     errorText = usePeopleError();
   // Person's live employment and primary assignment drive the defaults and
   // the read-only summary shown for exit, regularize and endPartTime.
-  const onDate = businessDate;
+  const onDate = businessDate || clientBusinessDate();
   const currentEmploymentOf = (personId: string) =>
     currentEmploymentRow(options.employments?.rows ?? [], personId, onDate);
   const currentPrimaryOf = (personId: string) =>
@@ -263,6 +264,49 @@ function RecordForm({
     types.push('exit');
     return types;
   };
+  const defaultTitle = (next: Data) => {
+    if (!['evaluations', 'workforcePlans', 'developmentPlans'].includes(kind))
+      return;
+    const owner =
+      kind === 'workforcePlans'
+        ? options.orgSubjects?.rows.find((r) => r.id === next.subjectId)
+        : options.employees?.rows.find((r) => r.id === next.personId);
+    next.name = owner
+      ? [owner.name, textValue(next.period), t('people.' + kind)]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+  };
+  const prepareEvaluation = (next: Data, auto: boolean) => {
+    const profile = options.profiles?.rows.find(
+      (r) => r.personId === next.personId,
+    );
+    if (auto)
+      next.modelId =
+        options.models?.rows.find(
+          (r) => r.id === profile?.data.modelId && r.status === 'active',
+        )?.id ?? null;
+    const model = options.models?.rows.find((r) => r.id === next.modelId);
+    const common = (options.dimensions?.rows ?? [])
+      .filter((r) => r.data.category === 'common')
+      .map((r) => ({ dimensionId: r.id }));
+    const entries = [
+      ...common,
+      ...((model?.data.items as Data[] | undefined) ?? []),
+      ...((profile?.data.extraItems as Data[] | undefined) ?? []),
+    ];
+    next.ratings = [
+      ...new Map(
+        entries.map((item) => [textValue(item.dimensionId), item]),
+      ).values(),
+    ].map((item) => ({
+      dimensionId: item.dimensionId,
+      selfScore: null,
+      managerScore: null,
+      confirmedScore: null,
+      evidence: '',
+    }));
+  };
   const [values, setValues] = useState<Data>(() => {
     const searchParams = new URLSearchParams(location.search);
     const activeSubjects = (options.orgSubjects?.rows ?? []).filter(
@@ -283,13 +327,51 @@ function RecordForm({
       positionId: record?.positionId ?? null,
       ...(record?.data ?? emptyData(kind)),
     };
+    if (!record) {
+      if (kind === 'changes') initial.effectiveDate = onDate;
+      if (
+        ['evaluations', 'workforcePlans', 'developmentPlans'].includes(kind)
+      ) {
+        initial.code =
+          (
+            {
+              evaluations: 'EV',
+              workforcePlans: 'WP',
+              developmentPlans: 'DP',
+            } as Record<string, string>
+          )[kind] +
+          '-' +
+          onDate.replaceAll('-', '') +
+          '-' +
+          createUuid().slice(0, 8).toUpperCase();
+        if (kind !== 'workforcePlans')
+          initial.personId =
+            options.employees?.rows.find(
+              (r) =>
+                r.id === searchParams.get('personId') && r.status === 'active',
+            )?.id ?? null;
+        if (kind !== 'developmentPlans') initial.period = onDate.slice(0, 7);
+        if (kind === 'evaluations') {
+          initial.evaluationDate = onDate;
+          if (initial.personId) prepareEvaluation(initial, true);
+        }
+        if (kind === 'workforcePlans') initial.baselineDate = onDate;
+        defaultTitle(initial);
+      }
+    }
     if (!record && kind === 'changes') {
       const prefillPersonId = searchParams.get('personId') ?? '';
       const prefillPerson = prefillPersonId
-        ? (options.employees?.rows ?? []).find((r) => r.id === prefillPersonId)
+        ? (options.employees?.rows ?? []).find(
+            (r) => r.id === prefillPersonId && r.status !== 'inactive',
+          )
         : undefined;
       if (prefillPerson) {
         initial.personId = prefillPerson.id;
+        initial.location =
+          currentPrimaryOf(prefillPerson.id)?.data.location ||
+          prefillPerson.data?.location ||
+          '';
         const allowed = allowedChangeTypes(prefillPerson.id);
         const type = allowed[0] ?? '';
         initial.type = type || null;
@@ -333,7 +415,27 @@ function RecordForm({
   const change = (key: string, value: Value) => {
     onDirty(true);
     if (key === 'name') setNameTouched(true);
-    setErrors((v) => ({ ...v, [key]: '' }));
+    setError(undefined);
+    setErrors((v) =>
+      Object.fromEntries(
+        Object.entries(v).filter(
+          ([field]) =>
+            field !== key &&
+            !field.startsWith(key + '.') &&
+            !(
+              kind === 'changes' &&
+              ['type', 'personId'].includes(key) &&
+              [
+                'targetPositionId',
+                'assignmentId',
+                'targetSubjectId',
+                'type',
+                'effectiveDate',
+              ].includes(field)
+            ),
+        ),
+      ),
+    );
     setValues((previous) => {
       const next = { ...previous, [key]: value };
       if (key === 'targetSubjectId') next.targetPositionId = null;
@@ -342,7 +444,27 @@ function RecordForm({
         // their current position) over so the same choice is never repeated.
         const personId = textValue(key === 'personId' ? value : next.personId);
         let type = textValue(key === 'type' ? value : next.type);
+        next.assignmentId = null;
+        if (type === 'endPartTime') {
+          const active = (options.assignments?.rows ?? []).filter(
+            (r) =>
+              r.personId === personId &&
+              r.data.type === 'partTime' &&
+              isCurrentRow(r, onDate),
+          );
+          if (active.length === 1) next.assignmentId = active[0].id;
+        }
         if (key === 'personId') {
+          next.targetPositionId = null;
+          next.targetSubjectId = null;
+          next.changeEmployer = false;
+          next.probationEnd = null;
+          next.contractEnd = null;
+          next.location =
+            currentPrimaryOf(personId)?.data.location ||
+            options.employees?.rows.find((r) => r.id === personId)?.data
+              .location ||
+            '';
           const allowed = allowedChangeTypes(personId);
           if (!allowed.includes(type)) {
             type = allowed[0] ?? '';
@@ -377,31 +499,36 @@ function RecordForm({
           if (type === 'partTime') next.targetPositionId = null;
         }
       }
-      if (kind === 'evaluations' && (key === 'modelId' || key === 'personId')) {
-        const model = options.models?.rows.find((r) => r.id === next.modelId);
-        const profile = options.profiles?.rows.find(
-          (r) => r.personId === next.personId,
-        );
-        const common = (options.dimensions?.rows ?? [])
-          .filter((r) => r.data.category === 'common')
-          .map((r) => ({ dimensionId: r.id }));
-        const entries = [
-          ...common,
-          ...((model?.data.items as Data[] | undefined) ?? []),
-          ...((profile?.data.extraItems as Data[] | undefined) ?? []),
-        ];
-        next.ratings = [
-          ...new Map(
-            entries.map((item) => [textValue(item.dimensionId), item]),
-          ).values(),
-        ].map((item) => ({
-          dimensionId: item.dimensionId,
-          selfScore: null,
-          managerScore: null,
-          confirmedScore: null,
-          evidence: '',
-        }));
+      if (kind === 'evaluations' && (key === 'modelId' || key === 'personId'))
+        prepareEvaluation(next, key === 'personId');
+      if (kind === 'workforcePlans') {
+        if (key === 'previousId' && value) {
+          const prior = options.workforcePlans?.rows.find(
+            (r) => r.id === value && r.status === 'approved',
+          );
+          if (prior) {
+            next.subjectId = prior.subjectId;
+            next.period = prior.data.period;
+            if (!(previous.items as Data[])?.length) {
+              next.basis = previous.basis || prior.data.basis;
+              next.items = ((prior.data.items as Data[]) ?? []).map((item) => ({
+                ...item,
+                approved: null,
+                _key: createUuid(),
+              }));
+            }
+          }
+        }
+        if (key === 'basis')
+          next.items = ((previous.items as Data[]) ?? []).map((r) =>
+            r.basis === previous.basis || !r.basis ? { ...r, basis: value } : r,
+          );
       }
+      if (
+        !nameTouched &&
+        ['personId', 'period', 'subjectId', 'previousId'].includes(key)
+      )
+        defaultTitle(next);
       return next;
     });
   };
@@ -414,7 +541,11 @@ function RecordForm({
     if (f.key === 'accountId' && !options.accounts) return null;
     const key = prefix + f.key,
       id = `people-field-${textValue(key)}`,
-      label = t(`people.fields.${f.key}`),
+      label = t(
+        kind === 'employees' && f.key === 'name'
+          ? 'people.fields.employeeName'
+          : `people.fields.${f.key}`,
+      ),
       value = source[f.key];
     let choices = f.choices?.map((v) => ({
       value: v,
@@ -459,6 +590,8 @@ function RecordForm({
               (f.source === 'workforcePlans' && r.status === 'approved'),
           )
           .map((r) => {
+            if (f.source === 'assignments')
+              return { value: r.id, label: assignmentLabel(r, options) };
             if (f.source === 'orgPositions') {
               const unitName = options.orgUnits?.rows.find(
                 (u) => u.id === textValue((r as unknown as Data).unitId),
@@ -498,7 +631,7 @@ function RecordForm({
       >
         <FieldLabel htmlFor={id}>
           {label}
-          {f.required ? ' *' : ''}
+          {requiredField(f) ? ' *' : ''}
         </FieldLabel>
         {choices ? (
           <PeopleSelect
@@ -506,6 +639,9 @@ function RecordForm({
             label={label}
             disabled={
               pending ||
+              (kind === 'workforcePlans' &&
+                !!values.previousId &&
+                f.key === 'subjectId') ||
               (f.key === 'type' &&
                 kind === 'changes' &&
                 !textValue(values.personId))
@@ -576,6 +712,13 @@ function RecordForm({
       </Field>
     );
   };
+  const requiredField = (field: FieldSpec) =>
+    field.required ||
+    (kind === 'changes' &&
+      ['targetPositionId', 'targetSubjectId', 'assignmentId'].includes(
+        field.key,
+      ) &&
+      showField(field.key));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busyRef.current || uploadBusy) return;
@@ -589,7 +732,7 @@ function RecordForm({
     ]) {
       const value = values[f.key];
       if (
-        f.required &&
+        requiredField(f) &&
         (value === null ||
           value === undefined ||
           textValue(value).trim() === '')
@@ -611,6 +754,17 @@ function RecordForm({
       )
     )
       invalid.code = t('people.codeHint');
+    if (
+      kind === 'changes' &&
+      currentEmployment &&
+      values.effectiveDate &&
+      ['exit', 'regularize'].includes(changeType) &&
+      textValue(values.effectiveDate) <
+        textValue(currentEmployment.data.startDate)
+    )
+      invalid.effectiveDate = t('people.ux.earliest', {
+        date: currentEmployment.data.startDate,
+      });
     if (record && !reason.trim()) invalid.reason = t('people.required');
     if (kind === 'dimensions')
       (values.standards as Value[]).forEach((v, index) => {
@@ -632,6 +786,7 @@ function RecordForm({
     if (Object.keys(invalid).length) {
       const keys = Object.keys(invalid);
       revealFormError({
+        inline: true,
         targetIds: keys.map((k) => `people-field-${k}`),
         count: keys.length,
       });
@@ -649,7 +804,14 @@ function RecordForm({
         data.targetSubjectId = null;
         data.targetPositionId = null;
       }
-      for (const key of ['changeEmployer', 'assignmentId', 'employmentType'])
+      for (const key of [
+        'changeEmployer',
+        'assignmentId',
+        'employmentType',
+        'probationEnd',
+        'contractEnd',
+        'location',
+      ])
         if (!showField(key)) delete data[key];
     }
     for (const key of Object.keys(repeats[kind] ?? {}))
@@ -767,6 +929,7 @@ function RecordForm({
           setErrors(mapping);
           const keys = Object.keys(mapping);
           revealFormError({
+            inline: true,
             targetIds: keys.map((k) => `people-field-${k}`),
             count: keys.length,
           });
@@ -801,26 +964,45 @@ function RecordForm({
     if (!pageFields.visible(`people.${peopleResources[kind]}`, key))
       return false;
     if (kind !== 'changes') return true;
-    if (key === 'targetSubjectId' || key === 'targetPositionId')
-      return ['entry', 'transfer', 'partTime'].includes(changeType);
-    if (key === 'changeEmployer') return changeType === 'transfer';
-    if (
-      key === 'employmentType' ||
-      key === 'probationEnd' ||
-      key === 'contractEnd'
-    )
-      return (
-        changeType === 'entry' ||
-        (changeType === 'transfer' &&
-          (values.changeEmployer === true || values.changeEmployer === 'true'))
-      );
-    if (key === 'assignmentId') return changeType === 'endPartTime';
-    if (key === 'location')
-      return ['entry', 'transfer', 'partTime'].includes(changeType);
-    return true;
+    return showChangeField(changeType, key, values.changeEmployer);
   };
+  const selectedAssignment =
+    changeType === 'endPartTime'
+      ? options.assignments?.rows.find((r) => r.id === values.assignmentId)
+      : undefined;
+  const previousItems =
+    (options.workforcePlans?.rows.find((r) => r.id === values.previousId)?.data
+      .items as Data[] | undefined) ?? [];
+  if (
+    !record &&
+    kind === 'changes' &&
+    !personId &&
+    options.employees?.rows.some(
+      (r) =>
+        r.id === new URLSearchParams(location.search).get('personId') &&
+        r.status === 'inactive',
+    )
+  )
+    return (
+      <Alert>
+        <AlertDescription>{t('people.ux.inactive')}</AlertDescription>
+      </Alert>
+    );
   const actions = (
-    <div className='flex justify-end gap-2'>
+    <div
+      className={
+        small
+          ? 'flex justify-end gap-2'
+          : 'sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t bg-background py-3'
+      }
+    >
+      {Object.values(errors).some(Boolean) && (
+        <span role='alert' className='mr-auto text-sm text-destructive'>
+          {t('people.ux.invalid', {
+            count: Object.values(errors).filter(Boolean).length,
+          })}
+        </span>
+      )}
       <Button
         variant='outline'
         type='button'
@@ -875,13 +1057,14 @@ function RecordForm({
       id='people-form'
       onSubmit={(event) => void submit(event)}
       noValidate
-      className='flex flex-col gap-6'
+      className='mx-auto flex w-full max-w-5xl flex-col gap-5'
     >
       {error ? (
         <Alert variant='destructive'>
           <AlertDescription>
             {errorText(error)}
-            {error instanceof ApiClientError && error.status === 409 ? (
+            {error instanceof ApiClientError &&
+            error.reason === 'PEOPLE_VERSION_CONFLICT' ? (
               <Button
                 variant='outline'
                 type='button'
@@ -918,6 +1101,17 @@ function RecordForm({
           .filter((f) => showField(f.key))
           .map((f) => renderField(f, values, change))}
       </div>
+      {selectedAssignment && (
+        <p className='rounded-md bg-muted p-3 text-sm'>
+          {t('people.ux.ending')} ·{' '}
+          {assignmentLabel(selectedAssignment, options)}
+        </p>
+      )}
+      {kind === 'workforcePlans' && !!values.previousId && (
+        <p className='text-sm text-muted-foreground'>
+          {t('people.ux.revision')}
+        </p>
+      )}
       {kind === 'changes' && changeType ? (
         <ApprovalPreview
           type={changeType}
@@ -1002,6 +1196,23 @@ function RecordForm({
                 key={textValue(row._key)}
                 className='grid gap-4 rounded-lg border p-4 sm:grid-cols-2'
               >
+                {kind === 'workforcePlans' && !!values.previousId && (
+                  <p className='text-sm text-muted-foreground sm:col-span-2'>
+                    {t('people.ux.compare', {
+                      count:
+                        previousItems.find(
+                          (r) => r.positionId === row.positionId,
+                        )?.approved ?? 0,
+                      delta:
+                        Number(row.requested) -
+                        Number(
+                          previousItems.find(
+                            (r) => r.positionId === row.positionId,
+                          )?.approved ?? 0,
+                        ),
+                    })}
+                  </p>
+                )}
                 {specs.map((f) =>
                   renderField(
                     f,
@@ -1045,7 +1256,12 @@ function RecordForm({
               onClick={() =>
                 change(key, [
                   ...((values[key] as Data[]) ?? []),
-                  newRepeatRow(specs),
+                  {
+                    ...newRepeatRow(specs),
+                    ...(kind === 'workforcePlans'
+                      ? { basis: values.basis }
+                      : {}),
+                  },
                 ])
               }
             >
@@ -1086,6 +1302,7 @@ function RecordForm({
             maxLength={1000}
             onChange={(e) => {
               setReason(e.target.value);
+              setError(undefined);
               setErrors((v) => ({ ...v, reason: '' }));
             }}
           />

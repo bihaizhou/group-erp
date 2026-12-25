@@ -497,6 +497,7 @@ export type ProductionWeighbillSummary = {
 };
 
 export type ProductionReport = {
+  canReadBookQuantity?: boolean;
   unit: { id: string; code: string; name: string; subjectId: string };
   reportDate: string;
   shift: 'day' | 'night';

@@ -100,6 +100,40 @@ const emptyStage = (title: string): Stage => ({
   subjectIds: [],
 });
 
+function StageCandidates({ stage }: { stage: Stage }) {
+  const { t } = useTranslation(),
+    api = useApiClient();
+  const ready = stage.selections.every((item) => !!item.referenceId);
+  const query = useQuery({
+    queryKey: ['people-stage-preview', stage.subjectIds, stage.selections],
+    enabled: ready,
+    retry: false,
+    queryFn: ({ signal }) =>
+      api.request<{ data: string[] }>({
+        path: 'people/approval-settings/candidates',
+        method: 'POST',
+        signal,
+        json: { ...stage, title: 'preview' },
+      }),
+  });
+  if (!ready) return null;
+  if (query.isError)
+    return (
+      <PeopleErrorNotice
+        error={query.error}
+        retry={() => void query.refetch()}
+      />
+    );
+  if (!query.data) return <PeopleLoading />;
+  const names = query.data.data;
+  return (
+    <p className='text-sm text-muted-foreground'>
+      {names.length
+        ? t('people.ux.preview', { names: names.join('、') })
+        : t('people.ux.noCandidates')}
+    </p>
+  );
+}
 export default function ApprovalSettingsPage() {
   const { t } = useTranslation(),
     api = useApiClient();
@@ -281,8 +315,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
   const addSelection = (index: number) => {
     const stage = chain[index],
       type: SelectionType = 'role',
-      referenceId = fieldItems(type)[0]?.value;
-    if (!referenceId) return;
+      referenceId = '';
     updateStage(index, {
       selections: [...stage.selections, { type, referenceId }],
     });
@@ -296,13 +329,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
       selections = stage.selections.map((selection, i) => {
         if (i !== position) return selection;
         const next = { ...selection, ...patch };
-        if (
-          patch.type &&
-          !fieldItems(patch.type).some(
-            (item) => item.value === next.referenceId,
-          )
-        )
-          next.referenceId = fieldItems(patch.type)[0]?.value ?? '';
+        if (patch.type && patch.type !== selection.type) next.referenceId = '';
         return next;
       });
     updateStage(index, { selections });
@@ -443,7 +470,8 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
           className='inline-flex w-fit rounded-lg border border-border p-0.5'
         >
           {(['chains', 'checklists'] as const).map((item) => (
-            <button
+            <Button
+              variant='ghost'
               key={item}
               type='button'
               aria-pressed={section === item}
@@ -456,7 +484,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
               )}
             >
               {t(`people.approvalSections.${item}`)}
-            </button>
+            </Button>
           ))}
         </div>
         {message ? (
@@ -475,7 +503,8 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                   ? (chains[type]?.stages.length ?? 0)
                   : (checklists[type]?.length ?? 0);
               return (
-                <button
+                <Button
+                  variant='ghost'
                   key={type}
                   type='button'
                   aria-current={active === type ? 'true' : undefined}
@@ -499,7 +528,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                   <Badge variant='secondary' className='tabular-nums'>
                     {count}
                   </Badge>
-                </button>
+                </Button>
               );
             })}
           </nav>
@@ -583,7 +612,8 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                             className='inline-flex rounded-md border border-border p-0.5'
                           >
                             {(['any', 'all'] as const).map((mode) => (
-                              <button
+                              <Button
+                                variant='ghost'
                                 key={mode}
                                 type='button'
                                 aria-pressed={stage.mode === mode}
@@ -596,7 +626,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                                 )}
                               >
                                 {t(`people.approvalModes.${mode}`)}
-                              </button>
+                              </Button>
                             ))}
                           </div>
                           <DropdownMenu>
@@ -690,7 +720,13 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                                     <PeopleSelect
                                       label={sourceLabel(selection.type)}
                                       value={selection.referenceId}
-                                      items={fieldItems(selection.type)}
+                                      items={[
+                                        {
+                                          value: '',
+                                          label: t('people.ux.pickReviewer'),
+                                        },
+                                        ...fieldItems(selection.type),
+                                      ]}
                                       onChange={(value) =>
                                         changeSelection(index, position, {
                                           referenceId: value,
@@ -722,6 +758,7 @@ function ApprovalEditor({ settings }: { settings: Settings }) {
                                   </Tooltip>
                                 </div>
                               ))}
+                              <StageCandidates stage={stage} />
                             </div>
                           ) : (
                             <p className='rounded-md border border-dashed border-border px-3 py-2 text-sm text-muted-foreground'>

@@ -1,3 +1,4 @@
+import { ShiftSelect } from './shift-controls.js';
 import { computeShiftYieldMetrics } from './yield.js';
 import { ShiftBalance } from './shift-balance.js';
 import { useState } from 'react';
@@ -20,13 +21,7 @@ import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { Button } from '#components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '#components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -36,7 +31,8 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
-import { nativeSelectClass } from '#components/native-controls';
+import { DatePicker } from '#components/date-picker';
+
 import { Textarea } from '#components/ui/textarea';
 import {
   Table,
@@ -57,6 +53,9 @@ import type {
 } from './model.js';
 
 const confirmErrorCodes = [
+  'CONSUMPTION_MATERIAL_UNAVAILABLE',
+  'CONSUMPTION_WAREHOUSE_REQUIRED',
+  'OUTPUT_WAREHOUSE_MISSING',
   'SELF_APPROVAL',
   'DOWNTIME_MINUTES_MISMATCH',
   'INPUT_LINE_OVER_ISSUED',
@@ -88,10 +87,6 @@ export default function ProductionShiftReportsPage() {
     resource: { type: 'page', id: 'warehouse-outbounds' },
     action: 'access',
   });
-  const { can: canViewReportEntry } = useCan({
-    resource: { type: 'page', id: 'production-report' },
-    action: 'access',
-  });
   const pageFields = usePageFieldVisibility('production-shift-reports');
   const showField = (field: string) =>
     pageFields.visible('production.shiftReport', field);
@@ -103,8 +98,10 @@ export default function ProductionShiftReportsPage() {
   ].every(showField);
   const columnCount =
     2 + ['reportDate', 'shift', 'status'].filter(showField).length;
-  const [unitId, setUnitId] = useState('');
-  const [reportDate, setReportDate] = useState('');
+  const [unitId, setUnitId] = useState(() => params.get('unitId') ?? '');
+  const [reportDate, setReportDate] = useState(
+    () => params.get('reportDate') ?? '',
+  );
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const [notice, setNotice] = useState('');
@@ -157,6 +154,10 @@ export default function ProductionShiftReportsPage() {
       }),
     onSuccess: () => {
       const msg = t('production.shiftReportConfirmed');
+      void queryClient.invalidateQueries({
+        queryKey: ['moduleDashboard', 'warehouse'],
+      });
+      void queryClient.invalidateQueries({ queryKey: ['execution'] });
       setNotice(msg);
       toast.show({ type: 'success', title: msg });
       void queryClient.invalidateQueries({
@@ -164,6 +165,9 @@ export default function ProductionShiftReportsPage() {
       });
     },
     onError: (error) => {
+      void queryClient.invalidateQueries({
+        queryKey: ['production-shift-reports', selectedUnit],
+      });
       const msg =
         error instanceof Error && confirmErrorCodes.includes(error.message)
           ? t(`production.error.${error.message}`)
@@ -287,14 +291,27 @@ export default function ProductionShiftReportsPage() {
         actions={
           <Button
             variant='outline'
-            onClick={() => void queryClient.invalidateQueries()}
+            disabled={list.isFetching || setup.isFetching}
+            onClick={() => {
+              void setup.refetch();
+              if (selectedUnit) void list.refetch();
+            }}
           >
             <RefreshCw className='size-4' />
             {t('production.refresh')}
           </Button>
         }
       />
-      <ShiftReportTabs active='records' />
+      <ShiftReportTabs
+        active='records'
+        query={new URLSearchParams({
+          ...(urlSubjectId ? { subjectId: urlSubjectId } : {}),
+          unitId: selectedUnit,
+          ...(reportDate
+            ? { reportDate, shift: params.get('shift') ?? 'day' }
+            : {}),
+        }).toString()}
+      />
       {notice ? (
         <p className='text-sm text-muted-foreground' role='status'>
           {notice}
@@ -304,50 +321,35 @@ export default function ProductionShiftReportsPage() {
         canManage={access.canManage}
         canApprove={access.canApprove}
       />
-      <Card className='mb-4'>
-        <CardHeader>
-          <CardTitle className='text-base'>
-            {t('production.recordFilter')}
-          </CardTitle>
-        </CardHeader>
+      <Card className='mb-2 py-3'>
         <CardContent className='flex flex-wrap items-end gap-3'>
           <label className='grid gap-1 text-sm sm:w-44'>
             <span>{t('production.unit')}</span>
-            <select
-              className={nativeSelectClass}
+            <ShiftSelect
               value={selectedUnit}
-              onChange={(event) => setUnitId(event.target.value)}
+              onChange={(event) => {
+                setUnitId(event.target.value);
+                setPage(1);
+              }}
             >
               {units.map((unit) => (
                 <option key={unit.id} value={unit.id}>
                   {unit.name}
                 </option>
               ))}
-            </select>
+            </ShiftSelect>
           </label>
-          <label className='grid gap-1 text-sm'>
+          <div className='grid gap-1 text-sm'>
             <span>{t('production.reportDate')}</span>
-            <Input
-              type='date'
+            <DatePicker
+              label={t('production.reportDate')}
               value={reportDate}
-              onChange={(event) => setReportDate(event.target.value)}
+              onChange={(date) => {
+                setReportDate(date);
+                setPage(1);
+              }}
             />
-          </label>
-          {canViewReportEntry ? (
-            <p className='w-full text-xs text-muted-foreground'>
-              {t('production.shiftReportEntryHint')}{' '}
-              <Link
-                className='underline underline-offset-4'
-                to={
-                  urlSubjectId
-                    ? `/functions/production/report?subjectId=${encodeURIComponent(urlSubjectId)}`
-                    : '/functions/production/report'
-                }
-              >
-                {t('production.reportTitle')}
-              </Link>
-            </p>
-          ) : null}
+          </div>
         </CardContent>
       </Card>
       <Card>
@@ -355,14 +357,9 @@ export default function ProductionShiftReportsPage() {
           <CardTitle className='text-base'>
             {t('production.shiftReportList')}
           </CardTitle>
-          <CardDescription>
-            {t('production.shiftReportListDescription')}
-          </CardDescription>
         </CardHeader>
         <CardContent className='space-y-3'>
-          <p className='text-xs text-muted-foreground'>
-            {t('production.shiftReportInboundHint')}
-          </p>
+          {' '}
           <Table>
             <TableHeader>
               <TableRow>
@@ -596,7 +593,8 @@ export default function ProductionShiftReportsPage() {
                                   {docLabel(doc.stockDocumentId)}
                                 </Link>
                               ) : (
-                                <button
+                                <Button
+                                  variant='ghost'
                                   key={doc.stockDocumentId}
                                   type='button'
                                   onClick={() => setDetailRow(row)}
@@ -618,7 +616,7 @@ export default function ProductionShiftReportsPage() {
                                   <span className='text-xs text-muted-foreground'>
                                     {docLabel(doc.stockDocumentId)}
                                   </span>
-                                </button>
+                                </Button>
                               ),
                             )
                           : null}
@@ -652,7 +650,8 @@ export default function ProductionShiftReportsPage() {
                                   {docLabel(doc.stockDocumentId)}
                                 </Link>
                               ) : (
-                                <button
+                                <Button
+                                  variant='ghost'
                                   key={doc.stockDocumentId}
                                   type='button'
                                   onClick={() => setDetailRow(row)}
@@ -674,7 +673,7 @@ export default function ProductionShiftReportsPage() {
                                   <span className='text-xs text-muted-foreground'>
                                     {docLabel(doc.stockDocumentId)}
                                   </span>
-                                </button>
+                                </Button>
                               ),
                             )
                           : null}
@@ -717,13 +716,15 @@ export default function ProductionShiftReportsPage() {
                             {t('production.reopenShiftReport')}
                           </Button>
                         ) : null}
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => setInputsRow(row)}
-                        >
-                          {t('production.shiftReportInputs')}
-                        </Button>
+                        {access.canManage && row.status === 'draft' ? (
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            onClick={() => setInputsRow(row)}
+                          >
+                            {t('production.shiftReportInputs')}
+                          </Button>
+                        ) : null}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -735,7 +736,15 @@ export default function ProductionShiftReportsPage() {
                     colSpan={columnCount}
                     className='text-muted-foreground'
                   >
-                    {t('production.shiftReportEmpty')}
+                    <span role='status'>
+                      {setup.isError || list.isError
+                        ? t('production.loadFailed')
+                        : setup.isPending || (selectedUnit && list.isPending)
+                          ? t('production.loading')
+                          : !selectedUnit
+                            ? t('production.noUnits')
+                            : t('production.shiftReportEmpty')}
+                    </span>
                   </TableCell>
                 </TableRow>
               ) : null}
@@ -1361,8 +1370,7 @@ function ShiftReportInputsDialog({
             <div className='grid gap-2 md:grid-cols-2'>
               <label className='block space-y-1 text-sm'>
                 <span>{t('production.issueDocument')}</span>
-                <select
-                  className={nativeSelectClass}
+                <ShiftSelect
                   value={activeDocumentId}
                   onChange={(event) => {
                     setDocumentId(event.target.value);
@@ -1375,12 +1383,11 @@ function ShiftReportInputsDialog({
                       {item.code} {item.occurredOn}
                     </option>
                   ))}
-                </select>
+                </ShiftSelect>
               </label>
               <label className='block space-y-1 text-sm'>
                 <span>{t('production.issueLine')}</span>
-                <select
-                  className={nativeSelectClass}
+                <ShiftSelect
                   value={activeLineId}
                   onChange={(event) => {
                     setLineId(event.target.value);
@@ -1393,7 +1400,7 @@ function ShiftReportInputsDialog({
                       {item.unit ?? ''}
                     </option>
                   ))}
-                </select>
+                </ShiftSelect>
               </label>
             </div>
             <div className='grid gap-2 md:grid-cols-3'>

@@ -1,5 +1,11 @@
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '#components/ui/collapsible';
 import type { InventoryRow } from './inventory.js';
 import { useEffect, useRef, useState } from 'react';
+import { syncPurchaseLine } from './purchase-entry.js';
 import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { ArrowDown, ArrowUp, Trash2, Plus } from 'lucide-react';
@@ -18,7 +24,12 @@ import {
   TableRow,
 } from '#components/ui/table';
 import { formatStockQuantity } from '#lib/stock-quantity';
-import { useDiscard, useExecutionQuery, ui } from './hooks.js';
+import { useDiscard, useExecutionCan, useExecutionQuery, ui } from './hooks.js';
+import {
+  customerPrice,
+  changedSalesProduct,
+  salesPriceKey,
+} from './sales-entry.js';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import {
   ReferencePicker,
@@ -30,6 +41,8 @@ import {
 import { MaterialLine } from './material-line.js';
 import {
   isOrder,
+  isWeightUnit,
+  computeTaxBreakdown,
   quantityDifference,
   buildSourceInputLine,
   newLine,
@@ -105,20 +118,30 @@ function AllocationRow({
           />
         )}
       </div>
-      <Field>
-        <FieldLabel
-          htmlFor={`allocation-${line.id}-${allocation.requestLineId}`}
-        >
-          {t(ui('baseQuantity'))}
-        </FieldLabel>
-        <Input
-          id={`allocation-${line.id}-${allocation.requestLineId}`}
-          inputMode='decimal'
-          value={allocation.baseQuantity}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </Field>
+      {line.selection &&
+      !line.selection.unitRuleId &&
+      line.allocations?.length === 1 &&
+      allocation.baseQuantity === line.selection.quantity ? (
+        <p className='self-center text-sm text-muted-foreground'>
+          {t(ui('allocationSync'))} ·{' '}
+          {formatStockQuantity(allocation.baseQuantity, i18n.language)}
+        </p>
+      ) : (
+        <Field>
+          <FieldLabel
+            htmlFor={`allocation-${line.id}-${allocation.requestLineId}`}
+          >
+            {t(ui('baseQuantity'))}
+          </FieldLabel>
+          <Input
+            id={`allocation-${line.id}-${allocation.requestLineId}`}
+            inputMode='decimal'
+            value={allocation.baseQuantity}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </Field>
+      )}
       <Button
         type='button'
         variant='ghost'
@@ -132,6 +155,52 @@ function AllocationRow({
         <Trash2 />
       </Button>
     </div>
+  );
+}
+function PurchasePriceSuggestion({
+  draft,
+  selection,
+  disabled,
+  onApply,
+}: {
+  draft: Draft;
+  selection: NonNullable<InputLine['selection']>;
+  disabled: boolean;
+  onApply: (price: string) => void;
+}) {
+  const { t } = useTranslation();
+  const last = useExecutionQuery<{
+    data: { unitPrice: string; occurredOn: string } | null;
+  }>(
+    'procurement/orders/last-price',
+    {
+      subjectId: draft.subjectId,
+      partnerId: draft.partnerId,
+      currency: draft.currency,
+      skuId: selection.skuId,
+      unitId: selection.unitId,
+      ...(selection.unitRuleId ? { unitRuleId: selection.unitRuleId } : {}),
+    },
+    !!selection.unitId,
+  );
+  const price = last.data?.data;
+  if (!price || last.isFetching || last.isPlaceholderData || last.error)
+    return null;
+  return (
+    <Button
+      type='button'
+      variant='outline'
+      size='sm'
+      className='w-fit max-w-full h-auto whitespace-normal'
+      disabled={disabled}
+      onClick={() => onApply(price.unitPrice)}
+    >
+      {t(ui('applyLastPrice'), {
+        price: price.unitPrice,
+        currency: draft.currency,
+        date: price.occurredOn,
+      })}
+    </Button>
   );
 }
 export function LineEditor({
@@ -161,13 +230,19 @@ export function LineEditor({
     api = useApiClient(),
     draftRef = useRef(draft),
     onChangeRef = useRef(onChange),
-    manualPricesRef = useRef<Set<string>>(new Set()),
-    autoPricesRef = useRef<Set<string>>(new Set()),
-    [unpricedLines, setUnpricedLines] = useState<Record<string, boolean>>({});
+    manualPricesRef = useRef(new Set<string>()),
+    [unpricedLines, setUnpricedLines] = useState<Record<string, string>>({}),
+    [autoPricedLines, setAutoPricedLines] = useState<Record<string, boolean>>(
+      {},
+    ),
+    priceContextKey = `${draft.partnerId}|${draft.occurredOn}`;
   useEffect(() => {
     draftRef.current = draft;
     onChangeRef.current = onChange;
   }, [draft, onChange]);
+  useEffect(() => {
+    manualPricesRef.current.clear();
+  }, [draft.partnerId, draft.occurredOn]);
   const pageFields = usePageFieldVisibility(pageKey ?? `${config.page}-edit`),
     unitPriceWritable = pageFields.writable(
       'execution.document.line',
@@ -184,123 +259,97 @@ export function LineEditor({
       ),
     pageSize = count ? 50 : 100,
     priceLookupKey =
-      (config.kind === 'salesOrders' &&
-        unitPriceWritable &&
-        draft.subjectId &&
-        draft.partnerId) ||
-      (config.kind === 'purchaseOrders' && unitPriceWritable && draft.subjectId)
-        ? `${config.kind}|${draft.subjectId}|${draft.partnerId}|${draft.occurredOn}|${draft.lines
-            .map((row) => `${row.id}:${row.selection?.skuId ?? ''}`)
-            .join(',')}`
+      config.kind === 'salesOrders' && unitPriceWritable && !busy
+        ? salesPriceKey(draft)
         : '';
 
   useEffect(() => {
     if (!priceLookupKey) return;
-    let cancelled = false;
     const current = draftRef.current;
-    const isPurchase = config.kind === 'purchaseOrders';
-    const targets = current.lines
-      .filter(
-        (row) =>
-          Boolean(row.selection?.skuId) && !manualPricesRef.current.has(row.id),
-      )
-      .map((row) => ({ id: row.id, skuId: row.selection!.skuId }));
+    let cancelled = false;
+    const targets = current.lines.filter(
+      (row) =>
+        row.selection?.skuId &&
+        !row.unitPrice &&
+        !manualPricesRef.current.has(priceLookupKey + row.id),
+    );
     if (!targets.length) return;
     void Promise.all(
-      targets.map(async (target) => {
+      targets.map(async (row) => {
+        const key = row.id;
+        if (!row.selection?.unitId || row.selection.unitRuleId)
+          return { key, price: null, message: 'salesPriceReview' };
         try {
-          const res = await api.request<{
-            data: { unitPrice: string | null } | null;
-          }>(
-            isPurchase
-              ? {
-                  path: 'procurement/orders/last-price',
-                  query: {
-                    subjectId: current.subjectId,
-                    skuId: target.skuId,
-                    ...(current.partnerId
-                      ? { partnerId: current.partnerId }
-                      : {}),
-                  },
-                }
-              : {
-                  path: 'sales/price-lists/resolve',
-                  query: {
-                    subjectId: current.subjectId,
-                    customerId: current.partnerId,
-                    skuId: target.skuId,
-                    ...(current.occurredOn ? { date: current.occurredOn } : {}),
-                  },
-                },
-          );
-          return { ...target, resolved: res.data?.unitPrice ?? null };
+          const result = await api.request<{
+            data: { unitPrice: string | null; currency: string } | null;
+          }>({
+            path: 'sales/price-lists/resolve',
+            query: {
+              subjectId: current.subjectId,
+              customerId: current.partnerId,
+              skuId: row.selection.skuId,
+              date: current.occurredOn,
+            },
+          });
+          return {
+            key,
+            price: customerPrice(row, current.currency, result.data),
+            message: 'salesPriceReview',
+          };
         } catch {
-          return { ...target, resolved: undefined };
+          return { key, price: null, message: 'salesPriceRetry' };
         }
       }),
     ).then((results) => {
-      if (cancelled) return;
       const latest = draftRef.current;
-      if (
-        latest.subjectId !== current.subjectId ||
-        latest.partnerId !== current.partnerId ||
-        latest.occurredOn !== current.occurredOn
-      )
-        return;
+      if (cancelled || salesPriceKey(latest) !== priceLookupKey) return;
+      const hints: Record<string, string> = {};
+      const autoFilled: Record<string, boolean> = {};
       let changed = false;
-      const nextUnpriced: Record<string, boolean> = {};
-      const nextLines = latest.lines.map((row) => {
-        const match = results.find(
-          (item) =>
-            item.id === row.id && item.skuId === (row.selection?.skuId ?? ''),
-        );
-        if (!match || match.resolved === undefined) return row;
-        if (manualPricesRef.current.has(row.id)) return row;
-        if (match.resolved) {
-          nextUnpriced[row.id] = false;
-          if (!row.unitPrice || autoPricesRef.current.has(row.id)) {
-            autoPricesRef.current.add(row.id);
-            if (row.unitPrice !== match.resolved) {
-              changed = true;
-              return { ...row, unitPrice: match.resolved };
-            }
-          }
-        } else {
-          if (!isPurchase) {
-            nextUnpriced[row.id] = true;
-          }
-          if (autoPricesRef.current.has(row.id) && row.unitPrice) {
-            autoPricesRef.current.delete(row.id);
-            changed = true;
-            return { ...row, unitPrice: null };
-          }
+      const lines = latest.lines.map((row) => {
+        const result = results.find((x) => x.key === row.id);
+        if (
+          !result ||
+          row.unitPrice ||
+          manualPricesRef.current.has(priceLookupKey + row.id)
+        )
+          return row;
+        if (!result.price) {
+          hints[row.id] = result.message;
+          return row;
         }
-        return row;
+        changed = true;
+        autoFilled[`${latest.partnerId}|${latest.occurredOn}:${row.id}`] = true;
+        return { ...row, unitPrice: result.price };
       });
-      if (Object.keys(nextUnpriced).length) {
-        setUnpricedLines((old) => ({ ...old, ...nextUnpriced }));
+      setUnpricedLines(hints);
+      if (Object.keys(autoFilled).length) {
+        setAutoPricedLines((old) => ({ ...old, ...autoFilled }));
       }
-      if (changed) {
-        onChangeRef.current({ ...latest, lines: nextLines });
-      }
+      if (changed) onChangeRef.current({ ...latest, lines });
     });
     return () => {
       cancelled = true;
     };
-  }, [api, config.kind, priceLookupKey]);
+  }, [api, priceLookupKey]);
 
   const replace = (line: InputLine) => {
-      const prevLine = draft.lines.find((row) => row.id === line.id);
-      const prevSkuId = prevLine?.selection?.skuId ?? '';
-      const nextSkuId = line.selection?.skuId ?? '';
-      let nextLine = line;
-      if (nextSkuId !== prevSkuId) {
-        manualPricesRef.current.delete(line.id);
-        if (autoPricesRef.current.has(line.id)) {
-          autoPricesRef.current.delete(line.id);
-          nextLine = { ...line, unitPrice: null };
-        }
+      const prev = draft.lines.find((row) => row.id === line.id);
+      const salesProductChanged =
+        config.kind === 'salesOrders' && changedSalesProduct(prev, line);
+      if (salesProductChanged) {
+        manualPricesRef.current.delete(priceLookupKey + line.id);
+        setAutoPricedLines((old) => ({
+          ...old,
+          [`${priceContextKey}:${line.id}`]: false,
+        }));
       }
+      const nextLine =
+        config.kind === 'purchaseOrders'
+          ? syncPurchaseLine(prev, line)
+          : salesProductChanged
+            ? { ...line, unitPrice: null }
+            : line;
       onChange({
         ...draft,
         lines: draft.lines.map((row) => (row.id === line.id ? nextLine : row)),
@@ -468,8 +517,12 @@ export function LineEditor({
                           item.remainingQuantity,
                           i18n.language,
                         )}{' '}
-                        {item.materialSnapshot.baseUnitName} ·{' '}
-                        {item.materialSnapshot.unitName}
+                        {item.materialSnapshot.baseUnitName}
+                        {item.materialSnapshot.unitName !==
+                          item.materialSnapshot.baseUnitName &&
+                        item.materialSnapshot.unitName
+                          ? ' · ' + item.materialSnapshot.unitName
+                          : ''}
                       </span>
                     </span>
                   </label>
@@ -477,18 +530,35 @@ export function LineEditor({
               })}
             </fieldset>
           )}
-          {!draft.lines.length && (
-            <EmptyState
-              type={
-                count
-                  ? 'noCount'
-                  : !source
-                    ? 'noLines'
-                    : sourceIsExhausted(source.lines)
-                      ? 'noRemaining'
-                      : 'noSelection'
-              }
-            />
+          {count && initial?.status === 'counting' && (
+            <p className='text-sm text-muted-foreground'>
+              {t(ui('countDelta'))}
+            </p>
+          )}
+          {!draft.lines.length && !source && !count && !isOrder(config) ? (
+            <p className='rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground'>
+              {t(
+                ui(
+                  known || draft.kind === 'qualityTransfer'
+                    ? 'manualLines'
+                    : 'scanSource',
+                ),
+              )}
+            </p>
+          ) : (
+            !draft.lines.length && (
+              <EmptyState
+                type={
+                  count
+                    ? 'noCount'
+                    : !source
+                      ? 'noLines'
+                      : sourceIsExhausted(source.lines)
+                        ? 'noRemaining'
+                        : 'noSelection'
+                }
+              />
+            )
           )}
           {count && draft.lines.length > 0 && (
             <div className='overflow-x-auto rounded-lg border'>
@@ -646,20 +716,27 @@ export function LineEditor({
                           </TableCell>
                           <TableCell className='min-w-44 align-top'>
                             <div className='flex items-center gap-1.5'>
-                              <Input
-                                id={`${prefix}reason`}
-                                aria-label={`${label} · ${t(ui('differenceReason'))}`}
-                                maxLength={3000}
-                                value={line.reason ?? ''}
-                                disabled={busy}
-                                onChange={(event) =>
-                                  updateField(
-                                    line,
-                                    'reason',
-                                    event.target.value,
-                                  )
-                                }
-                              />
+                              {(diff !== undefined && diff !== '0') ||
+                              line.reason ||
+                              errors[`${prefix}reason`] ? (
+                                <Input
+                                  aria-invalid={!!errors[`${prefix}reason`]}
+                                  id={`${prefix}reason`}
+                                  aria-label={`${label} · ${t(ui('differenceReason'))}`}
+                                  maxLength={3000}
+                                  value={line.reason ?? ''}
+                                  disabled={busy}
+                                  onChange={(event) =>
+                                    updateField(
+                                      line,
+                                      'reason',
+                                      event.target.value,
+                                    )
+                                  }
+                                />
+                              ) : (
+                                <span className='text-muted-foreground'>—</span>
+                              )}
                               {!stored && (
                                 <Button
                                   type='button'
@@ -675,6 +752,11 @@ export function LineEditor({
                                 </Button>
                               )}
                             </div>
+                            {errors[`${prefix}reason`] && (
+                              <FieldError>
+                                {t(ui(errors[`${prefix}reason`]))}
+                              </FieldError>
+                            )}
                           </TableCell>
                         </TableRow>
                       );
@@ -695,6 +777,11 @@ export function LineEditor({
                     sourceFor(line)?.materialSnapshot.baseUnitName ??
                     stored?.materialSnapshot.baseUnitName ??
                     t(ui('baseUnit')),
+                  weigh =
+                    draft.kind === 'salesShipment' &&
+                    isWeightUnit(
+                      reference ? baseName : (material?.unitName ?? baseName),
+                    ),
                   countedReceipt =
                     reference &&
                     (draft.kind === 'purchaseReceipt' ||
@@ -726,45 +813,49 @@ export function LineEditor({
                       <div className='flex shrink-0 gap-1'>
                         {!count && (
                           <>
-                            {(['up', 'down'] as const).map((direction) => (
-                              <Button
-                                key={direction}
-                                type='button'
-                                variant='ghost'
-                                size='icon'
-                                disabled={
-                                  busy ||
-                                  (direction === 'up' && index === 0) ||
-                                  (direction === 'down' &&
-                                    index === draft.lines.length - 1)
-                                }
-                                aria-label={t(
-                                  ui(
-                                    direction === 'up' ? 'moveUp' : 'moveDown',
-                                  ),
-                                  { name: label },
-                                )}
-                                onClick={() => {
-                                  const lines = [...draft.lines],
-                                    position = lines.findIndex(
-                                      (row) => row.id === line.id,
+                            {draft.lines.length > 1 &&
+                              (['up', 'down'] as const).map((direction) => (
+                                <Button
+                                  key={direction}
+                                  type='button'
+                                  variant='ghost'
+                                  size='icon'
+                                  disabled={
+                                    busy ||
+                                    (direction === 'up' && index === 0) ||
+                                    (direction === 'down' &&
+                                      index === draft.lines.length - 1)
+                                  }
+                                  aria-label={t(
+                                    ui(
+                                      direction === 'up'
+                                        ? 'moveUp'
+                                        : 'moveDown',
                                     ),
-                                    target =
-                                      position + (direction === 'up' ? -1 : 1);
-                                  [lines[position], lines[target]] = [
-                                    lines[target],
-                                    lines[position],
-                                  ];
-                                  onChange({ ...draft, lines });
-                                }}
-                              >
-                                {direction === 'up' ? (
-                                  <ArrowUp />
-                                ) : (
-                                  <ArrowDown />
-                                )}
-                              </Button>
-                            ))}
+                                    { name: label },
+                                  )}
+                                  onClick={() => {
+                                    const lines = [...draft.lines],
+                                      position = lines.findIndex(
+                                        (row) => row.id === line.id,
+                                      ),
+                                      target =
+                                        position +
+                                        (direction === 'up' ? -1 : 1);
+                                    [lines[position], lines[target]] = [
+                                      lines[target],
+                                      lines[position],
+                                    ];
+                                    onChange({ ...draft, lines });
+                                  }}
+                                >
+                                  {direction === 'up' ? (
+                                    <ArrowUp />
+                                  ) : (
+                                    <ArrowDown />
+                                  )}
+                                </Button>
+                              ))}
                           </>
                         )}
                         {(!count || !stored) && (
@@ -785,6 +876,11 @@ export function LineEditor({
                     </div>
                     {known ? (
                       <MaterialLine
+                        compact={
+                          config.kind === 'purchaseOrders' ||
+                          config.kind === 'inbounds' ||
+                          config.kind === 'outbounds'
+                        }
                         apiPath={apiPath}
                         subjectId={draft.subjectId}
                         line={line}
@@ -807,9 +903,21 @@ export function LineEditor({
                           {material?.code ?? '—'} · {material?.unitName ?? '—'}
                           {reference ? ` / ${baseName}` : ''}
                         </p>
+                        {weigh && (
+                          <p className='text-xs text-muted-foreground'>
+                            {t(ui('market.weightHint'))}
+                          </p>
+                        )}
                         <Field data-invalid={!!errors[`${prefix}quantity`]}>
                           <FieldLabel htmlFor={`${prefix}quantity`}>
-                            {t(ui('quantity'))} ·{' '}
+                            {t(
+                              ui(
+                                weigh && !reference
+                                  ? 'market.netWeight'
+                                  : 'quantity',
+                              ),
+                            )}{' '}
+                            ·{' '}
                             {baseReturn
                               ? baseName
                               : (material?.unitName ?? t(ui('unit')))}{' '}
@@ -844,7 +952,10 @@ export function LineEditor({
                             data-invalid={!!errors[`${prefix}baseQuantity`]}
                           >
                             <FieldLabel htmlFor={`${prefix}baseQuantity`}>
-                              {t(ui('baseQuantity'))} · {baseName} *
+                              {t(
+                                ui(weigh ? 'market.netWeight' : 'baseQuantity'),
+                              )}{' '}
+                              · {baseName} *
                             </FieldLabel>
                             <Input
                               id={`${prefix}baseQuantity`}
@@ -879,6 +990,7 @@ export function LineEditor({
                       </>
                     )}
                     {config.kind === 'purchaseOrders' &&
+                      draft.demandMode === 'request' &&
                       line.selection?.skuId && (
                         <div
                           id={`${prefix}allocations`}
@@ -920,54 +1032,70 @@ export function LineEditor({
                               }
                             />
                           ))}
-                          <ReferencePicker<AllocationOption>
-                            label={t(ui('addAllocation'))}
-                            queryPath={`${apiPath}/requestOptions`}
-                            query={{
-                              subjectId: draft.subjectId,
-                              skuId: line.selection.skuId,
-                              ...(orderId ? { excludeOrderId: orderId } : {}),
-                            }}
-                            value=''
-                            disabled={busy}
-                            isOptionDisabled={(option) =>
-                              option.remainingQuantity === '0' ||
-                              !!line.allocations?.some(
-                                (item) => item.requestLineId === option.id,
-                              )
-                            }
-                            renderOption={(option) => (
-                              <span>
-                                {option.code} · {option.material.name}
-                                <span className='block text-xs text-muted-foreground'>
-                                  {t(ui('remainingQuantity'))}:{' '}
-                                  {formatStockQuantity(
-                                    option.remainingQuantity,
-                                    i18n.language,
-                                  )}
-                                </span>
-                              </span>
-                            )}
-                            onChange={(_id, option) => {
-                              if (option)
-                                replace({
-                                  ...line,
-                                  allocations: [
-                                    ...(line.allocations ?? []),
-                                    {
-                                      requestId: option.requestId,
-                                      requestLineId: option.id,
-                                      requestVersionId: option.requestVersionId,
-                                      baseQuantity:
-                                        option.remainingQuantity &&
-                                        option.remainingQuantity !== '0'
-                                          ? option.remainingQuantity
-                                          : '',
-                                    },
-                                  ],
-                                });
-                            }}
-                          />
+                          <Collapsible
+                            key={line.allocations?.length ? 'more' : 'first'}
+                            defaultOpen={!line.allocations?.length}
+                          >
+                            <CollapsibleTrigger
+                              type='button'
+                              className='text-sm text-primary underline-offset-4 hover:underline'
+                            >
+                              {t(ui('moreAllocation'))}
+                            </CollapsibleTrigger>
+                            <CollapsibleContent className='pt-2'>
+                              <ReferencePicker<AllocationOption>
+                                label={t(ui('addAllocation'))}
+                                queryPath={`${apiPath}/requestOptions`}
+                                query={{
+                                  subjectId: draft.subjectId,
+                                  skuId: line.selection.skuId,
+                                  ...(orderId
+                                    ? { excludeOrderId: orderId }
+                                    : {}),
+                                }}
+                                value=''
+                                disabled={busy}
+                                isOptionDisabled={(option) =>
+                                  option.remainingQuantity === '0' ||
+                                  !!line.allocations?.some(
+                                    (item) => item.requestLineId === option.id,
+                                  )
+                                }
+                                renderOption={(option) => (
+                                  <span>
+                                    {option.code} · {option.material.name}
+                                    <span className='block text-xs text-muted-foreground'>
+                                      {t(ui('remainingQuantity'))}:{' '}
+                                      {formatStockQuantity(
+                                        option.remainingQuantity,
+                                        i18n.language,
+                                      )}
+                                    </span>
+                                  </span>
+                                )}
+                                onChange={(_id, option) => {
+                                  if (option)
+                                    replace({
+                                      ...line,
+                                      allocations: [
+                                        ...(line.allocations ?? []),
+                                        {
+                                          requestId: option.requestId,
+                                          requestLineId: option.id,
+                                          requestVersionId:
+                                            option.requestVersionId,
+                                          baseQuantity:
+                                            option.remainingQuantity &&
+                                            option.remainingQuantity !== '0'
+                                              ? option.remainingQuantity
+                                              : '',
+                                        },
+                                      ],
+                                    });
+                                }}
+                              />
+                            </CollapsibleContent>
+                          </Collapsible>
                         </div>
                       )}
                     <div className='grid gap-4 sm:grid-cols-2'>
@@ -983,13 +1111,17 @@ export function LineEditor({
                             disabled={busy || !unitPriceWritable}
                             aria-invalid={!!errors[`${prefix}unitPrice`]}
                             onChange={(event) => {
-                              manualPricesRef.current.add(line.id);
-                              autoPricesRef.current.delete(line.id);
-                              setUnpricedLines((old) =>
-                                old[line.id]
-                                  ? { ...old, [line.id]: false }
-                                  : old,
+                              manualPricesRef.current.add(
+                                priceLookupKey + line.id,
                               );
+                              setUnpricedLines((old) => ({
+                                ...old,
+                                [line.id]: '',
+                              }));
+                              setAutoPricedLines((old) => ({
+                                ...old,
+                                [`${priceContextKey}:${line.id}`]: false,
+                              }));
                               updateField(
                                 line,
                                 'unitPrice',
@@ -1002,12 +1134,35 @@ export function LineEditor({
                               {t(ui(errors[`${prefix}unitPrice`]))}
                             </FieldError>
                           )}
+                          {config.kind === 'purchaseOrders' &&
+                            line.selection?.skuId &&
+                            draft.partnerId &&
+                            /^[A-Z]{3}$/u.test(draft.currency) &&
+                            unitPriceWritable &&
+                            !line.unitPrice && (
+                              <PurchasePriceSuggestion
+                                draft={draft}
+                                selection={line.selection}
+                                disabled={busy}
+                                onApply={(price) =>
+                                  updateField(line, 'unitPrice', price)
+                                }
+                              />
+                            )}
+                          {config.kind === 'salesOrders' &&
+                            unitPriceWritable &&
+                            autoPricedLines[`${priceContextKey}:${line.id}`] &&
+                            !!line.unitPrice && (
+                              <p className='text-xs text-emerald-700 dark:text-emerald-400'>
+                                {t(ui('salesPriceAutoFilled'))}
+                              </p>
+                            )}
                           {config.kind === 'salesOrders' &&
                             unitPriceWritable &&
                             unpricedLines[line.id] &&
                             !line.unitPrice && (
                               <p className='text-xs text-muted-foreground'>
-                                {t(ui('noPriceListHint'))}
+                                {t(ui(unpricedLines[line.id]))}
                               </p>
                             )}
                           {config.kind === 'salesOrders' &&
@@ -1044,6 +1199,61 @@ export function LineEditor({
                           })()}
                         </Field>
                       )}
+                      {!isOrder(config) &&
+                        !count &&
+                        config.kind !== 'stockTransfers' &&
+                        draft.kind === 'initial' && (
+                          <Field data-invalid={!!errors[`${prefix}unitPrice`]}>
+                            <FieldLabel htmlFor={`${prefix}unitPrice`}>
+                              {t(ui('openingUnitPrice'))}
+                            </FieldLabel>
+                            <Input
+                              id={`${prefix}unitPrice`}
+                              inputMode='decimal'
+                              value={line.unitPrice ?? ''}
+                              disabled={busy || !unitPriceWritable}
+                              aria-invalid={!!errors[`${prefix}unitPrice`]}
+                              onChange={(event) =>
+                                updateField(
+                                  line,
+                                  'unitPrice',
+                                  event.target.value || null,
+                                )
+                              }
+                            />
+                            {errors[`${prefix}unitPrice`] && (
+                              <FieldError>
+                                {t(ui(errors[`${prefix}unitPrice`]))}
+                              </FieldError>
+                            )}
+                            {(() => {
+                              const qty = Number(
+                                line.selection?.quantity ?? line.quantity ?? '',
+                              );
+                              const price = Number(line.unitPrice ?? '');
+                              if (
+                                !line.unitPrice ||
+                                !Number.isFinite(qty) ||
+                                !Number.isFinite(price) ||
+                                qty <= 0 ||
+                                price < 0
+                              )
+                                return null;
+                              const subtotal =
+                                Math.round(qty * price * 100) / 100;
+                              return (
+                                <p className='text-xs text-muted-foreground tabular-nums'>
+                                  {t(ui('amount'))}:{' '}
+                                  {subtotal.toLocaleString(i18n.language, {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}{' '}
+                                  CNY
+                                </p>
+                              );
+                            })()}
+                          </Field>
+                        )}
                       {!isOrder(config) &&
                         !count &&
                         config.kind !== 'stockTransfers' &&
@@ -1145,20 +1355,46 @@ export function LineEditor({
                           {t(ui('replenishmentRequested'))}
                         </label>
                       )}
-                      <Field className='sm:col-span-2'>
-                        <FieldLabel htmlFor={`${prefix}notes`}>
-                          {t(ui('notes'))}
-                        </FieldLabel>
-                        <Input
-                          id={`${prefix}notes`}
-                          value={line.notes}
-                          maxLength={6000}
-                          disabled={busy}
-                          onChange={(event) =>
-                            updateField(line, 'notes', event.target.value)
-                          }
-                        />
-                      </Field>
+                      {config.kind === 'salesOrders' ? (
+                        <Field className='sm:col-span-2'>
+                          <FieldLabel htmlFor={`${prefix}notes`}>
+                            {t(ui('notes'))}
+                          </FieldLabel>
+                          <Input
+                            id={`${prefix}notes`}
+                            value={line.notes}
+                            maxLength={6000}
+                            disabled={busy}
+                            onChange={(event) =>
+                              updateField(line, 'notes', event.target.value)
+                            }
+                          />
+                        </Field>
+                      ) : (
+                        <Collapsible
+                          className='sm:col-span-2'
+                          defaultOpen={Boolean(line.notes) || undefined}
+                        >
+                          <CollapsibleTrigger
+                            type='button'
+                            className='underline-offset-4 hover:underline w-fit cursor-pointer text-sm text-muted-foreground'
+                          >
+                            {t(ui('lineNote'))}
+                          </CollapsibleTrigger>
+                          <CollapsibleContent keepMounted>
+                            <Input
+                              id={`${prefix}notes`}
+                              aria-label={t(ui('lineNote'))}
+                              value={line.notes}
+                              maxLength={6000}
+                              disabled={busy}
+                              onChange={(event) =>
+                                updateField(line, 'notes', event.target.value)
+                              }
+                            />
+                          </CollapsibleContent>
+                        </Collapsible>
+                      )}
                     </div>
                   </section>
                 );
@@ -1191,17 +1427,73 @@ export function LineEditor({
                 return acc + Math.round(qty * price * 100);
               }, 0);
               if (total <= 0) return null;
+              const totalYuan = total / 100;
+              const taxInfo =
+                config.kind === 'purchaseOrders' && draft.taxRate.trim() !== ''
+                  ? computeTaxBreakdown(totalYuan, draft.taxRate.trim())
+                  : null;
+              const fmt = (n: number) =>
+                n.toLocaleString(i18n.language, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+              return (
+                <div className='flex flex-wrap items-center justify-end gap-x-5 gap-y-1.5 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm font-medium tabular-nums'>
+                  {taxInfo ? (
+                    <>
+                      <span className='text-xs font-normal text-muted-foreground'>
+                        {t(ui('taxRate'))}: {taxInfo.rate}%
+                      </span>
+                      <span className='text-xs font-normal text-muted-foreground'>
+                        {t(ui('taxExclusiveAmount'))}: {fmt(taxInfo.net)}{' '}
+                        {draft.currency}
+                      </span>
+                      <span className='text-xs font-normal text-muted-foreground'>
+                        {t(ui('taxAmount'))}: {fmt(taxInfo.tax)}{' '}
+                        {draft.currency}
+                      </span>
+                    </>
+                  ) : null}
+                  <span>
+                    <span className='mr-2 text-muted-foreground'>
+                      {t(ui(taxInfo ? 'taxInclusiveTotal' : 'orderTotal'))}:
+                    </span>
+                    {fmt(totalYuan)} {draft.currency}
+                  </span>
+                </div>
+              );
+            })()}
+          {!isOrder(config) &&
+            draft.kind === 'initial' &&
+            draft.lines.length > 0 &&
+            (() => {
+              const total = draft.lines.reduce((acc, row) => {
+                const qty = Number(
+                  row.selection?.quantity ?? row.quantity ?? '',
+                );
+                const price = Number(row.unitPrice ?? '');
+                if (
+                  !row.unitPrice ||
+                  !Number.isFinite(qty) ||
+                  !Number.isFinite(price) ||
+                  qty <= 0 ||
+                  price < 0
+                )
+                  return acc;
+                return acc + Math.round(qty * price * 100);
+              }, 0);
+              if (total <= 0) return null;
               return (
                 <div className='flex items-center justify-end gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm font-medium tabular-nums'>
                   <span className='text-muted-foreground'>
-                    {t(ui('orderTotal'))}:
+                    {t(ui('openingTotal'))}:
                   </span>
                   <span>
                     {(total / 100).toLocaleString(i18n.language, {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}
-                    {draft.currency}
+                    CNY
                   </span>
                 </div>
               );
@@ -1223,10 +1515,11 @@ function SalesLineStockHint({
   skuId: string;
 }) {
   const { t, i18n } = useTranslation();
+  const read = useExecutionCan('warehouse.inventory', 'read');
   const inv = useExecutionQuery<Page<InventoryRow>>(
     'warehouse/inventory',
     { subjectId, warehouseId, skuId, page: 1, pageSize: 10 },
-    Boolean(subjectId && warehouseId && skuId),
+    read.can && Boolean(subjectId && warehouseId && skuId),
   );
   if (inv.isPending || inv.error) return null;
   const rows = inv.data?.data ?? [];
@@ -1309,7 +1602,11 @@ function QualityLine({
       )}
       <Field data-invalid={!!error}>
         <FieldLabel htmlFor={`line-${line.id}-quantity`}>
-          {t(ui('baseQuantity'))} · {current?.material?.baseUnitName ?? ''} *
+          {t(ui('baseQuantity'))}
+          {current?.material?.baseUnitName
+            ? ' · ' + current.material.baseUnitName
+            : ''}{' '}
+          *
         </FieldLabel>
         <Input
           id={`line-${line.id}-quantity`}

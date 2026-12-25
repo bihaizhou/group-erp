@@ -45,6 +45,14 @@ function fail(
     message: 'The issue purpose operation could not be completed.',
   });
 }
+const purposeIdentityChanged = (
+  record: Record<string, unknown>,
+  values: JsonObject,
+) =>
+  ('code' in values && values.code !== record.code) ||
+  ('name' in values && values.name !== record.name) ||
+  ('description' in values && values.description !== record.description);
+
 const purposeLifecycle = defineLifecycle({
   name: 'materialIssuePurposes',
   collection: 'materialIssuePurposes',
@@ -56,23 +64,33 @@ const purposeLifecycle = defineLifecycle({
       from: 'active',
       to: 'active',
       manual: false,
-      set: ({ input, record, actor }) => ({
-        ...(input.values as JsonObject),
-        revision: Number(record.revision) + 1,
-        updatedBy: actor.id,
-        updatedAt: new Date(),
-      }),
+      set: ({ input, record, actor }) => {
+        const values = input.values as JsonObject;
+        return {
+          ...values,
+          revision:
+            Number(record.revision) +
+            (purposeIdentityChanged(record, values) ? 1 : 0),
+          updatedBy: actor.id,
+          updatedAt: new Date(),
+        };
+      },
     },
     editInactive: {
       from: 'inactive',
       to: 'inactive',
       manual: false,
-      set: ({ input, record, actor }) => ({
-        ...(input.values as JsonObject),
-        revision: Number(record.revision) + 1,
-        updatedBy: actor.id,
-        updatedAt: new Date(),
-      }),
+      set: ({ input, record, actor }) => {
+        const values = input.values as JsonObject;
+        return {
+          ...values,
+          revision:
+            Number(record.revision) +
+            (purposeIdentityChanged(record, values) ? 1 : 0),
+          updatedBy: actor.id,
+          updatedAt: new Date(),
+        };
+      },
     },
     activate: {
       from: 'inactive',
@@ -131,9 +149,21 @@ export class IssuePurposeService {
     const c = this.db.connection(),
       row = await this.get(c, id, p);
     const company = await this.company(c, text(row.subjectId), p, false);
+    let shortName = text(company.shortName);
+    if (!shortName && !('shortName' in company)) {
+      const full = await c.repository('orgSubjects').findOne({
+        filter: { id: text(company.id) },
+      });
+      shortName = text(full?.shortName);
+    }
     return json({
       ...row,
-      company: { id: company.id, code: company.code, name: company.name },
+      company: {
+        id: company.id,
+        code: company.code,
+        name: company.name,
+        ...(shortName ? { shortName } : {}),
+      },
     });
   }
   async list(raw: z.infer<typeof issuePurposeQuery>, p: MaterialPolicies) {
@@ -199,12 +229,31 @@ export class IssuePurposeService {
       }),
       repo.count({ filter }),
     ]);
+    const ids = data.map((row) => text(row.id)).filter(Boolean);
+    const shortNameById = new Map<string, string>();
+    if (ids.length > 0 && data.some((row) => !('shortName' in row))) {
+      const fullRows = await this.db
+        .connection()
+        .repository('orgSubjects')
+        .findMany({
+          filter: (f) => f.or(ids.map((id) => f.string('id').eq(id))),
+          limit: ids.length,
+        });
+      for (const r of fullRows) {
+        const sn = text(r.shortName);
+        if (sn) shortNameById.set(text(r.id), sn);
+      }
+    }
     return {
-      data: data.map((row) => ({
-        id: text(row.id),
-        code: text(row.code),
-        name: text(row.name),
-      })),
+      data: data.map((row) => {
+        const sn = text(row.shortName) || shortNameById.get(text(row.id)) || '';
+        return {
+          id: text(row.id),
+          code: text(row.code),
+          name: text(row.name),
+          ...(sn ? { shortName: sn } : {}),
+        };
+      }),
       meta: { page: q.page, pageSize: q.pageSize, total },
     };
   }
@@ -342,17 +391,37 @@ export class IssuePurposeService {
         )
           return fail('ISSUE_PURPOSE_CODE_DUPLICATE', 'ALREADY_EXISTS');
       }
+      const normalizedContent = content
+        ? {
+            ...content,
+            ...(content.glAccountCode !== undefined
+              ? { glAccountCode: content.glAccountCode || null }
+              : !before
+                ? { glAccountCode: null }
+                : {}),
+            ...(content.glAccountName !== undefined
+              ? { glAccountName: content.glAccountName || null }
+              : !before
+                ? { glAccountName: null }
+                : {}),
+          }
+        : null;
       const now = new Date(),
         next = before
           ? {
               ...before,
-              ...(content ?? {}),
-              revision: Number(before.revision) + 1,
+              ...(normalizedContent ?? {}),
+              revision:
+                Number(before.revision) +
+                (!normalizedContent ||
+                purposeIdentityChanged(before, json(normalizedContent))
+                  ? 1
+                  : 0),
               updatedBy: actor.id,
               updatedAt: now,
             }
           : {
-              ...content!,
+              ...normalizedContent!,
               id: randomUUID(),
               revision: 1,
               createdBy: actor.id,
@@ -380,7 +449,7 @@ export class IssuePurposeService {
               expect: { version: Number(before.lifecycleVersion) },
               input: {
                 reason: 'reason' in input ? input.reason : '',
-                values: content ? json(content) : {},
+                values: normalizedContent ? json(normalizedContent) : {},
               },
               requestId: input.requestKey,
               transaction: c,

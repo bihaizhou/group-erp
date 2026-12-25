@@ -1,7 +1,16 @@
 import type { DatabaseConnection } from '@nocobase/db';
 import { z } from 'zod';
 import { OperationsError } from './operations-service.js';
-import { loadProjectInputs } from './sales-project-cards.js';
+import {
+  inferProductOutputType,
+  loadProjectInputs,
+} from './sales-project-cards.js';
+import {
+  extractSqlRows,
+  numericCastExpr,
+  resolveSqlTable,
+  type RawSqlClient,
+} from './sql-helpers.js';
 
 const name = z.string().trim().min(1).max(48);
 const source = z.enum([
@@ -187,6 +196,90 @@ export async function catalog(conn: DatabaseConnection, ids?: string[]) {
     .sort((a, b) => a.code.localeCompare(b.code));
 }
 
+async function loadMonthlyReceipts(
+  conn: DatabaseConnection,
+  ids: string[],
+  from: string,
+  to: string,
+) {
+  const receipts = new Map<string, Map<string, Map<string, number>>>();
+  if (!ids.length) return receipts;
+  const client = await conn.client<RawSqlClient>();
+  const doc = resolveSqlTable(conn, 'stockDocuments', [
+    'id',
+    'subjectId',
+    'kind',
+    'status',
+    'occurredOn',
+  ]);
+  const line = resolveSqlTable(conn, 'stockDocumentLines', [
+    'documentId',
+    'subjectId',
+    'status',
+    'skuId',
+    'baseQuantity',
+  ]);
+  const posting = resolveSqlTable(conn, 'stockPostings', [
+    'id',
+    'documentId',
+    'reversesPostingId',
+  ]);
+  const weighbill = resolveSqlTable(conn, 'prdSlagWeighbills', [
+    'subjectId',
+    'stockDocumentId',
+    'status',
+  ]);
+  const d = doc.cols,
+    l = line.cols,
+    p = posting.cols,
+    w = weighbill.cols;
+  for (let i = 0; i < ids.length; i += 80) {
+    const part = ids.slice(i, i + 80);
+    const placeholders = part.map(() => '?').join(',');
+    const sql = `
+      SELECT d.${d.subjectId} AS project,
+             SUBSTR(CAST(d.${d.occurredOn} AS TEXT), 1, 7) AS period,
+             l.${l.skuId} AS sku,
+             SUM(${numericCastExpr(conn.dialect, 'l.' + l.baseQuantity)}) AS total
+        FROM ${doc.tableSql} d
+        JOIN ${line.tableSql} l
+          ON l.${l.documentId} = d.${d.id}
+         AND l.${l.subjectId} = d.${d.subjectId}
+         AND l.${l.status} = 'active'
+       WHERE d.${d.subjectId} IN (${placeholders})
+         AND d.${d.kind} = 'productionReceipt'
+         AND d.${d.status} = 'posted'
+         AND SUBSTR(CAST(d.${d.occurredOn} AS TEXT), 1, 10) BETWEEN ? AND ?
+         AND NOT EXISTS (
+           SELECT 1 FROM ${weighbill.tableSql} w
+            WHERE w.${w.subjectId} = d.${d.subjectId}
+              AND w.${w.stockDocumentId} = d.${d.id}
+              AND w.${w.status} <> 'void'
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM ${posting.tableSql} p1
+           JOIN ${posting.tableSql} p2
+             ON p2.${p.reversesPostingId} = p1.${p.id}
+            WHERE p1.${p.documentId} = d.${d.id}
+         )
+       GROUP BY d.${d.subjectId}, SUBSTR(CAST(d.${d.occurredOn} AS TEXT), 1, 7), l.${l.skuId}`;
+    const rows = extractSqlRows(await client.raw(sql, [...part, from, to]));
+    for (const row of rows) {
+      const pid = str(row.project),
+        period = str(row.period),
+        sku = str(row.sku);
+      if (!pid || !period || !sku) continue;
+      const byPeriod =
+        receipts.get(pid) ?? new Map<string, Map<string, number>>();
+      const bySku = byPeriod.get(period) ?? new Map<string, number>();
+      bySku.set(sku, Number(row.total) || 0);
+      byPeriod.set(period, bySku);
+      receipts.set(pid, byPeriod);
+    }
+  }
+  return receipts;
+}
+
 export async function productBoard(
   conn: DatabaseConnection,
   companies: { id: string; name: string; code: string }[],
@@ -204,23 +297,27 @@ export async function productBoard(
   const periods = Array.from({ length: months }, (_, i) =>
     new Date(Date.UTC(year, month - months + i, 1)).toISOString().slice(0, 7),
   );
-  const [layouts, mappings, balances, inputs] = await Promise.all([
-    boardLayouts(conn, ids),
-    access.production || access.stock
-      ? scan(conn, 'prdUnitMaterials', { status: 'active' }, ids)
-      : [],
-    access.stock ? scan(conn, 'stockBalances', {}, ids) : [],
-    loadProjectInputs(
-      conn,
-      [],
-      access.production ? ids : [],
-      periods[0] + '-01',
-      date,
-      date,
-    ),
-  ]);
+  const [layouts, mappings, balances, inputs, monthlyReceipts] =
+    await Promise.all([
+      boardLayouts(conn, ids),
+      ids.length
+        ? scan(conn, 'prdUnitMaterials', { status: 'active' }, ids)
+        : [],
+      access.stock ? scan(conn, 'stockBalances', {}, ids) : [],
+      loadProjectInputs(
+        conn,
+        [],
+        access.production ? ids : [],
+        periods[0] + '-01',
+        date,
+        date,
+      ),
+      access.stock
+        ? loadMonthlyReceipts(conn, ids, periods[0] + '-01', date)
+        : Promise.resolve(new Map<string, Map<string, Map<string, number>>>()),
+    ]);
   const skuIds = new Set<string>();
-  const rows = companies.map((co) => {
+  const draftRows = companies.map((co) => {
     const saved = layouts.get(co.id);
     const production = inputs.production.get(co.id);
     const types = new Map<string, string>();
@@ -243,38 +340,55 @@ export async function productBoard(
         const id = str(b.skuId);
         stock.set(id, (stock.get(id) ?? 0) + Number(b.quantity));
       }
-    const selected = saved?.layout?.products.map((p) => p.id) ?? [
-      ...types.keys(),
-    ];
-    return {
+    const selected =
+      saved?.layout?.products.map((p) => p.id) ??
+      (access.production || access.stock || access.manage
+        ? [...types.keys()]
+        : []);
+    for (const id of selected) skuIds.add(id);
+    return { co, saved, production, types, stock, selected };
+  });
+  const catalogItems = await catalog(conn, [...skuIds]);
+  const catalogById = new Map(catalogItems.map((item) => [item.id, item]));
+  const rows = draftRows.map(
+    ({ co, saved, production, types, stock, selected }) => ({
       ...co,
       version: saved?.version ?? 0,
       layout: saved?.layout ?? null,
       products: selected.map((id) => {
-        skuIds.add(id);
+        const item = catalogById.get(id);
+        const rawType = types.get(id) ?? '';
+        const type =
+          rawType === 'metal' || rawType === 'sand'
+            ? rawType
+            : inferProductOutputType(item?.name, item?.code);
         return {
           id,
-          type: types.get(id) ?? '',
+          type,
           symbol: null,
           stock: access.stock ? (stock.get(id) ?? 0) : null,
           day: inputs.daily.get(co.id)?.get(id) ?? null,
           series: periods.map((period) => {
             const m = production?.get(period);
+            const inbound = access.stock
+              ? (monthlyReceipts.get(co.id)?.get(period)?.get(id) ?? 0)
+              : null;
             return {
               month: period,
               output: m?.output.get(id) ?? null,
+              inbound,
               processed: m?.tons ?? null,
             };
           }),
         };
       }),
-    };
-  });
+    }),
+  );
   return {
     date,
     access,
     periods,
     companies: rows,
-    catalog: await catalog(conn, [...skuIds]),
+    catalog: catalogItems,
   };
 }

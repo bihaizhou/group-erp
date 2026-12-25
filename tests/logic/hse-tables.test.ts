@@ -318,7 +318,17 @@ test('manages HSE inspections, work permits, training records and actions', asyn
     ...permitWindow,
   });
   expect(forgedApplicant.status).toBe(201);
-  expect((await forgedApplicant.json()).data.applicantId).toBe(manager.id);
+  const forgedPermit = (await forgedApplicant.json()).data;
+  expect(forgedPermit.applicantId).toBe(manager.id);
+  // Pure approver (!manage && approve) must not see another user's draft work permits.
+  const approverDraftList = await (
+    await approver.client.fetch(`/hse/work-permits?subjectId=${company.id}`)
+  ).json();
+  expect(
+    (approverDraftList.data as { status: string }[]).some(
+      (row) => row.status === 'draft',
+    ),
+  ).toBe(false);
   const submittedPermit = await send(
     admin,
     `/hse/work-permits/${permit.id}/transitions`,
@@ -387,6 +397,43 @@ test('manages HSE inspections, work permits, training records and actions', asyn
     completedAt: '2026/01/01',
   });
   expect(invalidDate.status).toBe(400);
+
+  // Batch multi-employee creation: atomic rollback on foreign employee, single-tx insert for valid employees.
+  const employee2 = await create('/people/employees', {
+    code: `HSE-E2-${randomUUID().slice(0, 6)}`,
+    name: 'HSE tables employee 2',
+    subjectId: company.id,
+    data: {},
+  });
+  const badBatch = await send(admin, '/hse/training-records', {
+    subjectId: company.id,
+    personIds: [employee.id, otherEmployee.id],
+    courseType: 'fire',
+    courseName: 'Fire drill rollback check',
+    completedAt: today(),
+  });
+  expect(badBatch.status).toBe(400);
+  const afterBadBatch = await (
+    await admin.fetch(`/hse/training-records?subjectId=${company.id}`)
+  ).json();
+  expect(afterBadBatch.meta.total).toBe(1);
+
+  const okBatch = await send(admin, '/hse/training-records', {
+    subjectId: company.id,
+    personIds: [employee.id, employee2.id],
+    courseType: 'fire',
+    courseName: 'Plant fire drill',
+    completedAt: today(),
+    score: 96,
+  });
+  expect(okBatch.status).toBe(201);
+  const okBatchBody = (await okBatch.json()).data;
+  expect(okBatchBody.count).toBe(2);
+  expect(okBatchBody.items).toHaveLength(2);
+  const afterOkBatch = await (
+    await admin.fetch(`/hse/training-records?subjectId=${company.id}`)
+  ).json();
+  expect(afterOkBatch.meta.total).toBe(3);
 
   // --- Actions: create, list, complete, verify ----------------------------
   const action = await create('/hse/actions', {

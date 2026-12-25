@@ -1,6 +1,6 @@
 export const demandAttachments = {
-  shared: 'Shared with governance',
-  notShared: 'Not shared with governance',
+  shared: 'Shared with matching',
+  notShared: 'Not shared with matching',
   unavailableLine: 'Unavailable line',
   unavailable: 'Attachment unavailable',
   title: 'Demand attachments',
@@ -16,7 +16,7 @@ export const demandAttachments = {
   download: 'Download',
   belongsTo: 'Attachment belongs to',
   document: 'Whole request',
-  share: 'Share with material governance',
+  share: 'Share with material matching',
   removeTitle: 'Unlink “{{name}}”?',
   removeHint:
     'The file will be removed from this version when you save. Previous submitted versions keep their references.',

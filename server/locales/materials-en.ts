@@ -1,7 +1,7 @@
 export const materials = {
-  title: 'Material governance',
+  title: 'Material center',
   kinds: {
-    skus: 'Material center',
+    skus: 'Material records',
     names: 'Standard names',
     templates: 'Attribute templates',
     units: 'Units of measure',
@@ -9,7 +9,7 @@ export const materials = {
     references: 'Aliases and legacy codes',
     tags: 'Tags',
     tagLinks: 'Tag assignments',
-    requests: 'Materials to govern',
+    requests: 'Material matching',
     warehouses: 'Warehouse settings',
   },
   actions: {

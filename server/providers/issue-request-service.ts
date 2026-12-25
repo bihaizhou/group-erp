@@ -44,6 +44,7 @@ import type { SupplyChainMaterialService } from './supply-chain-material-service
 import { materialIdFilter } from './material-filters.js';
 import { scopedReferences } from './scoped-references.js';
 import { businessDate } from './business-date.js';
+import { nextDocumentCode } from './document-code.js';
 import {
   issueVersionColumns,
   issueTaskColumns,
@@ -1392,11 +1393,12 @@ export class IssueRequestService {
   ) {
     const values = await this.contentValues(c, content, actor, access);
     const id = randomUUID(),
-      now = new Date();
+      now = new Date(),
+      code = await nextDocumentCode(c, 'IR', this.timeZone, now);
     const next: Row = {
       ...values,
       id,
-      code: `IR-${businessDate(this.timeZone, now).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
+      code,
       revision: 1,
       contentVersion: 1,
       governanceEpoch: 1,

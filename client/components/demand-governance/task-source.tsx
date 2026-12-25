@@ -101,7 +101,14 @@ export function GovernanceTaskSource({ taskId }: { taskId: string }) {
                   {sourceReason(source.invalidatedReason || source.reason)}
                 </LongText>
                 <p className='text-sm text-muted-foreground'>
-                  {t(sourceUi('sourceEditHint'))}
+                  {source.status === 'offered'
+                    ? t('materials.flow.offerHint')
+                    : source.status === 'invalidated' ||
+                        source.status === 'needsInformation'
+                      ? t('materials.flow.retryHint')
+                      : source.status === 'applied'
+                        ? t('materials.flow.confirmed')
+                        : t(sourceUi('sourceEditHint'))}
                 </p>
                 <DemandAttachments
                   domain={

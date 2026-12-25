@@ -24,6 +24,7 @@ export async function operationsPerformance(
   date: string,
   horizon: Horizon,
   access: PerformanceReport['access'],
+  includeStock: boolean | ReadonlySet<string> = false,
 ): Promise<PerformanceReport> {
   const projects: ProjectPerformance[] = companies.map((company) => ({
     ...company,
@@ -31,11 +32,20 @@ export async function operationsPerformance(
     shifts: [],
     target: null,
     rateTarget: null,
+    slagStock: null,
     ledger: null,
   }));
   const result = { date, horizon, access, projects };
   if (!access.production || !projects.length) return result;
   const ids = companies.map((p) => p.id);
+  const stockIds =
+    includeStock === true
+      ? ids
+      : includeStock instanceof Set
+        ? ids.filter((id) => includeStock.has(id))
+        : [];
+  const hasStockAccess = stockIds.length > 0;
+  const stockPlaceholders = stockIds.map(() => '?').join(', ');
   const placeholders = ids.map(() => '?').join(', ');
   const month = date.slice(0, 7);
   const from =
@@ -70,7 +80,7 @@ export async function operationsPerformance(
   const { tableSql: weighbills, cols: w } = resolveTable(
     conn,
     'prdSlagWeighbills',
-    ['subjectId', 'businessDate', 'status', 'netTons', 'pricingState'],
+    ['subjectId', 'businessDate', 'status', 'netTons', 'pricingState', 'skuId'],
   );
   const { tableSql: targets, cols: t } = resolveTable(conn, 'opsKpiTargets', [
     'subjectId',
@@ -78,41 +88,79 @@ export async function operationsPerformance(
     'period',
     'targetValue',
   ]);
+  const unitMaterials = hasStockAccess
+    ? resolveTable(conn, 'prdUnitMaterials', [
+        'subjectId',
+        'skuId',
+        'role',
+        'status',
+      ])
+    : null;
+  const stockBalances = hasStockAccess
+    ? resolveTable(conn, 'stockBalances', ['subjectId', 'skuId', 'quantity'])
+    : null;
   const sum = (col: string) => `SUM(${numExpr(conn.dialect, col)})`;
   const work = `COUNT(*) AS reports, ${sum(r.processedQuantity)} AS processed,
     ${sum(r.metalQuantity)} AS metal, ${sum(r.sandQuantity)} AS sand
     ${access.shifts ? `, SUM(${r.runtimeMinutes}) AS runtime, SUM(${r.downtimeMinutes}) AS stopped` : ''}`;
-  const [daily, intake, shifts, goals, ledgers] = await Promise.all([
-    read(
-      `SELECT ${r.subjectId} AS project, CAST(${r.reportDate} AS TEXT) AS dt, ${work}
+  const [daily, intake, shifts, goals, ledgers, feedSkus, feedBalances] =
+    await Promise.all([
+      read(
+        `SELECT ${r.subjectId} AS project, CAST(${r.reportDate} AS TEXT) AS dt, ${work}
     FROM ${reports} WHERE ${r.subjectId} IN (${placeholders}) AND ${r.status} = 'confirmed'
     AND ${r.reportDate} BETWEEN ? AND ? GROUP BY ${r.subjectId}, ${r.reportDate}`,
-      [...ids, start, date],
-    ),
-    read(
-      `SELECT ${w.subjectId} AS project, CAST(${w.businessDate} AS TEXT) AS dt, ${sum(w.netTons)} AS intake,
+        [...ids, start, date],
+      ),
+      read(
+        `SELECT ${w.subjectId} AS project, CAST(${w.businessDate} AS TEXT) AS dt, ${sum(w.netTons)} AS intake,
     SUM(CASE WHEN ${w.pricingState} = 'pending' THEN 1 ELSE 0 END) AS pending
     FROM ${weighbills} WHERE ${w.subjectId} IN (${placeholders}) AND ${w.status} <> 'void'
     AND ${w.businessDate} BETWEEN ? AND ? GROUP BY ${w.subjectId}, ${w.businessDate}`,
-      [...ids, start, date],
-    ),
-    access.shifts
-      ? read(
-          `SELECT ${r.subjectId} AS project, ${r.unitId} AS line, ${r.shift} AS shift_code, ${r.status} AS state, ${work}
+        [...ids, start, date],
+      ),
+      access.shifts
+        ? read(
+            `SELECT ${r.subjectId} AS project, ${r.unitId} AS line, ${r.shift} AS shift_code, ${r.status} AS state, ${work}
       FROM ${reports} WHERE ${r.subjectId} IN (${placeholders}) AND ${r.reportDate} = ? AND ${r.status} IN ('draft','confirmed')
       GROUP BY ${r.subjectId}, ${r.unitId}, ${r.shift}, ${r.status} ORDER BY ${r.unitId}, ${r.shift}`,
-          [...ids, date],
-        )
-      : [],
-    access.targets
-      ? read(
-          `SELECT ${t.subjectId} AS project, ${t.metric} AS metric, ${t.targetValue} AS goal
+            [...ids, date],
+          )
+        : [],
+      access.targets
+        ? read(
+            `SELECT ${t.subjectId} AS project, ${t.metric} AS metric, ${t.targetValue} AS goal
       FROM ${targets} WHERE ${t.subjectId} IN (${placeholders}) AND ${t.period} = ?`,
-          [...ids, month],
-        )
-      : [],
-    access.ledger ? projectFinanceSummaries(db, ids, from, date) : [],
-  ]);
+            [...ids, month],
+          )
+        : [],
+      access.ledger ? projectFinanceSummaries(db, ids, from, date) : [],
+      hasStockAccess && unitMaterials
+        ? read(
+            `SELECT ${unitMaterials.cols.subjectId} AS project, ${unitMaterials.cols.skuId} AS sku
+      FROM ${unitMaterials.tableSql}
+      WHERE ${unitMaterials.cols.subjectId} IN (${stockPlaceholders})
+        AND ${unitMaterials.cols.role} = 'feedstock'
+        AND ${unitMaterials.cols.status} = 'active'
+      UNION
+      SELECT ${w.subjectId} AS project, ${w.skuId} AS sku
+      FROM ${weighbills}
+      WHERE ${w.subjectId} IN (${stockPlaceholders})
+        AND ${w.status} <> 'void'
+        AND ${w.skuId} IS NOT NULL`,
+            [...stockIds, ...stockIds],
+          )
+        : [],
+      hasStockAccess && stockBalances
+        ? read(
+            `SELECT ${stockBalances.cols.subjectId} AS project, ${stockBalances.cols.skuId} AS sku,
+      ${sum(stockBalances.cols.quantity)} AS qty
+      FROM ${stockBalances.tableSql}
+      WHERE ${stockBalances.cols.subjectId} IN (${stockPlaceholders})
+      GROUP BY ${stockBalances.cols.subjectId}, ${stockBalances.cols.skuId}`,
+            stockIds,
+          )
+        : [],
+    ]);
   const byId = new Map(projects.map((p) => [p.id, p]));
   const days = new Map<string, DailyFlow>();
   const day = (row: Record<string, unknown>) => {
@@ -166,6 +214,39 @@ export async function operationsPerformance(
     }
     if (row.state === 'draft') line.drafts = Number(row.reports);
     else Object.assign(line, totals(row));
+  }
+  if (hasStockAccess) {
+    const allowedStockSet = new Set(stockIds);
+    const strVal = (v: unknown) => (typeof v === 'string' ? v : '');
+    const feedByProject = new Map<string, Set<string>>();
+    for (const row of feedSkus) {
+      const pid = strVal(row.project);
+      const sku = strVal(row.sku);
+      if (!pid || !sku) continue;
+      const set = feedByProject.get(pid) ?? new Set<string>();
+      set.add(sku);
+      feedByProject.set(pid, set);
+    }
+    const balMap = new Map<string, number>();
+    for (const row of feedBalances) {
+      const pid = strVal(row.project);
+      const sku = strVal(row.sku);
+      if (!pid || !sku) continue;
+      balMap.set(pid + '/' + sku, Number(row.qty) || 0);
+    }
+    for (const project of projects) {
+      if (!allowedStockSet.has(project.id)) continue;
+      const skus = feedByProject.get(project.id);
+      if (!skus?.size) {
+        project.slagStock = 0;
+        continue;
+      }
+      let total = 0;
+      for (const sku of skus) {
+        total += balMap.get(project.id + '/' + sku) ?? 0;
+      }
+      project.slagStock = Number(total.toFixed(3));
+    }
   }
   ledgers.forEach((l, i) => {
     projects[i].ledger = {

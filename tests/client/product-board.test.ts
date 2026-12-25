@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import {
   autoLayout,
   cardGroup,
+  inferProductOutputType,
   projectSummary,
   projectTotals,
   benchmark,
@@ -170,4 +171,38 @@ test('company cards group renamed and calculated indicators by their configured 
     'outputMetrics',
   );
   expect(cardGroup(defaultMetric('perTon', 'Custom'))).toBe('salesMetrics');
+});
+
+test('inferProductOutputType and autoLayout classify all slag products into metal and sand', () => {
+  expect(inferProductOutputType('铜砂', 'SLAG-CU-01')).toBe('metal');
+  expect(inferProductOutputType('火烧铝', 'SLAG-AL-01')).toBe('metal');
+  expect(inferProductOutputType('破碎铁', 'SLAG-FE-01')).toBe('metal');
+  expect(inferProductOutputType('铁粉', 'SLAG-FE-02')).toBe('metal');
+  expect(inferProductOutputType('细砂', 'SLAG-SAND-01')).toBe('sand');
+  expect(inferProductOutputType('粗砂', 'SLAG-SAND-02')).toBe('sand');
+  expect(inferProductOutputType('Product A', 'A')).toBe('');
+
+  const salesOnlyCo: Company = {
+    id: 'c1',
+    code: 'C1',
+    name: 'Company 1',
+    version: 0,
+    layout: null,
+    products: [],
+  };
+  const slagSales = {
+    products: [
+      { id: '1', name: '铜砂', code: 'CU01', unit: 't', symbol: null, trend: [] },
+      { id: '2', name: '火烧铝', code: 'AL01', unit: 't', symbol: null, trend: [] },
+      { id: '3', name: '破碎铁', code: 'FE01', unit: 't', symbol: null, trend: [] },
+      { id: '4', name: '细砂', code: 'SAND01', unit: 't', symbol: null, trend: [] },
+    ],
+  } as unknown as SalesProject;
+  const layout = autoLayout(salesOnlyCo, slagSales, (k) => k);
+  expect(layout.products).toEqual([
+    { id: '1', category: 'operations.board.metal', visible: true },
+    { id: '2', category: 'operations.board.metal', visible: true },
+    { id: '3', category: 'operations.board.metal', visible: true },
+    { id: '4', category: 'operations.board.sand', visible: true },
+  ]);
 });

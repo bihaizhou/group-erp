@@ -230,6 +230,9 @@ export default function PurposesPage() {
                 <TableRow>
                   <TableHead>{sort('code', 'code')}</TableHead>
                   {show('name') && <TableHead>{t(pui('name'))}</TableHead>}
+                  {(show('glAccountCode') || show('glAccountName')) && (
+                    <TableHead>{t(pui('glAccount'))}</TableHead>
+                  )}
                   {show('status') && <TableHead>{t(pui('status'))}</TableHead>}
                   <TableHead>{sort('updatedAt', 'updatedAt')}</TableHead>
                 </TableRow>
@@ -251,6 +254,30 @@ export default function PurposesPage() {
                           text={row.name}
                           className='block max-w-sm truncate'
                         />
+                      </TableCell>
+                    )}
+                    {(show('glAccountCode') || show('glAccountName')) && (
+                      <TableCell className='text-xs'>
+                        {show('glAccountCode') && row.glAccountCode ? (
+                          <span className='font-mono'>{row.glAccountCode}</span>
+                        ) : null}
+                        {show('glAccountCode') &&
+                        row.glAccountCode &&
+                        show('glAccountName') &&
+                        row.glAccountName
+                          ? ' '
+                          : ''}
+                        {show('glAccountName') && row.glAccountName ? (
+                          <span className='text-muted-foreground'>
+                            {row.glAccountName}
+                          </span>
+                        ) : null}
+                        {!(
+                          (show('glAccountCode') && row.glAccountCode) ||
+                          (show('glAccountName') && row.glAccountName)
+                        ) ? (
+                          <span className='text-muted-foreground'>—</span>
+                        ) : null}
                       </TableCell>
                     )}
                     {show('status') && (

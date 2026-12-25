@@ -57,6 +57,11 @@ type CostReport = {
   totals: {
     periodSalesCost: number;
     periodIssueCost: number;
+    periodIssueCostByAccount?: {
+      accountCode: string;
+      accountName: string;
+      amount: string;
+    }[];
     periodPurchaseReturnCost?: number;
     inboundCost: number;
     outboundCost: number;
@@ -186,6 +191,18 @@ export function MovingAverageCostDialog({
                 })}
               </p>
             )}
+            {report.totals.periodIssueCostByAccount &&
+              report.totals.periodIssueCostByAccount.length > 0 && (
+                <p className='text-xs text-muted-foreground'>
+                  {t('finance.costing.issueAccountBreakdown')}{' '}
+                  {report.totals.periodIssueCostByAccount
+                    .map(
+                      (b) =>
+                        `${b.accountCode} ${b.accountName} ¥${formatMoney(Number(b.amount))}`,
+                    )
+                    .join(' · ')}
+                </p>
+              )}
             {report.allocation
               .filter((a) => !report.period || a.date.startsWith(report.period))
               .map((a) => (

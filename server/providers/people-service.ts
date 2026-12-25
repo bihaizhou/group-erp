@@ -134,7 +134,12 @@ export class PeopleService {
       values: { nonce: randomUUID() },
     });
   }
-  async list(kind: PeopleKind, q: PeopleQuery, policies: PeoplePolicies) {
+  async list(
+    kind: PeopleKind,
+    q: PeopleQuery,
+    policies: PeoplePolicies,
+    employmentRead?: PeoplePolicies,
+  ) {
     const repo = this.repo(this.db.connection(), kind, policies);
     const filter = (f: FilterBuilder) =>
       f.and([
@@ -151,6 +156,101 @@ export class PeopleService {
           .map((k) => f.string(k).eq(q[k]!)),
       ]);
     const field = q.orderBy.replace('-', '');
+    const on = this.businessDate(),
+      offset = (q.page - 1) * q.pageSize;
+    const period = q.period;
+    if (period) {
+      const raw = await repo.findMany({
+        filter,
+        limit: 100001,
+        sort: (s) => [
+          q.orderBy.startsWith('-')
+            ? s.field(field).desc()
+            : s.field(field).asc(),
+          s.field('id').asc(),
+        ],
+      });
+      if (raw.length > 100000) return fail('PEOPLE_TOO_MANY_RECORDS');
+      let selected = raw.map(asRow);
+      if (
+        kind === 'employees' &&
+        (period === 'working' || period === 'waiting')
+      ) {
+        if (!employmentRead) return fail('PEOPLE_FORBIDDEN');
+        const all = await this.repo(
+          this.db.connection(),
+          'employments',
+          employmentRead,
+        ).findMany({
+          limit: 100001,
+          ...(q.subjectId ? { filter: { subjectId: q.subjectId } } : {}),
+        });
+        if (all.length > 100000) return fail('PEOPLE_TOO_MANY_RECORDS');
+        const working = new Set(
+          all
+            .map(asRow)
+            .filter((r) => r.status === 'active' && this.isCurrent(r, on))
+            .map((r) => r.personId),
+        );
+        selected = selected.filter(
+          (r) =>
+            r.status === 'active' &&
+            working.has(r.id) === (period === 'working'),
+        );
+      } else if (kind === 'changes' && period === 'handover') {
+        const exits = selected.filter(
+          (r) =>
+            r.data.type === 'exit' &&
+            ['approved', 'effective'].includes(r.status),
+        );
+        const pending = await this.checklist.outstanding(
+          this.db.connection(),
+          exits.map((r) => r.id),
+        );
+        selected = exits
+          .filter((r) => pending.has(r.id))
+          .map((r) => ({ ...r, outstanding: pending.get(r.id) }))
+          .sort((a, b) =>
+            scalar(a.data.effectiveDate).localeCompare(
+              scalar(b.data.effectiveDate),
+            ),
+          );
+      } else if (
+        ['assignments', 'employments'].includes(kind) &&
+        ['current', 'future', 'ended', 'expiring'].includes(period)
+      ) {
+        const horizon = new Date(Date.parse(on) + 90 * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        selected = selected.filter((r) => {
+          if (period === 'future') return scalar(r.data.startDate) > on;
+          if (period === 'ended')
+            return !!r.data.endDate && scalar(r.data.endDate) <= on;
+          return (
+            r.status === 'active' &&
+            this.isCurrent(r, on) &&
+            (period !== 'expiring' ||
+              (kind === 'employments' &&
+                !!r.data.contractEnd &&
+                scalar(r.data.contractEnd) <= horizon))
+          );
+        });
+        if (period === 'expiring')
+          selected.sort((a, b) =>
+            scalar(a.data.contractEnd).localeCompare(
+              scalar(b.data.contractEnd),
+            ),
+          );
+      } else return fail('PEOPLE_INVALID', 'period');
+      return {
+        data: selected.slice(offset, offset + q.pageSize).map(peopleView),
+        meta: {
+          page: q.page,
+          pageSize: q.pageSize,
+          total: selected.length,
+        },
+      };
+    }
     const [rows, total] = await Promise.all([
       repo.findMany({
         filter,
@@ -253,6 +353,18 @@ export class PeopleService {
       return {
         ...record,
         currentStaffing,
+        ...(kind === 'evaluations'
+          ? {
+              accountLinked: Boolean(
+                (
+                  await this.db
+                    .connection()
+                    .repository('personnelEmployees')
+                    .findOne({ filter: { id: scalar(row.personId) } })
+                )?.accountId,
+              ),
+            }
+          : {}),
         ...(approval ? { approval } : {}),
         ...(checklist ? { checklist } : {}),
         ...(profileId ? { profileId } : {}),
@@ -777,6 +889,14 @@ export class PeopleService {
     }
     if (kind === 'changes') {
       const d = row.data as ChangeData;
+      if (d.type === 'regularize' || d.type === 'exit') {
+        const existing = await c
+          .repository('personnelEmployments')
+          .findMany({ filter: { personId: row.personId }, limit: 10000 });
+        const current = existing.map(asRow).find((r) => this.isCurrent(r));
+        if (current && scalar(current.data.startDate) > d.effectiveDate)
+          return fail('PEOPLE_BEFORE_ENTRY', 'data.effectiveDate');
+      }
       if (
         !(
           await this.changeTypeChoices(c, scalar(row.personId), d.effectiveDate)
@@ -1080,6 +1200,13 @@ export class PeopleService {
     ).map(asRow);
     const current = assignments.filter((r) => this.isCurrent(r, on));
     const employed = employments.filter((r) => this.isCurrent(r, on));
+    if (
+      !employed.length &&
+      employments.some(
+        (r) => this.isCurrent(r) && scalar(r.data.startDate) > on,
+      )
+    )
+      return [];
     if (!employed.length && !current.length) return ['entry'];
     if (employed.length !== 1) return [];
     const types: ChangeData['type'][] = [];
@@ -1336,12 +1463,18 @@ export class PeopleService {
       });
       if (!row) return fail('PEOPLE_NOT_FOUND');
       if (row.status === 'cancelled') return fail('PEOPLE_INVALID_TRANSITION');
+      const previous = (await this.checklist.view(c, id)).items.find(
+        (item) => item.id === itemId,
+      );
       const checklist = await this.checklist.set(c, id, itemId, input, actor);
       await this.audit(
         c,
         'changes',
-        row,
-        asRow(row),
+        { ...row, checklistItem: previous },
+        {
+          ...asRow(row),
+          checklistItem: checklist.items.find((item) => item.id === itemId),
+        },
         actor,
         input.note ?? '',
         'checklist',
@@ -1396,6 +1529,17 @@ export class PeopleService {
         });
       }
       return { stages };
+    });
+  }
+  async stageCandidates(stage: import('./people-approval.js').ApprovalStage) {
+    return this.db.transaction(async (c) => {
+      const users = await this.approval.resolve(
+        c,
+        stage.subjectIds[0] ?? '',
+        stage,
+        '',
+      );
+      return users.map((user) => user.name);
     });
   }
   async approvalSettings() {
@@ -1477,8 +1621,9 @@ export class PeopleService {
         Math.floor(Date.parse(`${value}T00:00:00Z`) / 86_400_000);
     const rows = await this.repo(c, 'employments', policies).findMany({
       ...(subjectId ? { filter: { subjectId } } : {}),
-      limit: 5000,
+      limit: 100001,
     });
+    if (rows.length > 100000) return fail('PEOPLE_TOO_MANY_RECORDS');
     const items = rows
       .map((row) => asRow(row))
       .flatMap((row) => {
@@ -1489,9 +1634,7 @@ export class PeopleService {
           },
           contractEnd = scalar(data.contractEnd);
         if (!contractEnd || contractEnd > horizonDate) return [];
-        if (scalar(data.startDate) > today) return [];
-        const end = scalar(data.endDate);
-        if (end && end < today) return [];
+        if (row.status !== 'active' || !this.isCurrent(row, today)) return [];
         return [
           {
             id: row.id,
@@ -1617,6 +1760,16 @@ export class PeopleService {
       if (row.createdBy !== actor.id) return false;
       const task = await this.approval.current(c, scalar(row.id));
       return !task || task.decisions.length === 0;
+    }
+    if (kind === 'evaluations' && transition === 'confirm') {
+      const ratings = row.data.ratings as Record<string, unknown>[];
+      if (
+        ratings.some((r) =>
+          [r.selfScoreActor, r.managerScoreActor].includes(actor.id),
+        ) &&
+        !(await isSuperAdmin(c, { type: 'user', id: actor.id }))
+      )
+        return false;
     }
     if (['approve', 'confirm', 'return'].includes(transition))
       return actor.review === true;
@@ -2703,8 +2856,21 @@ export class PeopleService {
       asOf: this.businessDate(),
     };
   }
-  async history(q: PeopleQuery, policies: PeoplePolicies) {
+  async history(
+    q: PeopleQuery,
+    policies: PeoplePolicies,
+    employeeRead?: PeoplePolicies | null,
+  ) {
     if (!policies.peopleAudit) return fail('PEOPLE_FORBIDDEN');
+    const search = q.q;
+    const matches =
+      search && employeeRead
+        ? await this.repo(
+            this.db.connection(),
+            'employees',
+            employeeRead,
+          ).findMany({ filter: (f) => f.string('code').eq(search), limit: 1 })
+        : [];
     const repo = this.db
       .repository('peopleAudit')
       .withPolicy(policies.peopleAudit);
@@ -2712,9 +2878,25 @@ export class PeopleService {
       f.and([
         ...(q.kind ? [f.string('kind').eq(q.kind)] : []),
         ...(q.recordId ? [f.string('recordId').eq(q.recordId)] : []),
+        ...(q.personId
+          ? [
+              f.or([
+                f.string('personId').eq(q.personId),
+                f.string('recordId').eq(q.personId),
+              ]),
+            ]
+          : []),
         ...(q.subjectId ? [f.string('subjectId').eq(q.subjectId)] : []),
         ...(q.q
-          ? [f.string('recordName').includes(q.q, { mode: 'insensitive' })]
+          ? [
+              f.or([
+                f.string('recordName').includes(q.q, { mode: 'insensitive' }),
+                ...matches.flatMap((person) => [
+                  f.string('personId').eq(scalar(person.id)),
+                  f.string('recordId').eq(scalar(person.id)),
+                ]),
+              ]),
+            ]
           : []),
       ]);
     const [rows, total] = await Promise.all([

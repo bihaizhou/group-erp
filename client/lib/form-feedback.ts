@@ -2,6 +2,8 @@ import { toast } from '#components/ui/toast';
 
 export interface RevealFormErrorOptions {
   /** Optional form or dialog root to search within. Defaults to `document`. */
+  /** Keep the error beside the affected controls when the form has its own summary. */
+  inline?: boolean;
   container?: ParentNode | null;
   /** Candidate element IDs to look up first (e.g. from client validation keys). */
   targetIds?: string[];
@@ -80,6 +82,7 @@ export function revealFormError({
   message,
   description,
   count,
+  inline = false,
 }: RevealFormErrorOptions) {
   const isEn =
     typeof document !== 'undefined' &&
@@ -94,7 +97,7 @@ export function revealFormError({
         ? 'Please review the highlighted required or invalid fields'
         : '请先完善标红的必填或有误字段');
 
-  showDedupedErrorToast(title, description);
+  if (!inline) showDedupedErrorToast(title, description);
 
   if (typeof window === 'undefined') return;
   requestAnimationFrame(() => {

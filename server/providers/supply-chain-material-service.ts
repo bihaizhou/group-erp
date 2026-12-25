@@ -232,6 +232,10 @@ export class SupplyChainMaterialService {
   ) {
     const input = materialSelectionInput.parse(raw);
     await this.company(c, input.subjectId, policies);
+    // Issue requests must point to an active stock item at every write,
+    // including draft copies, preview, updates and submission revalidation.
+    if (module === 'requisitions' && input.kind === 'unknown')
+      return fail('SUPPLY_STOCK_MATERIAL_REQUIRED', 'skuId');
     if (input.kind === 'unknown')
       return {
         identificationStatus: 'unidentified' as const,

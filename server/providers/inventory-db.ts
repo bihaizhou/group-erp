@@ -66,10 +66,17 @@ export async function lockStockRow(
 /** Query has no FOR UPDATE/reference SET; this binds the ID and changes no data. */
 export async function lockDemandHeader(
   c: DatabaseConnection,
-  table: 'materialIssueRequests' | 'purchaseRequests' | 'salesOrders',
+  table:
+    | 'materialIssueRequests'
+    | 'purchaseRequests'
+    | 'salesOrders'
+    | 'salesMarketLots',
   id: string,
 ): Promise<void> {
-  const compiled = c.query.selectFrom(table).select('revision').compile(),
+  const compiled = c.query
+      .selectFrom(table)
+      .select(table === 'salesMarketLots' ? 'version' : 'revision')
+      .compile(),
     match = /^select (.+?) as ["`][^"`]+["`] from (.+)$/iu.exec(compiled.sql),
     valid = /^(?:(?:"[^"]+"|`[^`]+`)\.)?(?:"[^"]+"|`[^`]+`)$/u;
   if (

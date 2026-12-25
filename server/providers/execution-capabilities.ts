@@ -1,4 +1,5 @@
 import { ApiError } from '@nocobase/app-server/router';
+import type { RepositoryRecord } from '@nocobase/db';
 import type { ExecutionRecords } from './execution-records.js';
 import type { ExecutionReviewService } from './execution-review-service.js';
 import type { ExecutionKind } from './execution-workflow.js';
@@ -10,7 +11,10 @@ import {
 } from './execution-access.js';
 import { inventoryError as fail, stockMicros } from './inventory-quantity.js';
 import { executionRules } from './execution-workflow.js';
-import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
+import {
+  isConfirmedShiftReportStockDocument,
+  stockDocumentRequiresReview,
+} from './warehouse-review-policy.js';
 
 const states: Record<string, readonly string[]> = {
   update: ['draft', 'counting'],
@@ -54,6 +58,7 @@ export async function executionCapabilities(
   actorId: string,
   p: MaterialPolicies,
   decisions: Record<string, MaterialPolicies | null>,
+  checkType?: (head: RepositoryRecord) => Promise<void>,
 ) {
   const c = records.db.connection(),
     head = await records.head(c, kind, id, p),
@@ -66,9 +71,28 @@ export async function executionCapabilities(
     kind === 'stockDocuments'
       ? await stockDocumentRequiresReview(c, head)
       : false;
+  const linkedShift =
+    kind === 'stockDocuments' &&
+    !stockDocRequiresReview &&
+    (await isConfirmedShiftReportStockDocument(c, head));
+  let typeAllowed = true;
+  if (kind === 'stockDocuments' && checkType) {
+    try {
+      await checkType(head);
+    } catch (error) {
+      if (!(error instanceof ApiError) || ![403, 404].includes(error.code))
+        throw error;
+      typeAllowed = false;
+    }
+  }
   let lines: Awaited<ReturnType<ExecutionRecords['lines']>> | undefined;
   for (const [action, permission] of Object.entries(decisions)) {
-    if (!permission) {
+    if (
+      !permission ||
+      (!typeAllowed &&
+        ['post', 'update', 'copy', 'submit', 'cancel'].includes(action)) ||
+      (linkedShift && ['copy', 'update', 'cancel'].includes(action))
+    ) {
       actions[action] = { visible: false, enabled: false };
       continue;
     }
@@ -124,6 +148,17 @@ export async function executionCapabilities(
         )
       ) {
         lines ??= await records.lines(c, kind, id);
+        if (
+          !head.approvedVersionId &&
+          ['dispatch', 'receive', 'discrepancy'].includes(action)
+        ) {
+          actions[action] = {
+            visible: false,
+            enabled: false,
+            reason: 'TRANSFER_APPROVAL_MISSING',
+          };
+          continue;
+        }
         const inTransit = lines.some(
           (line) =>
             stockMicros(text(line.dispatchedQuantity)) >
@@ -209,6 +244,9 @@ export async function executionCapabilities(
         })
       : null;
   return {
+    ...(kind === 'stockDocuments'
+      ? { typeAllowed, linkedShift, requiresReview: stockDocRequiresReview }
+      : {}),
     recordRevision: Number(head.revision),
     lifecycleVersion: Number(head.lifecycleVersion),
     ...(posting

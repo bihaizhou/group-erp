@@ -127,6 +127,49 @@ export const productionRoutes: AppApiRouteContribution<Application> =
   defineApiRoutes((app) => {
     const service = app.container.resolve(productionServiceToken);
     const database = app.container.resolve(databaseManagerToken);
+    // Apply the same policy to the live stock lookup and the saved snapshot.
+    const visibleReport = async (
+      data: Awaited<ReturnType<typeof service.getReport>>,
+      policies: Awaited<ReturnType<typeof pageFieldPoliciesFor>>,
+    ) => {
+      const hiddenFields = new Set(
+        (await resourceFieldNames(database, materialResource)).filter(
+          (field) => accessFor(policies, materialResource, field) === 'hidden',
+        ),
+      );
+      for (const line of [
+        ...data.materials,
+        ...(data.report?.materials ?? []),
+      ]) {
+        for (const field of hiddenFields) {
+          const row = line as unknown as Record<string, unknown>;
+          if (!(field in row)) continue;
+          row[field] = field === 'quantity' ? '0' : null;
+        }
+      }
+      if (
+        data.report &&
+        (hiddenFields.has('quantity') ||
+          accessFor(policies, 'production.report.shift', 'notes') === 'hidden')
+      ) {
+        data.report.balanceHistory = [];
+        data.report.balance.unexplained = null;
+      }
+      if (
+        data.report &&
+        ['status', 'absenceReason'].some(
+          (key) =>
+            accessFor(policies, 'production.report.attendance', key) ===
+            'hidden',
+        )
+      )
+        data.report.attendanceBackfills = [];
+
+      return {
+        ...data,
+        canReadBookQuantity: !hiddenFields.has('bookQuantity'),
+      };
+    };
     const inAppStore = app.container.has(inAppNotificationStoreToken)
       ? app.container.resolve(inAppNotificationStoreToken)
       : undefined;
@@ -287,38 +330,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           },
           'production-report',
         );
-        const hiddenFields = new Set(
-          (await resourceFieldNames(database, materialResource)).filter(
-            (field) =>
-              accessFor(policies, materialResource, field) === 'hidden',
-          ),
-        );
-        for (const line of data.report?.materials ?? []) {
-          for (const field of hiddenFields) {
-            const row = line as unknown as Record<string, unknown>;
-            if (!(field in row)) continue;
-            row[field] = field === 'quantity' ? '0' : null;
-          }
-        }
-        if (
-          data.report &&
-          (hiddenFields.has('quantity') ||
-            accessFor(policies, 'production.report.shift', 'notes') ===
-              'hidden')
-        ) {
-          data.report.balanceHistory = [];
-          data.report.balance.unexplained = null;
-        }
-        if (
-          data.report &&
-          ['status', 'absenceReason'].some(
-            (key) =>
-              accessFor(policies, 'production.report.attendance', key) ===
-              'hidden',
-          )
-        )
-          data.report.attendanceBackfills = [];
-        return c.json({ data });
+        return c.json({ data: await visibleReport(data, policies) });
       },
     );
 
@@ -364,7 +376,10 @@ export const productionRoutes: AppApiRouteContribution<Application> =
           }
         }
         return c.json({
-          data: await service.submitReport(actor(c), input, await scoped(c)),
+          data: await visibleReport(
+            await service.submitReport(actor(c), input, await scoped(c)),
+            policies,
+          ),
         });
       },
     );
@@ -379,13 +394,30 @@ export const productionRoutes: AppApiRouteContribution<Application> =
       ),
       async (c) => {
         const options = await service.options(actor(c), await scoped(c));
-        const items = options.subjects
-          .filter((subject) => subject.type === 'company')
-          .map((subject) => ({
-            id: subject.id,
-            code: subject.code,
-            name: subject.name,
-          }));
+        const companySubjects = options.subjects.filter(
+          (subject) => subject.type === 'company',
+        );
+        const subjectIds = companySubjects.map((subject) => subject.id);
+        const shortNames = new Map<string, string | null>();
+        if (subjectIds.length) {
+          const rows = await database.repository('orgSubjects').findMany({
+            filter: (f) => f.or(subjectIds.map((id) => f.string('id').eq(id))),
+            limit: subjectIds.length,
+          });
+          for (const row of rows) {
+            const id = typeof row.id === 'string' ? row.id : '';
+            if (!id) continue;
+            const raw =
+              typeof row.shortName === 'string' ? row.shortName.trim() : '';
+            shortNames.set(id, raw || null);
+          }
+        }
+        const items = companySubjects.map((subject) => ({
+          id: subject.id,
+          code: subject.code,
+          name: subject.name,
+          shortName: shortNames.get(subject.id) ?? null,
+        }));
         return c.json({
           data: items,
           meta: { total: items.length, page: 1, pageSize: items.length },
@@ -426,7 +458,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
 
     router.put(
       '/setup/:unitId',
-      allowed('manage'),
+      allowed('approve'),
       describe(
         'productionSetupSave',
         'Save a production unit profile and output SKU mappings',
@@ -485,7 +517,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
 
     router.put(
       '/schedules',
-      allowed('manage'),
+      allowed('approve'),
       describe(
         'productionScheduleSave',
         'Save a draft production shift schedule',
@@ -504,7 +536,7 @@ export const productionRoutes: AppApiRouteContribution<Application> =
 
     router.post(
       '/schedules/:id/publish',
-      allowed('manage'),
+      allowed('approve'),
       describe(
         'productionSchedulePublish',
         'Publish a production shift schedule',

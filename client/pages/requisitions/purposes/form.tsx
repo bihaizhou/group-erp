@@ -22,6 +22,7 @@ import {
   useConfirm,
 } from '../requests/hooks.js';
 import {
+  GL_ACCOUNT_PRESETS,
   purposeUi as pui,
   usePurpose,
   usePurposeCan,
@@ -66,16 +67,27 @@ export default function PurposeForm() {
       action={action}
       allowed={permission.can && !permission.isPending}
       fetchError={data.error}
-      pageKey={purposeId ? undefined : 'requisitions-purposes-new'}
+      pageKey={
+        purposeId ? 'requisitions-purposes-edit' : 'requisitions-purposes-new'
+      }
     />
   );
 }
-type Values = Pick<Purpose, 'subjectId' | 'code' | 'name' | 'description'>;
+type Values = {
+  subjectId: string;
+  code: string;
+  name: string;
+  description: string;
+  glAccountCode: string;
+  glAccountName: string;
+};
 const valuesOf = (p: Purpose): Values => ({
   subjectId: p.subjectId,
   code: p.code,
   name: p.name,
   description: p.description,
+  glAccountCode: p.glAccountCode ?? '',
+  glAccountName: p.glAccountName ?? '',
 });
 function PurposeFormBody({
   initial,
@@ -105,6 +117,8 @@ function PurposeFormBody({
             code: '',
             name: '',
             description: '',
+            glAccountCode: '',
+            glAccountName: '',
           },
     );
   const [baseline, setBaseline] = useState(values),
@@ -127,7 +141,15 @@ function PurposeFormBody({
     code: 'code',
     name: 'name',
     description: 'notes',
+    glAccountCode: 'glAccountCode',
+    glAccountName: 'glAccountName',
   };
+  const showGlCode = pageFields.visible('issue.purpose', 'glAccountCode');
+  const showGlName = pageFields.visible('issue.purpose', 'glAccountName');
+  const writableGlCode =
+    showGlCode && pageFields.writable('issue.purpose', 'glAccountCode');
+  const writableGlName =
+    showGlName && pageFields.writable('issue.purpose', 'glAccountName');
   const change = (key: keyof Values, value: string) => {
     setValues((old) => ({ ...old, [key]: value }));
     setServerErrors((old) => ({ ...old, [key]: '' }));
@@ -145,6 +167,8 @@ function PurposeFormBody({
         code: !values.code.trim() || values.code.trim().length > 64,
         name: !values.name.trim() || values.name.trim().length > 200,
         description: values.description.length > 6000,
+        glAccountCode: values.glAccountCode.trim().length > 32,
+        glAccountName: values.glAccountName.trim().length > 128,
         reason: !!initial && (!reason.trim() || reason.trim().length > 3000),
       }
     : {};
@@ -159,6 +183,8 @@ function PurposeFormBody({
       !values.name.trim() ||
       values.name.trim().length > 200 ||
       values.description.length > 6000 ||
+      values.glAccountCode.trim().length > 32 ||
+      values.glAccountName.trim().length > 128 ||
       (initial && (!reason.trim() || reason.trim().length > 3000));
     if (bad) {
       queueMicrotask(() =>
@@ -178,6 +204,18 @@ function PurposeFormBody({
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
+    const contentPayload = {
+      subjectId: values.subjectId,
+      code: values.code,
+      name: values.name,
+      description: values.description,
+      ...(writableGlCode
+        ? { glAccountCode: values.glAccountCode.trim() || null }
+        : {}),
+      ...(writableGlName
+        ? { glAccountName: values.glAccountName.trim() || null }
+        : {}),
+    };
     try {
       const result = await api.request<{ data: Purpose }>({
         path: row
@@ -185,7 +223,7 @@ function PurposeFormBody({
           : 'requisitions/purposes',
         method: row && !action ? 'PATCH' : 'POST',
         json: {
-          ...(!action ? { content: values } : {}),
+          ...(!action ? { content: contentPayload } : {}),
           ...(row
             ? {
                 version: row.revision,
@@ -194,7 +232,7 @@ function PurposeFormBody({
               }
             : {}),
           requestKey: request.for({
-            values: action ? null : values,
+            values: action ? null : contentPayload,
             version: row?.revision,
             lifecycleVersion: row?.lifecycleVersion,
             reason,
@@ -243,25 +281,34 @@ function PurposeFormBody({
       setBusy(false);
     }
   };
-  const conflicts = latest
-    ? (['code', 'name', 'description'] as const).filter(
+  const mergeKeys = [
+    'code',
+    'name',
+    'description',
+    'glAccountCode',
+    'glAccountName',
+  ] as const;
+  const latestValues = latest ? valuesOf(latest) : undefined;
+  const conflicts = latestValues
+    ? mergeKeys.filter(
         (key) =>
           values[key] !== baseline[key] &&
-          latest[key] !== baseline[key] &&
-          latest[key] !== values[key],
+          latestValues[key] !== baseline[key] &&
+          latestValues[key] !== values[key],
       )
     : [];
   const apply = () => {
-    if (!latest || conflicts.some((key) => !choices[key])) return;
-    const next = valuesOf(latest);
-    for (const key of ['code', 'name', 'description'] as const)
+    if (!latest || !latestValues || conflicts.some((key) => !choices[key]))
+      return;
+    const next = { ...latestValues };
+    for (const key of mergeKeys)
       if (
         values[key] !== baseline[key] &&
         (!conflicts.includes(key) || choices[key] === 'local')
       )
         next[key] = values[key];
     setValues(next);
-    setBaseline(valuesOf(latest));
+    setBaseline(latestValues);
     setRow(latest);
     setLatest(undefined);
     setError(undefined);
@@ -346,7 +393,10 @@ function PurposeFormBody({
                               choice === 'local' ? 'localValue' : 'serverValue',
                             ),
                           )}
-                          : {choice === 'local' ? values[key] : latest[key]}
+                          :{' '}
+                          {choice === 'local'
+                            ? values[key]
+                            : (latestValues?.[key] ?? '')}
                         </span>
                       </Label>
                     ))}
@@ -426,6 +476,90 @@ function PurposeFormBody({
                       )}
                     </Field>
                   ))}
+                {(showGlCode || showGlName) && (
+                  <div className='grid gap-3 rounded-lg border bg-muted/20 p-3 sm:col-span-2 sm:grid-cols-2'>
+                    <div className='space-y-1 sm:col-span-2'>
+                      <div className='text-xs font-medium text-foreground'>
+                        {t(pui('glAccount'))}
+                      </div>
+                      <p className='text-xs text-muted-foreground'>
+                        {t(pui('glAccountHint'))}
+                      </p>
+                      {(writableGlCode || writableGlName) && (
+                        <div className='flex flex-wrap items-center gap-1.5 pt-1'>
+                          <span className='text-[11px] text-muted-foreground'>
+                            {t(pui('glAccountPresets'))}:
+                          </span>
+                          {GL_ACCOUNT_PRESETS.map((preset) => {
+                            const presetName = t(pui(preset.nameKey));
+                            const selected =
+                              values.glAccountCode.trim() === preset.code;
+                            return (
+                              <Button
+                                key={preset.code}
+                                type='button'
+                                size='sm'
+                                variant={selected ? 'secondary' : 'outline'}
+                                className='h-6 px-2 text-[11px]'
+                                onClick={() => {
+                                  if (writableGlCode)
+                                    change('glAccountCode', preset.code);
+                                  if (writableGlName)
+                                    change('glAccountName', presetName);
+                                }}
+                              >
+                                <span className='font-mono'>{preset.code}</span>{' '}
+                                {presetName}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    {showGlCode && (
+                      <Field>
+                        <FieldLabel htmlFor='purpose-glAccountCode'>
+                          {t(pui('glAccountCode'))}
+                        </FieldLabel>
+                        <Input
+                          id='purpose-glAccountCode'
+                          value={values.glAccountCode}
+                          disabled={!writableGlCode}
+                          placeholder={t(pui('glAccountCodePlaceholder'))}
+                          aria-invalid={!!invalid.glAccountCode}
+                          onChange={(e) =>
+                            change('glAccountCode', e.target.value)
+                          }
+                          maxLength={32}
+                        />
+                        {invalid.glAccountCode && (
+                          <FieldError>{t(pui('glAccountTooLong'))}</FieldError>
+                        )}
+                      </Field>
+                    )}
+                    {showGlName && (
+                      <Field>
+                        <FieldLabel htmlFor='purpose-glAccountName'>
+                          {t(pui('glAccountName'))}
+                        </FieldLabel>
+                        <Input
+                          id='purpose-glAccountName'
+                          value={values.glAccountName}
+                          disabled={!writableGlName}
+                          placeholder={t(pui('glAccountNamePlaceholder'))}
+                          aria-invalid={!!invalid.glAccountName}
+                          onChange={(e) =>
+                            change('glAccountName', e.target.value)
+                          }
+                          maxLength={128}
+                        />
+                        {invalid.glAccountName && (
+                          <FieldError>{t(pui('glAccountTooLong'))}</FieldError>
+                        )}
+                      </Field>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             {!!initial && (

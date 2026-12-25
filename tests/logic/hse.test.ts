@@ -582,6 +582,21 @@ test('runs HSE incident, hazard and certificate lifecycles with independent appr
     .data;
   expect(closedOverview.counts.hazardsOpen).toBe(0);
   expect(closedOverview.counts.hazardsOverdue).toBe(0);
+  // Closing the HSE hazard automatically closes its linked issue in operations issue follow-up.
+  const syncedIssues = (
+    await (
+      await admin.fetch(`/operations/issues?subjectId=${subject.id}`)
+    ).json()
+  ).data.items;
+  expect(syncedIssues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        sourceType: 'hse',
+        sourceId: hazard.id,
+        status: 'closed',
+      }),
+    ]),
+  );
 
   const directHazardPatch = await send(
     admin,

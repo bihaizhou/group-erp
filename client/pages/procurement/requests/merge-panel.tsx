@@ -87,6 +87,14 @@ export function MergePanel({
     () => [...new Set(selectedSources.map((s) => s.subjectId).filter(Boolean))],
     [selectedSources],
   );
+  const selectedLines = [
+    ...new Set(selectedSources.map((source) => source.lineId)),
+  ];
+  const unconfirmed = rows.some(
+    (group) => validSelected.includes(group.key) && group.kind !== 'known',
+  );
+  const blocked =
+    unconfirmed || selectedLines.length > 100 || !selectedLines.length;
   const multiCompanyConflict = selectedCompanyIds.length > 1;
   const targetSubjectId = company || selectedCompanyIds[0] || '';
   const allOnPageSelected =
@@ -104,6 +112,7 @@ export function MergePanel({
     if (targetSubjectId) sp.set('subjectId', targetSubjectId);
     if (selectedRequestIds.length > 0 && !multiCompanyConflict) {
       sp.set('requestIds', selectedRequestIds.join(','));
+      sp.set('requestLineIds', selectedLines.join(','));
     }
     const qs = sp.toString();
     return `/functions/procurement/orders/new${qs ? `?${qs}` : ''}`;
@@ -157,7 +166,7 @@ export function MergePanel({
         {canCreateOrder ? (
           <div className='flex flex-wrap items-center gap-2'>
             <Button
-              disabled={multiCompanyConflict}
+              disabled={multiCompanyConflict || blocked}
               nativeButton={false}
               render={<Link to={createPoUrl} />}
             >
@@ -167,6 +176,11 @@ export function MergePanel({
                   })
                 : t(ui('mergeCreatePo'))}
             </Button>
+            {unconfirmed || selectedLines.length > 100 ? (
+              <span role='alert' className='text-xs text-destructive'>
+                {t(ui(unconfirmed ? 'mergeNeedMaterial' : 'mergeTooMany'))}
+              </span>
+            ) : null}
             {multiCompanyConflict ? (
               <span className='text-xs text-destructive'>
                 {t(ui('mergeSelectSingleCompany'))}

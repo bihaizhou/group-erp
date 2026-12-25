@@ -61,6 +61,15 @@ export function useExecutionRefresh() {
   const cache = useQueryClient();
   return () => {
     refreshApprovals(cache);
+    for (const queryKey of [
+      ['moduleDashboard', 'warehouse'],
+      ['moduleDashboard', 'procurement'],
+      ['moduleDashboard', 'sales'],
+      ['purchase'],
+      ['production-shift-reports'],
+      ['production-shift-report'],
+    ])
+      void cache.invalidateQueries({ queryKey });
     return cache.invalidateQueries({
       queryKey: ['execution'],
       refetchType: 'active',
@@ -78,7 +87,7 @@ const messages: Record<string, string> = {
   CONFIGURATION_CONFLICT: 'conflict',
   STOCK_COUNT_FROZEN: 'frozen',
   STOCK_COPY_NOT_CANCELLED: 'copyCancelledOnly',
-  STOCK_INSUFFICIENT: 'insufficient',
+  STOCK_INSUFFICIENT: 'stockRecheck',
   STOCK_RESERVED_BY_OTHER: 'reservedOther',
   STOCK_SOURCE_REMAINING_EXCEEDED: 'sourceExceeded',
   STOCK_RESERVATIONS_ACTIVE: 'reservationsActive',
@@ -87,6 +96,8 @@ const messages: Record<string, string> = {
   STOCK_MASTER_IN_USE: 'masterInUse',
   SUPPLIER_IN_USE: 'masterInUse',
   CUSTOMER_IN_USE: 'masterInUse',
+  STOCK_QUOTE_ALREADY_ORDERED: 'quoteTaken',
+  STOCK_QUOTE_MISMATCH: 'quoteChanged',
   STOCK_QUANTITY_PRECISION: 'precision',
   STOCK_QUANTITY_OVERFLOW: 'overflow',
   SUPPLY_QUANTITY_PRECISION: 'precision',

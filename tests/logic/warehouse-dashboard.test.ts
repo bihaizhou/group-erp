@@ -58,7 +58,14 @@ it('fetches both warehouse draft counts only for a selected company and a docume
         { subjectId, direction, projection: 'list' },
         Boolean(subjectId) && read,
       );
-      // The recent list already returns the total. Only drafts need a separate count.
+      // Approved documents and drafts have separate queues. Neither is the list total.
+      expect(state.count).toHaveBeenCalledWith(
+        'warehouse',
+        direction === 'inbound' ? 'approvedIn' : 'approvedOut',
+        'warehouse/documents',
+        { subjectId, direction, projection: 'links', status: 'approved' },
+        Boolean(subjectId) && read,
+      );
       expect(state.count).not.toHaveBeenCalledWith(
         'warehouse',
         direction + 'Documents',

@@ -2,7 +2,8 @@ export const reviewSettings = {
   title: '流程与审核规则',
   description: '按业务域配置审核人、并行审批和适用范围。',
   procurement: '采购审核配置',
-  procurementHint: '采购申请与采购订单的审核人、并行审批。',
+  procurementHint:
+    '采购申请与采购订单分别配置审核人。这里只显示当前岗位可维护的规则。',
   requisitions: '领用规则',
   requisitionsHint: '领用申请的审核人和适用范围。',
   sales: '销售审核设置',

@@ -4,7 +4,7 @@ import type {
   Ledger,
   ProjectPerformance,
 } from '../../../shared/operations.js';
-import { valuesFor } from './product-model.js';
+import { massInTons, valuesFor } from './product-model.js';
 import type { useProductSnapshot } from './use-product-snapshot.js';
 
 export const shiftDate = (base: string, days: number) => {
@@ -243,4 +243,576 @@ export function changesFor(current: Contribution[], previous: Contribution[]) {
       ];
     })
     .sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
+}
+
+export type DailyMetric = 'processed' | 'intake' | 'rate' | 'hourly';
+
+function dailyMetricValue(
+  day: DailyFlow | undefined,
+  metric: DailyMetric,
+): number | null {
+  if (!day) return null;
+  if (metric === 'intake') return day.intake;
+  if (!day.work) return null;
+  if (metric === 'processed') return day.work.processed;
+  if (metric === 'rate') return ratio(day.work.metal, day.work.processed, 100);
+  return ratio(day.work.processed, day.work.runtime, 60);
+}
+
+function hasEnoughReference(
+  allProjects: ProjectPerformance[],
+  visibleProjects: ProjectPerformance[],
+  hasData: (project: ProjectPerformance) => boolean,
+) {
+  if (allProjects.length <= 1) return false;
+  if (visibleProjects.length === 1) {
+    const only = visibleProjects[0].id;
+    return allProjects.some((p) => p.id !== only && hasData(p));
+  }
+  return allProjects.filter(hasData).length >= 2;
+}
+
+/**
+ * Builds per-project daily series for charts and computes the consolidated
+ * group benchmark exclusively as a dashed reference line on the same scale:
+ * - Volume metrics use the daily mean across reporting projects.
+ * - Ratio metrics use the throughput/runtime-weighted consolidated value.
+ */
+export function projectDailySeries(
+  allProjects: ProjectPerformance[],
+  visibleProjects: ProjectPerformance[],
+  date: string,
+  days: number,
+  metric: DailyMetric,
+) {
+  const dates = Array.from({ length: days }, (_, i) =>
+    shiftDate(date, i - days + 1),
+  );
+  const byProject = new Map(
+    allProjects.map((p) => [p.id, new Map(p.days.map((d) => [d.date, d]))]),
+  );
+  const series = visibleProjects.map((p) => {
+    const map = byProject.get(p.id) ?? new Map(p.days.map((d) => [d.date, d]));
+    const values = dates.map((dt) => dailyMetricValue(map.get(dt), metric));
+    const total = values.reduce<number>(
+      (acc, v) => acc + (v != null ? v : 0),
+      0,
+    );
+    const hasData = values.some((v) => v !== null);
+    return { id: p.id, values, hasData, total };
+  });
+  const hasAnyInWindow = (p: ProjectPerformance) => {
+    const map = byProject.get(p.id);
+    return dates.some((dt) => dailyMetricValue(map?.get(dt), metric) !== null);
+  };
+  const allowRef = hasEnoughReference(
+    allProjects,
+    visibleProjects,
+    hasAnyInWindow,
+  );
+  const reference: (number | null)[] = dates.map((dt) => {
+    if (!allowRef) return null;
+    const matched = allProjects
+      .map((p) => byProject.get(p.id)?.get(dt))
+      .filter((d): d is DailyFlow => Boolean(d));
+    if (metric === 'rate') {
+      const processed = sum(matched.map((d) => d.work?.processed));
+      const metal = sum(matched.map((d) => d.work?.metal));
+      return ratio(metal, processed, 100);
+    }
+    if (metric === 'hourly') {
+      const processed = sum(matched.map((d) => d.work?.processed));
+      const runtime = sum(matched.map((d) => d.work?.runtime));
+      return ratio(processed, runtime, 60);
+    }
+    const vals = matched
+      .map((d) => dailyMetricValue(d, metric))
+      .filter((v): v is number => v !== null);
+    if (!vals.length) return null;
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  });
+  return {
+    dates,
+    projects: series,
+    reference,
+    hasReference: allowRef && reference.some((v) => v !== null),
+    activeCount: series.filter((s) => s.hasData).length,
+  };
+}
+
+export type ProjectComparisonRow = {
+  id: string;
+  processed: number | null;
+  intake: number | null;
+  slagStock: number | null;
+  metal: number | null;
+  sand: number | null;
+  recovery: number | null;
+  target: number | null;
+  targetPct: number | null;
+  hourly: number | null;
+  stopped: number | null;
+  value: number | null;
+  revenue: number | null;
+  cost: number | null;
+  paid: number | null;
+  balance: number | null;
+  unitRevenue: number | null;
+  unitCost: number | null;
+  margin: number | null;
+};
+
+export type ProjectComparisonReferences = {
+  processed: number | null;
+  intake: number | null;
+  slagStock: number | null;
+  target: number | null;
+  recovery: number | null;
+  targetPct: number | null;
+  hourly: number | null;
+  value: number | null;
+  revenue: number | null;
+  cost: number | null;
+  paid: number | null;
+  unitRevenue: number | null;
+  unitCost: number | null;
+  margin: number | null;
+};
+
+function meanOf(values: (number | null)[]) {
+  const valid = values.filter((v): v is number => v !== null);
+  return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
+}
+
+/**
+ * Computes per-project period metrics and consolidated group reference lines
+ * across all authorized projects. Consolidated figures are returned solely as
+ * `references` for chart markLines.
+ */
+export function projectComparison(
+  allProjects: ProjectPerformance[],
+  visibleProjects: ProjectPerformance[],
+  products: Contribution[],
+  date: string,
+  horizon: Horizon,
+) {
+  const toRow = (p: ProjectPerformance): ProjectComparisonRow => {
+    const s = summarize([p], date, horizon);
+    const val =
+      horizon === 'month'
+        ? valuation(
+            products.filter((v) => v.project === p.id),
+            s.period.processed,
+          ).perTon
+        : null;
+    return {
+      id: p.id,
+      processed: s.period.processed,
+      intake: s.period.intake,
+      slagStock: p.slagStock ?? null,
+      metal: s.period.metal,
+      sand: s.period.sand,
+      recovery: s.period.rate,
+      target: horizon === 'month' ? p.target : null,
+      targetPct: horizon === 'month' ? s.completion : null,
+      hourly: s.period.hourly,
+      stopped: s.period.stopped,
+      value: val,
+      revenue: s.ledger?.revenue ?? null,
+      cost: s.ledger?.cost ?? null,
+      paid: s.ledger?.paid ?? null,
+      balance: s.ledger ? s.ledger.revenue - s.ledger.cost : null,
+      unitRevenue: s.ledger?.unitRevenue ?? null,
+      unitCost: s.ledger?.unitCost ?? null,
+      margin: s.ledger?.margin ?? null,
+    };
+  };
+  const allRows = allProjects.map(toRow);
+  const byId = new Map(allRows.map((r) => [r.id, r]));
+  const rows = visibleProjects.map((p) => byId.get(p.id) ?? toRow(p));
+  const enough = (pick: (r: ProjectComparisonRow) => number | null) =>
+    hasEnoughReference(
+      allProjects,
+      visibleProjects,
+      (p) => pick(byId.get(p.id)!) !== null,
+    );
+  const groupTotals = summarize(allProjects, date, horizon);
+  const targeted = allRows.filter(
+    (r) => r.target != null && r.target > 0 && r.processed != null,
+  );
+  const valued = allProjects
+    .map((p) => {
+      const r = byId.get(p.id)!;
+      const v = valuation(
+        products.filter((item) => item.project === p.id),
+        r.processed,
+      );
+      return v.perTon != null && v.priced != null && r.processed != null
+        ? { priced: v.priced, processed: r.processed }
+        : null;
+    })
+    .filter((x): x is { priced: number; processed: number } => Boolean(x));
+  const ledgerProjects = allProjects.filter(
+    (p) =>
+      p.ledger &&
+      (p.ledger.revenue || p.ledger.cost || p.ledger.feed || p.ledger.net),
+  );
+  const groupLedger = ledgerFor(ledgerProjects);
+  const references: ProjectComparisonReferences = {
+    processed: enough((r) => r.processed)
+      ? meanOf(allRows.map((r) => r.processed))
+      : null,
+    intake: enough((r) => r.intake)
+      ? meanOf(allRows.map((r) => r.intake))
+      : null,
+    slagStock: enough((r) => r.slagStock)
+      ? meanOf(allRows.map((r) => r.slagStock))
+      : null,
+    target:
+      horizon === 'month' && enough((r) => r.target)
+        ? meanOf(allRows.map((r) => r.target))
+        : null,
+    recovery: enough((r) => r.recovery) ? groupTotals.period.rate : null,
+    targetPct:
+      horizon === 'month' && enough((r) => r.targetPct)
+        ? ratio(
+            sum(targeted.map((r) => r.processed)),
+            sum(targeted.map((r) => r.target)),
+            100,
+          )
+        : null,
+    hourly: enough((r) => r.hourly) ? groupTotals.period.hourly : null,
+    value:
+      horizon === 'month' && enough((r) => r.value)
+        ? ratio(
+            sum(valued.map((v) => v.priced)),
+            sum(valued.map((v) => v.processed)),
+          )
+        : null,
+    revenue: enough((r) => r.revenue)
+      ? meanOf(allRows.map((r) => r.revenue))
+      : null,
+    cost: enough((r) => r.cost) ? meanOf(allRows.map((r) => r.cost)) : null,
+    paid: enough((r) => r.paid) ? meanOf(allRows.map((r) => r.paid)) : null,
+    unitRevenue: enough((r) => r.unitRevenue)
+      ? (groupLedger?.unitRevenue ?? null)
+      : null,
+    unitCost: enough((r) => r.unitCost)
+      ? (groupLedger?.unitCost ?? null)
+      : null,
+    margin: enough((r) => r.margin) ? (groupLedger?.margin ?? null) : null,
+  };
+  return {
+    rows,
+    references,
+    pace: groupTotals.pace,
+    horizon,
+  };
+}
+
+export type MetalProductRow = {
+  projectId: string;
+  rate: number;
+  output: number;
+  outputTons: number;
+  processed: number;
+};
+
+export type MetalProductGroup = {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  rows: MetalProductRow[];
+  referenceRate: number | null;
+  contributorCount: number;
+};
+
+/**
+ * Separates metal products by SKU so each metal (e.g., copper sand, iron
+ * concentrate, aluminum granules) is compared independently across projects
+ * rather than being merged into a meaningless combined metal recovery rate.
+ * Consolidated recovery appears solely as `referenceRate` per metal SKU.
+ */
+export function metalProductRates(
+  snapshot: Snapshot,
+  allProjects: ProjectPerformance[],
+  visibleProjects: ProjectPerformance[],
+  metalCategoryLabel: string,
+): MetalProductGroup[] {
+  if (!snapshot.data?.access.production) return [];
+  const allIds = new Set(allProjects.map((p) => p.id));
+  const visibleIds = new Set(visibleProjects.map((p) => p.id));
+  const bySku = new Map<
+    string,
+    {
+      id: string;
+      code: string;
+      name: string;
+      unit: string;
+      allEntries: MetalProductRow[];
+    }
+  >();
+
+  for (const co of snapshot.companies) {
+    if (!allIds.has(co.id)) continue;
+    const layout = snapshot.layouts.get(co.id);
+    if (!layout) continue;
+    for (const lp of layout.products) {
+      if (!lp.visible) continue;
+      const item = snapshot.catalog.get(lp.id);
+      if (!item || massInTons(1, item.unit) === null) continue;
+      const rawProd = co.products.find((p) => p.id === lp.id);
+      const isMetal =
+        rawProd?.type === 'metal' ||
+        (rawProd?.type !== 'sand' && lp.category === metalCategoryLabel);
+      if (!isMetal) continue;
+      const vals = valuesFor(
+        co,
+        snapshot.sale(co.id),
+        item,
+        snapshot.current,
+        snapshot.current,
+        snapshot.quotes,
+      );
+      if (
+        vals.rate == null ||
+        vals.output == null ||
+        vals.processed == null ||
+        vals.processed <= 0
+      )
+        continue;
+      const outputTons = massInTons(vals.output, item.unit);
+      if (outputTons == null) continue;
+      let bucket = bySku.get(item.id);
+      if (!bucket) {
+        bucket = {
+          id: item.id,
+          code: item.code,
+          name: item.name || item.code,
+          unit: item.unit,
+          allEntries: [],
+        };
+        bySku.set(item.id, bucket);
+      }
+      bucket.allEntries.push({
+        projectId: co.id,
+        rate: vals.rate,
+        output: vals.output,
+        outputTons,
+        processed: vals.processed,
+      });
+    }
+  }
+
+  const groups: MetalProductGroup[] = [];
+  for (const bucket of bySku.values()) {
+    const visibleEntries = bucket.allEntries
+      .filter((e) => visibleIds.has(e.projectId))
+      .sort((a, b) => b.rate - a.rate);
+    if (!visibleEntries.length) continue;
+    const allowRef =
+      visibleProjects.length === 1
+        ? bucket.allEntries.some((e) => e.projectId !== visibleProjects[0].id)
+        : bucket.allEntries.length >= 2;
+    const referenceRate = allowRef
+      ? ratio(
+          sum(bucket.allEntries.map((e) => e.outputTons)),
+          sum(bucket.allEntries.map((e) => e.processed)),
+          100,
+        )
+      : null;
+    groups.push({
+      id: bucket.id,
+      code: bucket.code,
+      name: bucket.name,
+      unit: bucket.unit,
+      rows: visibleEntries,
+      referenceRate,
+      contributorCount: bucket.allEntries.length,
+    });
+  }
+  return groups.sort(
+    (a, b) =>
+      b.contributorCount - a.contributorCount || a.code.localeCompare(b.code),
+  );
+}
+
+export type ProductFlowRow = {
+  projectId: string;
+  inbound: number | null;
+  output: number | null;
+  sales: number | null;
+  stock: number | null;
+  rate: number | null;
+  outputTons: number | null;
+  processed: number | null;
+};
+
+export type ProductFlowGroup = {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  isMetal: boolean;
+  rows: ProductFlowRow[];
+  references: {
+    inbound: number | null;
+    sales: number | null;
+    stock: number | null;
+    rate: number | null;
+  };
+  contributorCount: number;
+};
+
+/**
+ * Groups per-product monthly inbound, monthly sales, current stock, and
+ * recovery rate separately by SKU (metal products first, never merging
+ * different metals into a combined metal rate). Consolidated values appear
+ * strictly in `references` for dynamic dashed benchmark lines.
+ */
+export function productFlowGroups(
+  snapshot: Snapshot,
+  allProjects: ProjectPerformance[],
+  visibleProjects: ProjectPerformance[],
+  metalCategoryLabel: string,
+): ProductFlowGroup[] {
+  const allIds = new Set(allProjects.map((p) => p.id));
+  const visibleIds = new Set(visibleProjects.map((p) => p.id));
+  const bySku = new Map<
+    string,
+    {
+      id: string;
+      code: string;
+      name: string;
+      unit: string;
+      isMetal: boolean;
+      allEntries: ProductFlowRow[];
+    }
+  >();
+
+  for (const co of snapshot.companies) {
+    if (!allIds.has(co.id)) continue;
+    const layout = snapshot.layouts.get(co.id);
+    if (!layout) continue;
+    for (const lp of layout.products) {
+      if (!lp.visible) continue;
+      const item = snapshot.catalog.get(lp.id);
+      if (!item) continue;
+      const rawProd = co.products.find((p) => p.id === lp.id);
+      const isMetal =
+        rawProd?.type === 'metal' ||
+        (rawProd?.type !== 'sand' && lp.category === metalCategoryLabel);
+      const vals = valuesFor(
+        co,
+        snapshot.sale(co.id),
+        item,
+        snapshot.current,
+        snapshot.current,
+        snapshot.quotes,
+      );
+      const periodEntry = rawProd?.series.find(
+        (r) => r.month === snapshot.current,
+      );
+      const inbound =
+        periodEntry && periodEntry.inbound !== undefined
+          ? periodEntry.inbound
+          : vals.output;
+      const hasAny =
+        inbound != null ||
+        vals.qty != null ||
+        vals.stock != null ||
+        vals.rate != null;
+      if (!hasAny) continue;
+      const outputTons =
+        vals.output != null ? massInTons(vals.output, item.unit) : null;
+      let bucket = bySku.get(item.id);
+      if (!bucket) {
+        bucket = {
+          id: item.id,
+          code: item.code,
+          name: item.name || item.code,
+          unit: item.unit,
+          isMetal,
+          allEntries: [],
+        };
+        bySku.set(item.id, bucket);
+      } else if (isMetal) {
+        bucket.isMetal = true;
+      }
+      bucket.allEntries.push({
+        projectId: co.id,
+        inbound,
+        output: vals.output,
+        sales: vals.qty,
+        stock: vals.stock,
+        rate: vals.rate,
+        outputTons,
+        processed: vals.processed,
+      });
+    }
+  }
+
+  const enoughEntries = (
+    entries: ProductFlowRow[],
+    pick: (r: ProductFlowRow) => number | null,
+  ) => {
+    if (visibleProjects.length === 1) {
+      const only = visibleProjects[0].id;
+      return entries.some((e) => e.projectId !== only && pick(e) != null);
+    }
+    return entries.filter((e) => pick(e) != null).length >= 2;
+  };
+
+  const groups: ProductFlowGroup[] = [];
+  for (const bucket of bySku.values()) {
+    const visibleEntries = bucket.allEntries
+      .filter((e) => visibleIds.has(e.projectId))
+      .sort(
+        (a, b) =>
+          (b.inbound ?? b.output ?? -1) - (a.inbound ?? a.output ?? -1) ||
+          (b.rate ?? -1) - (a.rate ?? -1),
+      );
+    if (!visibleEntries.length) continue;
+    const rateEntries = bucket.allEntries.filter(
+      (e) => e.outputTons != null && e.processed != null && e.processed > 0,
+    );
+    const allowRateRef =
+      visibleProjects.length === 1
+        ? rateEntries.some((e) => e.projectId !== visibleProjects[0].id)
+        : rateEntries.length >= 2;
+    groups.push({
+      id: bucket.id,
+      code: bucket.code,
+      name: bucket.name,
+      unit: bucket.unit,
+      isMetal: bucket.isMetal,
+      rows: visibleEntries,
+      references: {
+        inbound: enoughEntries(bucket.allEntries, (e) => e.inbound)
+          ? meanOf(bucket.allEntries.map((e) => e.inbound))
+          : null,
+        sales: enoughEntries(bucket.allEntries, (e) => e.sales)
+          ? meanOf(bucket.allEntries.map((e) => e.sales))
+          : null,
+        stock: enoughEntries(bucket.allEntries, (e) => e.stock)
+          ? meanOf(bucket.allEntries.map((e) => e.stock))
+          : null,
+        rate: allowRateRef
+          ? ratio(
+              sum(rateEntries.map((e) => e.outputTons)),
+              sum(rateEntries.map((e) => e.processed)),
+              100,
+            )
+          : null,
+      },
+      contributorCount: bucket.allEntries.length,
+    });
+  }
+  return groups.sort(
+    (a, b) =>
+      Number(b.isMetal) - Number(a.isMetal) ||
+      b.contributorCount - a.contributorCount ||
+      a.code.localeCompare(b.code),
+  );
 }

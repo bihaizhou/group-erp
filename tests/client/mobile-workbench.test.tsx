@@ -201,10 +201,22 @@ it('keeps self-service forms immediately available for frontline employees', asy
   expect(hazard).toHaveBeenCalledTimes(1);
 });
 
-it('shows the desktop hint to administrators without mobile tasks', async () => {
+it('shows the desktop hint to administrators without mobile tasks and hides reviewer-only tabs', async () => {
   await open([]);
   expect(screen.getByText(copy.noTasks)).toBeVisible();
-  expect(screen.getAllByRole('link')).toHaveLength(4);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+  expect(
+    screen.getByRole('link', { name: enUS.enterprise.inbox.viewInitiated }),
+  ).toHaveAttribute('href', '/inbox?tab=approvals&view=initiated');
+  expect(
+    screen.getByRole('link', { name: enUS.enterprise.inbox.viewCc }),
+  ).toHaveAttribute('href', '/inbox?tab=approvals&view=cc');
+  expect(
+    screen.queryByRole('link', { name: enUS.enterprise.inbox.viewPending }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('link', { name: enUS.enterprise.inbox.viewProcessed }),
+  ).not.toBeInTheDocument();
 });
 it('distinguishes loading and failed counts from a confirmed empty review queue', async () => {
   await open([], { reviewer: true, loading: true });

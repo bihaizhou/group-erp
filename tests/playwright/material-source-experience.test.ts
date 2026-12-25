@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { randomUUID } from 'node:crypto';
+
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 const auth = 'storage/ui-workflow/requisitions';
@@ -8,7 +8,8 @@ const fixture = async () =>
   JSON.parse(await readFile(`${auth}/fixture.json`, 'utf8')) as {
     base: string;
     companyId: string;
-    mixedId: string;
+    legacyId: string;
+    legacyRetryId: string;
   };
 test.use({
   storageState: `${auth}/auth-applicant.json`,
@@ -34,44 +35,19 @@ test('identification submission preserves IME input, blocks repeat actions and r
   page,
 }) => {
   const f = await fixture();
-  const template = (
-    await (
-      await page.request.get(`${f.base}api/requisitions/requests/${f.mixedId}`)
-    ).json()
-  ).data;
-  const created = await page.request.post(
-    `${f.base}api/requisitions/requests`,
-    {
-      headers: { Origin: new URL(f.base).origin },
-      data: {
-        requestKey: randomUUID(),
-        content: {
-          subjectId: template.subjectId,
-          requesterEmployeeId: template.requesterEmployeeId,
-          recipientEmployeeId: template.recipientEmployeeId,
-          requestingUnitId: template.requestingUnitId,
-          purposeId: template.purposeId,
-          usage: template.usage,
-          neededOn: template.neededOn,
-          projectId: null,
-          notes: template.notes,
-          attachments: [],
-          lines: template.lines.map((line: { selectionInput: object }) => ({
-            ...line.selectionInput,
-            id: randomUUID(),
-          })),
-        },
-      },
-    },
-  );
-  expect(created.status()).toBe(201);
-  const row = (await created.json()).data,
+  const row = (
+      await (
+        await page.request.get(
+          `${f.base}api/requisitions/requests/${f.legacyId}`,
+        )
+      ).json()
+    ).data,
     line = row.lines[1],
     url = `${f.base}functions/requisitions/requests/${row.id}/lines/${line.id}/governance/requestGovernance?subjectId=${f.companyId}`;
   await page.goto(url);
   const dialog = page.locator('[data-slot=route-overlay-content]'),
     reason = dialog.locator('#source-action-reason'),
-    submit = dialog.getByRole('button', { name: '提报治理', exact: true });
+    submit = dialog.getByRole('button', { name: '提交物料匹配', exact: true });
   await expect(reason).toBeVisible({ timeout: 15000 });
   await submit.click();
   await expect(reason).toBeFocused();
@@ -124,7 +100,7 @@ test('identification submission preserves IME input, blocks repeat actions and r
   await submit.click();
   await expect.poll(() => writes).toBe(1);
   await expect(
-    dialog.getByRole('button', { name: /提报治理$/u }),
+    dialog.getByRole('button', { name: /提交物料匹配$/u }),
   ).toBeDisabled();
   await expect(
     dialog.getByRole('button', { name: '取消', exact: true }),
@@ -161,7 +137,7 @@ test('identification submission preserves IME input, blocks repeat actions and r
     page
       .locator('[data-slot=route-child-page]')
       .last()
-      .getByText('治理中', { exact: true }),
+      .getByText('匹配中', { exact: true }),
   ).toBeVisible();
   expect(writes).toBe(1);
 });
@@ -222,10 +198,13 @@ test('attachments and governance remain usable in both presets, narrow dark mode
       detail.getByText('Demand attachments', { exact: true }),
     ).toBeVisible();
     await expect(
-      detail.getByText('Shared with governance', { exact: false }),
+      detail.getByText('Shared with matching', { exact: false }),
     ).toHaveCount(1);
     await detail.locator('[data-slot=file-list]').scrollIntoViewIfNeeded();
     await shot(page, 'attachments-en-dark-mobile');
+    await page.goto(
+      `${f.base}functions/requisitions/requests/${f.legacyRetryId}?subjectId=${f.companyId}`,
+    );
     const button = detail.getByRole('button', {
       name: 'Request identification',
       exact: true,
@@ -259,7 +238,7 @@ for (const status of [401, 403, 404, 500, 'network'] as const)
     const row = (
       await (
         await page.request.get(
-          `${f.base}api/requisitions/requests/${f.mixedId}`,
+          `${f.base}api/requisitions/requests/${f.legacyRetryId}`,
         )
       ).json()
     ).data;

@@ -105,7 +105,7 @@ it('normalizes mass before comparing prices and preserves missing periods and in
   ).toBe(-1);
 });
 
-async function mount(masked = false) {
+async function mount(masked = false, showAverageReference = false) {
   const requests: string[] = [];
   const projects = ['A', 'B', 'C', 'D'].map((x) => fixture(x));
   await renderSettingsClient(
@@ -114,7 +114,10 @@ async function mount(masked = false) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <SalesProjectCards subjectId='A' />
+      <SalesProjectCards
+        subjectId='A'
+        showAverageReference={showAverageReference}
+      />
     </QueryClientProvider>,
     {
       namespace: packageMetadata.name,
@@ -176,4 +179,16 @@ it('leaves the price panel and quote requests out of a masked session', async ()
   await screen.findByText('A');
   expect(screen.queryByTestId('price-lines')).toBeNull();
   expect(requests).not.toContain('sales/futures/quotes');
+});
+it('overlays a dashed all-project average reference line when showAverageReference is enabled', async () => {
+  localStorage.clear();
+  await mount(false, true);
+  await waitFor(() =>
+    expect(screen.getByTestId('price-lines').children.length).toBe(5),
+  );
+  expect(
+    within(screen.getByTestId('price-lines')).getByText(
+      `${en.dashboard.sales.pricing.avgRef}:1.5`,
+    ),
+  ).toBeTruthy();
 });

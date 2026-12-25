@@ -1,4 +1,4 @@
-import { textValue } from './model.js';
+import { periodOf, textValue } from './model.js';
 import { useRef } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
@@ -44,7 +44,8 @@ import {
   EmptyContent,
 } from '#components/ui/empty';
 import { useUrlSearch } from '#hooks/use-url-search';
-import { usePeopleOptions, usePeopleCan } from './hooks.js';
+import { usePeopleRefresh, usePeopleOptions, usePeopleCan } from './hooks.js';
+import { ContractEndAction } from './contract-end.js';
 import {
   PeopleLoading,
   PeopleErrorNotice,
@@ -75,7 +76,12 @@ export default function PeopleList({ kind }: { kind: Kind }) {
   const { t, i18n } = useTranslation(),
     api = useApiClient(),
     location = useLocation();
-  const canWrite = usePeopleCan(kind) && !readOnly.includes(kind),
+  const writable = usePeopleCan(kind),
+    employmentRead = usePeopleCan('employments', 'read'),
+    temporal = readOnly.includes(kind),
+    canWrite = writable && !temporal,
+    canRenew = writable && kind === 'employments',
+    refresh = usePeopleRefresh(),
     options = usePeopleOptions(kind);
   const search = useUrlSearch({ resetParams: ['page'] }),
     searchRef = useRef<HTMLInputElement>(null);
@@ -83,9 +89,38 @@ export default function PeopleList({ kind }: { kind: Kind }) {
   const query = Object.fromEntries(
     [...params].filter(
       ([k, v]) =>
-        ['q', 'status', 'subjectId', 'page', 'orderBy'].includes(k) && v,
+        [
+          'q',
+          'period',
+          'personId',
+          'status',
+          'subjectId',
+          'page',
+          'orderBy',
+        ].includes(k) && v,
     ),
   );
+  const periods =
+    kind === 'employees'
+      ? employmentRead
+        ? ['working', 'waiting']
+        : []
+      : kind === 'changes'
+        ? ['handover']
+        : temporal
+          ? [
+              'current',
+              'ended',
+              'future',
+              ...(kind === 'employments' ? ['expiring'] : []),
+            ]
+          : [];
+  if (temporal && !query.period) query.period = 'current';
+  if (
+    !periods.includes(query.period) &&
+    !(kind === 'employees' && ['working', 'waiting'].includes(query.period))
+  )
+    delete query.period;
   if (query.status === 'all') delete query.status;
   // Talent cards follow the employee lifecycle: show the active ones first.
   else if (kind === 'profiles' && !query.status) query.status = 'active';
@@ -96,25 +131,105 @@ export default function PeopleList({ kind }: { kind: Kind }) {
     queryFn: ({ signal }) =>
       api.request<{
         data: Row[];
-        meta: { page: number; pageSize: number; total: number };
+        meta: {
+          page: number;
+          pageSize: number;
+          businessDate?: string;
+          total: number;
+        };
       }>({ path: `people/${kind}`, query, signal }),
   });
   const rows = data.data?.data ?? [],
     total = data.data?.meta.total ?? 0,
     page = data.data?.meta.page ?? 1;
   const filtered = Boolean(
-    search.search || params.get('status') || params.get('subjectId'),
+    search.search ||
+    params.get('period') ||
+    params.get('personId') ||
+    params.get('status') ||
+    params.get('subjectId'),
   );
   const clear = () => {
     search.clear((p) => {
       p.delete('status');
       p.delete('subjectId');
+      p.delete('period');
+      p.delete('personId');
       p.delete('page');
     });
     searchRef.current?.focus();
   };
   const optionName = (source: string, id: unknown) =>
     options.data?.data[source]?.rows.find((v) => v.id === id)?.name ?? '—';
+  const today =
+    data.data?.meta.businessDate ??
+    options.data?.meta?.businessDate ??
+    businessDate();
+  const stateLabel = (r: Row) =>
+    temporal
+      ? t('people.ux.' + periodOf(r, today))
+      : t('people.states.' + r.status);
+  const extra: { key: string; label: string; value: (row: Row) => string }[] =
+    [];
+  if (kind === 'assignments' && showColumn('positionId'))
+    extra.push({
+      key: 'positionId',
+      label: t('people.fields.positionId'),
+      value: (r) => optionName('orgPositions', r.positionId),
+    });
+  if (temporal && showColumn('type'))
+    extra.push({
+      key: 'type',
+      label: t('people.fields.type'),
+      value: (r) => t('people.values.' + textValue(r.data.type)),
+    });
+  if (temporal && showColumn('startDate') && showColumn('endDate'))
+    extra.push({
+      key: 'startDate',
+      label: t('people.ux.dates'),
+      value: (r) =>
+        textValue(r.data.startDate) +
+        ' – ' +
+        (textValue(r.data.endDate) || t('people.ux.open')),
+    });
+  if (kind === 'employments' && showColumn('contractEnd'))
+    extra.push({
+      key: 'contractEnd',
+      label: t('people.fields.contractEnd'),
+      value: (r) => {
+        const date = textValue(r.data.contractEnd),
+          days = (Date.parse(date) - Date.parse(today)) / 86400000;
+        return !date
+          ? '—'
+          : periodOf(r, today) !== 'current'
+            ? date
+            : date +
+              ' · ' +
+              t(
+                days < 0
+                  ? 'dashboard.people.contractExpired'
+                  : 'dashboard.people.contractDays',
+                { count: Math.abs(days) },
+              );
+      },
+    });
+  const tracking = query.period === 'handover';
+  if (tracking && showColumn('effectiveDate'))
+    extra.push({
+      key: 'effectiveDate',
+      label: t('people.ux.deadline'),
+      value: (r) => textValue(r.data.effectiveDate),
+    });
+  if (tracking)
+    extra.push({
+      key: 'outstanding',
+      label: t('people.ux.openItems'),
+      value: (r) =>
+        r.outstanding
+          ?.map((i) => [i.title, i.owner].filter(Boolean).join(' · '))
+          .join(' / ') ?? '—',
+    });
+
   const link = (path: string) => ({ pathname: path, search: location.search });
   const add = (
     <Button nativeButton={false} render={<Link to={link('new')} />}>
@@ -152,12 +267,20 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                     rows,
                     [
                       { key: 'code', label: t('people.fields.code') },
-                      { key: 'name', label: t('people.fields.name') },
+                      {
+                        key: 'name',
+                        label: t(
+                          kind === 'employees'
+                            ? 'people.fields.employeeName'
+                            : 'people.fields.name',
+                        ),
+                      },
                       {
                         key: 'status',
                         label: t('people.fields.status'),
-                        value: (row: Row) => t(`people.states.${row.status}`),
+                        value: stateLabel,
                       },
+                      ...extra,
                     ].filter(({ key }) => key === 'name' || showColumn(key)),
                   );
                   downloadCsvFile(`people-${kind}-${businessDate()}.csv`, csv);
@@ -177,7 +300,13 @@ export default function PeopleList({ kind }: { kind: Kind }) {
           </>
         }
       />
-      <ReadOnlyNotice canManage={canWrite} />
+      {canRenew ? (
+        <p className='text-sm text-muted-foreground'>
+          {t('people.ux.renewHint')}
+        </p>
+      ) : (
+        <ReadOnlyNotice canManage={canWrite} />
+      )}
       <div className='flex flex-wrap items-end gap-3'>
         <div className='w-full sm:max-w-xs'>
           <Label htmlFor={`people-search-${kind}`} className='sr-only'>
@@ -190,22 +319,51 @@ export default function PeopleList({ kind }: { kind: Kind }) {
             {...search.inputProps}
           />
         </div>
-        <div className='w-full sm:w-40'>
-          <PeopleSelect
-            label={t('people.fields.status')}
-            value={
-              params.get('status') ?? (kind === 'profiles' ? 'active' : 'all')
-            }
-            onChange={(v) => updateFilter('status', v)}
-            items={[
-              { value: 'all', label: t('people.allStatuses') },
-              ...statuses[kind].map((value) => ({
+        {!temporal && !(kind === 'employees' && query.period) && !tracking && (
+          <div className='w-full sm:w-40'>
+            <PeopleSelect
+              label={t('people.fields.status')}
+              value={
+                params.get('status') ?? (kind === 'profiles' ? 'active' : 'all')
+              }
+              onChange={(v) => updateFilter('status', v)}
+              items={[
+                { value: 'all', label: t('people.allStatuses') },
+                ...statuses[kind].map((value) => ({
+                  value,
+                  label: t(`people.states.${textValue(value)}`),
+                })),
+              ]}
+            />
+          </div>
+        )}
+        {periods.length > 0 && (
+          <div className='w-full sm:w-52'>
+            <PeopleSelect
+              label={t('people.ux.period')}
+              value={params.get('period') ?? (temporal ? 'current' : 'all')}
+              items={['all', ...periods].map((value) => ({
                 value,
-                label: t(`people.states.${textValue(value)}`),
-              })),
-            ]}
-          />
-        </div>
+                label: t('people.ux.' + value),
+              }))}
+              onChange={(v) =>
+                search.updateParams((p) => {
+                  p.set('period', v);
+                  p.delete('page');
+                  if (kind === 'employees' && v !== 'all') p.delete('status');
+                })
+              }
+            />
+          </div>
+        )}
+        {query.personId && (
+          <Button
+            variant='outline'
+            onClick={() => updateFilter('personId', '')}
+          >
+            {optionName('employees', query.personId)} ×
+          </Button>
+        )}
         {kind !== 'dimensions' ? (
           <div className='w-full sm:w-40'>
             <PeopleSelect
@@ -268,22 +426,20 @@ export default function PeopleList({ kind }: { kind: Kind }) {
               )}
             </EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            {filtered ? (
-              <Button variant='outline' onClick={clear}>
-                {t('people.clearFilters')}
-              </Button>
-            ) : canWrite ? (
-              add
-            ) : null}
-          </EmptyContent>
+          <EmptyContent>{!filtered && canWrite ? add : null}</EmptyContent>
         </Empty>
       ) : (
         <div className='overflow-x-auto rounded-lg border'>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t('people.fields.name')}</TableHead>
+                <TableHead>
+                  {t(
+                    kind === 'employees'
+                      ? 'people.fields.employeeName'
+                      : 'people.fields.name',
+                  )}
+                </TableHead>
                 {showColumn('code') ? (
                   <TableHead>{t('people.fields.code')}</TableHead>
                 ) : null}
@@ -308,13 +464,18 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                       </Button>
                     </TableHead>
                   ) : null
-                ) : kind !== 'employees' && showColumn('personId') ? (
+                ) : ['changes', 'evaluations', 'developmentPlans'].includes(
+                    kind,
+                  ) && showColumn('personId') ? (
                   <TableHead>{t('people.fields.personId')}</TableHead>
                 ) : null}
+                {extra.map((col) => (
+                  <TableHead key={col.key}>{col.label}</TableHead>
+                ))}
                 {showColumn('status') ? (
                   <TableHead>{t('people.fields.status')}</TableHead>
                 ) : null}
-                {showColumn('updatedAt') ? (
+                {!temporal && !tracking && showColumn('updatedAt') ? (
                   <TableHead>
                     <Button
                       variant='ghost'
@@ -381,33 +542,52 @@ export default function PeopleList({ kind }: { kind: Kind }) {
                           : t('people.gradeValue', { grade: row.grade })}
                       </TableCell>
                     ) : null
-                  ) : kind !== 'employees' && showColumn('personId') ? (
+                  ) : ['changes', 'evaluations', 'developmentPlans'].includes(
+                      kind,
+                    ) && showColumn('personId') ? (
                     <TableCell>
                       {optionName('employees', row.personId)}
                     </TableCell>
                   ) : null}
+                  {extra.map((col) => (
+                    <TableCell key={col.key} className='whitespace-normal'>
+                      <span>{col.value(row)}</span>
+                      {col.key === 'contractEnd' &&
+                        canRenew &&
+                        periodOf(row, today) === 'current' && (
+                          <div className='mt-1'>
+                            <ContractEndAction
+                              row={row}
+                              onSaved={() => void refresh()}
+                            />
+                          </div>
+                        )}
+                    </TableCell>
+                  ))}
                   {showColumn('status') ? (
                     <TableCell>
                       <StatusBadge
                         tone={
-                          [
-                            'active',
-                            'confirmed',
-                            'effective',
-                            'approved',
-                            'completed',
-                          ].includes(row.status)
-                            ? 'success'
-                            : row.status === 'pending'
-                              ? 'warning'
-                              : 'neutral'
+                          temporal && periodOf(row, today) !== 'current'
+                            ? 'neutral'
+                            : [
+                                  'active',
+                                  'confirmed',
+                                  'effective',
+                                  'approved',
+                                  'completed',
+                                ].includes(row.status)
+                              ? 'success'
+                              : row.status === 'pending'
+                                ? 'warning'
+                                : 'neutral'
                         }
                       >
-                        {t(`people.states.${row.status}`)}
+                        {stateLabel(row)}
                       </StatusBadge>
                     </TableCell>
                   ) : null}
-                  {showColumn('updatedAt') ? (
+                  {!temporal && !tracking && showColumn('updatedAt') ? (
                     <TableCell className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'>
                       {new Date(row.updatedAt).toLocaleString(i18n.language)}
                     </TableCell>

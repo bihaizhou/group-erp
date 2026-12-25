@@ -3,11 +3,21 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { ClipboardCheck, FileText } from 'lucide-react';
 
-export function ShiftReportTabs({ active }: { active: 'report' | 'records' }) {
+export function ShiftReportTabs({
+  active,
+  query,
+}: {
+  active: 'report' | 'records';
+  query?: string;
+}) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId');
-  const suffix = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : '';
+  const suffix = query
+    ? '?' + query
+    : subjectId
+      ? `?subjectId=${encodeURIComponent(subjectId)}`
+      : '';
   const { can: canReport } = useCan({
     resource: { type: 'page', id: 'production-report' },
     action: 'access',

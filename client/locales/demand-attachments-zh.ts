@@ -1,6 +1,6 @@
 export const demandAttachments = {
-  shared: '已提供给治理',
-  notShared: '未提供给治理',
+  shared: '已提供给匹配',
+  notShared: '未提供给匹配',
   unavailableLine: '明细当前不可用',
   unavailable: '附件当前不可用',
   title: '需求附件',
@@ -16,7 +16,7 @@ export const demandAttachments = {
   download: '下载',
   belongsTo: '附件归属',
   document: '整张申请',
-  share: '提供给物料治理',
+  share: '提供给物料匹配',
   removeTitle: '解除“{{name}}”的关联？',
   removeHint: '保存后将从当前版本移除该文件，之前提交的历史版本仍保留引用。',
   empty: '暂无附件',

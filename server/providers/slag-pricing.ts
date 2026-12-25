@@ -1,7 +1,14 @@
 import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 import { ApiError } from '@nocobase/app-server/router';
 import { randomUUID } from 'node:crypto';
-import { formatMoney, multiplyQtyPriceToCents, toCents } from './decimal.js';
+import {
+  calcIncludedTaxCents,
+  formatMoney,
+  formatScaled,
+  multiplyQtyPriceToCents,
+  parseScaled,
+  toCents,
+} from './decimal.js';
 import { assertPeriodOpen, recordFinanceAudit } from './finance-governance.js';
 import { type RawSqlClient } from './sql-helpers.js';
 
@@ -13,12 +20,17 @@ function conflict(reason: string, message: string): never {
   throw new ApiError({ status: 'ABORTED', domain: 'finance', reason, message });
 }
 
-export function selectContract(
+function normalizeTaxRate(value: unknown): string {
+  const scaled = parseScaled(value ?? 0, 2);
+  return formatScaled(scaled > 0n && scaled <= 5000n ? scaled : 0n, 2);
+}
+
+export function selectContractWithTax(
   rows: Row[],
   source: string,
   mode: string,
   date: string,
-) {
+): { unitPrice: number; taxRate: string } | null {
   const name = source.trim().toLowerCase();
   const best = rows
     .filter(
@@ -42,16 +54,28 @@ export function selectContract(
     Number(best.unitPrice) < 0
   )
     return null;
-  return Number(best.unitPrice);
+  return {
+    unitPrice: Number(best.unitPrice),
+    taxRate: normalizeTaxRate(best.taxRate),
+  };
 }
 
-export async function contractPrice(
+export function selectContract(
+  rows: Row[],
+  source: string,
+  mode: string,
+  date: string,
+) {
+  return selectContractWithTax(rows, source, mode, date)?.unitPrice ?? null;
+}
+
+export async function contractTerms(
   db: Store,
   subjectId: string,
   source: string,
   mode: string,
   date: string,
-) {
+): Promise<{ unitPrice: number; taxRate: string } | null> {
   const rows: Row[] = [];
   for (;;) {
     const batch = await db.repository('prdSlagSourcePrices').findMany({
@@ -63,7 +87,19 @@ export async function contractPrice(
     rows.push(...batch);
     if (batch.length < 500) break;
   }
-  return selectContract(rows, source, mode, date);
+  return selectContractWithTax(rows, source, mode, date);
+}
+
+export async function contractPrice(
+  db: Store,
+  subjectId: string,
+  source: string,
+  mode: string,
+  date: string,
+) {
+  return (
+    (await contractTerms(db, subjectId, source, mode, date))?.unitPrice ?? null
+  );
 }
 
 // Serialize period decisions with weighbill writes, including first close when
@@ -165,7 +201,13 @@ export async function createSlagSettlement(
   row: Row,
   actorId: string,
 ) {
-  if (toCents(row.amount) <= 0n) return;
+  const amountCents = toCents(row.amount);
+  if (amountCents <= 0n) return;
+  const taxRateStr = normalizeTaxRate(row.taxRate);
+  const taxAmountCents = calcIncludedTaxCents(
+    formatMoney(amountCents),
+    taxRateStr,
+  );
   const id = randomUUID(),
     now = new Date().toISOString();
   await tx.repository('finPayables').createOne({
@@ -184,10 +226,10 @@ export async function createSlagSettlement(
         row.settlementMode === 'disposal_fee' ? 'receivable' : 'payable',
       businessDate: row.businessDate,
       dueDate: null,
-      amount: row.amount,
+      amount: formatMoney(amountCents),
       paidAmount: '0.00',
-      taxRate: '0.00',
-      taxAmount: '0.00',
+      taxRate: taxRateStr,
+      taxAmount: formatMoney(taxAmountCents),
       invoiceNo: null,
       status: 'open',
       notes:
@@ -278,23 +320,33 @@ export async function saveWeighbill(
       }
     }
     await lockSlagPeriod(tx, subjectId, date);
+    const terms = await contractTerms(
+      tx,
+      subjectId,
+      text(row.sourceName),
+      text(row.settlementMode),
+      date,
+    );
     const price =
-      explicitPrice > 0
-        ? explicitPrice
-        : await contractPrice(
-            tx,
-            subjectId,
-            text(row.sourceName),
-            text(row.settlementMode),
-            date,
-          );
+      explicitPrice > 0 ? explicitPrice : (terms?.unitPrice ?? null);
+    const taxRateStr =
+      row.taxRate !== undefined &&
+      row.taxRate !== null &&
+      text(row.taxRate).trim() !== ''
+        ? normalizeTaxRate(row.taxRate)
+        : (terms?.taxRate ?? '0.00');
+    const amountCents = multiplyQtyPriceToCents(text(row.netTons), price ?? 0);
+    const taxAmountCents =
+      price === null
+        ? 0n
+        : calcIncludedTaxCents(formatMoney(amountCents), taxRateStr);
     const saved = {
       ...row,
       pricingState: price === null ? 'pending' : 'priced',
       unitPrice: formatMoney(toCents(price ?? 0)),
-      amount: formatMoney(
-        multiplyQtyPriceToCents(text(row.netTons), price ?? 0),
-      ),
+      amount: formatMoney(amountCents),
+      taxRate: taxRateStr,
+      taxAmount: formatMoney(taxAmountCents),
     };
     await tx
       .repository('prdSlagWeighbills')
@@ -336,21 +388,31 @@ export async function repriceWeighbill(
     });
     if (!row || row.status !== 'recorded' || row.pricingState !== 'pending')
       conflict('NOT_PENDING_PRICE', '磅单已处理或作废，请刷新台账。');
-    const price = await contractPrice(
+    const terms = await contractTerms(
       tx,
       subjectId,
       text(row.sourceName),
       text(row.settlementMode),
       date,
     );
-    if (price === null)
+    if (terms === null)
       conflict(
         'NO_ACTIVE_CONTRACT',
         '该业务日没有匹配的有效合同，请核对电厂、结算方向和生效日期后重试。',
       );
+    const amountCents = multiplyQtyPriceToCents(
+      text(row.netTons),
+      terms.unitPrice,
+    );
+    const taxAmountCents = calcIncludedTaxCents(
+      formatMoney(amountCents),
+      terms.taxRate,
+    );
     const values = {
-      unitPrice: formatMoney(toCents(price)),
-      amount: formatMoney(multiplyQtyPriceToCents(text(row.netTons), price)),
+      unitPrice: formatMoney(toCents(terms.unitPrice)),
+      amount: formatMoney(amountCents),
+      taxRate: terms.taxRate,
+      taxAmount: formatMoney(taxAmountCents),
       pricingState: 'priced',
       updatedAt: new Date().toISOString(),
     };

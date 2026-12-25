@@ -44,19 +44,22 @@ type Unit = {
   name: string;
 };
 
+type ShiftReportMaterial = {
+  role: string;
+  outputType?: 'metal' | 'sand' | null;
+  skuName?: string | null;
+  skuCode?: string | null;
+  unit?: string;
+  quantity: string;
+};
+
 type ShiftReport = {
   id: string;
   reportDate: string;
   shift: string;
   status: string;
   runtimeMinutes: number | string;
-  materials?: {
-    role: string;
-    skuName?: string | null;
-    skuCode?: string | null;
-    unit?: string;
-    quantity: string;
-  }[];
+  materials?: ShiftReportMaterial[];
 };
 
 const processed = (row: ShiftReport) =>
@@ -64,19 +67,42 @@ const processed = (row: ShiftReport) =>
     .filter((material) => material.role === 'feedstock')
     .reduce((total, material) => total + Number(material.quantity || 0), 0);
 
-const outputSummary = (row: ShiftReport) => {
-  const parts = (row.materials ?? [])
+const outputPriority = (material: ShiftReportMaterial): number => {
+  const label = `${material.skuName ?? ''} ${material.skuCode ?? ''}`;
+  // Check high-value metals BEFORE sand keywords so e.g. 铜砂 sorts first.
+  if (/铜|(?:^|[^a-z])cu(?:[^a-z]|$)/i.test(label)) return 0;
+  if (/铝|(?:^|[^a-z])al(?:[^a-z]|$)/i.test(label)) return 1;
+  if (
+    /铁|金属|锌|铅|不锈钢|(?:^|[^a-z])(?:fe|zn)(?:[^a-z]|$)/i.test(label) ||
+    material.outputType === 'metal'
+  )
+    return 2;
+  if (
+    material.outputType === 'sand' ||
+    material.role === 'byproduct' ||
+    /砂|沙|石|尾渣|sand/i.test(label)
+  )
+    return 4;
+  return 3;
+};
+
+const outputParts = (row: ShiftReport): string[] =>
+  (row.materials ?? [])
     .filter(
       (material) =>
         (material.role === 'product' || material.role === 'byproduct') &&
         Number(material.quantity || 0) > 0,
     )
+    .map((material, index) => ({
+      material,
+      index,
+      priority: outputPriority(material),
+    }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .map(
-      (material) =>
-        `${material.skuName ?? material.skuCode ?? ''} ${material.quantity}${material.unit ?? ''}`,
+      ({ material }) =>
+        `${material.skuName ?? material.skuCode ?? ''} ${material.quantity}${material.unit ?? ''}`.trim(),
     );
-  return parts.length ? parts.join('；') : '—';
-};
 
 const sum = (
   rows: readonly ShiftReport[] | undefined,
@@ -295,25 +321,45 @@ export default function ProductionOverviewPage() {
               ) : undefined
             }
           >
-            {recentReports.data?.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className='font-medium'>
-                  {formatDashboardDate(row.reportDate, i18n.language)}
-                </TableCell>
-                <TableCell>{t(`production.shifts.${row.shift}`)}</TableCell>
-                {showField('processed') ? (
-                  <TableCell data-figure='key' className='tabular-nums'>
-                    {processed(row).toLocaleString(i18n.language)}
+            {recentReports.data?.map((row) => {
+              const parts = outputParts(row);
+              const fullSummary = parts.length ? parts.join('；') : '—';
+              return (
+                <TableRow key={row.id}>
+                  <TableCell className='font-medium'>
+                    {formatDashboardDate(row.reportDate, i18n.language)}
                   </TableCell>
-                ) : null}
-                <TableCell className='max-w-72 truncate text-sm'>
-                  {outputSummary(row)}
-                </TableCell>
-                <TableCell>
-                  <DashboardStatus status={row.status} />
-                </TableCell>
-              </TableRow>
-            ))}
+                  <TableCell>{t(`production.shifts.${row.shift}`)}</TableCell>
+                  {showField('processed') ? (
+                    <TableCell data-figure='key' className='tabular-nums'>
+                      {processed(row).toLocaleString(i18n.language)}
+                    </TableCell>
+                  ) : null}
+                  <TableCell
+                    className='max-w-md whitespace-normal break-words text-sm'
+                    title={parts.length ? fullSummary : undefined}
+                  >
+                    {parts.length ? (
+                      <div className='flex flex-wrap gap-1'>
+                        {parts.map((part, idx) => (
+                          <span
+                            key={`${idx}:${part}`}
+                            className='inline-flex rounded bg-muted/60 px-1.5 py-0.5 text-xs tabular-nums'
+                          >
+                            {part}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      '—'
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <DashboardStatus status={row.status} />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </DashboardTableCard>
           <DashboardTodoCard
             title={t('dashboard.production.todos')}

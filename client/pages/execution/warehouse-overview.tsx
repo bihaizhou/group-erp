@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowUpFromLine,
   Boxes,
+  ClipboardCheck,
 } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -54,7 +55,49 @@ export default function WarehouseOverviewPage() {
     resource: { type: 'composite', id: 'warehouse.transfers' },
     action: 'read',
   });
+  const counts = useCan({
+    resource: { type: 'composite', id: 'warehouse.counts' },
+    action: 'read',
+  });
   const enabled = Boolean(subjectId);
+  const approvedTransfers = useDashboardCount(
+    'warehouse',
+    'approvedTransfers',
+    'warehouse/transfers',
+    { subjectId, status: 'approved', projection: 'links' },
+    enabled && transfers.can,
+  );
+  const counting = useDashboardCount(
+    'warehouse',
+    'counting',
+    'warehouse/counts',
+    { subjectId, status: 'counting', projection: 'links' },
+    enabled && counts.can,
+  );
+  const approvedIn = useDashboardCount(
+    'warehouse',
+    'approvedIn',
+    'warehouse/documents',
+    {
+      subjectId,
+      direction: 'inbound',
+      status: 'approved',
+      projection: 'links',
+    },
+    enabled && documents.can,
+  );
+  const approvedOut = useDashboardCount(
+    'warehouse',
+    'approvedOut',
+    'warehouse/documents',
+    {
+      subjectId,
+      direction: 'outbound',
+      status: 'approved',
+      projection: 'links',
+    },
+    enabled && documents.can,
+  );
   const draftCountsEnabled = enabled && documents.can && documentsCreate.can;
 
   const inventoryCount = useDashboardCount(
@@ -148,12 +191,99 @@ export default function WarehouseOverviewPage() {
           />
         ) : null}
       </DashboardMetricGrid>
-      <WarehouseOverviewCharts
-        subjectId={subjectId}
-        canDocuments={documents.can}
-        canInventory={inventory.can}
+      <DashboardTodoCard
+        title={t('dashboard.warehouse.todos')}
+        description={t('dashboard.warehouse.todosDescription')}
+        items={[
+          ...(draftCountsEnabled
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.draftInbounds'),
+                  to: withCompany('/functions/warehouse/inbounds?status=draft'),
+                  icon: ArrowDownToLine,
+                  count: draftInbounds.data,
+                },
+                {
+                  label: t('dashboard.warehouse.todo.draftOutbounds'),
+                  to: withCompany(
+                    '/functions/warehouse/outbounds?status=draft',
+                  ),
+                  icon: ArrowUpFromLine,
+                  count: draftOutbounds.data,
+                },
+              ]
+            : []),
+          ...(documents.can
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.approvedIn'),
+                  to: withCompany(
+                    '/functions/warehouse/inbounds?status=approved',
+                  ),
+                  icon: ArrowDownToLine,
+                  count: approvedIn.data,
+                },
+                {
+                  label: t('dashboard.warehouse.todo.approvedOut'),
+                  to: withCompany(
+                    '/functions/warehouse/outbounds?status=approved',
+                  ),
+                  icon: ArrowUpFromLine,
+                  count: approvedOut.data,
+                },
+              ]
+            : []),
+          ...(transfers.can
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.executeTransfers'),
+                  to: withCompany(
+                    '/functions/warehouse/transfers?status=approved',
+                  ),
+                  icon: ArrowLeftRight,
+                  count: approvedTransfers.data,
+                },
+              ]
+            : []),
+          ...(counts.can
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.counting'),
+                  to: withCompany(
+                    '/functions/warehouse/counts?status=counting',
+                  ),
+                  icon: ClipboardCheck,
+                  count: counting.data,
+                },
+              ]
+            : []),
+          ...(documentsCreate.can
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.inbound'),
+                  to: withCompany('/functions/warehouse/inbounds/new'),
+                  icon: ArrowDownToLine,
+                },
+                {
+                  label: t('dashboard.warehouse.todo.outbound'),
+                  to: withCompany('/functions/warehouse/outbounds/new'),
+                  icon: ArrowUpFromLine,
+                },
+              ]
+            : []),
+          ...(inventory.can
+            ? [
+                {
+                  label: t('dashboard.warehouse.todo.inventory'),
+                  to: withCompany('/functions/warehouse/inventory'),
+                  icon: Boxes,
+                  count: inventoryCount.data,
+                },
+              ]
+            : []),
+        ]}
       />
-      <div className='grid gap-4 2xl:grid-cols-2'>
+      <div className='grid gap-4 xl:grid-cols-2'>
         {documents.can ? (
           <DashboardTableCard
             title={t('dashboard.warehouse.recentInbounds')}
@@ -241,61 +371,11 @@ export default function WarehouseOverviewPage() {
           </DashboardTableCard>
         ) : null}
       </div>
-      <DashboardTodoCard
-        title={t('dashboard.warehouse.todos')}
-        description={t('dashboard.warehouse.todosDescription')}
-        items={[
-          ...(documentsCreate.can
-            ? [
-                {
-                  label: t('dashboard.warehouse.todo.draftInbounds'),
-                  to: withCompany('/functions/warehouse/inbounds?status=draft'),
-                  icon: ArrowDownToLine,
-                  count: draftInbounds.data,
-                },
-                {
-                  label: t('dashboard.warehouse.todo.draftOutbounds'),
-                  to: withCompany(
-                    '/functions/warehouse/outbounds?status=draft',
-                  ),
-                  icon: ArrowUpFromLine,
-                  count: draftOutbounds.data,
-                },
-                {
-                  label: t('dashboard.warehouse.todo.inbound'),
-                  to: withCompany('/functions/warehouse/inbounds/new'),
-                  icon: ArrowDownToLine,
-                },
-                {
-                  label: t('dashboard.warehouse.todo.outbound'),
-                  to: withCompany('/functions/warehouse/outbounds/new'),
-                  icon: ArrowUpFromLine,
-                },
-              ]
-            : []),
-          ...(inventory.can
-            ? [
-                {
-                  label: t('dashboard.warehouse.todo.inventory'),
-                  to: withCompany('/functions/warehouse/inventory'),
-                  icon: Boxes,
-                  count: inventoryCount.data,
-                },
-              ]
-            : []),
-          ...(transfers.can
-            ? [
-                {
-                  label: t('dashboard.warehouse.todo.transfers'),
-                  to: withCompany(
-                    '/functions/warehouse/transfers?status=pending',
-                  ),
-                  icon: ArrowLeftRight,
-                  count: pendingTransfers.data,
-                },
-              ]
-            : []),
-        ]}
+
+      <WarehouseOverviewCharts
+        subjectId={subjectId}
+        canDocuments={documents.can}
+        canInventory={inventory.can}
       />
     </PageContainer>
   );

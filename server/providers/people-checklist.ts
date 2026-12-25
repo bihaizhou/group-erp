@@ -106,6 +106,26 @@ export class PeopleChecklist {
         },
       });
   }
+  async outstanding(c: DatabaseConnection, ids: string[]) {
+    const byChange = new Map<string, ChecklistItem[]>();
+    for (let start = 0; start < ids.length; start += 200) {
+      const batch = ids.slice(start, start + 200);
+      const rows = await this.repository(c).findMany({
+        filter: (f) => f.or(batch.map((id) => f.string('changeId').eq(id))),
+        limit: 100001,
+        sort: (s) => s.field('sort').asc(),
+      });
+      if (rows.length > 100000) return peopleFail('PEOPLE_TOO_MANY_RECORDS');
+      for (const row of rows) {
+        if (row.done === true) continue;
+        const id = text(row.changeId),
+          items = byChange.get(id) ?? [];
+        items.push(asItem(row));
+        byChange.set(id, items);
+      }
+    }
+    return byChange;
+  }
   async view(c: DatabaseConnection, changeId: string): Promise<ChecklistView> {
     const rows = await this.repository(c).findMany({
       filter: { changeId },

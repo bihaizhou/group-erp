@@ -1,8 +1,10 @@
 import { FuturesLabel } from './futures.js';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { RecordLink } from '#components/record-link';
+import { ListFeedback, ListFeedbackActions } from '#components/list-feedback';
+import { resolveListState, useApiClient } from '@nocobase/app-client';
+import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation } from 'react-router';
 import {
   Download,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
 import { businessDate } from '#lib/business-date';
+import { formatStockQuantity } from '#lib/stock-quantity';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { ReadOnlyNotice } from '#components/read-only-notice';
@@ -45,6 +48,9 @@ import {
 } from '#components/ui/empty';
 import { useUrlSearch } from '#hooks/use-url-search';
 import {
+  requestQueue,
+  statusKey,
+  queues,
   kindFromPath,
   fields,
   referenceIds,
@@ -58,7 +64,6 @@ import {
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { useMaterialCan, useMaterialOptions } from './hooks.js';
 import {
-  Loading,
   ErrorNotice,
   Refresh,
   MaterialSelect,
@@ -75,6 +80,7 @@ export default function MaterialList() {
   const read = useMaterialCan(kind, 'read'),
     write = useMaterialCan(kind),
     review = useMaterialCan(kind, 'review'),
+    maintain = useMaterialCan('skus'),
     requestMaterial = useMaterialCan('requests'),
     catalog = kind === 'skus' && !read.can;
   const showFutures =
@@ -105,11 +111,30 @@ export default function MaterialList() {
         ].includes(key) && v,
     ),
   );
+  const matching = kind === 'requests';
+  const current =
+    params.get('status') ??
+    (matching
+      ? requestQueue(maintain.can && write.can, review.can) || 'all'
+      : '');
+  if (matching && (current === 'all' || queues.includes(current))) {
+    delete query.status;
+    if (current !== 'all') query.queue = current;
+  }
+  const canRequest = kind === 'skus' && !write.can && requestMaterial.can;
   const data = useQuery({
     retry: false,
-    enabled: !read.isPending && !retiredFilter,
-    queryKey: ['material-list', catalog ? 'catalog' : kind, params.toString()],
-    placeholderData: keepPreviousData,
+    enabled:
+      !read.isPending &&
+      !retiredFilter &&
+      (!matching ||
+        !(maintain.isPending || review.isPending || write.isPending)),
+    queryKey: [
+      'material-list',
+      catalog ? 'catalog' : kind,
+      current,
+      params.toString(),
+    ],
     queryFn: ({ signal }) => {
       if (retiredFilter)
         throw new Error(t('materials.retiredFilterDescription'));
@@ -151,6 +176,12 @@ export default function MaterialList() {
     relatedValue ||
     retiredFilter,
   );
+  const listState = resolveListState(data, rows.length, filtered);
+  const readable = ['ready', 'empty', 'no-results', 'refresh-failed'].includes(
+    listState,
+  );
+  const ready =
+    !retiredFilter && !!data.data && !data.isError && !write.isPending;
   const update = (key: string, value: string) =>
     search.updateParams((p) => {
       if (value) p.set(key, value);
@@ -196,29 +227,61 @@ export default function MaterialList() {
   const add = (
     <Button nativeButton={false} render={<Link to={link('new')} />}>
       <Plus />
-      {kind === 'skus'
-        ? t('materials.createSku')
-        : t('materials.create', { kind: t(`materials.kinds.${kind}`) })}
+      {kind === 'warehouses'
+        ? t('materials.addWarehouse')
+        : kind === 'skus'
+          ? t('materials.createSku')
+          : t('materials.create', { kind: t(`materials.kinds.${kind}`) })}
     </Button>
   );
   const refField = fields[kind].find((field) => field.type === 'ref'),
     enumField = fields[kind].find((field) => field.type === 'select');
   const summary = (row: Row) =>
-    kind === 'skus'
-      ? Object.entries((row.attributeValues ?? {}) as Record<string, string>)
-          .map(([, value]) => value)
-          .join(' · ') || '—'
-      : refField
-        ? (options.data?.data[
-            refField.source ?? text(row.targetKind)
-          ]?.rows.find((v) => v.id === row[refField.key])?.name ?? '—')
-        : enumField
-          ? t(`materials.enums.${text(row[enumField.key])}`)
-          : kind === 'templates'
-            ? t('materials.attributeCount', {
-                count: Array.isArray(row.fields) ? row.fields.length : 0,
-              })
-            : '—';
+    matching
+      ? (show('specification') && text(row.specification)) || '—'
+      : kind === 'skus'
+        ? !show('attributeValues')
+          ? '—'
+          : Object.entries(
+              (row.attributeValues ?? {}) as Record<string, string>,
+            )
+              .map(([, value]) => value)
+              .join(' · ') || '—'
+        : refField
+          ? (options.data?.data[
+              refField.source ?? text(row.targetKind)
+            ]?.rows.find((v) => v.id === row[refField.key])?.name ?? '—')
+          : enumField
+            ? t(`materials.enums.${text(row[enumField.key])}`)
+            : kind === 'templates'
+              ? t('materials.attributeCount', {
+                  count: Array.isArray(row.fields) ? row.fields.length : 0,
+                })
+              : '—';
+  const baseUnit = (row: Row) =>
+    text(row.baseUnitName) ||
+    options.data?.data.units?.rows.find((v) => v.id === row.baseUnitId)?.name ||
+    '—';
+  const tagTarget = (row: Row) => {
+    const tk = text(row.targetKind);
+    const targetName =
+      options.data?.data[tk]?.rows.find((v) => v.id === row.targetId)?.name ??
+      '—';
+    return tk
+      ? `${t(`materials.enums.${tk}`)} · ${targetName}`
+      : targetName;
+  };
+  const warehouseCapacity = (row: Row) => {
+    const cap = text(row.capacity).trim();
+    if (!cap) return '—';
+    const unitName =
+      text(row.capacityUnitName) ||
+      options.data?.data.units?.rows.find((v) => v.id === row.capacityUnitId)
+        ?.name ||
+      '';
+    const warn = text(row.warnPercent);
+    return `${formatStockQuantity(cap, i18n.language)}${unitName ? ` ${unitName}` : ''}${warn ? ` (${warn}%)` : ''}`;
+  };
   return (
     <PageContainer>
       <PageHeader
@@ -230,7 +293,7 @@ export default function MaterialList() {
         )}
         actions={
           <>
-            {kind === 'skus' && !retiredFilter && requestMaterial.can ? (
+            {canRequest && ready ? (
               <Button
                 variant={write.can ? 'outline' : 'default'}
                 nativeButton={false}
@@ -240,12 +303,7 @@ export default function MaterialList() {
                 {t('materials.requestNew')}
               </Button>
             ) : null}
-            {!retiredFilter &&
-            data.data &&
-            (rows.length > 0 || filtered) &&
-            canCreate
-              ? add
-              : null}
+            {ready && canCreate ? add : null}
             {!retiredFilter ? (
               <Button
                 variant='outline'
@@ -257,11 +315,37 @@ export default function MaterialList() {
                     [
                       { key: 'code', label: t('materials.fields.code') },
                       { key: 'name', label: t('materials.fields.name') },
+                      ...(kind === 'skus'
+                        ? [
+                            {
+                              key: 'attributeValues',
+                              label: t('materials.attributes'),
+                              value: summary,
+                            },
+                            {
+                              key: 'baseUnitId',
+                              label: t('materials.fields.baseUnitId'),
+                              value: baseUnit,
+                            },
+                          ]
+                        : []),
+                      ...(matching
+                        ? [
+                            {
+                              key: 'specification',
+                              label: t('materials.fields.specification'),
+                              value: summary,
+                            },
+                            {
+                              key: 'proposedUnit',
+                              label: t('materials.fields.proposedUnit'),
+                            },
+                          ]
+                        : []),
                       {
                         key: 'status',
                         label: t('materials.fields.status'),
-                        value: (row: Row) =>
-                          t(`materials.states.${row.status}`),
+                        value: (row: Row) => t(statusKey(row)),
                       },
                     ].filter(({ key }) => key === 'name' || show(key)),
                   );
@@ -275,7 +359,7 @@ export default function MaterialList() {
                 {t('enterprise.print.exportPage')}
               </Button>
             ) : null}
-            {!retiredFilter ? (
+            {!retiredFilter && !data.isError ? (
               <Refresh
                 busy={data.isFetching}
                 onClick={() => {
@@ -324,10 +408,19 @@ export default function MaterialList() {
           <div className='w-full sm:w-40'>
             <MaterialSelect
               label={t('materials.fields.status')}
-              value={params.get('status') ?? ''}
+              value={current}
               onChange={(v) => update('status', v)}
               items={[
-                { value: '', label: t('materials.allStatuses') },
+                {
+                  value: matching ? 'all' : '',
+                  label: t('materials.allStatuses'),
+                },
+                ...(matching
+                  ? queues.map((value) => ({
+                      value,
+                      label: t('materials.flow.' + value),
+                    }))
+                  : []),
                 ...statuses(kind).map((value) => ({
                   value,
                   label: t(`materials.states.${value}`),
@@ -371,13 +464,20 @@ export default function MaterialList() {
             {t('materials.clear')}
           </Button>
         ) : null}
-        {!retiredFilter ? (
+        {!retiredFilter && data.isError ? (
+          <ListFeedbackActions
+            state={listState}
+            busy={data.isFetching}
+            onRetry={() => void data.refetch()}
+          />
+        ) : null}
+        {!retiredFilter && readable ? (
           <span className='text-sm text-muted-foreground'>
             {t('materials.total', { count: total })}
           </span>
         ) : null}
       </div>
-      {!retiredFilter && data.data?.meta.nameCandidates?.length ? (
+      {!retiredFilter && readable && data.data?.meta.nameCandidates?.length ? (
         <p className='text-sm text-muted-foreground'>
           {t('materials.nameCandidates', {
             names: data.data.meta.nameCandidates
@@ -386,7 +486,11 @@ export default function MaterialList() {
           })}
         </p>
       ) : null}
-      {!retiredFilter && catalog && filtered && data.data?.meta.ambiguous ? (
+      {!retiredFilter &&
+      readable &&
+      catalog &&
+      filtered &&
+      data.data?.meta.ambiguous ? (
         <p className='text-sm text-muted-foreground'>
           {t('materials.ambiguous')}
         </p>
@@ -398,243 +502,263 @@ export default function MaterialList() {
             {t('materials.retiredFilterDescription')}
           </AlertDescription>
         </Alert>
-      ) : data.isError ? (
-        <ErrorNotice error={data.error} retry={() => void data.refetch()} />
-      ) : !data.data ? (
-        <Loading variant='list' />
-      ) : total === 0 ? (
-        <Empty className='min-h-48 border border-dashed'>
-          <EmptyHeader>
-            <EmptyMedia variant='icon'>
-              <PackageSearch />
-            </EmptyMedia>
-            <EmptyTitle>
-              {t(filtered ? 'materials.noResults' : 'materials.empty')}
-            </EmptyTitle>
-            <EmptyDescription>
-              {t(
-                filtered
-                  ? 'materials.noResultsDescription'
-                  : kind === 'requests'
-                    ? 'materials.requestsEmptyDescription'
-                    : write.can
-                      ? 'materials.emptyDescription'
-                      : 'materials.readOnlyEmpty',
-              )}
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {filtered ? (
-              <Button variant='outline' onClick={clear}>
-                {t('materials.clear')}
-              </Button>
-            ) : canCreate ? (
-              add
-            ) : null}
-            {kind === 'skus' && filtered ? (
-              requestMaterial.can ? (
-                <Button
-                  nativeButton={false}
-                  variant={write.can ? 'outline' : 'default'}
-                  render={<Link to={newRequestLink()} />}
-                >
-                  {t('materials.requestMissing')}
-                </Button>
-              ) : (
-                <p className='text-sm text-muted-foreground'>
-                  {t('materials.contactMaintainer')}
-                </p>
-              )
-            ) : null}
-          </EmptyContent>
-        </Empty>
       ) : (
-        <div className='overflow-x-auto rounded-lg border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('materials.fields.name')}</TableHead>
-                {show('code') ? (
-                  <TableHead>{t('materials.fields.code')}</TableHead>
-                ) : null}
-                <TableHead>
-                  {t(
-                    kind === 'skus'
-                      ? 'materials.attributes'
-                      : 'materials.related',
-                  )}
-                </TableHead>
-                {showFutures && (
-                  <TableHead>{t('materials.fields.futuresSymbol')}</TableHead>
-                )}
-                {kind === 'skus' && show('baseUnitId') ? (
-                  <TableHead>{t('materials.fields.baseUnitId')}</TableHead>
-                ) : null}
-                {kind === 'requests' && show('proposedUnit') ? (
-                  <TableHead>{t('materials.fields.proposedUnit')}</TableHead>
-                ) : null}
-                {show('status') ? (
-                  <TableHead>{t('materials.fields.status')}</TableHead>
-                ) : null}
-                <TableHead
-                  aria-sort={
-                    (params.get('orderBy') ?? '-updatedAt') === 'updatedAt'
-                      ? 'ascending'
-                      : 'descending'
-                  }
-                >
-                  <Button
-                    variant='ghost'
-                    size='sm'
-                    onClick={() =>
-                      update(
-                        'orderBy',
-                        params.get('orderBy') === 'updatedAt'
-                          ? '-updatedAt'
-                          : 'updatedAt',
-                      )
-                    }
-                  >
-                    {t('materials.fields.updatedAt')}
-                    <ArrowDownUp />
-                    {(params.get('orderBy') ?? '-updatedAt').startsWith('-')
-                      ? '↓'
-                      : '↑'}
-                  </Button>
-                </TableHead>
-                <TableHead>
-                  <span className='sr-only'>{t('materials.actionsLabel')}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell>
-                    {/* Bound long names so status, code and actions remain scannable; OverflowText reveals only real overflow. */}
-                    <Link
-                      className='block max-w-64 truncate font-medium text-primary underline-offset-4 hover:underline'
-
-                      to={link(row.id)}
+        <ListFeedback
+          state={listState}
+          empty={
+            matching ? (
+              <Empty className='min-h-48 border border-dashed'>
+                <EmptyHeader>
+                  <EmptyMedia variant='icon'>
+                    <PackageSearch />
+                  </EmptyMedia>
+                  <EmptyTitle>{t('materials.noResults')}</EmptyTitle>
+                  <EmptyDescription>
+                    {t('materials.requestsEmptyDescription')}
+                  </EmptyDescription>
+                </EmptyHeader>
+                {current !== 'all' ? (
+                  <EmptyContent>
+                    <Button
+                      variant='outline'
+                      onClick={() => update('status', 'all')}
                     >
-                      <OverflowText
-                        className='block truncate'
-                        text={row.name}
-                      />
-                    </Link>
-                    {showFutures && row.futuresSymbol && (
-                      <span className='text-xs text-muted-foreground'>
-                        {t('materials.futures.product')}
-                      </span>
-                    )}
-                  </TableCell>
+                      {t('materials.allStatuses')}
+                    </Button>
+                  </EmptyContent>
+                ) : null}
+              </Empty>
+            ) : undefined
+          }
+        >
+          <div className='overflow-x-auto rounded-lg border'>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('materials.fields.name')}</TableHead>
                   {show('code') ? (
-                    <TableCell className='whitespace-nowrap'>
-                      {row.code}
-                    </TableCell>
+                    <TableHead>{t('materials.fields.code')}</TableHead>
                   ) : null}
-                  <TableCell>
-                    {enumField && !refField && kind !== 'skus' ? (
-                      <StatusBadge tone='info'>{summary(row)}</StatusBadge>
-                    ) : (
-                      <OverflowText
-                        className='block max-w-64 truncate'
-                        text={summary(row)}
-                      />
+                  <TableHead>
+                    {t(
+                      kind === 'skus'
+                        ? 'materials.attributes'
+                        : matching
+                          ? 'materials.fields.specification'
+                          : 'materials.related',
                     )}
-                  </TableCell>
+                  </TableHead>
+                  {kind === 'tagLinks' ? (
+                    <TableHead>{t('materials.fields.targetId')}</TableHead>
+                  ) : null}
+                  {kind === 'warehouses' ? (
+                    <TableHead>{t('materials.fields.capacity')}</TableHead>
+                  ) : null}
                   {showFutures && (
-                    <TableCell>
-                      {row.futuresSymbol ? (
-                        write.can && canEdit(kind, row) ? (
-                          <Link
-                            className='underline-offset-4 hover:underline'
-                            aria-label={t('materials.futures.edit', {
-                              name: row.name,
-                            })}
-                            to={link('edit/' + row.id)}
-                          >
-                            <FuturesLabel info={row.futuresSymbol} />
-                          </Link>
-                        ) : (
-                          <FuturesLabel info={row.futuresSymbol} />
-                        )
-                      ) : (
-                        <span className='text-muted-foreground'>—</span>
-                      )}
-                    </TableCell>
+                    <TableHead>{t('materials.fields.futuresSymbol')}</TableHead>
                   )}
                   {kind === 'skus' && show('baseUnitId') ? (
-                    <TableCell className='whitespace-nowrap'>
-                      {text(row.baseUnitName) ||
-                        options.data?.data.units?.rows.find(
-                          (v) => v.id === row.baseUnitId,
-                        )?.name ||
-                        '—'}
-                    </TableCell>
+                    <TableHead>{t('materials.fields.baseUnitId')}</TableHead>
                   ) : null}
                   {kind === 'requests' && show('proposedUnit') ? (
-                    <TableCell className='whitespace-nowrap'>
-                      {text(row.proposedUnit) || '—'}
-                    </TableCell>
+                    <TableHead>{t('materials.fields.proposedUnit')}</TableHead>
                   ) : null}
                   {show('status') ? (
-                    <TableCell>
-                      <StatusBadge
-                        tone={
-                          row.status === 'active' || row.status === 'resolved'
-                            ? 'success'
-                            : row.status === 'pending'
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                      >
-                        {t(`materials.states.${row.status}`)}
-                      </StatusBadge>
-                    </TableCell>
+                    <TableHead>{t('materials.fields.status')}</TableHead>
                   ) : null}
-                  <TableCell className='whitespace-nowrap'>
-                    {new Date(row.updatedAt).toLocaleString(i18n.language)}
-                  </TableCell>
-                  <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant='ghost'
-                            size='icon-sm'
-                            aria-label={t('materials.recordActions', {
-                              name: row.name,
-                            })}
-                          />
-                        }
-                      >
-                        <MoreHorizontal />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align='end'
-                        className='w-auto min-w-40'
-                      >
-                        <DropdownMenuItem render={<Link to={link(row.id)} />}>
-                          {t('materials.view')}
-                        </DropdownMenuItem>
-                        {write.can && canEdit(kind, row) ? (
-                          <DropdownMenuItem
-                            render={<Link to={link(`edit/${row.id}`)} />}
-                          >
-                            {t('materials.edit')}
-                          </DropdownMenuItem>
-                        ) : null}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
+                  <TableHead
+                    aria-sort={
+                      (params.get('orderBy') ?? '-updatedAt') === 'updatedAt'
+                        ? 'ascending'
+                        : 'descending'
+                    }
+                  >
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      onClick={() =>
+                        update(
+                          'orderBy',
+                          params.get('orderBy') === 'updatedAt'
+                            ? '-updatedAt'
+                            : 'updatedAt',
+                        )
+                      }
+                    >
+                      {t('materials.fields.updatedAt')}
+                      <ArrowDownUp />
+                      {(params.get('orderBy') ?? '-updatedAt').startsWith('-')
+                        ? '↓'
+                        : '↑'}
+                    </Button>
+                  </TableHead>
+                  <TableHead>
+                    <span className='sr-only'>
+                      {t('materials.actionsLabel')}
+                    </span>
+                  </TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell>
+                      {/* Bound long names so status, code and actions remain scannable; OverflowText reveals only real overflow. */}
+                      <RecordLink
+                        className='block max-w-64 truncate'
+                        to={link(row.id)}
+                      >
+                        <OverflowText
+                          className='block truncate'
+                          text={row.name}
+                        />
+                      </RecordLink>
+                      {row.source && (
+                        <span className='block text-xs text-muted-foreground'>
+                          {t(
+                            row.source.kind === 'purchaseRequestLine'
+                              ? 'materialSources.sourcePurchase'
+                              : 'materialSources.sourceIssue',
+                          )}{' '}
+                          ·{' '}
+                          {t('materials.flow.origin', {
+                            code: row.source.documentCode,
+                            line: row.source.lineNo,
+                            attempt: row.source.attempt,
+                          })}
+                        </span>
+                      )}
+                      {showFutures && row.futuresSymbol && (
+                        <span className='text-xs text-muted-foreground'>
+                          {t('materials.futures.product')}
+                        </span>
+                      )}
+                    </TableCell>
+                    {show('code') ? (
+                      <TableCell className='whitespace-nowrap'>
+                        {row.code}
+                      </TableCell>
+                    ) : null}
+                    <TableCell>
+                      {enumField && !refField && kind !== 'skus' ? (
+                        <StatusBadge tone='info'>{summary(row)}</StatusBadge>
+                      ) : (
+                        <OverflowText
+                          className='block max-w-64 truncate'
+                          text={summary(row)}
+                        />
+                      )}
+                    </TableCell>
+                    {kind === 'tagLinks' ? (
+                      <TableCell>
+                        <OverflowText
+                          className='block max-w-64 truncate'
+                          text={tagTarget(row)}
+                        />
+                      </TableCell>
+                    ) : null}
+                    {kind === 'warehouses' ? (
+                      <TableCell className='whitespace-nowrap tabular-nums'>
+                        {warehouseCapacity(row)}
+                      </TableCell>
+                    ) : null}
+                    {showFutures && (
+                      <TableCell>
+                        {row.futuresSymbol ? (
+                          write.can && canEdit(kind, row) ? (
+                            <Link
+                              className='underline-offset-4 hover:underline'
+                              aria-label={t('materials.futures.edit', {
+                                name: row.name,
+                              })}
+                              to={link('edit/' + row.id)}
+                            >
+                              <FuturesLabel info={row.futuresSymbol} />
+                            </Link>
+                          ) : (
+                            <FuturesLabel info={row.futuresSymbol} />
+                          )
+                        ) : (
+                          <span className='text-muted-foreground'>—</span>
+                        )}
+                      </TableCell>
+                    )}
+                    {kind === 'skus' && show('baseUnitId') ? (
+                      <TableCell className='whitespace-nowrap'>
+                        {baseUnit(row)}
+                      </TableCell>
+                    ) : null}
+                    {kind === 'requests' && show('proposedUnit') ? (
+                      <TableCell className='whitespace-nowrap'>
+                        {text(row.proposedUnit) || '—'}
+                      </TableCell>
+                    ) : null}
+                    {show('status') ? (
+                      <TableCell>
+                        <StatusBadge
+                          tone={
+                            row.status === 'active' || row.status === 'resolved'
+                              ? 'success'
+                              : row.status === 'pending'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
+                          {t(statusKey(row))}
+                        </StatusBadge>
+                      </TableCell>
+                    ) : null}
+                    <TableCell className='whitespace-nowrap'>
+                      {new Date(row.updatedAt).toLocaleString(i18n.language)}
+                    </TableCell>
+                    <TableCell>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={t('materials.recordActions', {
+                                name: row.name,
+                              })}
+                            />
+                          }
+                        >
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align='end'
+                          className='w-auto min-w-40'
+                        >
+                          <DropdownMenuItem render={<Link to={link(row.id)} />}>
+                            {t('materials.view')}
+                          </DropdownMenuItem>
+                          {write.can && canEdit(kind, row) ? (
+                            <DropdownMenuItem
+                              render={<Link to={link(`edit/${row.id}`)} />}
+                            >
+                              {t('materials.edit')}
+                            </DropdownMenuItem>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </ListFeedback>
       )}
-      {!retiredFilter && total > 20 ? (
+      {listState === 'no-results' &&
+      kind === 'skus' &&
+      !canRequest &&
+      !write.can ? (
+        <p className='text-sm text-muted-foreground'>
+          {t('materials.contactMaintainer')}
+        </p>
+      ) : null}
+      {!retiredFilter && readable && total > 20 ? (
         <div className='flex flex-wrap items-center justify-end gap-2'>
           <Button
             variant='outline'

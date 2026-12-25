@@ -1,5 +1,6 @@
 import { warehouseExecutionRoutes } from '../execution/routes.js';
 import {
+  History,
   Warehouse,
   PackageSearch,
   PackageOpen,
@@ -136,12 +137,18 @@ export const warehouseRoutes: AppClientRouteDefinition[] = [
         navigation: { title: 'dashboard.menu', icon: LayoutDashboard },
         componentLoader: () => import('./overview.js'),
       },
+      page('requests'),
       page('skus'),
-      ...kinds
-        .filter((kind) => kind !== 'skus' && kind !== 'warehouses')
-        .map(page),
+      {
+        name: 'warehouse-material-setup',
+        navigation: { title: 'materials.flow.settings', icon: Settings2 },
+        children: kinds
+          .filter((kind) => !['requests', 'skus', 'warehouses'].includes(kind))
+          .map(page),
+      },
       {
         name: pageId('history'),
+        navigation: { title: 'materials.history', icon: History },
         path: '/functions/warehouse/materials/history',
         auth: 'required',
         authz: {

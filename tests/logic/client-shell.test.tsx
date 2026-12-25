@@ -95,11 +95,15 @@ describe('application shell', () => {
     expect(
       screen.queryByRole('link', { name: 'Settings' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(enUS.shell.buildFreely)).toBeVisible();
-    expect(screen.getByText(enUS.shell.reliability)).toBeVisible();
     expect(screen.queryByRole('link', { name: 'NocoBase' })).toBeNull();
     expect(screen.getByText('Default Template')).toHaveClass('truncate');
     expect(screen.getByText('v0.0.0')).toHaveClass('truncate');
+    expect(
+      screen.getByText('Default Template').closest('[title]'),
+    ).toHaveAttribute(
+      'title',
+      `Default Template v0.0.0 · ${enUS.shell.buildFreely} · ${enUS.shell.reliability}`,
+    );
     // shadcn's edge rail, with a translated label in place of its built-in one.
     expect(
       screen.getByRole('button', { name: 'Expand or collapse navigation' }),

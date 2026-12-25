@@ -18,6 +18,11 @@ import { usePartnerTranslation as useTranslation } from './partner-domain.js';
 import { AccessDenied } from '#components/access-denied';
 import { CompanyEmpty } from '#components/company-scope';
 import { RouteDialog } from '#components/route-dialog';
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '#components/ui/collapsible';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -264,6 +269,7 @@ function SupplierFormBody({
     [companyStatus, setCompanyStatus] = useState<Availability['companyStatus']>(
       row && 'companyStatus' in row ? row.companyStatus : 'active',
     );
+  const [showBilling, setShowBilling] = useState(mode === 'identity');
   const [attempted, setAttempted] = useState(false),
     [errors, setErrors] = useState<Record<string, string>>({}),
     [error, setError] = useState<unknown>(),
@@ -657,23 +663,40 @@ function SupplierFormBody({
           )}
           {(mode === 'new' || mode === 'identity') && (
             <>
-              {field('code', true)}
-              {field('name', true)}
-              {field('registrationCode')}
-              <div className='border-t pt-4'>
-                <p className='mb-3 text-xs font-medium text-muted-foreground'>
-                  {t('enterprise.partnerProfile.contactSection')}
-                </p>
-                <div className='grid gap-3 sm:grid-cols-2'>
-                  {profileField('contactName', 120)}
-                  {profileField('contactPhone', 64)}
+              <div className='grid gap-3 sm:grid-cols-2'>
+                {field('name', true)}
+                {field('code', true)}
+                {profileField('contactName', 120)}
+                {profileField('contactPhone', 64)}
+              </div>
+              <Collapsible
+                open={
+                  showBilling ||
+                  [
+                    'registrationCode',
+                    'contactEmail',
+                    'taxNumber',
+                    'bankName',
+                    'bankAccount',
+                    'address',
+                  ].some((key) => !!errors[key])
+                }
+                onOpenChange={setShowBilling}
+              >
+                <CollapsibleTrigger
+                  render={<Button type='button' variant='outline' size='sm' />}
+                >
+                  {t('procurement.optionalBilling')}
+                </CollapsibleTrigger>
+                <CollapsibleContent className='mt-3 grid gap-3 sm:grid-cols-2'>
+                  {field('registrationCode')}
                   {profileField('contactEmail', 200)}
                   {profileField('taxNumber', 64)}
                   {profileField('bankName', 200)}
                   {profileField('bankAccount', 128)}
-                </div>
-                <div className='mt-3'>{profileField('address', 500)}</div>
-              </div>
+                  {profileField('address', 500)}
+                </CollapsibleContent>
+              </Collapsible>
             </>
           )}
           {(mode === 'new' || mode === 'edit') && field('notes')}

@@ -681,6 +681,15 @@ export class MaterialSourceService implements DemandSourceHooks {
         ])
           Reflect.deleteProperty(values, field);
         await this.lineWrite(c, port, line, values, access);
+        // Only a confirmed selection may publish an alias. Rejected or
+        // superseded suggestions must never influence future matching.
+        const requestedBy = text(
+          (source.resolutionSnapshot as JsonObject | null)?.aliasRequestedBy,
+        );
+        if (requestedBy)
+          await this.linkAlias(c, source, selectionInput.skuId, {
+            id: requestedBy,
+          });
         const result = (
           await this.repo(c, access.policies).updateOne({
             filter: { id: text(source.id), revision: input.sourceVersion },
@@ -815,7 +824,13 @@ export class MaterialSourceService implements DemandSourceHooks {
     const ids = lines.flatMap((line) =>
       line.activeSourceLinkId ? [text(line.activeSourceLinkId)] : [],
     );
-    if (!ids.length) return [];
+    // The parent can be visible to a reviewer without a source-history grant.
+    // As with an empty history, return no source rows in that case.
+    if (
+      !ids.length ||
+      !canReadSourceHistory(access.policies.materialRequestSources)
+    )
+      return [];
     const rows = await this.repo(c, access.policies).findMany({
       filter: (f) =>
         f.and([
@@ -972,6 +987,9 @@ export class MaterialSourceService implements DemandSourceHooks {
           proposedSkuId: sku.id,
           offeredAt: new Date(),
           resolutionSnapshot: json({
+            ...(context.input.addAlias === true
+              ? { aliasRequestedBy: context.actor.id }
+              : {}),
             skuId: sku.id,
             code: sku.code,
             name: sku.name,
@@ -995,8 +1013,6 @@ export class MaterialSourceService implements DemandSourceHooks {
         },
         access,
       );
-      if (context.input.addAlias === true)
-        await this.linkAlias(c, source, sku.id, context.actor);
     } else if (transition === 'return') {
       await c.repository('materialRequestSources').updateOne({
         filter: { id: text(source.id) },

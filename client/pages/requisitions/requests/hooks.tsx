@@ -148,6 +148,7 @@ export function useIssueError() {
         SUPPLY_REFERENCE_NOT_REQUESTABLE: 'referenceNotRequestable',
         SUPPLY_QUANTITY_PRECISION: 'precision',
         SUPPLY_QUANTITY_OVERFLOW: 'overflow',
+        SUPPLY_STOCK_MATERIAL_REQUIRED: 'materialMissing',
         SUPPLY_INVALID_UNIT: 'invalidReference',
         BODY_TOO_LARGE: 'tooLarge',
         ISSUE_ACTION_UNAVAILABLE: 'actionUnavailable',

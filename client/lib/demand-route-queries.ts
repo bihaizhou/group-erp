@@ -32,5 +32,13 @@ export function demandQueryKey(
 // stale so they refresh when their route is active again.
 export function invalidateDemandQueries(cache: QueryClient, domain: Domain) {
   refreshApprovals(cache);
+  if (domain === 'purchase') {
+    void cache.invalidateQueries({
+      queryKey: ['moduleDashboard', 'procurement'],
+    });
+    void cache.invalidateQueries({
+      queryKey: ['execution', 'procurement/orders/requestOptions'],
+    });
+  }
   return cache.invalidateQueries({ queryKey: [domain], refetchType: 'active' });
 }

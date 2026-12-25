@@ -215,6 +215,7 @@ export async function warehouseSourceLines(
         quantity: line.quantity,
         baseQuantity: line.baseQuantity,
         quality: line.quality,
+        unitPrice: stored.unitPrice ?? null,
         notes: '',
         condition: '',
         rejectedQuantity: '0',
@@ -246,6 +247,8 @@ export async function warehouseSourceLines(
         status: 'active',
         revision: 1,
         quality: 'qualified',
+        unitPrice:
+          content.kind === 'initial' ? text(raw.unitPrice) || null : null,
         notes: text(raw.notes),
         condition: text(raw.condition),
         rejectedQuantity: raw.rejectedQuantity ?? '0',

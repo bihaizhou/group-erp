@@ -10,7 +10,11 @@ export const symbols = [
   'SS0',
   'I0',
 ] as const;
-type Quotes = { monthly: Record<string, number>; lastDate: string };
+type Quotes = {
+  daily: Record<string, number>;
+  monthly: Record<string, number>;
+  lastDate: string;
+};
 
 export function monthlyCloses(body: string): Quotes {
   const rows: unknown = JSON.parse(
@@ -45,7 +49,13 @@ export function monthlyCloses(body: string): Quotes {
   const monthly: Record<string, number> = {};
   for (const [month, { sum, count }] of totals)
     monthly[month] = Number((sum / count).toFixed(2));
-  return { monthly, lastDate };
+  return {
+    monthly,
+    lastDate,
+    daily: Object.fromEntries(
+      [...days].sort(([a], [b]) => a.localeCompare(b)).slice(-800),
+    ),
+  };
 }
 
 const cache = new Map<

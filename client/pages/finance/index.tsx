@@ -1021,6 +1021,10 @@ export function FinanceOverviewPage(): ReactElement {
     downloadCsvFile(`${t('finance.center.templateFilename')}.csv`, template);
   };
 
+  const isTrendOpen =
+    trendOpen ??
+    (!checkingFinance && !financePermissionError && !canManageFinance);
+
   return (
     <PageContainer className='performance-board space-y-4'>
       <PageHeader
@@ -1121,25 +1125,6 @@ export function FinanceOverviewPage(): ReactElement {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {canManageFinance && subjectId ? (
-              <Button
-                variant='outline'
-                size='sm'
-                disabled={syncPo.isPending}
-                onClick={() => syncPo.mutate()}
-              >
-                {t('finance.center.syncPo')}
-              </Button>
-            ) : null}
-            {subjectId && (
-              <Button
-                variant='outline'
-                size='sm'
-                onClick={() => setReturnsOpen(true)}
-              >
-                {t('finance.returns.title')}
-              </Button>
-            )}
             {canManageFinance ? (
               <Button
                 size='sm'
@@ -1442,89 +1427,134 @@ export function FinanceOverviewPage(): ReactElement {
       </div>
 
       <Collapsible
-        open={
-          trendOpen ??
-          (!checkingFinance && !financePermissionError && !canManageFinance)
-        }
+        open={isTrendOpen}
         onOpenChange={setTrendOpen}
+        className='space-y-3'
       >
-        <CollapsibleTrigger render={<Button variant='outline' />}>
-          {t('handoff.trend')}
-        </CollapsibleTrigger>
+        <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>
+          <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='font-medium text-foreground'>
+                {t('finance.center.salesReceivablesCard')}
+              </span>
+              <span className='text-muted-foreground tabular-nums'>
+                {t('finance.center.salesReceivablesDesc', {
+                  total: (s?.salesReceivableTotal ?? 0).toLocaleString(),
+                  paid: (s?.salesReceivablePaid ?? 0).toLocaleString(),
+                  outstanding: (
+                    s?.salesReceivableOutstanding ?? 0
+                  ).toLocaleString(),
+                })}
+              </span>
+              {canAccessReceivables ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-7 px-2 text-xs'
+                  nativeButton={false}
+                  render={
+                    <Link to={`/functions/sales/receivables${companyQuery}`} />
+                  }
+                >
+                  {t('finance.center.openReceivables')}
+                  <ArrowUpRight className='size-3.5' />
+                </Button>
+              ) : null}
+            </div>
+            <div className='hidden h-4 w-px bg-border lg:block' />
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='font-medium text-foreground'>
+                {t('finance.center.weighbillsCard')}
+              </span>
+              <span className='text-muted-foreground tabular-nums'>
+                {t('finance.center.weighbillsDesc', {
+                  count: s?.weighbillCount ?? 0,
+                })}
+              </span>
+              {canAccessWeighbills ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-7 px-2 text-xs'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/functions/production/weighbills${companyQuery}`}
+                    />
+                  }
+                >
+                  {t('finance.center.openWeighbills')}
+                  <ArrowUpRight className='size-3.5' />
+                </Button>
+              ) : null}
+              {(canManageFinance || canApproveFinance) && subjectId ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-7 px-2 text-xs'
+                  onClick={() => setContractPricesOpen(true)}
+                >
+                  <FileSpreadsheet className='size-3.5' />
+                  {t('finance.center.contractPricesBtn')}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <CollapsibleTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='sm'
+                className='h-7 shrink-0 gap-1 px-2 text-xs'
+              />
+            }
+          >
+            <TrendingUp className='size-3.5 text-primary' />
+            {t('handoff.trend')}
+            <ChevronDown
+              className={`size-3.5 text-muted-foreground transition-transform ${
+                isTrendOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </CollapsibleTrigger>
+        </div>
         <CollapsibleContent>
           <FinanceExecutiveAnalytics key={subjectId} subjectId={subjectId} />
         </CollapsibleContent>
       </Collapsible>
 
-      <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs'>
-        <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>
-          <div className='flex items-center gap-2'>
-            <span className='font-medium text-foreground'>
-              {t('finance.center.salesReceivablesCard')}
-            </span>
-            <span className='text-muted-foreground tabular-nums'>
-              {t('finance.center.salesReceivablesDesc', {
-                total: (s?.salesReceivableTotal ?? 0).toLocaleString(),
-                paid: (s?.salesReceivablePaid ?? 0).toLocaleString(),
-                outstanding: (
-                  s?.salesReceivableOutstanding ?? 0
-                ).toLocaleString(),
-              })}
-            </span>
-            {canAccessReceivables ? (
-              <Button
-                variant='outline'
-                size='sm'
-                className='h-7 px-2 text-xs'
-                nativeButton={false}
-                render={
-                  <Link to={`/functions/sales/receivables${companyQuery}`} />
-                }
-              >
-                {t('finance.center.openReceivables')}
-                <ArrowUpRight className='size-3.5' />
-              </Button>
-            ) : null}
-          </div>
-          <div className='hidden h-4 w-px bg-border lg:block' />
-          <div className='flex items-center gap-2'>
-            <span className='font-medium text-foreground'>
-              {t('finance.center.weighbillsCard')}
-            </span>
-            <span className='text-muted-foreground tabular-nums'>
-              {t('finance.center.weighbillsDesc', {
-                count: s?.weighbillCount ?? 0,
-              })}
-            </span>
-            {canAccessWeighbills ? (
-              <Button
-                variant='outline'
-                size='sm'
-                className='h-7 px-2 text-xs'
-                nativeButton={false}
-                render={
-                  <Link
-                    to={`/functions/production/weighbills${companyQuery}`}
-                  />
-                }
-              >
-                {t('finance.center.openWeighbills')}
-                <ArrowUpRight className='size-3.5' />
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
       <Card>
-        <CardHeader>
-          <CardTitle className='flex items-center gap-2 text-base'>
-            <ReceiptText className='size-4 text-primary' />
-            {t('finance.center.ledgerTitle')}
-          </CardTitle>
-          <CardDescription>
-            {t('finance.center.ledgerDescription')}
-          </CardDescription>
+        <CardHeader className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+          <div className='space-y-1'>
+            <CardTitle className='flex items-center gap-2 text-base'>
+              <ReceiptText className='size-4 text-primary' />
+              {t('finance.center.ledgerTitle')}
+            </CardTitle>
+            <CardDescription>
+              {t('finance.center.ledgerDescription')}
+            </CardDescription>
+          </div>
+          {subjectId ? (
+            <div className='flex shrink-0 flex-wrap items-center gap-2'>
+              {canManageFinance ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={syncPo.isPending}
+                  onClick={() => syncPo.mutate()}
+                >
+                  {t('finance.center.syncPo')}
+                </Button>
+              ) : null}
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setReturnsOpen(true)}
+              >
+                {t('finance.returns.title')}
+              </Button>
+            </div>
+          ) : null}
         </CardHeader>
         <CardContent>
           {payablesQuery.error ? (

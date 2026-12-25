@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient } from '@nocobase/app-client';
 import { useQuery } from '@tanstack/react-query';
@@ -41,6 +42,7 @@ export function MaterialLine({
   errors = {},
   disabled = false,
   count = false,
+  compact = false,
 }: {
   apiPath: string;
   subjectId: string;
@@ -50,6 +52,7 @@ export function MaterialLine({
   errors?: Record<string, string>;
   disabled?: boolean;
   count?: boolean;
+  compact?: boolean;
 }) {
   const { t, i18n } = useTranslation(),
     api = useApiClient(),
@@ -61,7 +64,46 @@ export function MaterialLine({
       !!subjectId && !!skuId,
     ),
     material = detail.data?.data,
-    ruleId = selection?.unitRuleId ?? 'base',
+    lineRef = useRef(line),
+    onChangeRef = useRef(onChange);
+  useEffect(() => {
+    lineRef.current = line;
+    onChangeRef.current = onChange;
+  }, [line, onChange]);
+  useEffect(() => {
+    if (
+      count ||
+      !material?.baseUnitId ||
+      !selection?.skuId ||
+      selection.skuId !== material.id ||
+      selection.unitId ||
+      selection.unitRuleId
+    )
+      return;
+    const latest = lineRef.current;
+    if (
+      !latest.selection ||
+      latest.selection.skuId !== material.id ||
+      latest.selection.unitId ||
+      latest.selection.unitRuleId
+    )
+      return;
+    onChangeRef.current({
+      ...latest,
+      selection: {
+        ...latest.selection,
+        unitId: material.baseUnitId,
+      },
+    });
+  }, [
+    count,
+    material?.id,
+    material?.baseUnitId,
+    selection?.skuId,
+    selection?.unitId,
+    selection?.unitRuleId,
+  ]);
+  const ruleId = selection?.unitRuleId ?? 'base',
     rule = material?.packages?.find((item) => item.id === ruleId),
     reference = rule?.conversionMode === 'reference',
     previewSelection: Selection = {
@@ -106,8 +148,20 @@ export function MaterialLine({
         : null),
     prefix = `line-${line.id}-`;
   return (
-    <div className='grid min-w-0 gap-4 md:grid-cols-2'>
-      <div className='min-w-0 md:col-span-2'>
+    <div
+      className={
+        compact
+          ? 'grid min-w-0 grid-cols-2 items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]'
+          : 'grid min-w-0 gap-4 md:grid-cols-2'
+      }
+    >
+      <div
+        className={
+          compact
+            ? 'col-span-full min-w-0 lg:col-span-1'
+            : 'min-w-0 md:col-span-2'
+        }
+      >
         <ReferencePicker<Material>
           id={`${prefix}selection`}
           label={t(ui('material'))}
@@ -267,44 +321,46 @@ export function MaterialLine({
           )}
         </Field>
       )}
-      {!count && (preview.data || preview.error) && (
-        <div className='md:col-span-2'>
-          {preview.error ? (
-            <ErrorNotice
-              error={preview.error}
-              retry={() => void preview.refetch()}
-            />
-          ) : reference ? (
-            <p className='text-sm text-muted-foreground' aria-live='polite'>
-              {t(ui('theoreticalBaseQuantity'))}:{' '}
-              {preview.data?.data.suggestedBaseQuantity
-                ? formatStockQuantity(
-                    preview.data.data.suggestedBaseQuantity,
-                    i18n.language,
-                  )
-                : '—'}{' '}
-              {preview.data?.data.materialSnapshot.baseUnitName ?? ''}
-              {preview.data?.data.baseQuantity
-                ? ` · ${t(ui('baseQuantity'))}: ${formatStockQuantity(
-                    preview.data.data.baseQuantity,
-                    i18n.language,
-                  )}`
-                : ''}
-            </p>
-          ) : (
-            <p className='text-sm text-muted-foreground' aria-live='polite'>
-              {t(ui('baseQuantity'))}:{' '}
-              {preview.data
-                ? formatStockQuantity(
-                    preview.data.data.baseQuantity ?? '0',
-                    i18n.language,
-                  )
-                : '—'}{' '}
-              {preview.data?.data.materialSnapshot.baseUnitName ?? ''}
-            </p>
-          )}
-        </div>
-      )}
+      {!count &&
+        (preview.error ||
+          (preview.data && (!compact || ruleId !== 'base'))) && (
+          <div className='md:col-span-2'>
+            {preview.error ? (
+              <ErrorNotice
+                error={preview.error}
+                retry={() => void preview.refetch()}
+              />
+            ) : reference ? (
+              <p className='text-sm text-muted-foreground' aria-live='polite'>
+                {t(ui('theoreticalBaseQuantity'))}:{' '}
+                {preview.data?.data.suggestedBaseQuantity
+                  ? formatStockQuantity(
+                      preview.data.data.suggestedBaseQuantity,
+                      i18n.language,
+                    )
+                  : '—'}{' '}
+                {preview.data?.data.materialSnapshot.baseUnitName ?? ''}
+                {preview.data?.data.baseQuantity
+                  ? ` · ${t(ui('baseQuantity'))}: ${formatStockQuantity(
+                      preview.data.data.baseQuantity,
+                      i18n.language,
+                    )}`
+                  : ''}
+              </p>
+            ) : (
+              <p className='text-sm text-muted-foreground' aria-live='polite'>
+                {t(ui('baseQuantity'))}:{' '}
+                {preview.data
+                  ? formatStockQuantity(
+                      preview.data.data.baseQuantity ?? '0',
+                      i18n.language,
+                    )
+                  : '—'}{' '}
+                {preview.data?.data.materialSnapshot.baseUnitName ?? ''}
+              </p>
+            )}
+          </div>
+        )}
     </div>
   );
 }

@@ -342,16 +342,22 @@ export const hseWorkPermitQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-export const hseTrainingRecordCreate = z.object({
-  subjectId,
-  personId: z.string().min(1).max(36),
-  courseType: z.enum(hseTrainingCourseTypes),
-  courseName: z.string().trim().min(1).max(200),
-  completedAt: civilDate,
-  score: z.coerce.number().int().min(0).max(1000).nullable().optional(),
-  certificateId: z.string().max(36).nullable().optional(),
-  status: z.enum(hseTrainingStatuses).default('completed'),
-});
+export const hseTrainingRecordCreate = z
+  .object({
+    subjectId,
+    personId: z.string().min(1).max(36).optional(),
+    personIds: z.array(z.string().min(1).max(36)).min(1).max(200).optional(),
+    courseType: z.enum(hseTrainingCourseTypes),
+    courseName: z.string().trim().min(1).max(200),
+    completedAt: civilDate,
+    score: z.coerce.number().int().min(0).max(1000).nullable().optional(),
+    certificateId: z.string().max(36).nullable().optional(),
+    status: z.enum(hseTrainingStatuses).default('completed'),
+  })
+  .refine((val) => Boolean(val.personId) || Boolean(val.personIds?.length), {
+    message: 'PERSON_REQUIRED',
+    path: ['personIds'],
+  });
 
 export const hseTrainingRecordUpdate = z.object({
   version,

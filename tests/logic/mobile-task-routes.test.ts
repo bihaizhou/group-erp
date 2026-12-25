@@ -20,6 +20,8 @@ it.each([
   '/functions/requisitions/requests/new/lines/l/select',
   '/functions/procurement/requests/p/actions/approve',
   '/functions/sales/orders/o/documents/d/returns/new',
+  '/functions/warehouse/overview',
+  '/functions/warehouse/inventory',
   '/functions/warehouse/materials/requests/a/actions/return',
   '/functions/requisitions/requests/a/lines/b/governance/offer',
   '/human-resources/workforcePlans/w/edit',

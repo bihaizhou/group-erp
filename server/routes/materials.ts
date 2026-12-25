@@ -7,6 +7,7 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { warehouseAddressKeys } from '../../shared/warehouse-address.js';
 import { databaseManagerToken } from '@nocobase/db';
 import {
   ApiError,
@@ -162,7 +163,12 @@ export const materialRoutes: AppApiRouteContribution<Application> =
         policies,
         resource,
         fields.filter((field) => {
-          if (!(field in input) || !isProvided(input[field])) return false;
+          if (!(field in input)) return false;
+          const clearingAddress =
+            kind === 'warehouses' &&
+            warehouseAddressKeys.some((k) => k === field) &&
+            isProvided(previous?.[field]);
+          if (!isProvided(input[field]) && !clearingAddress) return false;
           return (
             !previous ||
             asComparable(input[field]) !== asComparable(previous[field])
@@ -388,10 +394,20 @@ export const materialRoutes: AppApiRouteContribution<Application> =
               ) === 'hidden')
           )
             throw new MaterialError('MATERIAL_FORBIDDEN');
+          const source =
+            kind === 'requests'
+              ? await c.get('authz').authorize({
+                  resource: { type: 'composite', id: 'materials.sources' },
+                  action: 'read',
+                })
+              : undefined;
           const result = await service.list(
             kind,
             c.req.valid('query'),
             c.get('materialPolicies'),
+            source && source.effect !== 'deny'
+              ? source.conditions?.database
+              : undefined,
           );
           return c.json({
             ...result,
@@ -522,7 +538,7 @@ export const materialRoutes: AppApiRouteContribution<Application> =
       );
       const transitions =
         kind === 'requests'
-          ? ['submit', 'return', 'resolve', 'withdraw']
+          ? ['submit', 'return', 'propose', 'resolve', 'withdraw']
           : materialWorkflowKinds.includes(kind)
             ? ['submit', 'return', 'approve', 'deactivate', 'reactivate']
             : ['deactivate', 'reactivate'];
@@ -551,6 +567,34 @@ export const materialRoutes: AppApiRouteContribution<Application> =
               principal(c),
               `${materialPageKey(kind)}-edit`,
             );
+            if (transition === 'propose') {
+              const skuAccess = await c.get('authz').authorize({
+                resource: { type: 'composite', id: 'materials.skus' },
+                action: 'update',
+              });
+              const skuPolicy = skuAccess.conditions?.database?.materialSkus;
+              if (
+                skuAccess.effect === 'deny' ||
+                !skuPolicy ||
+                skuPolicy.read === false
+              )
+                throw new MaterialError('MATERIAL_FORBIDDEN');
+              const skuId = c.req.valid('json').resolvedSkuId;
+              if (
+                !skuId ||
+                !(await db
+                  .repository('materialSkus')
+                  .withPolicy(skuPolicy)
+                  .exists({ filter: { id: skuId, status: 'active' } }))
+              )
+                throw new MaterialError(
+                  'MATERIAL_INVALID_REFERENCE',
+                  'resolvedSkuId',
+                );
+              assertFieldsWritable(policies, MATERIAL_FIELD_RESOURCE.requests, [
+                'resolvedSkuId',
+              ]);
+            }
             const data = await service.fire(
               kind,
               c.req.valid('param').id,
@@ -559,15 +603,6 @@ export const materialRoutes: AppApiRouteContribution<Application> =
               actor(c),
               c.get('materialPolicies'),
             );
-            if (
-              kind === 'skus' &&
-              ['approve', 'reactivate'].includes(transition)
-            )
-              await service.autoLinkApprovedSku(
-                kind,
-                c.req.valid('param').id,
-                actor(c),
-              );
             return c.json({
               data: redactRecord(
                 data as unknown as Record<string, unknown>,

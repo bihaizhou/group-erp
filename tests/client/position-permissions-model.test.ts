@@ -5,6 +5,7 @@ import {
   isBroadPermissionSet,
   permissionKeyDiff,
   permissionSetModule,
+  positionUnitGroupHeader,
 } from '../../client/pages/organization/position-permissions-model.js';
 
 const set = (key: string, title = key, pageCount = 2) => ({
@@ -67,5 +68,28 @@ describe('position permission catalogue', () => {
   it('flags catalogue-wide sets as broad access from data, not a name list', () => {
     expect(isBroadPermissionSet({ pageCount: 40 })).toBe(true);
     expect(isBroadPermissionSet({ pageCount: 3 })).toBe(false);
+  });
+
+  it('formats position group headers with company short name and unit name', () => {
+    expect(
+      positionUnitGroupHeader(
+        {
+          unitName: '生产车间',
+          companyShortName: '华东厂',
+          companyName: '华东环保科技有限公司',
+        },
+        '未分配单元',
+      ),
+    ).toBe('华东厂 · 生产车间');
+    expect(
+      positionUnitGroupHeader(
+        {
+          unitName: '',
+          companyShortName: '',
+          companyName: '',
+        },
+        '未分配单元',
+      ),
+    ).toBe('未分配单元');
   });
 });

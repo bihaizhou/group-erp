@@ -5,16 +5,44 @@ export interface PermissionSetOption {
   readonly actionCount: number;
 }
 
+export interface CompanyOption {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly shortName: string;
+}
+
 export interface PositionSummary {
   readonly id: string;
   readonly code: string;
   readonly name: string;
+  readonly unitId?: string;
   readonly unitName: string;
+  readonly subjectId?: string;
+  readonly companyCode?: string;
+  readonly companyName?: string;
+  readonly companyShortName?: string;
   readonly permissionSetKeys: readonly string[];
   readonly memberCount: number;
   readonly templateId: string;
   readonly templateName: string;
   readonly templateKeys: readonly string[];
+}
+
+export function positionUnitGroupHeader(
+  position: Pick<
+    PositionSummary,
+    'unitName' | 'companyShortName' | 'companyName'
+  >,
+  ungroupedLabel: string,
+): string {
+  const unit = position.unitName || ungroupedLabel;
+  const company = (
+    position.companyShortName ||
+    position.companyName ||
+    ''
+  ).trim();
+  return company ? `${company} · ${unit}` : unit;
 }
 
 export interface TemplateSummary {

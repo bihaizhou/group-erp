@@ -15,6 +15,13 @@ registerCharts([LabelLayout]);
 const k = 'dashboard.sales.pricing.';
 type Colors = ReturnType<typeof usePriceColors>;
 function style(i: number, colors: Colors) {
+  if (i === -2) {
+    return {
+      color: colors.muted,
+      symbol: 'none',
+      dash: [4, 4] as number[],
+    };
+  }
   const slot = i % 6;
   return {
     color: i < 0 ? colors.muted : colors.colors[slot],
@@ -60,6 +67,8 @@ export function SalesPriceTrend({
   rows,
   months,
   quotes,
+  average,
+  averageLabel,
   benchmark,
   mode,
   month,
@@ -72,6 +81,8 @@ export function SalesPriceTrend({
   rows: PriceRow[];
   months: string[];
   quotes: Point[];
+  average?: Point[];
+  averageLabel?: string;
   benchmark: string;
   mode: Scale;
   month: number;
@@ -101,6 +112,14 @@ export function SalesPriceTrend({
       values: quotes,
       style: -1,
     });
+  if (average && average.some((v) => v != null))
+    data.push({
+      id: '__avg__',
+      label: averageLabel || t(k + 'avgRef'),
+      full: averageLabel || t(k + 'avgRef'),
+      values: average,
+      style: -2,
+    });
   const split = mode === 'split' && market && rows.length > 0;
   const index = mode === 'index' ? indexed(data.map((d) => d.values)) : null;
   const separate = split ? [0, 1] : [0];
@@ -127,8 +146,9 @@ export function SalesPriceTrend({
   };
   const series: LineSeriesOption[] = data.map((d, j) => {
     const { color, symbol, dash } = style(d.style, colors);
-    const axis = split && d.style >= 0 ? 1 : 0;
-    const dim = !!focus && !!d.id && focus !== d.id;
+    const axis = split && d.style !== -1 ? 1 : 0;
+    const isRef = d.style < 0;
+    const dim = !!focus && !isRef && focus !== d.id;
     const points = index?.values[j] ?? d.values;
     return {
       type: 'line',
@@ -137,14 +157,15 @@ export function SalesPriceTrend({
       data: points,
       xAxisIndex: axis,
       yAxisIndex: axis,
+      z: isRef ? 1 : 3,
       symbol,
-      showSymbol: true,
-      showAllSymbol: true,
+      showSymbol: d.style !== -2,
+      showAllSymbol: d.style !== -2,
       symbolSize: (_v, info) => (info.dataIndex === month ? 7 : 4.5),
       itemStyle: { color, opacity: dim ? 0.3 : 1 },
       lineStyle: {
         color,
-        width: d.style < 0 ? 1 : 1.25,
+        width: d.style === -1 ? 1 : d.style === -2 ? 1.5 : 1.25,
         type: dash ?? 'solid',
         opacity: dim ? 0.3 : 1,
       },
@@ -152,7 +173,7 @@ export function SalesPriceTrend({
       endLabel: {
         show: !!labels[j],
         formatter: () => labels[j],
-        color: dim || !d.id ? theme.mutedColor : theme.textColor,
+        color: dim || isRef ? theme.mutedColor : theme.textColor,
         fontFamily: 'sans-serif',
         fontSize: 11,
         distance: 9,

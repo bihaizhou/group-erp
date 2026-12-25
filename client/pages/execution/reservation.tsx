@@ -81,10 +81,19 @@ export default function InventoryReservation() {
       reservation.data?.data.subjectId ??
       order.data?.data.subjectId ??
       companyId,
+    choices = useExecutionQuery<Page<Choice>>(
+      `${base}/warehouses`,
+      { subjectId: subject, page: 1, pageSize: 2 },
+      !!subject && !id && !release && can.can && !warehouseId,
+    ),
+    sole =
+      choices.data?.meta.total === 1 && !choices.isPlaceholderData
+        ? choices.data.data[0]?.id
+        : undefined,
     warehouse =
       reservation.data?.data.warehouseId ??
       order.data?.data.warehouseId ??
-      warehouseId,
+      (warehouseId || sole || ''),
     sourceId = id ?? selected?.id ?? '';
   const source = useExecutionQuery<Page<Source>>(
       `${base}/sourceOptions`,
@@ -99,7 +108,13 @@ export default function InventoryReservation() {
       !release && !!subject && !!warehouse && !!sourceId && can.can,
     ),
     current = source.data?.data[0],
-    line = current?.lines.find((value) => value.id === lineId),
+    activeLines =
+      current?.lines.filter(
+        (v) => v.remainingQuantity && Number(v.remainingQuantity) > 0,
+      ) ?? [],
+    selectedLineId =
+      lineId || (activeLines.length === 1 ? activeLines[0].id : ''),
+    line = current?.lines.find((value) => value.id === selectedLineId),
     available = release
       ? reservation.data?.data.remainingQuantity
       : line?.remainingQuantity,
@@ -164,7 +179,7 @@ export default function InventoryReservation() {
             reservationId: reservationIdentity,
             sourceKind: sourceKind === 'issue' ? 'issue' : 'sales',
             sourceId,
-            sourceLineId: lineId,
+            sourceLineId: selectedLineId,
             warehouseId: warehouse,
             quantity,
             version: current!.revision,
@@ -382,7 +397,7 @@ export default function InventoryReservation() {
                       label={t(ui('warehouse'))}
                       queryPath={`${base}/warehouses`}
                       query={{ subjectId: subject }}
-                      value={warehouseId}
+                      value={warehouse}
                       selected={warehouseRef.data?.data}
                       disabled={busy || !subject}
                       onChange={(value) => {
@@ -437,23 +452,15 @@ export default function InventoryReservation() {
                     <FieldLabel>{t(ui('material'))} *</FieldLabel>
                     <StaticSelect
                       label={t(ui('material'))}
-                      value={lineId}
-                      items={(current?.lines ?? []).map((value) => ({
+                      value={selectedLineId}
+                      items={activeLines.map((value) => ({
                         value: value.id,
                         label: `${value.materialSnapshot.code} · ${value.materialSnapshot.name}`,
                       }))}
                       disabled={busy || !current}
                       onChange={(value) => {
                         setLineId(value);
-                        const picked = (current?.lines ?? []).find(
-                          (item) => item.id === value,
-                        );
-                        setEnteredQuantity(
-                          picked?.remainingQuantity &&
-                            picked.remainingQuantity !== '0'
-                            ? picked.remainingQuantity
-                            : '',
-                        );
+                        setEnteredQuantity('');
                       }}
                     />
                   </Field>

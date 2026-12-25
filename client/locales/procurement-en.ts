@@ -48,8 +48,9 @@ export const procurement = {
   searchCompany: 'Search companies',
   search: 'Code, name or registration identifier',
   create: 'New supplier',
+  optionalBilling: 'Registration, tax, banking and address (optional)',
   createHint:
-    'The new supplier initially applies to this company. Expand its applicability separately.',
+    'Name and code are required. New suppliers are available only to this company by default.',
   directory: 'Shared data and applicability',
   directoryHint:
     'Maintain shared data and applicability, including suppliers outside the selected company.',
@@ -160,6 +161,7 @@ export const procurement = {
   yes: 'Yes',
   no: 'No',
   noHistory: 'No recorded changes',
+  roleAdded: 'Added the supplier role to the existing record.',
   actor: 'Actor',
   before: 'Before',
   after: 'After',

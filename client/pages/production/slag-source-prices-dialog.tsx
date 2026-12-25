@@ -31,11 +31,14 @@ export type SlagSourcePriceRow = {
   sourceName: string;
   settlementMode: 'disposal_fee' | 'purchase_cost';
   unitPrice: string | null;
+  taxRate?: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
   status: string;
   notes: string | null;
 };
+
+const VAT_PRESETS = ['0', '3', '6', '9', '13'] as const;
 
 type Props = {
   open: boolean;
@@ -61,6 +64,8 @@ export function SlagSourcePricesDialog({
     'disposal_fee' | 'purchase_cost'
   >('disposal_fee');
   const [unitPrice, setUnitPrice] = useState('');
+  const [taxRate, setTaxRate] = useState('6');
+  const [taxRateTouched, setTaxRateTouched] = useState(false);
   const [effectiveFrom, setEffectiveFrom] = useState(() => businessDate());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [notes, setNotes] = useState('');
@@ -84,6 +89,8 @@ export function SlagSourcePricesDialog({
     setSourceName('');
     setSettlementMode('disposal_fee');
     setUnitPrice('');
+    setTaxRate('6');
+    setTaxRateTouched(false);
     setEffectiveFrom(businessDate());
     setEffectiveTo('');
     setNotes('');
@@ -100,6 +107,7 @@ export function SlagSourcePricesDialog({
           sourceName: sourceName.trim(),
           settlementMode,
           unitPrice: Number(unitPrice),
+          taxRate: Number(taxRate) || 0,
           effectiveFrom,
           effectiveTo: effectiveTo || null,
           notes: notes.trim() || null,
@@ -155,6 +163,7 @@ export function SlagSourcePricesDialog({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const numericPrice = Number(unitPrice);
+    const numericTaxRate = taxRate.trim() === '' ? 0 : Number(taxRate);
     if (
       !subjectId ||
       !sourceName.trim() ||
@@ -165,6 +174,17 @@ export function SlagSourcePricesDialog({
       toaster.show({
         type: 'warning',
         title: t('production.weighbillUi.contractPriceValidation'),
+      });
+      return;
+    }
+    if (
+      !Number.isFinite(numericTaxRate) ||
+      numericTaxRate < 0 ||
+      numericTaxRate > 50
+    ) {
+      toaster.show({
+        type: 'warning',
+        title: t('finance.center.contractTaxRateInvalid'),
       });
       return;
     }
@@ -208,11 +228,14 @@ export function SlagSourcePricesDialog({
               <select
                 className={nativeSelectClass}
                 value={settlementMode}
-                onChange={(e) =>
-                  setSettlementMode(
-                    e.target.value as 'disposal_fee' | 'purchase_cost',
-                  )
-                }
+                onChange={(e) => {
+                  const nextMode = e.target.value as
+                    'disposal_fee' | 'purchase_cost';
+                  setSettlementMode(nextMode);
+                  if (!editingId && !taxRateTouched) {
+                    setTaxRate(nextMode === 'disposal_fee' ? '6' : '0');
+                  }
+                }}
               >
                 <option value='disposal_fee'>
                   {t('production.weighbillUi.modeDisposal')}
@@ -236,6 +259,44 @@ export function SlagSourcePricesDialog({
                 required
               />
             </label>
+            <div className='grid gap-1 text-xs'>
+              <label className='grid gap-1'>
+                <span className='text-muted-foreground'>
+                  {t('finance.center.contractTaxRate')}
+                </span>
+                <Input
+                  type='number'
+                  step='0.01'
+                  min='0'
+                  max='50'
+                  value={taxRate}
+                  onChange={(e) => {
+                    setTaxRate(e.target.value);
+                    setTaxRateTouched(true);
+                  }}
+                  placeholder='6'
+                />
+              </label>
+              <div className='flex flex-wrap gap-1'>
+                {VAT_PRESETS.map((rate) => (
+                  <Button
+                    key={rate}
+                    type='button'
+                    size='sm'
+                    variant={
+                      String(Number(taxRate)) === rate ? 'secondary' : 'outline'
+                    }
+                    className='h-6 px-1.5 text-[11px] tabular-nums'
+                    onClick={() => {
+                      setTaxRate(rate);
+                      setTaxRateTouched(true);
+                    }}
+                  >
+                    {rate}%
+                  </Button>
+                ))}
+              </div>
+            </div>
             <label className='grid gap-1 text-xs'>
               <span className='text-muted-foreground'>
                 {t('production.weighbillUi.contractEffectiveFrom')} *
@@ -269,7 +330,7 @@ export function SlagSourcePricesDialog({
                 )}
               />
             </label>
-            <div className='flex items-end justify-end gap-2'>
+            <div className='flex items-end justify-end gap-2 sm:col-span-3'>
               {editingId ? (
                 <Button
                   type='button'
@@ -306,6 +367,9 @@ export function SlagSourcePricesDialog({
                   <TableHead className='text-right'>
                     {t('production.weighbillUi.colUnitPrice')}
                   </TableHead>
+                  <TableHead className='text-right'>
+                    {t('finance.center.colTaxRate')}
+                  </TableHead>
                   <TableHead>
                     {t('production.weighbillUi.contractPeriodCol')}
                   </TableHead>
@@ -320,7 +384,7 @@ export function SlagSourcePricesDialog({
                 {rows.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canManage ? 5 : 4}
+                      colSpan={canManage ? 6 : 5}
                       className='py-8 text-center text-sm text-muted-foreground'
                     >
                       {t('production.weighbillUi.contractPricesEmpty')}
@@ -357,8 +421,12 @@ export function SlagSourcePricesDialog({
                       >
                         {row.unitPrice !== null ? `¥${row.unitPrice}` : '—'}
                       </TableCell>
+                      <TableCell className='text-right font-mono text-xs tabular-nums'>
+                        {row.taxRate != null ? `${Number(row.taxRate)}%` : '—'}
+                      </TableCell>
                       <TableCell className='whitespace-nowrap text-xs text-muted-foreground'>
-                        {row.effectiveFrom} ~ {row.effectiveTo ?? '长期'}
+                        {row.effectiveFrom} ~{' '}
+                        {row.effectiveTo ?? t('finance.center.contractOngoing')}
                       </TableCell>
                       {canManage ? (
                         <TableCell className='text-right'>
@@ -372,6 +440,12 @@ export function SlagSourcePricesDialog({
                                 setSourceName(row.sourceName);
                                 setSettlementMode(row.settlementMode);
                                 setUnitPrice(row.unitPrice ?? '0');
+                                setTaxRate(
+                                  row.taxRate != null
+                                    ? String(Number(row.taxRate))
+                                    : '0',
+                                );
+                                setTaxRateTouched(true);
                                 setEffectiveFrom(row.effectiveFrom);
                                 setEffectiveTo(row.effectiveTo ?? '');
                                 setNotes(row.notes ?? '');

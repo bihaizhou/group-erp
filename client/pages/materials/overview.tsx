@@ -1,3 +1,6 @@
+import { RecordLink } from '#components/record-link';
+import { requestQueue, statusKey, pathFor, type Row } from './model.js';
+import { useMaterialCan } from './hooks.js';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import {
@@ -32,13 +35,7 @@ type MaterialRow = {
   updatedAt: string;
 };
 
-type RequestRow = {
-  id: string;
-  code: string;
-  name: string;
-  status: string;
-  createdAt: string;
-};
+type RequestRow = Row & { createdAt: string };
 
 export default function MaterialsOverviewPage() {
   const { t, i18n } = useTranslation();
@@ -72,6 +69,34 @@ export default function MaterialsOverviewPage() {
     action: 'read',
   });
 
+  const requestUpdate = useMaterialCan('requests'),
+    requestReview = useMaterialCan('requests', 'review'),
+    skuReview = useMaterialCan('skus', 'review'),
+    ruleReview = useMaterialCan('unitRules', 'review'),
+    referenceReview = useMaterialCan('references', 'review');
+  const queue = requestQueue(
+    skusWrite.can && requestUpdate.can,
+    requestReview.can,
+  );
+  const matchQuery: Record<string, string> = queue
+    ? { queue }
+    : { status: 'pending' };
+  const requestPath = (id: string) =>
+    pathFor('requests') +
+    '/' +
+    id +
+    '?from=overview&status=' +
+    (queue || 'pending');
+  const skuPath = (id: string) => pathFor('skus') + '/' + id + '?from=overview';
+  const matchPath = pathFor('requests') + '?status=' + (queue || 'pending');
+  const matchTitle = queue
+    ? t('materials.flow.' + queue)
+    : t('dashboard.materials.metrics.pendingRequests');
+  const ready =
+    requests.can &&
+    !requestReview.isPending &&
+    !requestUpdate.isPending &&
+    !skusWrite.isPending;
   // Match the list's catalog fallback. The public catalog already filters out inactive SKUs.
   const catalogOnly = !skusRead.isPending && !skusRead.can && catalogRead.can;
   const materialPath = catalogOnly ? 'materials/catalog' : 'materials/skus';
@@ -101,8 +126,8 @@ export default function MaterialsOverviewPage() {
     'materials',
     'pendingRequests',
     'materials/requests',
-    { status: 'pending' },
-    requests.can,
+    matchQuery,
+    ready,
   );
   const recentSkus = useDashboardList<MaterialRow>(
     'materials',
@@ -115,8 +140,8 @@ export default function MaterialsOverviewPage() {
     'materials',
     'recentRequests',
     'materials/requests',
-    {},
-    requests.can,
+    matchQuery,
+    ready,
   );
 
   return (
@@ -131,6 +156,15 @@ export default function MaterialsOverviewPage() {
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       <DashboardMetricGrid>
+        {requests.can ? (
+          <DashboardMetric
+            label={matchTitle}
+            value={pendingRequests.data}
+            isLoading={pendingRequests.isPending}
+            icon={ClipboardList}
+            to={matchPath}
+          />
+        ) : null}
         {canListMaterials ? (
           <DashboardMetric
             label={t('dashboard.materials.metrics.activeSkus')}
@@ -162,86 +196,7 @@ export default function MaterialsOverviewPage() {
             to='/functions/warehouse/materials/templates'
           />
         ) : null}
-        {requests.can ? (
-          <DashboardMetric
-            label={t('dashboard.materials.metrics.pendingRequests')}
-            value={pendingRequests.data}
-            isLoading={pendingRequests.isPending}
-            icon={ClipboardList}
-            to='/functions/warehouse/materials/requests?status=pending'
-          />
-        ) : null}
       </DashboardMetricGrid>
-      <div className='grid gap-4 2xl:grid-cols-2'>
-        {canListMaterials ? (
-          <DashboardTableCard
-            title={t('dashboard.materials.recentSkus')}
-            description={t('dashboard.materials.recentSkusDescription')}
-            columns={[
-              t('dashboard.common.materialCode'),
-              t('dashboard.common.name'),
-              t('dashboard.common.status'),
-              t('dashboard.common.date'),
-            ]}
-            isLoading={recentSkus.isPending}
-            isError={recentSkus.isError}
-            onRetry={() => void recentSkus.refetch()}
-            isEmpty={recentSkus.data?.length === 0}
-            footer={
-              <DashboardViewAll to='/functions/warehouse/materials'>
-                {t('dashboard.viewAll')}
-              </DashboardViewAll>
-            }
-          >
-            {recentSkus.data?.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
-                <TableCell>{row.name}</TableCell>
-                <TableCell>
-                  <DashboardStatus status={row.status} />
-                </TableCell>
-                <TableCell className='text-muted-foreground'>
-                  {formatDashboardDate(row.updatedAt, i18n.language)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </DashboardTableCard>
-        ) : null}
-        {requests.can ? (
-          <DashboardTableCard
-            title={t('dashboard.materials.requests')}
-            description={t('dashboard.materials.requestsDescription')}
-            columns={[
-              t('dashboard.common.code'),
-              t('dashboard.common.name'),
-              t('dashboard.common.status'),
-              t('dashboard.common.date'),
-            ]}
-            isLoading={recentRequests.isPending}
-            isError={recentRequests.isError}
-            onRetry={() => void recentRequests.refetch()}
-            isEmpty={recentRequests.data?.length === 0}
-            footer={
-              <DashboardViewAll to='/functions/warehouse/materials/requests'>
-                {t('dashboard.viewAll')}
-              </DashboardViewAll>
-            }
-          >
-            {recentRequests.data?.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className='font-medium'>{row.code}</TableCell>
-                <TableCell>{row.name}</TableCell>
-                <TableCell>
-                  <DashboardStatus status={row.status} />
-                </TableCell>
-                <TableCell className='text-muted-foreground'>
-                  {formatDashboardDate(row.createdAt, i18n.language)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </DashboardTableCard>
-        ) : null}
-      </div>
       <DashboardTodoCard
         title={t('dashboard.materials.todos')}
         description={t(
@@ -268,6 +223,30 @@ export default function MaterialsOverviewPage() {
                 },
               ]
             : []),
+          ...(skusWrite.can
+            ? [
+                {
+                  label: t('materials.flow.drafts'),
+                  to: pathFor('skus') + '?status=draft',
+                  icon: PackageOpen,
+                },
+              ]
+            : []),
+          ...(
+            [
+              ['skus', skuReview.can],
+              ['unitRules', ruleReview.can],
+              ['references', referenceReview.can],
+            ] as const
+          )
+            .filter(([, can]) => can)
+            .map(([kind]) => ({
+              label: t('materials.flow.check', {
+                kind: t('materials.kinds.' + kind),
+              }),
+              to: pathFor(kind) + '?status=pending',
+              icon: ClipboardList,
+            })),
           ...(namesRead.can
             ? [
                 {
@@ -289,8 +268,8 @@ export default function MaterialsOverviewPage() {
           ...(requests.can
             ? [
                 {
-                  label: t('dashboard.materials.todo.requests'),
-                  to: '/functions/warehouse/materials/requests',
+                  label: matchTitle,
+                  to: matchPath,
                   icon: ClipboardList,
                   count: pendingRequests.data,
                 },
@@ -298,6 +277,91 @@ export default function MaterialsOverviewPage() {
             : []),
         ]}
       />
+      <div className='grid gap-4 2xl:grid-cols-2'>
+        {requests.can ? (
+          <DashboardTableCard
+            title={matchTitle}
+            description={t('dashboard.materials.requestsDescription')}
+            columns={[
+              t('dashboard.common.code'),
+              t('dashboard.common.name'),
+              t('dashboard.common.status'),
+              t('dashboard.common.date'),
+            ]}
+            isLoading={recentRequests.isPending}
+            isError={recentRequests.isError}
+            onRetry={() => void recentRequests.refetch()}
+            isEmpty={recentRequests.data?.length === 0}
+            footer={
+              <DashboardViewAll to={matchPath}>
+                {t('dashboard.viewAll')}
+              </DashboardViewAll>
+            }
+          >
+            {recentRequests.data?.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell>
+                  <RecordLink to={requestPath(row.id)}>{row.code}</RecordLink>
+                </TableCell>
+                <TableCell>
+                  <RecordLink to={requestPath(row.id)}>{row.name}</RecordLink>
+                  {row.source && (
+                    <span className='block text-xs text-muted-foreground'>
+                      {t('materials.flow.origin', {
+                        code: row.source.documentCode,
+                        line: row.source.lineNo,
+                        attempt: row.source.attempt,
+                      })}
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell>{t(statusKey(row))}</TableCell>
+                <TableCell className='text-muted-foreground'>
+                  {formatDashboardDate(row.createdAt, i18n.language)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </DashboardTableCard>
+        ) : null}
+        {canListMaterials ? (
+          <DashboardTableCard
+            title={t('dashboard.materials.recentSkus')}
+            description={t('dashboard.materials.recentSkusDescription')}
+            columns={[
+              t('dashboard.common.materialCode'),
+              t('dashboard.common.name'),
+              t('dashboard.common.status'),
+              t('dashboard.common.date'),
+            ]}
+            isLoading={recentSkus.isPending}
+            isError={recentSkus.isError}
+            onRetry={() => void recentSkus.refetch()}
+            isEmpty={recentSkus.data?.length === 0}
+            footer={
+              <DashboardViewAll to='/functions/warehouse/materials'>
+                {t('dashboard.viewAll')}
+              </DashboardViewAll>
+            }
+          >
+            {recentSkus.data?.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell>
+                  <RecordLink to={skuPath(row.id)}>{row.code}</RecordLink>
+                </TableCell>
+                <TableCell>
+                  <RecordLink to={skuPath(row.id)}>{row.name}</RecordLink>
+                </TableCell>
+                <TableCell>
+                  <DashboardStatus status={row.status} />
+                </TableCell>
+                <TableCell className='text-muted-foreground'>
+                  {formatDashboardDate(row.updatedAt, i18n.language)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </DashboardTableCard>
+        ) : null}
+      </div>
     </PageContainer>
   );
 }

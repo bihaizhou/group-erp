@@ -456,11 +456,12 @@ export default function ProductionEquipmentPage() {
             </CardHeader>
             <div className='space-y-4 px-6 pb-6'>
               <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
-                {canViewAssets && assetOptions.length > 0 ? (
+                {canViewAssets ? (
                   <label className='space-y-1 text-sm sm:col-span-2 lg:col-span-4'>
                     <span>{t('production.assetLinkAutoFill')}</span>
                     <select
                       className={nativeSelectClass}
+                      disabled={!access.canManage || assetOptions.length === 0}
                       value={assetId}
                       onChange={(event) => {
                         const nextId = event.target.value;
@@ -475,7 +476,13 @@ export default function ProductionEquipmentPage() {
                         }
                       }}
                     >
-                      <option value=''>{t('production.noAssetLink')}</option>
+                      <option value=''>
+                        {assetOptions.length === 0
+                          ? assets.isPending
+                            ? t('production.loading')
+                            : t('production.noAvailableAssets')
+                          : t('production.noAssetLink')}
+                      </option>
                       {assetOptions.map((asset) => (
                         <option key={asset.id} value={asset.id}>
                           {asset.code} · {asset.name}
@@ -964,11 +971,12 @@ export default function ProductionEquipmentPage() {
                 </option>
               </select>
             </label>
-            {canViewAssets && assetOptions.length > 0 ? (
+            {canViewAssets ? (
               <label className='grid gap-1 text-sm sm:col-span-2'>
                 <span>{t('production.assetLinkOptional')}</span>
                 <select
                   className={nativeSelectClass}
+                  disabled={assetOptions.length === 0 && !editForm.assetId}
                   value={editForm.assetId}
                   onChange={(event) =>
                     setEditForm((cur) => ({
@@ -977,7 +985,13 @@ export default function ProductionEquipmentPage() {
                     }))
                   }
                 >
-                  <option value=''>{t('production.noAssetLink')}</option>
+                  <option value=''>
+                    {assetOptions.length === 0
+                      ? assets.isPending
+                        ? t('production.loading')
+                        : t('production.noAvailableAssets')
+                      : t('production.noAssetLink')}
+                  </option>
                   {assetOptions.map((asset) => (
                     <option key={asset.id} value={asset.id}>
                       {asset.code} · {asset.name}

@@ -75,7 +75,7 @@ const approvalSelectionSchema = z.strictObject({
   type: z.enum(approvalSelectionTypes),
   referenceId: z.string().trim().min(1).max(200),
 });
-const approvalStageSchema = z.strictObject({
+export const approvalStageSchema = z.strictObject({
   key: z.string().trim().min(1).max(64),
   title: z.string().trim().min(1).max(100),
   mode: z.enum(['any', 'all']),

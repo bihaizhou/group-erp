@@ -49,7 +49,11 @@ async function renderDashboard(grants: Record<string, string[]>) {
             {
               id: 'material-1',
               code: 'M-01',
-              name: 'Conveyor belt',
+              name:
+                path === 'materials/requests'
+                  ? 'Requested item'
+                  : 'Conveyor belt',
+              createdAt: '2026-12-16T01:00:00.000Z',
               status: 'active',
               updatedAt: '2026-12-16T01:00:00.000Z',
             },
@@ -108,3 +112,36 @@ it('does not use the public catalog as a fallback without permission', async () 
   expect(reads).toEqual(['GET materials/names']);
   expect(screen.queryByText(en.materials.catalog)).toBeNull();
 });
+
+it.each([
+  { queue: 'match', review: false, maintain: true },
+  { queue: 'review', review: true, maintain: false },
+  { queue: 'work', review: true, maintain: true },
+] as const)(
+  'opens the same $queue queue from the count and request row',
+  async ({ queue, review, maintain }) => {
+    await renderDashboard({
+      requests: [
+        'read',
+        ...(maintain ? ['update'] : []),
+        ...(review ? ['review'] : []),
+      ],
+      skus: ['read', ...(maintain ? ['update'] : [])],
+    });
+    const row = await screen.findByRole('link', { name: 'Requested item' });
+    const base = '/functions/warehouse/materials/requests';
+    const href = base + '/material-1?from=overview&status=' + queue;
+    expect(row).toHaveAttribute('href', href);
+    expect(
+      screen
+        .getAllByRole('link', { name: 'M-01' })
+        .some((link) => link.getAttribute('href') === href),
+    ).toBe(true);
+    const links = screen
+      .getAllByRole('link')
+      .filter((link) => link.textContent?.includes(en.materials.flow[queue]));
+    expect(links.length).toBeGreaterThanOrEqual(2);
+    for (const link of links)
+      expect(link).toHaveAttribute('href', base + '?status=' + queue);
+  },
+);

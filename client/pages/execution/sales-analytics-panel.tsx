@@ -1,4 +1,5 @@
 import { useSalesFutures } from './use-sales-futures.js';
+import { useMarket } from './use-market.js';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useSalesAnalytics } from './use-sales-analytics.js';
@@ -6,6 +7,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import type { EChartsOption } from 'echarts';
 import {
   Building2,
+  ChevronDown,
   EyeOff,
   Layers,
   TrendingDown,
@@ -32,7 +34,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
 import { StatusBadge } from '#components/status-badge';
 import { nativeSelectClass } from '#components/native-controls';
 import { EChartBox } from '#components/echart-box';
-import { resolveChartTokens, useChartThemeVersion } from '#lib/chart-tokens';
+import { useChartThemeVersion } from '#lib/chart-tokens';
+import { resolveQuietChartTones } from '../operations/chart-tones.js';
 
 function DeltaBadge({
   pct,
@@ -84,6 +87,7 @@ export function SalesAnalyticsPanel({
     'ordered',
   );
   const [groupMode, setGroupMode] = useState(false);
+  const [showSingleProject, setShowSingleProject] = useState(false);
   const [skuId, setSkuId] = useState(() => urlParams.get('skuId') ?? '');
   const [customerId, setCustomerId] = useState(
     () => urlParams.get('customerId') ?? '',
@@ -103,6 +107,22 @@ export function SalesAnalyticsPanel({
   const companyPrices =
     enabled && !!subjectId && data?.scope === 'company' && !priceMasked;
   const futures = useSalesFutures(subjectId, skuId, companyPrices);
+  const lotId = urlParams.get('lotId');
+  const market = useMarket(subjectId, !!lotId && companyPrices);
+  const lot =
+    companyPrices && !groupMode && !market.isError && market.data?.visible
+      ? market.data.lots.find(
+          (l) => l.id === lotId && l.skuId === skuId && !l.issue,
+        )
+      : undefined;
+  const referencePrice = lot?.snapshot?.price;
+  const referenceLabel = t(
+    lot?.snapshot?.status === '2'
+      ? 'execution.market.sold'
+      : lot?.snapshot?.status === '3'
+        ? 'execution.market.lastOffer'
+        : 'execution.market.offer',
+  );
   const symbol = companyPrices ? futures.symbol : null;
   const linkedSymbols = useMemo(
     () =>
@@ -145,6 +165,9 @@ export function SalesAnalyticsPanel({
     () => data?.companyComparison ?? [],
     [data?.companyComparison],
   );
+  const showComparison =
+    companyComparison.length > 1 ||
+    (companyComparison.length === 1 && showSingleProject);
   const skuBreakdown = useMemo(
     () => data?.skuBreakdown ?? [],
     [data?.skuBreakdown],
@@ -155,10 +178,22 @@ export function SalesAnalyticsPanel({
     [monthlyTrend],
   );
 
+  // Mixed products have comparable amounts but no common selling price.
+  const hasPrices =
+    !priceMasked &&
+    monthlyTrend.some(
+      (row) => row.avgUnitPrice != null || row.groupAvgUnitPrice != null,
+    );
+  const companyPricesAvailable =
+    !priceMasked && companyComparison.some((row) => row.avgUnitPrice != null);
+  const hasPricesAxis =
+    hasPrices ||
+    !!benchmark ||
+    (!!referencePrice && data?.summary.unitName === lot?.unit);
   const longitudinalOption: EChartsOption = useMemo(() => {
     void themeVersion;
-    const tokens = resolveChartTokens();
-    const yAxes: EChartsOption['yAxis'] = priceMasked
+    const tokens = resolveQuietChartTones();
+    const yAxes: EChartsOption['yAxis'] = !hasPricesAxis
       ? {
           type: 'value',
           name:
@@ -197,8 +232,8 @@ export function SalesAnalyticsPanel({
         offset: 68,
         scale: true,
         name: t('enterprise.salesAnalytics.perTon'),
-        nameTextStyle: { color: tokens.palette[4], fontSize: 11 },
-        axisLabel: { color: tokens.palette[4], fontSize: 11 },
+        nameTextStyle: { color: tokens.refLine, fontSize: 11 },
+        axisLabel: { color: tokens.refLine, fontSize: 11 },
         splitLine: { show: false },
       });
     }
@@ -209,35 +244,36 @@ export function SalesAnalyticsPanel({
         barMaxWidth: 22,
         data: monthlyTrend.map((m) => m.quantity),
       },
-      ...(!priceMasked
+      ...(hasPrices
         ? [
             {
               name: t('enterprise.salesAnalytics.seriesAvgPrice'),
               type: 'line' as const,
               yAxisIndex: 1,
               smooth: true,
-              connectNulls: true,
+              connectNulls: false,
               data: monthlyTrend.map((m) => m.avgUnitPrice),
-              markLine: {
-                silent: true,
-                symbol: 'none',
-                lineStyle: { type: 'dashed' as const, opacity: 0.55 },
-                label: {
-                  formatter: `${t('enterprise.charts.avgLine')} ¥{c}`,
-                  fontSize: 10,
-                  color: tokens.mutedColor,
-                },
-                data: [{ type: 'average' as const }],
-              },
             },
             {
               name: t('enterprise.salesAnalytics.seriesGroupAvgPrice'),
               type: 'line' as const,
               yAxisIndex: 1,
               smooth: true,
-              connectNulls: true,
+              connectNulls: false,
               lineStyle: { type: 'dashed' as const, width: 2 },
               data: monthlyTrend.map((m) => m.groupAvgUnitPrice),
+            },
+          ]
+        : []),
+      ...(referencePrice && data?.summary.unitName === lot?.unit
+        ? [
+            {
+              type: 'line' as const,
+              name: referenceLabel + ' #' + lot?.goodsId,
+              yAxisIndex: 1,
+              showSymbol: false,
+              lineStyle: { type: 'dotted' as const, width: 3 },
+              data: monthlyTrend.map(() => Number(referencePrice)),
             },
           ]
         : []),
@@ -257,22 +293,18 @@ export function SalesAnalyticsPanel({
     ];
 
     return {
-      color: [
-        tokens.palette[1],
-        tokens.palette[0],
-        tokens.palette[2],
-        tokens.palette[4],
-      ],
+      color: [tokens.blue, tokens.ink, tokens.slate, tokens.refLine],
       tooltip: { trigger: 'axis' },
       legend: {
+        show: hasPricesAxis,
         bottom: 0,
         textStyle: { color: tokens.mutedColor, fontSize: 11 },
       },
       grid: {
-        top: 28,
+        top: hasPricesAxis ? 50 : 28,
         left: 12,
         right: benchmark ? 82 : 16,
-        bottom: benchmark ? 62 : 38,
+        bottom: benchmark ? 62 : hasPricesAxis ? 38 : 12,
         containLabel: true,
       },
       xAxis: {
@@ -286,21 +318,26 @@ export function SalesAnalyticsPanel({
     };
   }, [
     benchmark,
+    referencePrice,
+    referenceLabel,
+    lot?.unit,
+    lot?.goodsId,
     futureLabel,
     data?.summary.unitName,
     monthlyTrend,
-    priceMasked,
+    hasPrices,
+    hasPricesAxis,
     t,
     themeVersion,
   ]);
 
   const horizontalOption: EChartsOption = useMemo(() => {
     void themeVersion;
-    const tokens = resolveChartTokens();
+    const tokens = resolveQuietChartTones();
     const names = companyComparison.map((c) => c.companyName);
     const groupAvg = data?.summary.groupAvgUnitPrice ?? null;
 
-    const yAxes: EChartsOption['yAxis'] = priceMasked
+    const yAxes: EChartsOption['yAxis'] = !companyPricesAvailable
       ? {
           type: 'value',
           name:
@@ -340,18 +377,19 @@ export function SalesAnalyticsPanel({
         data: companyComparison.map((c) => ({
           value: c.quantity,
           itemStyle: {
-            color: c.isCurrentCompany ? tokens.palette[0] : tokens.palette[1],
+            color: c.isCurrentCompany ? tokens.blue : tokens.slate,
           },
         })),
       },
-      ...(!priceMasked
+      ...(companyPricesAvailable
         ? [
             {
               name: t('enterprise.salesAnalytics.seriesCompanyAvgPrice'),
               type: 'line' as const,
+              lineStyle: { opacity: 0 },
+              showAllSymbol: true,
               yAxisIndex: 1,
-              smooth: true,
-              connectNulls: true,
+              symbolSize: 9,
               data: companyComparison.map((c) => c.avgUnitPrice),
               ...(groupAvg !== null
                 ? {
@@ -360,6 +398,7 @@ export function SalesAnalyticsPanel({
                       symbol: 'none',
                       lineStyle: { type: 'dashed' as const, opacity: 0.7 },
                       label: {
+                        position: 'insideStartTop' as const,
                         formatter: `${t('enterprise.salesAnalytics.groupAvgLabel')} ¥${groupAvg}`,
                         fontSize: 10,
                         color: tokens.mutedColor,
@@ -374,13 +413,20 @@ export function SalesAnalyticsPanel({
     ];
 
     return {
-      color: [tokens.palette[1], tokens.palette[3]],
+      color: [tokens.blue, tokens.ink],
       tooltip: { trigger: 'axis' },
       legend: {
+        show: companyPricesAvailable,
         bottom: 0,
         textStyle: { color: tokens.mutedColor, fontSize: 11 },
       },
-      grid: { top: 28, left: 12, right: 16, bottom: 42, containLabel: true },
+      grid: {
+        top: companyPricesAvailable ? 50 : 28,
+        left: 12,
+        right: 16,
+        bottom: companyPricesAvailable ? 42 : 12,
+        containLabel: true,
+      },
       xAxis: {
         type: 'category',
         data: names,
@@ -399,7 +445,7 @@ export function SalesAnalyticsPanel({
     companyComparison,
     data?.summary.groupAvgUnitPrice,
     data?.summary.unitName,
-    priceMasked,
+    companyPricesAvailable,
     t,
     themeVersion,
   ]);
@@ -486,9 +532,43 @@ export function SalesAnalyticsPanel({
   );
 
   if (!enabled || !subjectId) return null;
+  if (query.isError || !data)
+    return (
+      <div
+        id='sales-price-volume-analytics'
+        role={query.isError ? 'alert' : 'status'}
+        className='flex items-center gap-2 text-sm text-muted-foreground'
+      >
+        {t(
+          query.isError
+            ? 'dashboard.sales.projects.failed'
+            : 'dashboard.sales.projects.loading',
+        )}
+        {query.isError && (
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => void query.refetch()}
+          >
+            {t('companyScope.retry')}
+          </Button>
+        )}
+      </div>
+    );
 
   return (
     <div id='sales-price-volume-analytics' className='space-y-4'>
+      {lot && referencePrice && (
+        <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm'>
+          <strong>
+            {lot.product} · #{lot.goodsId} · {referenceLabel} ¥{referencePrice}/
+            {lot.unit}
+          </strong>
+          <a className='underline' href={'#lot-' + lot.id}>
+            {t('execution.market.back')}
+          </a>
+        </div>
+      )}
       <Card>
         <CardHeader className='flex flex-col gap-3 pb-3'>
           <div className='flex flex-wrap items-start justify-between gap-3'>
@@ -613,9 +693,11 @@ export function SalesAnalyticsPanel({
                 {t('enterprise.salesAnalytics.clearSkuFilter')}
               </Button>
             ) : (
-              <span className='text-xs text-muted-foreground'>
-                {t('enterprise.salesAnalytics.skuHint')}
-              </span>
+              !priceMasked && (
+                <span className='text-xs text-muted-foreground'>
+                  {t('enterprise.salesAnalytics.skuHint')}
+                </span>
+              )
             )}
           </div>
 
@@ -628,8 +710,8 @@ export function SalesAnalyticsPanel({
         </CardHeader>
 
         <CardContent className='space-y-4 pt-0'>
-          <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
-            <div className='space-y-1 rounded-lg border bg-card p-3'>
+          <div data-metric-strip='' className='grid'>
+            <div className='metric-item'>
               <div className='text-xs text-muted-foreground'>
                 {t('enterprise.salesAnalytics.kpiQty')}
               </div>
@@ -658,41 +740,43 @@ export function SalesAnalyticsPanel({
 
             {!priceMasked ? (
               <>
-                <div className='space-y-1 rounded-lg border bg-card p-3'>
-                  <div className='text-xs text-muted-foreground'>
-                    {t('enterprise.salesAnalytics.kpiAvgPrice')}
+                {data.summary.avgUnitPrice != null && (
+                  <div className='metric-item'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.salesAnalytics.kpiAvgPrice')}
+                    </div>
+                    <div className='text-xl font-semibold tabular-nums'>
+                      {fmtMoney(data?.summary.avgUnitPrice)}
+                      {data?.summary.unitName
+                        ? ` / ${data.summary.unitName}`
+                        : ''}
+                    </div>
+                    <div className='flex flex-wrap items-center gap-1.5'>
+                      <DeltaBadge
+                        pct={data?.summary.priceChangePct ?? null}
+                        upText={t('enterprise.salesAnalytics.vsPrevUp', {
+                          pct: data?.summary.priceChangePct ?? 0,
+                        })}
+                        downText={t('enterprise.salesAnalytics.vsPrevDown', {
+                          pct: data?.summary.priceChangePct ?? 0,
+                        })}
+                        flatText={t('enterprise.salesAnalytics.vsPrevFlat')}
+                      />
+                      <DeltaBadge
+                        pct={data?.summary.vsGroupPricePct ?? null}
+                        upText={t('enterprise.salesAnalytics.vsGroupUp', {
+                          pct: data?.summary.vsGroupPricePct ?? 0,
+                        })}
+                        downText={t('enterprise.salesAnalytics.vsGroupDown', {
+                          pct: data?.summary.vsGroupPricePct ?? 0,
+                        })}
+                        flatText={t('enterprise.salesAnalytics.vsGroupFlat')}
+                      />
+                    </div>
                   </div>
-                  <div className='text-xl font-semibold tabular-nums'>
-                    {fmtMoney(data?.summary.avgUnitPrice)}
-                    {data?.summary.unitName
-                      ? ` / ${data.summary.unitName}`
-                      : ''}
-                  </div>
-                  <div className='flex flex-wrap items-center gap-1.5'>
-                    <DeltaBadge
-                      pct={data?.summary.priceChangePct ?? null}
-                      upText={t('enterprise.salesAnalytics.vsPrevUp', {
-                        pct: data?.summary.priceChangePct ?? 0,
-                      })}
-                      downText={t('enterprise.salesAnalytics.vsPrevDown', {
-                        pct: data?.summary.priceChangePct ?? 0,
-                      })}
-                      flatText={t('enterprise.salesAnalytics.vsPrevFlat')}
-                    />
-                    <DeltaBadge
-                      pct={data?.summary.vsGroupPricePct ?? null}
-                      upText={t('enterprise.salesAnalytics.vsGroupUp', {
-                        pct: data?.summary.vsGroupPricePct ?? 0,
-                      })}
-                      downText={t('enterprise.salesAnalytics.vsGroupDown', {
-                        pct: data?.summary.vsGroupPricePct ?? 0,
-                      })}
-                      flatText={t('enterprise.salesAnalytics.vsGroupFlat')}
-                    />
-                  </div>
-                </div>
+                )}
 
-                <div className='space-y-1 rounded-lg border bg-card p-3'>
+                <div className='metric-item'>
                   <div className='text-xs text-muted-foreground'>
                     {t('enterprise.salesAnalytics.kpiAmount')}
                   </div>
@@ -713,33 +797,58 @@ export function SalesAnalyticsPanel({
                   </div>
                 </div>
 
-                <div className='space-y-1 rounded-lg border bg-card p-3'>
-                  <div className='text-xs text-muted-foreground'>
-                    {t('enterprise.salesAnalytics.kpiPriceBand')}
+                {data.summary.avgUnitPrice != null && (
+                  <div className='metric-item'>
+                    <div className='text-xs text-muted-foreground'>
+                      {t('enterprise.salesAnalytics.kpiPriceBand')}
+                    </div>
+                    <div className='text-lg font-semibold tabular-nums'>
+                      {data?.summary.minUnitPrice != null &&
+                      data?.summary.maxUnitPrice != null
+                        ? `${fmtMoney(data.summary.minUnitPrice)} ~ ${fmtMoney(data.summary.maxUnitPrice)}`
+                        : '—'}
+                    </div>
+                    <div className='text-xs text-muted-foreground tabular-nums'>
+                      {t('enterprise.salesAnalytics.groupAvgLabel')}:{' '}
+                      {fmtMoney(data?.summary.groupAvgUnitPrice)}
+                    </div>
                   </div>
-                  <div className='text-lg font-semibold tabular-nums'>
-                    {data?.summary.minUnitPrice != null &&
-                    data?.summary.maxUnitPrice != null
-                      ? `${fmtMoney(data.summary.minUnitPrice)} ~ ${fmtMoney(data.summary.maxUnitPrice)}`
-                      : '—'}
-                  </div>
-                  <div className='text-xs text-muted-foreground tabular-nums'>
-                    {t('enterprise.salesAnalytics.groupAvgLabel')}:{' '}
-                    {fmtMoney(data?.summary.groupAvgUnitPrice)}
-                  </div>
-                </div>
+                )}
               </>
             ) : null}
           </div>
 
-          <div className='grid gap-4 lg:grid-cols-2'>
+          <div
+            className={
+              showComparison ? 'grid gap-4 lg:grid-cols-2' : 'grid gap-4'
+            }
+          >
             <Card className='shadow-none'>
               <CardHeader className='pb-2'>
-                <CardTitle className='text-sm font-semibold'>
+                <CardTitle className='flex flex-wrap items-center justify-between gap-2 text-sm font-semibold'>
                   {t('enterprise.salesAnalytics.longitudinalTitle', { months })}
+                  {companyComparison.length === 1 && (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      className='h-6 text-xs font-normal'
+                      aria-expanded={showComparison}
+                      onClick={() => setShowSingleProject((value) => !value)}
+                    >
+                      {t('enterprise.salesAnalytics.horizontalTitle')}
+                      <ChevronDown
+                        className={
+                          showComparison ? 'size-3.5 rotate-180' : 'size-3.5'
+                        }
+                      />
+                    </Button>
+                  )}
                 </CardTitle>
                 <CardDescription className='text-xs'>
-                  {t('enterprise.salesAnalytics.longitudinalDesc')}
+                  {hasPrices
+                    ? t('enterprise.salesAnalytics.longitudinalDesc')
+                    : t('enterprise.salesAnalytics.byMonth')}
                   {symbol && (
                     <span className='mt-1 block'>
                       {futureLabel} ·{' '}
@@ -768,35 +877,37 @@ export function SalesAnalyticsPanel({
               </CardContent>
             </Card>
 
-            <Card className='shadow-none'>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-sm font-semibold'>
-                  {t('enterprise.salesAnalytics.horizontalTitle')}
-                </CardTitle>
-                <CardDescription className='text-xs'>
-                  {t('enterprise.salesAnalytics.horizontalDesc')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <EChartBox
-                  option={horizontalOption}
-                  height={265}
-                  loading={query.isPending}
-                  empty={!query.isPending && companyComparison.length === 0}
-                  exportFileName={`sales-cross-company-${months}m`}
-                  csvExport={horizontalCsv}
-                  onItemClick={({ dataIndex }) => {
-                    const picked = companyComparison[dataIndex];
-                    if (picked && picked.canDrillDown) {
-                      setGroupMode(false);
-                      void navigate(
-                        `/functions/sales/overview?subjectId=${encodeURIComponent(picked.subjectId)}`,
-                      );
-                    }
-                  }}
-                />
-              </CardContent>
-            </Card>
+            {showComparison && (
+              <Card className='shadow-none'>
+                <CardHeader className='pb-2'>
+                  <CardTitle className='text-sm font-semibold'>
+                    {t('enterprise.salesAnalytics.horizontalTitle')}
+                  </CardTitle>
+                  <CardDescription className='text-xs'>
+                    {t('enterprise.salesAnalytics.horizontalDesc')}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <EChartBox
+                    option={horizontalOption}
+                    height={265}
+                    loading={query.isPending}
+                    empty={!query.isPending && companyComparison.length === 0}
+                    exportFileName={`sales-cross-company-${months}m`}
+                    csvExport={horizontalCsv}
+                    onItemClick={({ dataIndex }) => {
+                      const picked = companyComparison[dataIndex];
+                      if (picked && picked.canDrillDown) {
+                        setGroupMode(false);
+                        void navigate(
+                          `/functions/sales/overview?subjectId=${encodeURIComponent(picked.subjectId)}&salesView=analytics`,
+                        );
+                      }
+                    }}
+                  />
+                </CardContent>
+              </Card>
+            )}
           </div>
 
           <Tabs defaultValue='companies' className='w-full'>
@@ -840,15 +951,19 @@ export function SalesAnalyticsPanel({
                             <TableHead className='text-right'>
                               {t('enterprise.salesAnalytics.colAmount')}
                             </TableHead>
-                            <TableHead className='text-right'>
-                              {t('enterprise.salesAnalytics.colAvgPrice')}
-                            </TableHead>
-                            <TableHead className='text-right'>
-                              {t('enterprise.salesAnalytics.colPriceRange')}
-                            </TableHead>
-                            <TableHead className='text-right'>
-                              {t('enterprise.salesAnalytics.colVsGroup')}
-                            </TableHead>
+                            {companyPricesAvailable && (
+                              <>
+                                <TableHead className='text-right'>
+                                  {t('enterprise.salesAnalytics.colAvgPrice')}
+                                </TableHead>
+                                <TableHead className='text-right'>
+                                  {t('enterprise.salesAnalytics.colPriceRange')}
+                                </TableHead>
+                                <TableHead className='text-right'>
+                                  {t('enterprise.salesAnalytics.colVsGroup')}
+                                </TableHead>
+                              </>
+                            )}
                           </>
                         ) : null}
                       </TableRow>
@@ -866,7 +981,7 @@ export function SalesAnalyticsPanel({
                             if (!co.canDrillDown) return;
                             setGroupMode(false);
                             void navigate(
-                              `/functions/sales/overview?subjectId=${encodeURIComponent(co.subjectId)}`,
+                              `/functions/sales/overview?subjectId=${encodeURIComponent(co.subjectId)}&salesView=analytics`,
                             );
                           }}
                         >
@@ -909,7 +1024,7 @@ export function SalesAnalyticsPanel({
                                       : 'bg-muted-foreground/60'
                                   }`}
                                   style={{
-                                    width: `${Math.max(2, Math.min(100, co.shareOfGroupQtyPct))}%`,
+                                    width: `${Math.max(0, Math.min(100, co.shareOfGroupQtyPct))}%`,
                                   }}
                                 />
                               </div>
@@ -923,35 +1038,39 @@ export function SalesAnalyticsPanel({
                               <TableCell className='text-right tabular-nums'>
                                 {fmtMoney(co.amount)}
                               </TableCell>
-                              <TableCell className='text-right font-medium tabular-nums'>
-                                {fmtMoney(co.avgUnitPrice)}
-                              </TableCell>
-                              <TableCell className='text-right text-xs text-muted-foreground tabular-nums'>
-                                {co.minUnitPrice != null &&
-                                co.maxUnitPrice != null
-                                  ? `${fmtNum(co.minUnitPrice, 2)} ~ ${fmtNum(co.maxUnitPrice, 2)}`
-                                  : '—'}
-                              </TableCell>
-                              <TableCell className='text-right tabular-nums'>
-                                {co.vsGroupPricePct !== null ? (
-                                  <StatusBadge
-                                    size='sm'
-                                    tone={
-                                      co.vsGroupPricePct > 0
-                                        ? 'success'
-                                        : co.vsGroupPricePct < 0
-                                          ? 'warning'
-                                          : 'neutral'
-                                    }
-                                  >
-                                    {co.vsGroupPriceDiff != null
-                                      ? `${co.vsGroupPriceDiff > 0 ? '+' : ''}${fmtNum(co.vsGroupPriceDiff, 2)} (${co.vsGroupPricePct > 0 ? '+' : ''}${co.vsGroupPricePct}%)`
-                                      : `${co.vsGroupPricePct > 0 ? '+' : ''}${co.vsGroupPricePct}%`}
-                                  </StatusBadge>
-                                ) : (
-                                  '—'
-                                )}
-                              </TableCell>
+                              {companyPricesAvailable && (
+                                <>
+                                  <TableCell className='text-right font-medium tabular-nums'>
+                                    {fmtMoney(co.avgUnitPrice)}
+                                  </TableCell>
+                                  <TableCell className='text-right text-xs text-muted-foreground tabular-nums'>
+                                    {co.minUnitPrice != null &&
+                                    co.maxUnitPrice != null
+                                      ? `${fmtNum(co.minUnitPrice, 2)} ~ ${fmtNum(co.maxUnitPrice, 2)}`
+                                      : '—'}
+                                  </TableCell>
+                                  <TableCell className='text-right tabular-nums'>
+                                    {co.vsGroupPricePct !== null ? (
+                                      <StatusBadge
+                                        size='sm'
+                                        tone={
+                                          co.vsGroupPricePct > 0
+                                            ? 'success'
+                                            : co.vsGroupPricePct < 0
+                                              ? 'warning'
+                                              : 'neutral'
+                                        }
+                                      >
+                                        {co.vsGroupPriceDiff != null
+                                          ? `${co.vsGroupPriceDiff > 0 ? '+' : ''}${fmtNum(co.vsGroupPriceDiff, 2)} (${co.vsGroupPricePct > 0 ? '+' : ''}${co.vsGroupPricePct}%)`
+                                          : `${co.vsGroupPricePct > 0 ? '+' : ''}${co.vsGroupPricePct}%`}
+                                      </StatusBadge>
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </TableCell>
+                                </>
+                              )}
                             </>
                           ) : null}
                         </TableRow>

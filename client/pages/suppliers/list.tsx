@@ -36,7 +36,6 @@ import {
   EmptyMedia,
   EmptyTitle,
   EmptyDescription,
-  EmptyContent,
 } from '#components/ui/empty';
 import {
   DropdownMenu,
@@ -167,7 +166,8 @@ export default function SupplierList() {
                 company.data &&
                 result.data &&
                 create.can &&
-                !empty &&
+                !company.error &&
+                !result.error &&
                 newButton}
               {subjectId && (
                 <Tooltip>
@@ -231,7 +231,7 @@ export default function SupplierList() {
                   }))}
                 />
               </div>
-              {filtered && (
+              {(filtered || page > 1) && (
                 <Button
                   variant='ghost'
                   onClick={() =>
@@ -421,23 +421,6 @@ export default function SupplierList() {
                       )}
                     </EmptyDescription>
                   </EmptyHeader>
-                  <EmptyContent>
-                    {empty ? (
-                      create.can && newButton
-                    ) : (
-                      <Button
-                        variant='outline'
-                        onClick={() =>
-                          search.clear((p) => {
-                            p.delete('status');
-                            p.delete('page');
-                          })
-                        }
-                      >
-                        {t('procurement.clear')}
-                      </Button>
-                    )}
-                  </EmptyContent>
                 </Empty>
               )
             ) : null}

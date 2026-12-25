@@ -33,6 +33,8 @@ import {
   operationsTargetQuery,
 } from '../providers/operations-model.js';
 import { operationsPerformance } from '../providers/operations-performance.js';
+import { executionRepo } from '../providers/execution-access.js';
+import type { MaterialPolicies } from '../providers/material-service.js';
 import { peopleTables } from '../providers/people-model.js';
 import {
   OperationsError,
@@ -300,23 +302,36 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
     const boardAccess = async (c: Context<Env>) => {
       const user = actor(c);
       const ctx = c.get('authz');
-      const [scope, ops, report, shift, stock, orders, canSell, canView] =
-        await Promise.all([
-          scoped(c),
-          pageFieldPoliciesFor(db, user, 'operations-overview'),
-          pageFieldPoliciesFor(db, user, 'production-report'),
-          pageFieldPoliciesFor(db, user, 'production-shift-reports'),
-          pageFieldPoliciesFor(db, user, 'warehouse-inventory'),
-          pageFieldPoliciesFor(db, user, 'sales-orders'),
-          ctx.can({
-            resource: { type: 'page', id: 'sales-overview' },
-            action: 'access',
-          }),
-          ctx.can({
-            resource: { type: 'page', id: 'operations-overview' },
-            action: 'access',
-          }),
-        ]);
+      const [
+        scope,
+        warehouseDecision,
+        ops,
+        report,
+        shift,
+        stock,
+        orders,
+        canSell,
+        canView,
+      ] = await Promise.all([
+        scoped(c),
+        ctx.authorize({
+          resource: { type: 'composite', id: 'warehouse.inventory' },
+          action: 'read',
+        }),
+        pageFieldPoliciesFor(db, user, 'operations-overview'),
+        pageFieldPoliciesFor(db, user, 'production-report'),
+        pageFieldPoliciesFor(db, user, 'production-shift-reports'),
+        pageFieldPoliciesFor(db, user, 'warehouse-inventory'),
+        pageFieldPoliciesFor(db, user, 'sales-orders'),
+        ctx.can({
+          resource: { type: 'page', id: 'sales-overview' },
+          action: 'access',
+        }),
+        ctx.can({
+          resource: { type: 'page', id: 'operations-overview' },
+          action: 'access',
+        }),
+      ]);
       if (!canView) throw new OperationsError('OPERATIONS_FORBIDDEN');
       const visible = (fields: string[]) =>
         fields.every(
@@ -326,8 +341,13 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         accessFor(orders, 'execution.document.line', 'unitPrice') !==
           'hidden' &&
         accessFor(orders, 'execution.document', 'totalAmount') !== 'hidden';
+      const stockFieldsVisible =
+        visible(['stockMetal', 'stockSand']) &&
+        accessFor(stock, 'warehouse.inventory.balance', 'quantity') !== 'hidden';
       return {
         scope,
+        warehouseDecision,
+        stockFieldsVisible,
         pricesVisible,
         shift,
         report,
@@ -340,11 +360,7 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
               'hidden' &&
             accessFor(shift, 'production.shiftReport', 'processedQuantity') !==
               'hidden',
-          stock:
-            !!scope.sources?.warehouse &&
-            visible(['stockMetal', 'stockSand']) &&
-            accessFor(stock, 'warehouse.inventory.balance', 'quantity') !==
-              'hidden',
+          stock: !!scope.sources?.warehouse && stockFieldsVisible,
           sales:
             canSell &&
             visible(['salesOpen']) &&
@@ -373,8 +389,15 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
       ),
       async (c) => {
         const { date, horizon, subjectId } = c.req.valid('query');
-        const { scope, access, shift, report, pricesVisible } =
-          await boardAccess(c);
+        const {
+          scope,
+          warehouseDecision,
+          stockFieldsVisible,
+          access,
+          shift,
+          report,
+          pricesVisible,
+        } = await boardAccess(c);
         const ctx = c.get('authz');
         const page = (id: string) =>
           ctx.can({ resource: { type: 'page', id }, action: 'access' });
@@ -415,6 +438,34 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         );
         if (subjectId && !selected.length)
           throw new OperationsError('OPERATIONS_FORBIDDEN');
+        // Resolve feedstock inventory visibility per company: unrestricted
+        // warehouse grants cover every selected company; a `readAll` ops role
+        // with company-scoped warehouse read still sees `slagStock` for its
+        // authorized companies without leaking other companies' balances.
+        let stockScope: boolean | ReadonlySet<string> = access.stock;
+        if (
+          !stockScope &&
+          scope.readAll &&
+          stockFieldsVisible &&
+          compositeSourceGranted('warehouse', warehouseDecision, true) &&
+          warehouseDecision.conditions?.database
+        ) {
+          const whPolicies = warehouseDecision.conditions
+            .database as MaterialPolicies;
+          if (whPolicies.orgSubjects && whPolicies.orgSubjects.read !== false) {
+            const whSubjects = await executionRepo(
+              db.connection(),
+              'orgSubjects',
+              whPolicies,
+            ).findMany({ filter: { status: 'active' }, limit: 1000 });
+            const allowedIds = new Set(
+              whSubjects
+                .map((row) => (typeof row.id === 'string' ? row.id : ''))
+                .filter(Boolean),
+            );
+            if (allowedIds.size > 0) stockScope = allowedIds;
+          }
+        }
         const canReadTargets = [
           'metric',
           'period',
@@ -429,25 +480,32 @@ export const operationsRoutes: AppApiRouteContribution<Application> =
         // A finance reader can see the authorized ledger without a sales
         // order grant. This never grants access to SKU prices or stock.
         return c.json({
-          data: await operationsPerformance(db, selected, date, horizon, {
-            production,
-            targets: production && canTarget && canReadTargets,
-            shifts:
-              production &&
-              canShift &&
-              allowedShift(['shift', ...timeFields]) &&
-              timeFields.every(
-                (key) =>
-                  accessFor(report, 'production.report.shift', key) !==
-                  'hidden',
-              ),
-            ledger:
-              production &&
-              canFinance &&
-              pricesVisible &&
-              financeRead &&
-              financeScope,
-          }),
+          data: await operationsPerformance(
+            db,
+            selected,
+            date,
+            horizon,
+            {
+              production,
+              targets: production && canTarget && canReadTargets,
+              shifts:
+                production &&
+                canShift &&
+                allowedShift(['shift', ...timeFields]) &&
+                timeFields.every(
+                  (key) =>
+                    accessFor(report, 'production.report.shift', key) !==
+                    'hidden',
+                ),
+              ledger:
+                production &&
+                canFinance &&
+                pricesVisible &&
+                financeRead &&
+                financeScope,
+            },
+            stockScope,
+          ),
         });
       },
     );

@@ -11,7 +11,17 @@ const domain: ReviewSettingsDomain = {
   ui: (key) => `requisitions.requestUi.${key}`,
 };
 
-export function IssueReviewSettingsPanel() {
+export function IssueReviewSettingsPanel({
+  hideCompanyPicker = false,
+}: {
+  hideCompanyPicker?: boolean;
+}) {
   const message = useIssueError();
-  return <ReviewSettingsPanel domain={domain} message={message} />;
+  return (
+    <ReviewSettingsPanel
+      domain={domain}
+      message={message}
+      hideCompanyPicker={hideCompanyPicker}
+    />
+  );
 }

@@ -15,6 +15,7 @@ import {
   apiValidator,
   dataResponse,
   defineApiRoutes,
+  executeIdempotentMutation,
   describeRoute,
   listResponse,
   type AppApiRouteContribution,
@@ -46,7 +47,33 @@ import {
   loadProjectInputs,
   salesProjectCards,
 } from '../providers/sales-project-cards.js';
+import {
+  dealQuery,
+  salesDeals,
+  predictSales,
+} from '../providers/sales-deals.js';
 import { symbols, futuresQuotes } from '../providers/sales-futures.js';
+import {
+  marketBoard,
+  projectInventory,
+  marketQuery,
+  marketPublish,
+  marketDecision,
+  invitationInput,
+  salesInvitation,
+  optionsInput,
+  uploadQuery,
+  optionChange,
+  limitInput,
+  preparePublish,
+  refreshOne,
+  saveLimit,
+  syncMarket,
+  decideSale,
+  uploadMarketFile,
+  publicationOptions,
+  changePublicationOptions,
+} from '../providers/sales-market.js';
 import {
   executionCompany,
   executionRepo,
@@ -217,6 +244,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
     router.onError((error, c) => apiErrorHandler(error, c));
     for (const base of [
       '/sales/price-lists',
+      '/sales/market',
       '/sales/receivables',
       '/sales/analytics',
       '/sales/futures',
@@ -225,6 +253,356 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       router.use(`${base}/*`, auth.required(), authz.middleware());
     }
 
+    const salesAccess = async (
+      c: Context<Env>,
+      subjectId: string,
+      write = false,
+    ) => {
+      await executionCompany(database.connection(), subjectId, policies(c));
+      const fp = await pageFieldPoliciesFor(
+        database,
+        principal(c),
+        'sales-orders',
+      );
+      const price = accessFor(fp, 'execution.document.line', 'unitPrice');
+      const visible =
+        price !== 'hidden' &&
+        accessFor(fp, 'execution.document', 'totalAmount') !== 'hidden';
+      if (write && (!visible || price !== 'write'))
+        return fail('STOCK_FORBIDDEN');
+      return visible;
+    };
+    const receiptHeader = apiValidator(
+      'header',
+      z.object({ 'idempotency-key': z.string().min(1) }),
+    );
+    router.get(
+      '/sales/market',
+      allowed('read'),
+      describe(
+        'salesMarketView',
+        'Product balances, warehouse pressure and authorized quote results',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', marketQuery),
+      async (c) => {
+        const { subjectId } = c.req.valid('query');
+        const visible = await salesAccess(c, subjectId);
+        const data = await marketBoard(
+          database.connection(),
+          subjectId,
+          actor(c).id,
+          policies(c),
+          visible,
+        );
+        return c.json({ data: { ...data, visible } });
+      },
+    );
+    router.get(
+      '/sales/market/inventory',
+      allowed('read'),
+      describe(
+        'salesProjectInventory',
+        'Product stock and capacity for authorized sales projects',
+        dataResponse(executionProjection),
+      ),
+      async (c) => {
+        const [fp, orgFp] = await Promise.all([
+          pageFieldPoliciesFor(database, principal(c), 'sales-orders'),
+          pageFieldPoliciesFor(database, principal(c), 'organization-subjects'),
+        ]);
+        if (accessFor(fp, 'execution.document.line', 'quantity') === 'hidden')
+          return fail('STOCK_FORBIDDEN');
+        const showShortName =
+          accessFor(orgFp, 'organization.subject', 'shortName') !== 'hidden';
+        return c.json({
+          data: await projectInventory(
+            database.connection(),
+            policies(c),
+            showShortName,
+          ),
+        });
+      },
+    );
+    const deals = async (c: Context<Env>, q: z.infer<typeof dealQuery>) => {
+      if (!(await salesAccess(c, q.subjectId))) return fail('STOCK_FORBIDDEN');
+      const [sales, finance] = await Promise.all(
+        ['sales-orders', 'sales-receivables'].map((page) =>
+          pageFieldPoliciesFor(database, principal(c), page),
+        ),
+      );
+      if (accessFor(sales, 'execution.document.line', 'quantity') === 'hidden')
+        return fail('STOCK_FORBIDDEN');
+      const visible = (key: string) =>
+        accessFor(finance, 'sales.receivable', key) !== 'hidden';
+      return salesDeals(
+        database.connection(),
+        q,
+        policies(c),
+        {
+          cash: ['amount', 'paid', 'outstanding', 'status', 'orderId'].every(
+            visible,
+          ),
+          invoice: ['orderId', 'invoiceReference'].every(visible),
+        },
+        timeZone,
+      );
+    };
+    router.get(
+      '/sales/market/deals',
+      allowed('read'),
+      describe(
+        'salesDealBoard',
+        'Approved sales, posted movements and financial progress for one product',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', dealQuery),
+      async (c) =>
+        c.json({ data: (await deals(c, c.req.valid('query'))).board }),
+    );
+    router.post(
+      '/sales/market/forecast',
+      allowed('update'),
+      describe(
+        'salesDealForecast',
+        'On-demand estimate using historical deals and futures closes',
+        dataResponse(executionProjection),
+      ),
+      limit,
+      apiValidator('json', dealQuery),
+      async (c) => {
+        const input = c.req.valid('json');
+        await salesAccess(c, input.subjectId, true);
+        const history = await deals(c, input);
+        return c.json({
+          data: {
+            price: await predictSales(history),
+            date: history.today,
+            latest: history.board.latest,
+          },
+        });
+      },
+    );
+    router.post(
+      '/sales/market/capacity',
+      allowed('read'),
+      describe(
+        'salesMarketCapacity',
+        'Set warehouse capacity and upper warning threshold',
+        dataResponse(z.object({ version: z.number() })),
+      ),
+      limit,
+      receiptHeader,
+      apiValidator('json', limitInput),
+      async (c) => {
+        const input = c.req.valid('json'),
+          user = actor(c).id;
+        const authorize = async () => {
+          const permission = await c.get('authz').authorize({
+            resource: { type: 'composite', id: 'warehouse.settings' },
+            action: 'update',
+          });
+          if (permission.effect === 'deny' || !permission.conditions?.database)
+            return fail('STOCK_FORBIDDEN');
+          await executionCompany(
+            database.connection(),
+            input.subjectId,
+            permission.conditions.database,
+          );
+          if (
+            !(await executionRepo(
+              database.connection(),
+              'warehouses',
+              permission.conditions.database,
+            ).exists({
+              filter: { id: input.warehouseId, subjectId: input.subjectId },
+            }))
+          )
+            return fail('STOCK_FORBIDDEN');
+          await salesAccess(c, input.subjectId);
+        };
+        const result = await executeIdempotentMutation({
+          connection: database.connection(),
+          key: c.req.valid('header')['idempotency-key'],
+          principal: user,
+          operation: 'sales/market/capacity/' + input.warehouseId,
+          input,
+          authorize,
+          authorizeReplay: authorize,
+          execute: (tx) => saveLimit(tx, input, user, policies(c)),
+        });
+        return c.json({ data: result.data });
+      },
+    );
+    router.post(
+      '/sales/market/upload',
+      allowed('update'),
+      describe(
+        'salesMarketUpload',
+        'Upload one product photo, video or attachment',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', uploadQuery),
+      bodyLimit({ maxSize: 51 * 1024 * 1024 }),
+      async (c) => {
+        const input = c.req.valid('query');
+        await salesAccess(c, input.subjectId, true);
+        const form = await c.req.formData(),
+          file = form.get('file');
+        if (
+          !file ||
+          typeof file === 'string' ||
+          form.getAll('file').length !== 1
+        )
+          return fail('MARKET_UPLOAD_FAILED');
+        return c.json({
+          data: await uploadMarketFile(input, actor(c).id, file),
+        });
+      },
+    );
+    router.get(
+      '/sales/market/options',
+      allowed('update'),
+      describe(
+        'salesMarketOptions',
+        'Read active sales roles, addresses, labels and publication history',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('query', optionsInput),
+      async (c) => {
+        const input = c.req.valid('query');
+        await salesAccess(c, input.subjectId, true);
+        c.header('Cache-Control', 'no-store');
+        return c.json({
+          data: await publicationOptions(
+            database.connection(),
+            input,
+            actor(c).id,
+            policies(c),
+          ),
+        });
+      },
+    );
+    router.post(
+      '/sales/market/options',
+      allowed('update'),
+      limit,
+      describe(
+        'salesMarketChangeOptions',
+        'Manage company addresses and historical sales labels',
+        dataResponse(executionProjection),
+      ),
+      apiValidator('json', optionChange),
+      async (c) => {
+        const input = c.req.valid('json');
+        await salesAccess(c, input.subjectId, true);
+        return c.json({
+          data: await changePublicationOptions(input, actor(c).id),
+        });
+      },
+    );
+    router.post(
+      '/sales/market/publish',
+      allowed('update'),
+      describe(
+        'salesMarketPublish',
+        'Submit a metal lot for publication',
+        dataResponse(z.object({ id: z.string() })),
+      ),
+      limit,
+      receiptHeader,
+      apiValidator('json', marketPublish),
+      async (c) => {
+        const input = c.req.valid('json'),
+          user = actor(c).id;
+        const authorize = async () => {
+          await salesAccess(c, input.subjectId, true);
+        };
+        const result = await executeIdempotentMutation({
+          connection: database.connection(),
+          key: c.req.valid('header')['idempotency-key'],
+          principal: user,
+          operation: 'sales/market/publish/' + input.subjectId,
+          input,
+          authorize,
+          authorizeReplay: authorize,
+          execute: (tx) => preparePublish(tx, input, user, policies(c)),
+        });
+        await refreshOne(database, input.requestKey, input.subjectId);
+        return c.json({ data: result.data });
+      },
+    );
+    router.post(
+      '/sales/market/sync',
+      allowed('read'),
+      describe(
+        'salesMarketSync',
+        'Synchronize active quote results for this company',
+        dataResponse(z.object({ synced: z.boolean() })),
+      ),
+      limit,
+      apiValidator('json', marketQuery),
+      async (c) => {
+        const { subjectId } = c.req.valid('json');
+        if (!(await salesAccess(c, subjectId))) return fail('STOCK_FORBIDDEN');
+        await syncMarket(database, subjectId);
+        return c.json({ data: { synced: true } });
+      },
+    );
+    router.post(
+      '/sales/market/invitation',
+      allowed('update'),
+      describe(
+        'salesMarketInvitation',
+        'Get share materials for an open sales lot',
+        dataResponse(executionProjection),
+      ),
+      limit,
+      apiValidator('json', invitationInput),
+      async (c) => {
+        const input = c.req.valid('json');
+        await salesAccess(c, input.subjectId, true);
+        c.header('Cache-Control', 'no-store');
+        return c.json({
+          data: await salesInvitation(
+            database.connection(),
+            input,
+            actor(c).id,
+            policies(c),
+          ),
+        });
+      },
+    );
+    router.post(
+      '/sales/market/decision',
+      allowed('update'),
+      describe(
+        'salesMarketDecision',
+        'Accept or decline the current inquiry offer',
+        dataResponse(
+          z.object({ id: z.string(), decision: z.string().nullable() }),
+        ),
+      ),
+      limit,
+      apiValidator('json', marketDecision),
+      async (c) => {
+        const input = c.req.valid('json'),
+          user = actor(c).id;
+        await salesAccess(c, input.subjectId, true);
+        const data = await decideSale(database, input, user, policies(c));
+        await recordSystemAudit(database, {
+          subjectId: input.subjectId,
+          module: 'sales',
+          entityType: 'salesMarketLot',
+          entityId: input.id,
+          action: 'update',
+          actorId: user,
+          summary: input.accept ? '询价申请出售' : '询价申请不成交',
+          after: data,
+        });
+        return c.json({ data });
+      },
+    );
     router.get(
       '/sales/futures',
       allowed('read'),
@@ -332,18 +710,29 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           }
           return rows;
         };
-        const scopedCompanies = await findAll('orgSubjects', {
-          status: 'active',
-        });
+        const [scopedCompanies, orgSubjectFp] = await Promise.all([
+          findAll('orgSubjects', { status: 'active' }),
+          pageFieldPoliciesFor(
+            database,
+            userPrincipal,
+            'organization-subjects',
+          ),
+        ]);
+        const canShowShortName =
+          accessFor(orgSubjectFp, 'organization.subject', 'shortName') !==
+          'hidden';
         const textOf = (v: unknown) => (typeof v === 'string' ? v : '');
         const companyNameById = new Map<string, string>();
+        const companyShortNameById = new Map<string, string>();
         for (const co of scopedCompanies) {
           const cid = textOf(co.id);
-          if (cid)
-            companyNameById.set(
-              cid,
-              textOf(co.name) || textOf(co.code) || cid.slice(0, 8),
-            );
+          if (!cid) continue;
+          companyNameById.set(
+            cid,
+            textOf(co.name) || textOf(co.code) || cid.slice(0, 8),
+          );
+          const shortName = canShowShortName ? textOf(co.shortName).trim() : '';
+          if (shortName) companyShortNameById.set(cid, shortName);
         }
 
         const accessibleCompanyIds = new Set(companyNameById.keys());
@@ -632,6 +1021,9 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           : null;
 
         // 1. Group-wide monthly benchmark & current-window company comparison (filtered by skuId only)
+        // Equal base units do not make different products comparable.
+        const groupProducts = new Set<string>();
+        const scopeProducts = new Set<string>();
         const groupMonthAgg = new Map<
           string,
           { pricedQty: number; amount: number }
@@ -674,6 +1066,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           }
           if (query.skuId && line.skuId !== query.skuId) continue;
 
+          groupProducts.add(line.skuId);
           groupTotalQty += line.qty;
           if (line.amount !== null && line.unitPrice !== null) {
             groupPricedQty += line.qty;
@@ -713,8 +1106,12 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           compMap.set(line.subjectId, cb);
         }
 
+        const singleGroupProduct =
+          groupProducts.size === 1 && !groupProducts.has('');
         const groupAvgPrice =
-          groupPricedQty > 0 ? groupTotalAmount / groupPricedQty : null;
+          singleGroupProduct && groupPricedQty > 0
+            ? groupTotalAmount / groupPricedQty
+            : null;
 
         const round2 = (n: number) => Number(n.toFixed(2));
         const round1 = (n: number) => Number(n.toFixed(1));
@@ -722,7 +1119,10 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         const companyComparison = [...compMap.values()]
           .sort((a, b) => b.qty - a.qty)
           .map((cb) => {
-            const avg = cb.pricedQty > 0 ? cb.amount / cb.pricedQty : null;
+            const avg =
+              singleGroupProduct && cb.pricedQty > 0
+                ? cb.amount / cb.pricedQty
+                : null;
             const diff =
               avg !== null && groupAvgPrice !== null
                 ? avg - groupAvgPrice
@@ -731,9 +1131,13 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
               diff !== null && groupAvgPrice !== null && groupAvgPrice > 0
                 ? (diff / groupAvgPrice) * 100
                 : null;
+            const shortName = companyShortNameById.get(cb.subjectId);
             return {
               subjectId: cb.subjectId,
-              companyName: cb.companyName,
+              companyName: shortName || cb.companyName,
+              ...(shortName
+                ? { shortName, fullCompanyName: cb.companyName }
+                : {}),
               isCurrentCompany:
                 Boolean(effectiveSubjectId) &&
                 cb.subjectId === effectiveSubjectId,
@@ -743,11 +1147,11 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
               amount: priceMasked ? null : round2(cb.amount),
               avgUnitPrice: priceMasked || avg === null ? null : round2(avg),
               minUnitPrice:
-                priceMasked || cb.minPrice === null
+                priceMasked || !singleGroupProduct || cb.minPrice === null
                   ? null
                   : round2(cb.minPrice),
               maxUnitPrice:
-                priceMasked || cb.maxPrice === null
+                priceMasked || !singleGroupProduct || cb.maxPrice === null
                   ? null
                   : round2(cb.maxPrice),
               vsGroupPriceDiff:
@@ -855,6 +1259,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
 
           if (query.skuId && line.skuId !== query.skuId) continue;
 
+          scopeProducts.add(line.skuId);
           if (currentMonthSet.has(line.month)) {
             currQty += line.qty;
             currOrderIds.add(line.orderId);
@@ -907,10 +1312,16 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           return round1(((curr - prev) / prev) * 100);
         };
 
+        const singleScopeProduct =
+          scopeProducts.size === 1 && !scopeProducts.has('');
         const currAvgPrice =
-          currPricedQty > 0 ? currAmount / currPricedQty : null;
+          singleScopeProduct && currPricedQty > 0
+            ? currAmount / currPricedQty
+            : null;
         const prevAvgPrice =
-          prevPricedQty > 0 ? prevAmount / prevPricedQty : null;
+          singleScopeProduct && prevPricedQty > 0
+            ? prevAmount / prevPricedQty
+            : null;
 
         const dominantUnit =
           selectedSkuOpt?.unitName ||
@@ -920,17 +1331,27 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
         const monthlyTrend = monthKeys.map((mk) => {
           const mb = monthBuckets.get(mk)!;
           const gm = groupMonthAgg.get(mk);
-          const avg = mb.pricedQty > 0 ? mb.amount / mb.pricedQty : null;
-          const gAvg = gm && gm.pricedQty > 0 ? gm.amount / gm.pricedQty : null;
+          const avg =
+            singleScopeProduct && mb.pricedQty > 0
+              ? mb.amount / mb.pricedQty
+              : null;
+          const gAvg =
+            singleGroupProduct && gm && gm.pricedQty > 0
+              ? gm.amount / gm.pricedQty
+              : null;
           return {
             month: mk,
             quantity: round2(mb.qty),
             amount: priceMasked ? null : round2(mb.amount),
             avgUnitPrice: priceMasked || avg === null ? null : round2(avg),
             minUnitPrice:
-              priceMasked || mb.minPrice === null ? null : round2(mb.minPrice),
+              priceMasked || !singleScopeProduct || mb.minPrice === null
+                ? null
+                : round2(mb.minPrice),
             maxUnitPrice:
-              priceMasked || mb.maxPrice === null ? null : round2(mb.maxPrice),
+              priceMasked || !singleScopeProduct || mb.maxPrice === null
+                ? null
+                : round2(mb.maxPrice),
             orderCount: mb.orderIds.size,
             groupAvgUnitPrice:
               priceMasked || gAvg === null ? null : round2(gAvg),
@@ -984,17 +1405,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
           !query.skuId &&
           !query.customerId &&
           query.metricMode === 'ordered';
-        const showShortName =
-          showCards &&
-          accessFor(
-            await pageFieldPoliciesFor(
-              database,
-              userPrincipal,
-              'organization-subjects',
-            ),
-            'organization.subject',
-            'shortName',
-          ) !== 'hidden';
+        const showShortName = showCards && canShowShortName;
         const projects = showCards
           ? (readAll
               ? await findAll('orgSubjects', { status: 'active' }, true)
@@ -1005,14 +1416,15 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                   co.type === 'company' &&
                   accessibleCompanyIds.has(textOf(co.id)),
               )
-              .map((co) => ({
-                id: textOf(co.id),
-                name: textOf(co.name),
-                code: textOf(co.code),
-                ...(showShortName && co.shortName
-                  ? { shortName: textOf(co.shortName) }
-                  : {}),
-              }))
+              .map((co) => {
+                const sn = showShortName ? textOf(co.shortName).trim() : '';
+                return {
+                  id: textOf(co.id),
+                  name: textOf(co.name),
+                  code: textOf(co.code),
+                  ...(sn ? { shortName: sn } : {}),
+                };
+              })
           : [];
 
         const projectIds = projects.map((project) => project.id);
@@ -1098,6 +1510,7 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                   boards: Object.fromEntries(boards),
                   boardItems,
                   boardLinks: Object.fromEntries(inputs.links),
+                  boardTypes: Object.fromEntries(inputs.productTypes),
                 }
               : {}),
             projectCards: showCards
@@ -1147,11 +1560,11 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
                   ? null
                   : pctDelta(currAvgPrice, prevAvgPrice),
               minUnitPrice:
-                priceMasked || currMinPrice === null
+                priceMasked || !singleScopeProduct || currMinPrice === null
                   ? null
                   : round2(currMinPrice),
               maxUnitPrice:
-                priceMasked || currMaxPrice === null
+                priceMasked || !singleScopeProduct || currMaxPrice === null
                   ? null
                   : round2(currMaxPrice),
               orderCount: currOrderIds.size,
@@ -1370,21 +1783,27 @@ export const salesLedgerRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         const policy = policies(c).orgSubjects;
         if (!policy || policy.read === false) return fail('STOCK_FORBIDDEN');
-        const rows = await database
-          .repository('orgSubjects')
-          .withPolicy(policy)
-          .findMany({
+        const [rows, orgFp] = await Promise.all([
+          database.repository('orgSubjects').withPolicy(policy).findMany({
             filter: { status: 'active' },
             limit: 500,
-          });
+          }),
+          pageFieldPoliciesFor(database, principal(c), 'organization-subjects'),
+        ]);
+        const showShortName =
+          accessFor(orgFp, 'organization.subject', 'shortName') !== 'hidden';
         const str = (v: unknown) => (typeof v === 'string' ? v : '');
         const items = rows
           .filter((row) => str(row.type) === 'company')
-          .map((row) => ({
-            id: str(row.id),
-            code: str(row.code),
-            name: str(row.name),
-          }));
+          .map((row) => {
+            const shortName = showShortName ? str(row.shortName).trim() : '';
+            return {
+              id: str(row.id),
+              code: str(row.code),
+              name: str(row.name),
+              ...(shortName ? { shortName } : {}),
+            };
+          });
         return c.json({
           data: items,
           meta: meta(1, items.length || 1, items.length),

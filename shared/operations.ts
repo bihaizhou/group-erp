@@ -38,6 +38,7 @@ export type ProjectPerformance = {
   shifts: ShiftFlow[];
   target: number | null;
   rateTarget: number | null;
+  slagStock?: number | null;
   ledger: Ledger | null;
 };
 export type PerformanceReport = {

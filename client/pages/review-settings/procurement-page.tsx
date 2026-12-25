@@ -16,7 +16,7 @@ export default function ProcurementReviewSettingsPage() {
       />
       <ReviewDomainNav />
       <div className='space-y-6'>
-        <PurchaseReviewSettingsPanel />
+        <PurchaseReviewSettingsPanel hideCompanyPicker />
         <QuantitySettingsSection kinds={['purchaseOrders']} />
       </div>
       <Outlet />

@@ -460,7 +460,7 @@ export function TalentCard({
             ) : null}
             <Link
               className='text-sm text-primary hover:underline'
-              to={`/human-resources/${kind}`}
+              to={`/human-resources/${kind}?personId=${profile.personId}`}
             >
               {t('people.viewAll')}
             </Link>

@@ -6,12 +6,21 @@ export interface Purpose {
   code: string;
   name: string;
   description: string;
-  company?: { id: string; code: string; name: string };
+  glAccountCode?: string | null;
+  glAccountName?: string | null;
+  company?: { id: string; code: string; name: string; shortName?: string };
   status: 'active' | 'inactive';
   revision: number;
   lifecycleVersion: number;
   updatedAt: string;
 }
+export const GL_ACCOUNT_PRESETS = [
+  { code: '5101.01', nameKey: 'glPresetRepair' },
+  { code: '5101.02', nameKey: 'glPresetReagent' },
+  { code: '5101.03', nameKey: 'glPresetSafety' },
+  { code: '5001', nameKey: 'glPresetDirect' },
+  { code: '6602', nameKey: 'glPresetAdmin' },
+] as const;
 export const purposeUi = (key: string) => `requisitions.purposes.${key}`;
 export const usePurposeCan = (action: string) =>
   useCan({

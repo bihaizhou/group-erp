@@ -18,7 +18,10 @@ import type { SupplierService } from './supplier-service.js';
 import { warehouseSourceLines } from './warehouse-source-lines.js';
 import { warehousePosting } from './warehouse-posting.js';
 import { prepareTransactionCollections } from './transaction-collections.js';
-import { stockDocumentRequiresReview } from './warehouse-review-policy.js';
+import {
+  isConfirmedShiftReportStockDocument,
+  stockDocumentRequiresReview,
+} from './warehouse-review-policy.js';
 import {
   warehouseCreate,
   warehouseUpdate,
@@ -109,7 +112,7 @@ export class WarehouseService {
     )
       return fail('STOCK_WAREHOUSE_UNAVAILABLE', 'warehouseId');
   }
-  private async typed(
+  async assertDocumentType(
     c: DatabaseConnection,
     head: RepositoryRecord,
     actor: LifecycleActor,
@@ -231,6 +234,7 @@ export class WarehouseService {
           'denominatorSnapshot',
           'quality',
           'targetQuality',
+          'unitPrice',
           'purchaseOrderId',
           'purchaseOrderLineId',
           'salesOrderId',
@@ -338,6 +342,7 @@ export class WarehouseService {
         'supplyChainMutationLock',
         'materialMutationLock',
         'executionActionRequests',
+        'supplyChainDocSequences',
         'stockDocuments',
         'stockDocumentLines',
         'orgSubjects',
@@ -372,7 +377,7 @@ export class WarehouseService {
             id ? 'update' : 'create',
             id ? resultId : undefined,
           );
-          await this.typed(c, head, actor, access);
+          await this.assertDocumentType(c, head, actor, access);
         },
         async () => {
           let copySupersedesId: string | null = null;
@@ -387,6 +392,8 @@ export class WarehouseService {
               source,
               input as z.infer<typeof warehouseUpdate>,
             );
+            if (await isConfirmedShiftReportStockDocument(c, source))
+              return fail('STOCK_DOCUMENT_IDENTITY_FROZEN');
             if (source.kind !== content.kind)
               return fail('STOCK_COPY_NOT_CANCELLED');
             copySupersedesId = source.status === 'cancelled' ? copyFrom : null;
@@ -399,6 +406,8 @@ export class WarehouseService {
             head = await this.records.head(c, 'stockDocuments', id!, p);
             this.records.expect(head, input as z.infer<typeof warehouseUpdate>);
             if (head.status !== 'draft') return fail('STOCK_NOT_DRAFT');
+            if (await isConfirmedShiftReportStockDocument(c, head))
+              return fail('STOCK_DOCUMENT_IDENTITY_FROZEN');
             if (
               head.subjectId !== content.subjectId ||
               head.kind !== content.kind
@@ -445,7 +454,12 @@ export class WarehouseService {
               actor,
               p,
             );
-          await this.typed(c, { ...head, ...values }, actor, access);
+          await this.assertDocumentType(
+            c,
+            { ...head, ...values },
+            actor,
+            access,
+          );
           await this.saveLines(c, head, resolved.lines, p);
           if (id) {
             await executionWrite(c, 'stockDocuments', values, p, 'update', id);
@@ -556,6 +570,7 @@ export class WarehouseService {
     raw: z.infer<typeof executionMutation>,
     actor: LifecycleActor,
     access: WarehouseAccess,
+    voidingShiftId?: string,
   ) {
     const input = executionMutation.parse(raw),
       p = access.policies;
@@ -587,8 +602,19 @@ export class WarehouseService {
           const before = await this.records.head(c, 'stockDocuments', id, p);
           this.records.expect(before, input);
           await this.records.wholeLines(c, 'stockDocuments', before, p);
-          if (transition === 'submit')
-            await this.typed(c, before, actor, access);
+          if (transition === 'submit' || transition === 'cancel')
+            await this.assertDocumentType(c, before, actor, access);
+          // Only the originating report can cancel its linked draft. The route never supplies this internal context.
+          if (
+            transition === 'cancel' &&
+            (await isConfirmedShiftReportStockDocument(c, before))
+          ) {
+            const evidence = before.productionEvidence as {
+              shiftReportId?: string;
+            };
+            if (!voidingShiftId || voidingShiftId !== evidence.shiftReportId)
+              return fail('STOCK_DOCUMENT_IDENTITY_FROZEN');
+          }
           await this.context.run(access, () =>
             this.records.runtime.fire('stockDocuments', id, transition, {
               actor,
@@ -653,7 +679,7 @@ export class WarehouseService {
               'update',
               id,
             );
-            await this.typed(tx, head, actor, access);
+            await this.assertDocumentType(tx, head, actor, access);
             if (!replay) {
               await executionCompany(tx, text(head.subjectId), p);
               await this.records.wholeLines(tx, 'stockDocuments', head, p);

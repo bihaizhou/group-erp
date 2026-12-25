@@ -355,6 +355,30 @@ test('a posted shipment creates the receivable and collections move it from open
   expect(firstReceivable?.status).toBe('paid');
 });
 
+test('finance records complete invoicing against the shipment, with stale edit protection', async ({
+  testApp,
+  database,
+}) => {
+  const { f, receivable } = await postedReceivable(testApp, database);
+  const url = '/sales/receivables/' + receivable.id;
+  const patch = {
+    invoiceReference: 'INV-100, INV-101',
+    version: receivable.version,
+  };
+  const result = await send(f.admin, url, patch, 'PATCH');
+  expect(result.status).toBe(200);
+  expect((await result.json()).data).toMatchObject({
+    invoiceReference: patch.invoiceReference,
+    status: 'open',
+  });
+  expect(
+    (await send(f.admin, url, { ...patch, invoiceReference: null }, 'PATCH'))
+      .status,
+  ).toBe(409);
+  expect((await (await f.admin.fetch(url)).json()).data.invoiceReference).toBe(
+    patch.invoiceReference,
+  );
+});
 test('concurrent devices recover one receipt, audit once, and can record a different same-amount installment', async ({
   testApp,
   database,

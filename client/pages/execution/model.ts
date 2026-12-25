@@ -283,6 +283,7 @@ export interface ExecutionRecord {
   destinationWarehouseId?: string;
   partnerId?: string;
   currency?: string;
+  taxRate?: string | null;
   totalAmount?: string | null;
   sourceChannel?: 'manual' | 'import' | 'api' | 'device';
   sourceRef?: string | null;
@@ -477,6 +478,8 @@ export function exactSourceQuantity(
   if (scaled % num !== 0n) return undefined;
   return decimal(scaled / num);
 }
+export const isWeightUnit = (unit?: string) =>
+  /^(吨|吨位|公吨|千克|公斤|t|kg|ton|tonne)$/i.test(unit?.trim() ?? '');
 export function buildSourceInputLine(
   kind: DocumentKind,
   value: SourceLine,
@@ -492,6 +495,14 @@ export function buildSourceInputLine(
     'salesReturn',
     'issueReturn',
   ].includes(kind);
+  const weighed =
+    kind === 'salesShipment' &&
+    isWeightUnit(
+      value.conversionMode === 'reference'
+        ? value.materialSnapshot?.baseUnitName
+        : (value.materialSnapshot?.unitName ??
+            value.materialSnapshot?.baseUnitName),
+    );
   let prefillQty = '';
   if (value.conversionMode === 'reference') {
     prefillQty = isReturnKind ? defaultRemaining : '';
@@ -510,7 +521,7 @@ export function buildSourceInputLine(
   return {
     id: randomUuid(),
     [field]: value.id,
-    quantity: prefillQty,
+    quantity: weighed ? '' : prefillQty,
     quality:
       kind === 'salesReturn' ? 'inspection' : (value.quality ?? 'qualified'),
     notes: '',
@@ -519,11 +530,12 @@ export function buildSourceInputLine(
     replenishmentRequested: false,
     ...(value.conversionMode === 'reference' &&
     (kind === 'purchaseReceipt' || kind === 'salesShipment')
-      ? { baseQuantity: defaultRemaining }
+      ? { baseQuantity: weighed ? '' : defaultRemaining }
       : {}),
   };
 }
 export interface ProductionEvidence {
+  shiftReportId?: string;
   reference: string;
   title: string;
   description: string;
@@ -536,6 +548,7 @@ export interface Draft {
   partnerId: string;
   occurredOn: string;
   currency: string;
+  taxRate: string;
   sourceRef: string;
   sourceDoc: string;
   period: string;
@@ -561,6 +574,9 @@ export interface Capability {
   reason?: string | null;
 }
 export interface Capabilities {
+  typeAllowed?: boolean;
+  linkedShift?: boolean;
+  requiresReview?: boolean;
   recordRevision: number;
   lifecycleVersion: number;
   alreadyReversed?: boolean;
@@ -586,6 +602,12 @@ export interface Source extends Choice {
   subjectId: string;
   warehouseId: string;
   destinationWarehouseId?: string | null;
+  warehouseName?: string | null;
+  destinationWarehouseName?: string | null;
+  counterpartyName?: string | null;
+  applicantName?: string | null;
+  recipientName?: string | null;
+  occurredOn?: string | null;
   status: string;
   revision: number;
   lifecycleVersion: number;
@@ -593,6 +615,85 @@ export interface Source extends Choice {
   postingId?: string;
   lines: SourceLine[];
   available?: boolean;
+}
+
+export function sourcePrimaryParty(
+  source: Pick<
+    Source,
+    | 'counterpartyName'
+    | 'applicantName'
+    | 'recipientName'
+    | 'warehouseName'
+    | 'destinationWarehouseName'
+  >,
+): string {
+  if (source.counterpartyName?.trim()) return source.counterpartyName.trim();
+  const applicant = source.applicantName?.trim() ?? '';
+  const recipient = source.recipientName?.trim() ?? '';
+  if (applicant || recipient) {
+    if (applicant && recipient && applicant !== recipient) {
+      return `${applicant} / ${recipient}`;
+    }
+    return recipient || applicant;
+  }
+  const from = source.warehouseName?.trim() ?? '';
+  const to = source.destinationWarehouseName?.trim() ?? '';
+  if (from && to) return `${from} → ${to}`;
+  return '';
+}
+
+export function formatSourceReason(
+  kindLabel: string,
+  source: Pick<
+    Source,
+    | 'code'
+    | 'counterpartyName'
+    | 'applicantName'
+    | 'recipientName'
+    | 'warehouseName'
+    | 'destinationWarehouseName'
+    | 'lines'
+  >,
+): string {
+  const party = sourcePrimaryParty(source);
+  const open = (source.lines ?? []).filter((line) => !sourceIsExhausted([line]));
+  const summaryLines = open.length > 0 ? open : (source.lines ?? []);
+  const topNames = summaryLines
+    .slice(0, 2)
+    .map(
+      (line) =>
+        line.materialSnapshot?.name ||
+        line.materialSnapshot?.standardName ||
+        line.materialSnapshot?.code ||
+        '',
+    )
+    .filter(Boolean);
+  const summary = topNames.length
+    ? `${topNames.join(' / ')}${summaryLines.length > 2 ? ` +${summaryLines.length - 2}` : ''}`
+    : '';
+  const header = [kindLabel, party, source.code].filter(Boolean).join(' · ');
+  return summary ? `${header}（${summary}）` : header;
+}
+
+export function computeTaxBreakdown(
+  totalAmount: string | number | null | undefined,
+  taxRate: string | null | undefined,
+): { gross: number; net: number; tax: number; rate: number } | null {
+  if (
+    totalAmount === null ||
+    totalAmount === undefined ||
+    totalAmount === '' ||
+    taxRate === null ||
+    taxRate === undefined ||
+    taxRate === ''
+  )
+    return null;
+  const gross = Number(totalAmount);
+  const rate = Number(taxRate);
+  if (!Number.isFinite(gross) || !Number.isFinite(rate) || rate < 0) return null;
+  const net = Math.round((gross / (1 + rate / 100)) * 100) / 100;
+  const tax = Math.round((gross - net) * 100) / 100;
+  return { gross, net, tax, rate };
 }
 export const newLine = (subjectId: string): InputLine => ({
   id: randomUuid(),
@@ -609,6 +710,7 @@ export const blankDraft = (subjectId = '', date = ''): Draft => ({
   partnerId: '',
   occurredOn: date,
   currency: 'CNY',
+  taxRate: '',
   sourceRef: '',
   sourceDoc: '',
   period: '',
@@ -645,6 +747,7 @@ export function recordDraft(row: ExecutionRecord): Draft {
         'destinationWarehouseId',
         'partnerId',
         'currency',
+        'taxRate',
         'sourceRef',
         'sourceDoc',
         'period',
@@ -722,6 +825,9 @@ export function requestContent(page: ExecutionPage, draft: Draft) {
         draft.period.trim() ||
         (draft.occurredOn ? draft.occurredOn.slice(0, 7) : null),
       currency: draft.currency.trim().toUpperCase(),
+      ...(page.kind === 'purchaseOrders'
+        ? { taxRate: draft.taxRate.trim() || null }
+        : {}),
       deliveryOn: draft.deliveryOn || null,
       deliveryTerms: draft.deliveryTerms,
       demandMode: draft.demandMode || null,
@@ -786,7 +892,14 @@ export function requestContent(page: ExecutionPage, draft: Draft) {
     if (
       ['initial', 'productionReceipt', 'productionIssue', 'loss'].includes(kind)
     )
-      return { ...result, selection: line.selection, quality: line.quality };
+      return {
+        ...result,
+        selection: line.selection,
+        quality: line.quality,
+        ...(kind === 'initial'
+          ? { unitPrice: line.unitPrice?.trim() || null }
+          : {}),
+      };
     const lineField = sourceLineField[kind];
     if (lineField) result[lineField] = line[lineField as keyof InputLine];
     result.quantity = line.quantity;
@@ -810,10 +923,52 @@ export function requestContent(page: ExecutionPage, draft: Draft) {
 }
 export const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
+export function warehouseLabel(row?: Choice | null) {
+  return [row?.name, row?.code].filter(Boolean).join(' · ') || '—';
+}
+export function countSubmissionErrors(
+  lines: InputLine[],
+  original: StoredLine[],
+) {
+  const errors: Record<string, string> = {};
+  const baseline = new Map(
+    original.map((row) => [row.id, row.baselineQuantity ?? '0']),
+  );
+  for (const line of lines) {
+    if (!line.actualQuantity?.trim()) {
+      errors['line-' + line.id + '-quantity'] = 'countIncomplete';
+      continue;
+    }
+    const diff = quantityDifference(
+      line.actualQuantity,
+      baseline.get(line.id) ?? '0',
+    );
+    if (diff !== undefined && diff !== '0' && !line.reason?.trim())
+      errors['line-' + line.id + '-reason'] = 'countReasonRequired';
+  }
+  return errors;
+}
+// Compare scaled integers. Reference conversions use the warehouse's measured base quantity.
+export function exceedsReceiptLimit(line: InputLine, ordered: SourceLine) {
+  const limit = amount(ordered.remainingQuantity);
+  const measured = ordered.conversionMode === 'reference';
+  const qty = amount(measured ? line.baseQuantity : line.quantity);
+  if (limit === undefined || qty === undefined) return false;
+  if (measured) return qty > limit;
+  if (
+    ordered.unitId !== ordered.baseUnitId &&
+    (!ordered.numeratorSnapshot || !ordered.denominatorSnapshot)
+  )
+    return false;
+  const num = amount(ordered.numeratorSnapshot ?? '1'),
+    den = amount(ordered.denominatorSnapshot ?? '1');
+  return !!num && !!den && qty * num > limit * den;
+}
 export function validateDraft(
   page: ExecutionPage,
   draft: Draft,
   changeReason?: string,
+  source?: Source,
 ) {
   const errors: Record<string, string> = {};
   for (const key of ['subjectId', 'warehouseId', 'occurredOn'] as const)
@@ -824,6 +979,13 @@ export function validateDraft(
       errors.currency = 'currencyInvalid';
   }
   if (page.kind === 'purchaseOrders') {
+    const trimmedTax = draft.taxRate.trim();
+    if (
+      trimmedTax !== '' &&
+      (!/^(0|[1-9]\d?)(\.\d{1,4})?$/u.test(trimmedTax) ||
+        Number(trimmedTax) > 50)
+    )
+      errors.taxRate = 'taxRateInvalid';
     const allocated = draft.lines.some(
       (line) => (line.allocations?.length ?? 0) > 0,
     );
@@ -898,6 +1060,33 @@ export function validateDraft(
         !/[1-9]/u.test(counted))
     )
       errors[`${prefix}baseQuantity`] = 'quantityInvalid';
+    if (
+      ['purchaseReceipt', 'salesShipment', 'salesReturn'].includes(
+        draft.kind,
+      ) &&
+      source &&
+      draft.sourceId === source.id
+    ) {
+      const ordered = source.lines.find(
+        (l) =>
+          l.id ===
+          (draft.kind === 'salesShipment'
+            ? line.salesOrderLineId
+            : draft.kind === 'salesReturn'
+              ? line.originalLineId
+              : line.purchaseOrderLineId),
+      );
+      if (ordered && exceedsReceiptLimit(line, ordered)) {
+        const field =
+          ordered.conversionMode === 'reference' ? 'baseQuantity' : 'quantity';
+        errors[prefix + field] ??=
+          draft.kind === 'salesShipment'
+            ? 'shipLimit'
+            : draft.kind === 'salesReturn'
+              ? 'salesReturnLimit'
+              : 'receiptLimit';
+      }
+    }
     if (line.selection && (!line.selection.skuId || !line.selection.unitId))
       errors[`${prefix}selection`] = 'required';
     if (
@@ -907,11 +1096,11 @@ export function validateDraft(
     )
       errors[`${prefix}selection`] = 'required';
     if (
-      isOrder(page) &&
+      (isOrder(page) || (isWarehouse(page) && draft.kind === 'initial')) &&
       line.unitPrice !== undefined &&
       line.unitPrice !== null &&
       line.unitPrice !== '' &&
-      !/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/u.test(line.unitPrice)
+      !/^(0|[1-9]\d{0,17})(\.\d{1,8})?$/u.test(line.unitPrice)
     )
       errors[`${prefix}unitPrice`] = 'quantityInvalid';
     if (

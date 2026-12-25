@@ -52,11 +52,12 @@ export const useSources = (
   domain: DemandDomain,
   id: string,
   observeOnly = false,
+  enabled = true,
 ) =>
   useDemandQuery<{ data: Source[]; meta: { canReadHistory: boolean } }>(
     domain,
     `requests/${id}/sources`,
-    !!id,
+    enabled && !!id,
     {},
     observeOnly,
   );

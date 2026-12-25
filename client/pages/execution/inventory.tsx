@@ -33,7 +33,7 @@ import {
   RefreshButton,
   StaticSelect,
 } from './controls.js';
-import type { Choice, Page } from './model.js';
+import { warehouseLabel, type Choice, type Page } from './model.js';
 export interface InventoryRow {
   id: string;
   subjectId: string;
@@ -96,7 +96,8 @@ export default function InventoryPage() {
         (value) => value === params.get('quality'),
       ) ?? '',
     page = Math.max(1, Math.trunc(Number(params.get('page'))) || 1),
-    pageSize = 20,
+    rawPageSize = Math.trunc(Number(params.get('pageSize'))),
+    pageSize = [20, 50, 100].includes(rawPageSize) ? rawPageSize : 50,
     allowedSort =
       view === 'movements'
         ? ['occurredAt', '-occurredAt', 'deltaQuantity', '-deltaQuantity']
@@ -158,6 +159,16 @@ export default function InventoryPage() {
       `warehouse/inventory/warehouses/${warehouseId}`,
       { subjectId },
       read.can && !!subjectId && !!warehouseId,
+    ),
+    warehouseOptions = useExecutionQuery<Page<Choice>>(
+      'warehouse/inventory/warehouses',
+      { subjectId, page: 1, pageSize: 100 },
+      read.can && !!subjectId,
+    ),
+    transferOptions = useExecutionQuery<Page<Choice>>(
+      'warehouse/inventory/transferOptions',
+      { subjectId, page: 1, pageSize: 100 },
+      read.can && !!subjectId,
     ),
     terminal =
       result.error instanceof ApiClientError &&
@@ -238,7 +249,7 @@ export default function InventoryPage() {
               </p>
             </div>
           ) : (
-            (row.original.warehouse?.name ?? warehouse.data?.data.name ?? '—')
+            warehouseLabel(row.original.warehouse ?? warehouse.data?.data)
           ),
       },
       {
@@ -638,26 +649,80 @@ export default function InventoryPage() {
             <div className='flex flex-wrap items-end gap-3'>
               {subjectId && (
                 <>
-                  <div className='w-full sm:w-44'>
-                    <ReferencePicker<Choice>
-                      label={t(ui('warehouse'))}
-                      queryPath='warehouse/inventory/warehouses'
-                      query={{ subjectId }}
-                      value={warehouseId}
-                      selected={warehouse.data?.data}
-                      onChange={(value) => change('warehouseId', value)}
-                    />
-                  </div>
-                  <div className='w-full sm:w-44'>
-                    <ReferencePicker<Choice>
-                      label={t(ui('transfer'))}
-                      queryPath='warehouse/inventory/transferOptions'
-                      query={{ subjectId }}
-                      value={params.get('transferId') ?? ''}
-                      selectedLabel={(value) => value.code}
-                      onChange={(value) => change('transferId', value)}
-                    />
-                  </div>
+                  {warehouseOptions.data &&
+                  warehouseOptions.data.meta.total <= 100 ? (
+                    <label className='grid w-full shrink-0 gap-1 text-sm sm:w-44'>
+                      <span className='text-muted-foreground'>
+                        {t(ui('warehouse'))}
+                      </span>
+                      <StaticSelect
+                        label={t(ui('warehouse'))}
+                        value={warehouseId}
+                        items={[
+                          { value: '', label: t(ui('allWarehouses')) },
+                          ...warehouseOptions.data.data.map((item) => ({
+                            value: item.id,
+                            label: warehouseLabel(item),
+                          })),
+                          ...(warehouseId &&
+                          warehouse.data?.data &&
+                          !warehouseOptions.data.data.some(
+                            (item) => item.id === warehouseId,
+                          )
+                            ? [
+                                {
+                                  value: warehouseId,
+                                  label: warehouseLabel(warehouse.data.data),
+                                },
+                              ]
+                            : []),
+                        ]}
+                        onChange={(value) => change('warehouseId', value)}
+                      />
+                    </label>
+                  ) : (
+                    <div className='w-full sm:w-44'>
+                      <ReferencePicker<Choice>
+                        label={t(ui('warehouse'))}
+                        queryPath='warehouse/inventory/warehouses'
+                        query={{ subjectId }}
+                        value={warehouseId}
+                        selected={warehouse.data?.data}
+                        onChange={(value) => change('warehouseId', value)}
+                      />
+                    </div>
+                  )}
+                  {transferOptions.data &&
+                  transferOptions.data.meta.total <= 100 ? (
+                    <label className='grid w-full shrink-0 gap-1 text-sm sm:w-44'>
+                      <span className='text-muted-foreground'>
+                        {t(ui('transfer'))}
+                      </span>
+                      <StaticSelect
+                        label={t(ui('transfer'))}
+                        value={params.get('transferId') ?? ''}
+                        items={[
+                          { value: '', label: t(ui('allTransfers')) },
+                          ...transferOptions.data.data.map((item) => ({
+                            value: item.id,
+                            label: item.code ?? item.name ?? item.id,
+                          })),
+                        ]}
+                        onChange={(value) => change('transferId', value)}
+                      />
+                    </label>
+                  ) : (
+                    <div className='w-full sm:w-44'>
+                      <ReferencePicker<Choice>
+                        label={t(ui('transfer'))}
+                        queryPath='warehouse/inventory/transferOptions'
+                        query={{ subjectId }}
+                        value={params.get('transferId') ?? ''}
+                        selectedLabel={(value) => value.code}
+                        onChange={(value) => change('transferId', value)}
+                      />
+                    </div>
+                  )}
                   {view === 'movements' &&
                     ['from', 'to'].map((key) => (
                       <label
@@ -805,20 +870,45 @@ export default function InventoryPage() {
                         empty={
                           <EmptyState
                             type={
-                              search || quality || warehouseId
+                              search ||
+                              quality ||
+                              warehouseId ||
+                              params.get('skuId')
                                 ? 'noMatches'
                                 : 'empty'
                             }
                           />
                         }
                       />
-                      <Pagination
-                        page={page}
-                        pageSize={pageSize}
-                        total={total}
-                        busy={result.isFetching}
-                        onPage={(value) => change('page', String(value))}
-                      />
+                      <div className='flex flex-wrap items-center justify-between gap-3'>
+                        {total > 0 ? (
+                          <div className='flex items-center gap-2 text-sm'>
+                            <span className='text-muted-foreground'>
+                              {t(ui('pageSize'))}
+                            </span>
+                            <div className='w-28'>
+                              <StaticSelect
+                                label={t(ui('pageSize'))}
+                                value={String(pageSize)}
+                                items={[20, 50, 100].map((size) => ({
+                                  value: String(size),
+                                  label: t(ui('perPage'), { count: size }),
+                                }))}
+                                onChange={(value) => change('pageSize', value)}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div />
+                        )}
+                        <Pagination
+                          page={page}
+                          pageSize={pageSize}
+                          total={total}
+                          busy={result.isFetching}
+                          onPage={(value) => change('page', String(value))}
+                        />
+                      </div>
                     </>
                   )
                 )}

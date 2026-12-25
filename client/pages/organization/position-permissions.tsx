@@ -59,6 +59,8 @@ import {
   isBroadPermissionSet,
   moduleLabelKey,
   permissionKeyDiff,
+  positionUnitGroupHeader,
+  type CompanyOption,
   type PositionSummary,
   type PermissionSetOption,
   type TemplateSummary,
@@ -66,6 +68,7 @@ import {
 
 type Data = {
   positions: PositionSummary[];
+  companies?: CompanyOption[];
   permissionSets: PermissionSetOption[];
   templates: TemplateSummary[];
 };
@@ -444,7 +447,12 @@ function PositionEditor({
             <CardDescription className='mt-1 flex flex-wrap items-center gap-x-2 gap-y-1'>
               <span>{position.code}</span>
               <span aria-hidden>·</span>
-              <span>{position.unitName || t('org.positionUnitUngrouped')}</span>
+              <span>
+                {positionUnitGroupHeader(
+                  position,
+                  t('org.positionUnitUngrouped'),
+                )}
+              </span>
               <span aria-hidden>·</span>
               <span>
                 {t('org.positionMembers', { count: position.memberCount })}
@@ -1031,6 +1039,7 @@ export default function PositionPermissionsPage() {
   });
   const canAssign = assignAccess.can;
   const [search, setSearch] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('all');
   const [filter, setFilter] = useState<PositionFilter>('all');
   const filterItems = useMemo(
     () => [
@@ -1059,7 +1068,36 @@ export default function PositionPermissionsPage() {
         signal,
       }),
   });
-  const positions = query.data?.data.positions ?? [];
+  const positions = useMemo(
+    () => query.data?.data.positions ?? [],
+    [query.data?.data.positions],
+  );
+  const companies = useMemo<CompanyOption[]>(() => {
+    if (query.data?.data.companies?.length) return query.data.data.companies;
+    const seen = new Map<string, CompanyOption>();
+    for (const position of positions) {
+      if (!position.subjectId || seen.has(position.subjectId)) continue;
+      const name = position.companyName || position.companyShortName || '';
+      if (!name) continue;
+      seen.set(position.subjectId, {
+        id: position.subjectId,
+        code: position.companyCode || '',
+        name,
+        shortName: position.companyShortName || name,
+      });
+    }
+    return [...seen.values()];
+  }, [positions, query.data?.data.companies]);
+  const companyFilterItems = useMemo(
+    () => [
+      { value: 'all', label: t('org.positionCompanyAll') },
+      ...companies.map((company) => ({
+        value: company.id,
+        label: company.shortName || company.name,
+      })),
+    ],
+    [companies, t],
+  );
   const sets = query.data?.data.permissionSets ?? [];
   const templates = query.data?.data.templates ?? [];
   const selected =
@@ -1102,6 +1140,8 @@ export default function PositionPermissionsPage() {
 
   const normalized = search.trim().toLowerCase();
   const filtered = positions.filter((position) => {
+    if (companyFilter !== 'all' && position.subjectId !== companyFilter)
+      return false;
     if (filter === 'staffed' && position.memberCount === 0) return false;
     if (
       filter === 'unconfigured' &&
@@ -1109,21 +1149,44 @@ export default function PositionPermissionsPage() {
     )
       return false;
     if (!normalized) return true;
-    return [position.name, position.code, position.unitName]
+    return [
+      position.name,
+      position.code,
+      position.unitName,
+      position.companyName,
+      position.companyShortName,
+      position.companyCode,
+    ]
+      .filter(Boolean)
       .join(' ')
       .toLowerCase()
       .includes(normalized);
   });
-  const grouped = new Map<string, PositionSummary[]>();
+  const ungroupedLabel = t('org.positionUnitUngrouped');
+  const grouped = new Map<
+    string,
+    { label: string; ungrouped: boolean; items: PositionSummary[] }
+  >();
   for (const position of filtered) {
-    const unit = position.unitName || t('org.positionUnitUngrouped');
-    grouped.set(unit, [...(grouped.get(unit) ?? []), position]);
+    const groupKey =
+      position.unitId ||
+      (position.unitName
+        ? `${position.subjectId ?? ''}::${position.unitName}`
+        : '__ungrouped__');
+    const existing = grouped.get(groupKey);
+    if (existing) {
+      existing.items.push(position);
+    } else {
+      grouped.set(groupKey, {
+        label: positionUnitGroupHeader(position, ungroupedLabel),
+        ungrouped: !position.unitId && !position.unitName,
+        items: [position],
+      });
+    }
   }
-  const unitGroups = [...grouped.entries()].sort(([left], [right]) => {
-    const ungrouped = t('org.positionUnitUngrouped');
-    if (left === ungrouped) return 1;
-    if (right === ungrouped) return -1;
-    return left.localeCompare(right, 'zh-CN');
+  const unitGroups = [...grouped.entries()].sort(([, left], [, right]) => {
+    if (left.ungrouped !== right.ungrouped) return left.ungrouped ? 1 : -1;
+    return left.label.localeCompare(right.label, 'zh-CN');
   });
 
   return (
@@ -1165,6 +1228,31 @@ export default function PositionPermissionsPage() {
                 aria-label={t('org.positionSearch')}
               />
             </div>
+            {companies.length > 0 ? (
+              <Select
+                items={companyFilterItems}
+                value={companyFilter}
+                onValueChange={(value) => setCompanyFilter(value || 'all')}
+              >
+                <SelectTrigger
+                  size='sm'
+                  className='w-full'
+                  aria-label={t('org.positionCompanyFilterLabel')}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='all'>
+                    {t('org.positionCompanyAll')}
+                  </SelectItem>
+                  {companies.map((company) => (
+                    <SelectItem key={company.id} value={company.id}>
+                      {company.shortName || company.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
             <Select
               items={filterItems}
               value={filter}
@@ -1204,15 +1292,15 @@ export default function PositionPermissionsPage() {
                 {t('org.noPositions')}
               </p>
             ) : (
-              unitGroups.map(([unit, unitPositions]) => (
-                <div key={unit} className='space-y-1'>
+              unitGroups.map(([groupKey, group]) => (
+                <div key={groupKey} className='space-y-1'>
                   <p className='sticky top-0 z-10 bg-card px-1 py-1 text-xs font-medium text-muted-foreground'>
-                    {unit}
+                    {group.label}
                     <span className='ml-1.5 font-normal tabular-nums'>
-                      {unitPositions.length}
+                      {group.items.length}
                     </span>
                   </p>
-                  {unitPositions.map((position) => {
+                  {group.items.map((position) => {
                     const isSelected = position.id === selected?.id;
                     const effectiveCount = new Set([
                       ...position.permissionSetKeys,

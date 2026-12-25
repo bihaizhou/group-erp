@@ -87,7 +87,9 @@ export function usePeopleRefresh() {
   const cache = useQueryClient();
   return async (row?: Row, kind?: Kind) => {
     refreshApprovals(cache);
-    if (row && kind) {
+    // New rows have no detail query yet. Refetching a synthetic cache entry
+    // would retry a missing query function before returning to the list.
+    if (row && kind && cache.getQueryState(['people-record', kind, row.id])) {
       cache.setQueryData(['people-record', kind, row.id], { data: row });
       // Mutation responses are compact rows. Reload workflow actions/history and derived staffing before returning.
       await cache.invalidateQueries({
@@ -98,6 +100,7 @@ export function usePeopleRefresh() {
     await Promise.all(
       [
         'people-list',
+        'moduleDashboard',
         'people-options',
         'people-overview',
         'people-talent',

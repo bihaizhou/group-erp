@@ -213,6 +213,17 @@ export const peopleQuery = z.strictObject({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   q: z.string().trim().max(200).optional(),
   status: z.string().max(32).optional(),
+  period: z
+    .enum([
+      'current',
+      'future',
+      'ended',
+      'working',
+      'waiting',
+      'expiring',
+      'handover',
+    ])
+    .optional(),
   subjectId: z.string().uuid().optional(),
   personId: z.string().uuid().optional(),
   kind: z.enum(peopleKinds).optional(),

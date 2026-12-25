@@ -36,9 +36,9 @@ export function AppSidebarFooter(): ReactElement {
   }).replace(/<\/?brand>/g, '');
 
   return (
-    <SidebarFooter className='relative z-10 shrink-0 border-t border-sidebar-border bg-sidebar py-1.5 shadow-[0_-8px_16px_-10px_rgba(0,0,0,0.12)]'>
-      {/* Compact single-block footer so expanded navigation keeps maximum viewport height at 1280×800. */}
-      <div className='flex min-w-0 items-center gap-2 px-2 py-1 text-xs leading-4'>
+    <SidebarFooter className='relative z-10 shrink-0 border-t border-sidebar-border bg-sidebar py-1'>
+      {/* Crisp single-line footer (~32–36px) so expanded navigation maximizes viewport height without overlapping items. */}
+      <div className='flex min-w-0 items-center gap-2 px-2 py-0.5 text-xs leading-5'>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -68,25 +68,17 @@ export function AppSidebarFooter(): ReactElement {
             </span>
           </TooltipContent>
         </Tooltip>
-        <div className='min-w-0 flex-1 group-data-[collapsible=icon]:hidden'>
-          <p
-            className='flex items-baseline gap-1.5'
-            title={`${templateName} ${versionLabel}`}
-          >
-            <span className='truncate font-medium text-sidebar-foreground'>
-              {templateName}
-            </span>
-            <span className='truncate font-normal text-muted-foreground'>
-              {versionLabel}
-            </span>
-          </p>
-          <p className='truncate text-[11px] leading-tight text-muted-foreground'>
-            {buildFreely}
-          </p>
-          <p className='truncate text-[11px] leading-tight text-muted-foreground'>
-            {reliability}
-          </p>
-        </div>
+        <p
+          className='flex min-w-0 flex-1 items-baseline gap-1.5 group-data-[collapsible=icon]:hidden'
+          title={`${templateName} ${versionLabel} · ${buildFreely} · ${reliability}`}
+        >
+          <span className='truncate font-medium text-sidebar-foreground'>
+            {templateName}
+          </span>
+          <span className='shrink-0 truncate font-normal text-muted-foreground'>
+            {versionLabel}
+          </span>
+        </p>
       </div>
     </SidebarFooter>
   );

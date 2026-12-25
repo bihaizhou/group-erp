@@ -54,7 +54,13 @@ export const materialSourceRoutes = defineApiRoutes<Application>((app) => {
     createMiddleware<Env>(async (c, next) => {
       const ctx = c.get('authz'),
         resource = { type: 'composite' as const, id: `${domain}.requests` };
-      const result = await ctx.authorize({ resource, action });
+      let result = await ctx.authorize({ resource, action });
+      if (
+        action === 'read' &&
+        (result.effect === 'deny' || !result.conditions?.database)
+      ) {
+        result = await ctx.authorize({ resource, action: 'review' });
+      }
       if (result.effect === 'deny' || !result.conditions?.database)
         return sourceError('SUPPLY_FORBIDDEN', 'PERMISSION_DENIED');
       const delegate = await ctx.authorize({ resource, action: 'delegate' });

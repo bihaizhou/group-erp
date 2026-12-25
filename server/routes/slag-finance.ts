@@ -188,6 +188,7 @@ const sourcePriceUpsertBody = z.strictObject({
     .enum(['disposal_fee', 'purchase_cost'])
     .default('disposal_fee'),
   unitPrice: z.number().min(0),
+  taxRate: z.coerce.number().min(0).max(50).default(0),
   effectiveFrom: z.iso.date(),
   effectiveTo: z.iso.date().nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
@@ -518,6 +519,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           id: text(row.id),
           code: text(row.code),
           name: text(row.name),
+          ...(row.shortName ? { shortName: text(row.shortName) } : {}),
         }));
       }
       const ownCompany = await currentCompanyForUser(
@@ -535,6 +537,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
           id: text(row.id),
           code: text(row.code),
           name: text(row.name),
+          ...(row.shortName ? { shortName: text(row.shortName) } : {}),
         },
       ];
     };
@@ -652,6 +655,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
       ...row,
       unitPrice: null,
       amount: null,
+      taxRate: null,
+      taxAmount: null,
     });
 
     const slagRouter = new Hono<Env>();
@@ -809,6 +814,9 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               ? 'purchase_cost'
               : 'disposal_fee',
           unitPrice: canViewPrice ? text(r.unitPrice) : null,
+          taxRate: canViewPrice
+            ? formatScaled(parseScaled(r.taxRate ?? 0, 2), 2)
+            : null,
           effectiveFrom: text(r.effectiveFrom),
           effectiveTo: text(r.effectiveTo) || null,
           status: text(r.status) || 'active',
@@ -847,6 +855,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
         const user = actor(c);
         const now = new Date().toISOString();
         const priceStr = formatMoney(toCents(input.unitPrice));
+        const taxRateStr = formatScaled(parseScaled(input.taxRate, 2), 2);
 
         if (input.id) {
           const existing = (await database
@@ -866,6 +875,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
               sourceName: input.sourceName,
               settlementMode: input.settlementMode,
               unitPrice: priceStr,
+              taxRate: taxRateStr,
               effectiveFrom: input.effectiveFrom,
               effectiveTo: input.effectiveTo ?? null,
               notes: input.notes ?? null,
@@ -898,6 +908,7 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
             sourceName: input.sourceName,
             settlementMode: input.settlementMode,
             unitPrice: priceStr,
+            taxRate: taxRateStr,
             effectiveFrom: input.effectiveFrom,
             effectiveTo: input.effectiveTo ?? null,
             status: 'active',
@@ -2531,6 +2542,15 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 ]),
             });
             if (alreadySynced) return false;
+            const rawTaxRate = parseScaled(po.taxRate ?? 0, 2);
+            const taxRateStr = formatScaled(
+              rawTaxRate > 0n && rawTaxRate <= 5000n ? rawTaxRate : 0n,
+              2,
+            );
+            const taxAmountCents = calcIncludedTaxCents(
+              formatMoney(amountCents),
+              taxRateStr,
+            );
             await tx.repository('finPayables').createOne({
               values: {
                 id,
@@ -2544,8 +2564,8 @@ export const slagFinanceRoutes: AppApiRouteContribution<Application> =
                 dueDate: computedDueDate,
                 amount: formatMoney(amountCents),
                 paidAmount: '0.00',
-                taxRate: '0.00',
-                taxAmount: '0.00',
+                taxRate: taxRateStr,
+                taxAmount: formatMoney(taxAmountCents),
                 invoiceNo: null,
                 status: 'open',
                 notes:

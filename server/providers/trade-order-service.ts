@@ -36,7 +36,12 @@ import {
   stockQuantity,
   stockPrecision,
 } from './inventory-quantity.js';
-import { insertStockRowIfMissing, lockStockRow } from './inventory-db.js';
+import { normalizeDecimal } from './material-model.js';
+import {
+  insertStockRowIfMissing,
+  lockStockRow,
+  lockDemandHeader,
+} from './inventory-db.js';
 import { orderAmount, orderTotal } from './order-amount.js';
 import {
   accessFor,
@@ -48,6 +53,71 @@ import { z } from 'zod';
 
 export type TradeKind = 'purchaseOrders' | 'salesOrders';
 const kinds: TradeKind[] = ['purchaseOrders', 'salesOrders'];
+
+// The quote platform issues one winning lot. It is a source reference, not an
+// arbitrary price suggestion. Serialize conversion and verify the posted facts.
+async function checkDeal(
+  c: DatabaseConnection,
+  head: RepositoryRecord | null,
+  content: OrderContent,
+  lines: RepositoryRecord[],
+) {
+  const ref = content.sourceRef ?? '',
+    before = text(head?.sourceRef);
+  if (before.startsWith('erp-sale-') && before !== ref)
+    return fail('STOCK_QUOTE_MISMATCH');
+  if (!ref.startsWith('erp-sale-')) return;
+  const id = ref.slice('erp-sale-'.length);
+  if (
+    !z.string().uuid().safeParse(id).success ||
+    ref !== 'erp-sale-' + id.toLowerCase() ||
+    lines.length !== 1 ||
+    content.currency !== 'CNY'
+  )
+    return fail('STOCK_QUOTE_MISMATCH');
+  await lockDemandHeader(c, 'salesMarketLots', id);
+  const lot = await c.repository('salesMarketLots').findOne({
+    filter: {
+      id,
+      subjectId: content.subjectId,
+      warehouseId: content.warehouseId,
+      state: 'closed',
+    },
+  });
+  const snap = lot?.snapshot as {
+    status?: string;
+    price?: string;
+    goodsId?: string;
+    reference?: string;
+  } | null;
+  const line = lines[0];
+  if (
+    !lot ||
+    snap?.status !== '2' ||
+    snap.reference !== ref ||
+    snap.goodsId !== lot.goodsId ||
+    !snap.price ||
+    !line.unitPrice ||
+    line.skuId !== lot.skuId ||
+    line.unitRuleId ||
+    line.baseUnitId !== line.unitId ||
+    text((line.materialSnapshot as RepositoryRecord)?.baseUnitName) !==
+      lot.unit ||
+    normalizeDecimal(text(line.unitPrice)) !== normalizeDecimal(snap.price) ||
+    stockMicros(text(line.baseQuantity)) !== stockMicros(text(lot.quantity))
+  )
+    return fail('STOCK_QUOTE_MISMATCH');
+  const exists = await c.repository('salesOrders').exists({
+    filter: (f) =>
+      f.and([
+        f.string('subjectId').eq(content.subjectId),
+        f.string('sourceRef').eq(ref),
+        f.string('status').ne('cancelled'),
+        ...(head ? [f.string('id').ne(text(head.id))] : []),
+      ]),
+  });
+  if (exists) return fail('STOCK_QUOTE_ALREADY_ORDERED');
+}
 export class TradeOrderService {
   private readonly context = new AsyncLocalStorage<{
     policies: MaterialPolicies;
@@ -704,6 +774,8 @@ export class TradeOrderService {
                   lines: await this.records.lines(c, kind, text(head.id)),
                 })
               : null;
+          if (kind === 'salesOrders')
+            await checkDeal(c, head, content, resolved.lines);
           const values: RepositoryRecord = {
             subjectId: content.subjectId,
             warehouseId: content.warehouseId,
@@ -727,6 +799,7 @@ export class TradeOrderService {
               ? {
                   demandMode: content.demandMode ?? null,
                   temporaryReason: content.temporaryReason ?? null,
+                  taxRate: content.taxRate ?? null,
                 }
               : {}),
             partnerSnapshot: resolved.partner,
@@ -833,6 +906,7 @@ export class TradeOrderService {
             'partnerId',
             'occurredOn',
             'currency',
+            'taxRate',
             'sourceRef',
             'sourceDoc',
             'onBehalfOf',

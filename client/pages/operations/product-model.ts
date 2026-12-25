@@ -51,6 +51,7 @@ export type Company = {
     series: {
       month: string;
       output: number | null;
+      inbound?: number | null;
       processed: number | null;
     }[];
   }[];
@@ -111,13 +112,47 @@ export function calculate(m: Metric, values: Values) {
   return Number.isFinite(v * m.factor) ? v * m.factor : null;
 }
 
+const METAL_PRODUCT_RE =
+  /铜|铝|铁|金属|锌|铅|不锈钢|copper|alumini?um|iron|metal|(?:^|[^a-z])(?:cu|al|fe)(?:[^a-z]|$)/i;
+const SAND_PRODUCT_RE = /砂|沙|石|尾渣|sand/i;
+
+/**
+ * Fallback product category classifier when `prdUnitMaterials.outputType` is
+ * absent. Checks metal keywords before sand keywords so e.g. `铜砂` resolves
+ * to `metal` instead of `sand`.
+ */
+export function inferProductOutputType(
+  name?: string | null,
+  code?: string | null,
+): 'metal' | 'sand' | '' {
+  const text = `${name ?? ''} ${code ?? ''}`.trim();
+  if (!text) return '';
+  if (METAL_PRODUCT_RE.test(text)) return 'metal';
+  if (SAND_PRODUCT_RE.test(text)) return 'sand';
+  return '';
+}
+
 export function autoLayout(
   co: Company,
   sales: SalesProject | undefined,
   t: (key: string) => string,
+  catalog?: Map<string, Item>,
 ): Layout {
-  const map = new Map(co.products.map((p) => [p.id, p.type]));
-  for (const p of sales?.products ?? []) if (!map.has(p.id)) map.set(p.id, '');
+  const map = new Map<string, string>();
+  for (const p of co.products) {
+    const item = catalog?.get(p.id);
+    map.set(p.id, p.type || inferProductOutputType(item?.name, item?.code));
+  }
+  for (const p of sales?.products ?? []) {
+    const withType = p as typeof p & { outputType?: string | null };
+    const resolved =
+      withType.outputType || inferProductOutputType(p.name, p.code);
+    if (!map.has(p.id)) {
+      map.set(p.id, resolved);
+    } else if (!map.get(p.id) && resolved) {
+      map.set(p.id, resolved);
+    }
+  }
   const products = Array.from(map, ([id, type]) => ({
     id,
     category: t(

@@ -59,7 +59,7 @@ export function MaterialSelect({
         aria-label={label}
         aria-invalid={invalid}
         onBlur={onBlur}
-        className='w-full'
+        className='w-full min-w-0 overflow-hidden [&_[data-slot=select-value]]:truncate'
       >
         <SelectValue />
       </SelectTrigger>

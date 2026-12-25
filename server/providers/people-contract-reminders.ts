@@ -61,7 +61,7 @@ export class ContractReminders {
         const startDate = text(row.data.startDate);
         if (startDate && startDate > today) return false;
         const endDate = text(row.data.endDate);
-        return !endDate || endDate >= today;
+        return !endDate || endDate > today;
       });
     this.lastRun = today;
     await this.syncExpiredPositionPermissions(today);

@@ -92,7 +92,15 @@ test('reads an operations overview scoped to one company', async ({
   const issues = await admin.fetch(
     `/operations/issues?subjectId=${subject.id}`,
   );
-  expect((await issues.json()).data.total).toBe(1);
+  const issueList = (await issues.json()).data;
+  // Includes both the manual production issue and the HSE incident auto-synced into opsIssues.
+  expect(issueList.total).toBe(2);
+  expect(issueList.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ sourceType: 'hse', status: 'open' }),
+      expect.objectContaining({ id: issue.id, sourceType: 'production' }),
+    ]),
+  );
   const closedResponse = await admin.fetch(`/operations/issues/${issue.id}`, {
     method: 'PATCH',
     headers: {
@@ -339,7 +347,8 @@ test('reads an operations overview scoped to one company', async ({
     receivedToday: 0,
   });
   expect(overview.people).toEqual({ active: 0, production: 0 });
-  expect(overview.issues).toEqual({ open: 0, overdue: 0 });
+  // The open HSE incident remains tracked automatically inside unified Issue follow-up.
+  expect(overview.issues).toEqual({ open: 1, overdue: 0 });
   expect(overview.notes.peopleScope).toBe('active_primary_assignment');
   expect(overview.notes.truncated).toEqual([]);
   expect(overview.units).toEqual([]);
@@ -503,7 +512,7 @@ test('reads an operations overview scoped to one company', async ({
   expect(masked.maintenance).toBeNull();
   expect(masked.downtime).toBeNull();
   expect(masked.units).toEqual([]);
-  expect(masked.issues).toEqual({ open: 0, overdue: 0 });
+  expect(masked.issues).toEqual({ open: 1, overdue: 0 });
   expect(masked.notes.maskedSources).toContain('hse');
   expect(masked.notes.maskedSources).toContain('production');
   expect(masked.notes.truncated).toEqual([]);
@@ -603,7 +612,7 @@ test('masks record-limited composite sources in the operations overview', async 
   expect(limitedOverview.sales).toBeNull();
   expect(limitedOverview.procurement).toBeNull();
   expect(limitedOverview.people).toBeNull();
-  expect(limitedOverview.issues).toEqual({ open: 0, overdue: 0 });
+  expect(limitedOverview.issues).toEqual({ open: 1, overdue: 0 });
   expect(limitedOverview.notes.truncated).toEqual([]);
 
   // An unrestricted warehouse.inventory read grant keeps the block.

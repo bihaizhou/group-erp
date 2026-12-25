@@ -1,4 +1,5 @@
 import { History } from 'lucide-react';
+import { ApiClientError } from '@nocobase/app-client';
 import { useSourceReason } from '#hooks/use-source-reason';
 import { SourceLoading, SourceError } from './controls.js';
 import { createContext, useContext, useState, type ReactNode } from 'react';
@@ -52,7 +53,21 @@ export function DemandGovernance({
   readonly?: boolean;
   children: ReactNode;
 }) {
-  const sources = useSources(domain, request.id),
+  const allLinesIdentifiedWithoutSource =
+      request.lines.length > 0 &&
+      request.lines.every(
+        (line) =>
+          line.identificationStatus === 'identified' && !line.activeSourceLinkId,
+      ),
+    needsSources =
+      (request.identificationStatus !== undefined &&
+        request.identificationStatus !== 'identified') ||
+      request.lines.some(
+        (line) =>
+          Boolean(line.activeSourceLinkId) ||
+          line.identificationStatus !== 'identified',
+      ),
+    sources = useSources(domain, request.id, false, needsSources),
     caps = useDemandQuery<{ data: SourceCapabilities }>(
       domain,
       `requests/${request.id}/capabilities`,
@@ -60,12 +75,15 @@ export function DemandGovernance({
     ),
     { t } = useTranslation();
   const current =
-    !sources.error &&
-    !sources.isFetching &&
+    (!needsSources || (!sources.error && !sources.isFetching)) &&
     !caps.error &&
     !caps.isFetching &&
     caps.data?.data.recordRevision === request.revision &&
     caps.data.data.lifecycleVersion === request.lifecycleVersion;
+  const suppressForbidden =
+    sources.error instanceof ApiClientError &&
+    sources.error.status === 403 &&
+    (readonly || allLinesIdentifiedWithoutSource);
   return (
     <Context
       value={{
@@ -73,20 +91,22 @@ export function DemandGovernance({
         request,
         readonly,
         canReadHistory:
-          !sources.error && sources.data?.meta?.canReadHistory === true,
+          needsSources &&
+          !sources.error &&
+          sources.data?.meta?.canReadHistory === true,
         current,
-        sources: sources.data?.data ?? [],
+        sources: needsSources ? (sources.data?.data ?? []) : [],
         capabilities: caps.data?.data,
       }}
     >
-      {sources.error && (
+      {needsSources && sources.error && !suppressForbidden && (
         <SourceError
           error={sources.error}
           retry={() => void sources.refetch()}
         />
       )}
-      {sources.isPending && <SourceLoading />}
-      {sources.isFetching && !sources.isPending && (
+      {needsSources && sources.isPending && <SourceLoading />}
+      {needsSources && sources.isFetching && !sources.isPending && (
         <p role='status' className='text-sm text-muted-foreground'>
           {t(sourceUi('refreshing'))}
         </p>
@@ -120,6 +140,15 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
     location = useLocation(),
     { session } = useAuthentication();
   if (!ctx || (ctx.readonly && !ctx.canReadHistory)) return null;
+  if (
+    ctx.domain === 'requisitions' &&
+    line.identificationStatus === 'identified' &&
+    !line.activeSourceLinkId &&
+    !ctx.readonly
+  )
+    return null;
+  if (!ctx.canReadHistory && line.identificationStatus === 'identified')
+    return null;
   const source = ctx.readonly
     ? undefined
     : ctx.sources.find((s) => s.id === line.activeSourceLinkId);
@@ -129,7 +158,14 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
     line.status === 'active';
   const relevant = (action: string) =>
     action === 'requestGovernance'
-      ? line.identificationStatus !== 'identified' &&
+      ? !(
+          line.activeSourceLinkId &&
+          !source &&
+          ['governing', 'awaitingConfirmation'].includes(
+            line.identificationStatus,
+          )
+        ) &&
+        line.identificationStatus !== 'identified' &&
         (!source || ['needsInformation', 'invalidated'].includes(source.status))
       : action === 'takeOverSource'
         ? !!source &&
@@ -169,7 +205,16 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
                 {source.resolutionSnapshot.name}
               </p>
               {source.status === 'offered' && (
-                <p className='mt-2 text-sm'>{t(sourceUi('candidateHint'))}</p>
+                <p className='mt-2 text-sm'>
+                  {t(
+                    sourceUi(
+                      ctx.domain === 'procurement' &&
+                        ctx.request.status === 'draft'
+                        ? 'draftMatchHint'
+                        : 'candidateHint',
+                    ),
+                  )}
+                </p>
               )}
             </div>
           )}
@@ -189,7 +234,12 @@ export function DemandGovernanceLine({ line }: { line: SourceLine }) {
                 ? 'readOnlyHint'
                 : line.identificationStatus === 'identified'
                   ? 'alreadyIdentified'
-                  : 'noSourceHint',
+                  : line.activeSourceLinkId &&
+                      ['governing', 'awaitingConfirmation'].includes(
+                        line.identificationStatus,
+                      )
+                    ? 'linkedSourceHint'
+                    : 'noSourceHint',
             ),
           )}
         </p>

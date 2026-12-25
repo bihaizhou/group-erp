@@ -1,16 +1,43 @@
 import type { ReactElement } from 'react';
+import { useApiClient } from '@nocobase/app-client';
+import { useQuery } from '@tanstack/react-query';
 import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
+import { accessKey, useModuleAccess } from '../../hooks/use-module-access.js';
+import { reviewChecks } from '#lib/approval-access';
 import { Link, useLocation } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { Bell, FileCheck2, Home, UserRound } from 'lucide-react';
 import { OPEN_ACCOUNT_CENTER_EVENT } from '#components/account-center-dialog';
 
-export function MobileBottomNav(): ReactElement | null {
-  const isMobile = useMobileWorkspace();
+function MobileBottomNavBar(): ReactElement {
   const { t } = useTranslation();
+  const api = useApiClient();
   const location = useLocation();
+  const { allowed, isPending } = useModuleAccess(reviewChecks);
+  const canReview = reviewChecks.some((check) => allowed.has(accessKey(check)));
 
-  if (!isMobile) return null;
+  const unifiedPending = useQuery({
+    retry: false,
+    staleTime: 20_000,
+    enabled: !isPending,
+    queryKey: ['unified-approvals-pending'],
+    queryFn: ({ signal }) =>
+      api.request<{
+        data?: {
+          total?: number;
+          countsByDomain?: Record<string, number>;
+        };
+      }>({
+        path: 'approvals/pending',
+        signal,
+      }),
+  });
+  const pendingTotal = Number(
+    unifiedPending.data?.data && !Array.isArray(unifiedPending.data.data)
+      ? (unifiedPending.data.data.total ?? 0)
+      : 0,
+  );
+  const showApprovals = canReview || pendingTotal > 0;
 
   const search = new URLSearchParams(location.search);
   const isHome = location.pathname === '/';
@@ -38,16 +65,25 @@ export function MobileBottomNav(): ReactElement | null {
         <Home className='size-5' />
         <span>{t('enterprise.mobileNav.home')}</span>
       </Link>
-      <Link
-        to='/inbox?tab=approvals'
-        aria-current={isApprovals ? 'page' : undefined}
-        className={`${baseCls} ${
-          isApprovals ? 'text-primary' : 'text-muted-foreground'
-        }`}
-      >
-        <FileCheck2 className='size-5' />
-        <span>{t('enterprise.mobileNav.approvals')}</span>
-      </Link>
+      {showApprovals ? (
+        <Link
+          to='/inbox?tab=approvals'
+          aria-current={isApprovals ? 'page' : undefined}
+          className={`${baseCls} ${
+            isApprovals ? 'text-primary' : 'text-muted-foreground'
+          }`}
+        >
+          <span className='relative'>
+            <FileCheck2 className='size-5' />
+            {pendingTotal > 0 ? (
+              <span className='absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-destructive px-1 text-center text-[10px] leading-4 font-semibold text-destructive-foreground'>
+                {pendingTotal > 99 ? '99+' : pendingTotal}
+              </span>
+            ) : null}
+          </span>
+          <span>{t('enterprise.mobileNav.approvals')}</span>
+        </Link>
+      ) : null}
       <Link
         to='/inbox'
         aria-current={isInbox ? 'page' : undefined}
@@ -70,4 +106,10 @@ export function MobileBottomNav(): ReactElement | null {
       </button>
     </nav>
   );
+}
+
+export function MobileBottomNav(): ReactElement | null {
+  const isMobile = useMobileWorkspace();
+  if (!isMobile) return null;
+  return <MobileBottomNavBar />;
 }

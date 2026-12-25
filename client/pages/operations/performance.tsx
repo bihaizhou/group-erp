@@ -92,6 +92,7 @@ type Cell = {
   unit: string;
   note: string;
   view?: View;
+  alert?: boolean;
 };
 function Indicators({
   items,
@@ -102,12 +103,12 @@ function Indicators({
 }) {
   const { n } = useFormat();
   return (
-    <div className='ops-kpis'>
+    <div className='ops-kpis' data-operations-summary={onView ? '' : undefined}>
       {items.map((item) => {
         const body = (
           <>
             <span>{item.label}</span>
-            <strong>
+            <strong data-alert={item.alert || undefined}>
               {n(item.value)} {item.value != null && <small>{item.unit}</small>}
             </strong>
             <span>{item.note}</span>
@@ -115,9 +116,15 @@ function Indicators({
         );
         const target = item.view;
         return target && onView ? (
-          <button key={item.label} type='button' onClick={() => onView(target)}>
+          <Button
+            variant='ghost'
+            className='h-auto items-start justify-start rounded-none whitespace-normal'
+            key={item.label}
+            type='button'
+            onClick={() => onView(target)}
+          >
             {body}
-          </button>
+          </Button>
         ) : (
           <div key={item.label}>{body}</div>
         );
@@ -137,7 +144,7 @@ export function KeyFigures({
   canValue: boolean;
   onView: (v: View) => void;
 }) {
-  const { n, pct, label: l, t } = useFormat();
+  const { n, label: l, t } = useFormat();
   const unit = l('unit'),
     ton = t('operations.unitTon');
   const change = (value: Numeric, before: Numeric, empty: string) => {
@@ -152,7 +159,7 @@ export function KeyFigures({
   const missingOutput = s.producing.filter((id) => !coverage.has(id)).length;
   const items: Cell[] = [
     {
-      label: l('intake'),
+      label: l('dailyIntake'),
       value: d.intake,
       unit: ton,
       note: change(d.intake, p.intake, l('noScale')),
@@ -161,6 +168,7 @@ export function KeyFigures({
     {
       label: l('processed'),
       value: d.processed,
+      alert: s.count < s.total,
       unit: ton,
       note:
         s.total > 1
@@ -168,38 +176,46 @@ export function KeyFigures({
           : change(d.processed, p.processed, l('noReport')),
       view: 'production',
     },
-    {
-      label: l('recovery'),
-      value: d.rate,
-      unit: '%',
-      note: l('month') + ' ' + pct(m.rate),
-      view: 'production',
-    },
   ];
-  if (canValue)
+  items.push({
+    label: l('monthlyTons'),
+    value: m.processed,
+    unit: ton,
+    note:
+      m.intake == null
+        ? l('noScale')
+        : l('intake') + ' ' + n(m.intake) + ' ' + ton,
+    view: 'production',
+  });
+  const useProductValue = canValue && !missingOutput && v.perTon != null;
+  if (canValue || ledger?.unitRevenue != null)
     items.push({
       label: l('value'),
-      value: missingOutput ? null : v.perTon,
+      value: useProductValue ? v.perTon : (ledger?.unitRevenue ?? null),
       unit,
-      note: missingOutput
-        ? l('missingOutput', { n: missingOutput })
-        : v.missing
-          ? l('unpriced', { n: v.missing })
-          : l('month') + ' · ' + l('estimate'),
-      view: 'sales',
+      note:
+        useProductValue || ledger?.unitRevenue != null
+          ? l('month') + ' · ' + l('estimate')
+          : missingOutput
+            ? l('missingOutput', { n: missingOutput })
+            : v.missing
+              ? l('unpriced', { n: v.missing })
+              : l('month') + ' · ' + l('estimate'),
+      view: canValue ? 'sales' : 'cost',
     });
   if (ledger)
     items.push(
       {
-        label: l('shipped'),
+        label: l('monthlyShipments'),
         value: ledger.shipments,
         unit: l('money'),
-        note: l('month') + ' · ' + l('receipt') + ' ' + n(ledger.paid),
+        note: l('receipt') + ' ' + n(ledger.paid) + ' ' + l('money'),
         view: 'cost',
       },
       {
         label: l('margin'),
         value: ledger.margin,
+        alert: ledger.margin != null && ledger.margin < 0,
         unit,
         note: l('month') + ' · ' + l('estimate'),
         view: 'cost',
@@ -214,12 +230,11 @@ export function Pace({ totals: s, to }: { totals: Totals; to?: string }) {
   const tons = (value: Numeric) =>
     value != null ? n(value) + ' ' + t('operations.unitTon') : '—';
   return (
-    <Panel
-      title={l('target')}
-      action={
-        to && <DashboardViewAll to={to}>{l('targetLink')}</DashboardViewAll>
-      }
-    >
+    <div className='space-y-3 border-b pb-4' data-month-progress=''>
+      <div className='flex items-center justify-between gap-2'>
+        <h3 className='text-base font-semibold'>{l('target')}</h3>
+        {to && <DashboardViewAll to={to}>{l('targetLink')}</DashboardViewAll>}
+      </div>
       <div className='ops-pace'>
         <div>
           <strong>{pct(s.completion)}</strong>
@@ -227,9 +242,9 @@ export function Pace({ totals: s, to }: { totals: Totals; to?: string }) {
             {tons(s.period.processed)} / {tons(s.target)}
           </span>
         </div>
-        {s.target != null ? (
+        {s.target != null && s.completion != null ? (
           <>
-            <Bar value={s.completion ?? 0} mark={s.pace} />
+            <Bar value={s.completion} mark={s.pace} />
             <div>
               <span>
                 {l('schedule')} {pct(s.pace)}
@@ -261,19 +276,15 @@ export function Pace({ totals: s, to }: { totals: Totals; to?: string }) {
           </>
         ) : (
           <p>
-            {s.goalCount
-              ? l('targetMissing', { n: s.goalCount, total: s.total })
-              : l('unset')}
+            {s.target != null
+              ? l('noReport')
+              : s.goalCount
+                ? l('targetMissing', { n: s.goalCount, total: s.total })
+                : l('unset')}
           </p>
         )}
-        {s.rateTarget != null && (
-          <div>
-            <span>{l('rateGoal')}</span>
-            <b>{pct(s.rateTarget)}</b>
-          </div>
-        )}
       </div>
-    </Panel>
+    </div>
   );
 }
 
@@ -320,22 +331,23 @@ export function Matrix({
     percent = false,
     label = l(key),
   ) => columns.push({ key, label, get, percent });
+  const hasSlagStock = projects.some((p) => p.slagStock != null);
   if (overview) add('processed', (s) => s.day.processed);
-  if (!cost && !overview) add('intakeTons', (s) => s.period.intake);
+  if (!cost)
+    add(
+      'intakeTons',
+      (s) => s.period.intake,
+      false,
+      l(overview ? 'monthIntake' : 'intakeTons'),
+    );
   if (!cost) add(overview ? 'mt' : 'tons', (s) => s.period.processed);
+  if (!cost && hasSlagStock)
+    add('slagStock', (_s, p) => p.slagStock, false, l('charts.slagStockTons'));
   if (access.targets && month && !cost)
     add('achievement', (s) => s.completion, true);
   if (!cost && !overview) {
-    add('metal', (s) => s.period.metal);
     add('sand', (s) => s.period.sand);
   }
-  if (!cost)
-    add(
-      'recovery',
-      (s) => s.period.rate,
-      true,
-      overview ? l('monthlyRate') : l('recovery'),
-    );
   if (access.shifts && !cost && !overview) {
     add('hourly', (s) => s.period.hourly);
     add('stopped', (s) => s.period.stopped);
@@ -357,12 +369,56 @@ export function Matrix({
       add('basis', (s) => s.ledger?.base);
       add('balance', (s) => s.ledger && s.ledger.revenue - s.ledger.cost);
     }
-    add('margin', (s) => s.ledger?.margin);
+    add('tonExpense', (s) => s.ledger?.unitCost, false, l('charts.tonExpense'));
+    add('margin', (s) => s.ledger?.margin, false, l('charts.tonProfit'));
   }
   const active = columns.find((c) => c.key === sort.key);
-  const rows = projects
+  const [focus, setFocus] = useState<'all' | 'behind' | 'missing'>('all');
+  const candidates = projects
     .filter((p) => !compare || !picked.length || picked.includes(p.id))
     .map((p) => ({ p, s: summarize([p], date, horizon) }));
+  const behind =
+    overview && access.targets && month
+      ? candidates.filter(
+          ({ s }) => s.completion != null && s.completion < s.pace,
+        )
+      : [];
+  const missing = overview
+    ? candidates.filter(({ s }) => s.day.processed == null)
+    : [];
+  const groups = { all: candidates, behind, missing };
+  const activeGroup = groups[focus].length ? focus : 'all';
+  const rows = groups[activeGroup];
+  const exceptions = overview && (behind.length > 0 || missing.length > 0) && (
+    <div
+      role='group'
+      aria-label={l('filterProjects')}
+      className='flex flex-wrap items-center gap-1'
+    >
+      {(['all', 'behind', 'missing'] as const).map(
+        (key) =>
+          groups[key].length > 0 && (
+            <Button
+              key={key}
+              size='sm'
+              type='button'
+              variant={activeGroup === key ? 'secondary' : 'ghost'}
+              aria-pressed={activeGroup === key}
+              onClick={() => setFocus(key)}
+            >
+              {l('filter_' + key)}{' '}
+              <span
+                className={
+                  key === 'all' ? 'text-muted-foreground' : 'ops-alert'
+                }
+              >
+                {groups[key].length}
+              </span>
+            </Button>
+          ),
+      )}
+    </div>
+  );
   // Surface current activity first, preserving directory order within
   // each group. A reported zero is still a report.
   const priority = (s: Totals) => {
@@ -408,7 +464,7 @@ export function Matrix({
             ? 'runtimeHint'
             : 'matrixNote',
       )}
-      action={controls}
+      action={overview ? exceptions : controls}
     >
       {compare && projects.length > 1 && (
         <div className='ops-pick' role='group' aria-label={l('pick')}>
@@ -507,7 +563,16 @@ export function Matrix({
                       (c.key === 'margin' && value < 0));
                   return (
                     <TableCell key={c.key} className={warn ? 'ops-alert' : ''}>
-                      {c.percent ? pct(value) : n(value)}
+                      {c.key === 'achievement' && value != null && overview ? (
+                        <div className='ops-achievement'>
+                          <span>{pct(value)}</span>
+                          <Bar value={value} mark={s.pace} />
+                        </div>
+                      ) : c.percent ? (
+                        pct(value)
+                      ) : (
+                        n(value)
+                      )}
                     </TableCell>
                   );
                 })}
@@ -519,7 +584,12 @@ export function Matrix({
       {!rows.length && (
         <p className='ops-note'>{t('operations.noCompanies')}</p>
       )}
-      {overview && <p className='ops-note'>{l('matrixUnits')}</p>}
+      {overview && (
+        <p className='ops-note'>
+          {access.targets && month && <>{l('paceMarker')} </>}
+          {l('matrixUnits')}
+        </p>
+      )}
     </Panel>
   );
 }
@@ -533,7 +603,7 @@ export function ShiftPanel({
   data: OperationsOverview;
   to: string;
 }) {
-  const { n, pct, t, label: l } = useFormat();
+  const { n, t, label: l } = useFormat();
   const name = (id: string) =>
     data.units.find((u) => u.unitId === id)?.unitName || l('unitFallback');
   const lines = [...project.shifts].sort(
@@ -560,9 +630,7 @@ export function ShiftPanel({
                   t('operations.unit'),
                   t('production.shift'),
                   l('tons'),
-                  l('metal'),
                   l('sand'),
-                  l('recovery'),
                   l('hourly'),
                   l('stopped'),
                 ].map((k) => (
@@ -585,18 +653,14 @@ export function ShiftPanel({
                   {r.reports ? (
                     <>
                       <TableCell>{n(r.processed)}</TableCell>
-                      <TableCell>{n(r.metal)}</TableCell>
                       <TableCell>{n(r.sand)}</TableCell>
-                      <TableCell>
-                        {pct(ratio(r.metal, r.processed, 100))}
-                      </TableCell>
                       <TableCell>
                         {n(ratio(r.processed, r.runtime, 60))}
                       </TableCell>
                       <TableCell>{n(r.stopped)}</TableCell>
                     </>
                   ) : (
-                    <TableCell colSpan={6}>{l('noReport')}</TableCell>
+                    <TableCell colSpan={4}>{l('noReport')}</TableCell>
                   )}
                 </TableRow>
               ))}

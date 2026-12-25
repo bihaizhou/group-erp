@@ -2,6 +2,7 @@ import type { DatabaseManager } from '@nocobase/db';
 import { ApiError } from '@nocobase/app-server/router';
 import { randomUUID } from 'node:crypto';
 import {
+  calcIncludedTaxCents,
   divideMoneyByTonsToCents,
   formatMoney,
   formatTons,
@@ -85,6 +86,13 @@ export interface MovingAverageSkuCost {
   endingValue: number;
 }
 
+export interface IssueCostBucket {
+  accountCode: string;
+  accountName: string;
+  amount: string;
+  amountCents?: bigint;
+}
+
 export interface MovingAverageCostReport {
   subjectId: string;
   period: string | null;
@@ -98,6 +106,7 @@ export interface MovingAverageCostReport {
   totals: {
     periodSalesCost: number;
     periodIssueCost: number;
+    periodIssueCostByAccount?: IssueCostBucket[];
     periodPurchaseReturnCost?: number;
     inboundCost: number;
     wipTransferCost?: number;
@@ -226,6 +235,20 @@ const EXTERNAL_OUTBOUND_KINDS = new Set([
   'scrapIssue',
 ]);
 
+const APPROVED_SALES_ORDER_STATUSES = new Set([
+  'approved',
+  'inExecution',
+  'partiallyFulfilled',
+  'fulfilled',
+  'completed',
+  'closed',
+]);
+
+const DEFAULT_ISSUE_ACCOUNT = {
+  accountCode: '6602',
+  accountName: '管理费用-日常及外协费用',
+} as const;
+
 /**
  * Computes live Moving Weighted Average inventory cost report for a project
  * company up through the target accounting period (or all dates).
@@ -248,9 +271,14 @@ export async function computeMovingWeightedCostReport(
     docs,
     docLines,
     movements,
+    purchaseOrders,
     poLines,
+    salesOrders,
+    salesOrderLines,
     priceLists,
     weighbills,
+    issueRequests,
+    issuePurposes,
     skus,
     measureUnits,
   ] = await Promise.all([
@@ -263,9 +291,14 @@ export async function computeMovingWeightedCostReport(
     ),
     findAllChunked(database, 'stockDocumentLines', { subjectId }, 500, true),
     findAllChunked(database, 'stockMovements', { subjectId }, 500, true),
+    findAllChunked(database, 'purchaseOrders', { subjectId }, 500, true),
     findAllChunked(database, 'purchaseOrderLines', { subjectId }, 500, true),
+    findAllChunked(database, 'salesOrders', { subjectId }, 500, true),
+    findAllChunked(database, 'salesOrderLines', { subjectId }, 500, true),
     findAllChunked(database, 'salesPriceLists', { subjectId }, 500, true),
     findAllChunked(database, 'prdSlagWeighbills', { subjectId }, 500, true),
+    findAllChunked(database, 'materialIssueRequests', { subjectId }, 500, true),
+    findAllChunked(database, 'materialIssuePurposes', { subjectId }, 500, true),
     findAllChunked(database, 'materialSkus', undefined, 500, true),
     findAllChunked(database, 'measureUnits', undefined, 500, true),
   ]);
@@ -285,17 +318,37 @@ export async function computeMovingWeightedCostReport(
     ]),
   );
 
-  // Build cost-price lookup strictly scoped to this company's PO lines and purchase-mode weighbills
+  // Build PO tax-rate and cost-price lookups strictly scoped to this company
+  const poTaxRateByOrderId = new Map<string, string>();
+  for (const po of purchaseOrders) {
+    if (po.subjectId && text(po.subjectId) !== subjectId) continue;
+    const rateScaled = parseScaled(po.taxRate, 2);
+    if (text(po.id) && rateScaled > 0n && rateScaled <= 5000n) {
+      poTaxRateByOrderId.set(text(po.id), text(po.taxRate).trim());
+    }
+  }
   const poLinePrice = new Map<string, string>();
+  const poLineOrderId = new Map<string, string>();
   const skuLatestCostPrice = new Map<string, string>();
   for (const pl of poLines) {
     if (pl.subjectId && text(pl.subjectId) !== subjectId) continue;
+    const lineId = text(pl.id);
+    if (lineId && text(pl.orderId)) {
+      poLineOrderId.set(lineId, text(pl.orderId));
+    }
     const up = text(pl.unitPrice);
     if (up && toCents(up) > 0n) {
-      poLinePrice.set(text(pl.id), up);
+      poLinePrice.set(lineId, up);
       if (text(pl.skuId)) skuLatestCostPrice.set(text(pl.skuId), up);
     }
   }
+  const netOfTaxCents = (inclusiveCents: bigint, taxRate?: string): bigint => {
+    if (!taxRate || inclusiveCents <= 0n) return inclusiveCents;
+    const taxCents = calcIncludedTaxCents(formatMoney(inclusiveCents), taxRate);
+    return taxCents > 0n && taxCents < inclusiveCents
+      ? inclusiveCents - taxCents
+      : inclusiveCents;
+  };
   const wbByDocId = new Map<string, Row>();
   for (const wb of weighbills) {
     if (wb.subjectId && text(wb.subjectId) !== subjectId) continue;
@@ -310,8 +363,121 @@ export async function computeMovingWeightedCostReport(
     }
   }
 
-  // A later sales order must not revalue earlier inventory. Only use active
-  // base-currency price lists valid on the day of the production receipt.
+  // Requisition purpose -> default GL expense account mapping strictly scoped to this company
+  const issueRequestById = new Map<string, Row>();
+  for (const req of issueRequests) {
+    if (req.subjectId && text(req.subjectId) !== subjectId) continue;
+    if (text(req.id)) issueRequestById.set(text(req.id), req);
+  }
+  const issuePurposeById = new Map<string, Row>();
+  for (const purpose of issuePurposes) {
+    if (purpose.subjectId && text(purpose.subjectId) !== subjectId) continue;
+    if (text(purpose.id)) issuePurposeById.set(text(purpose.id), purpose);
+  }
+  const resolveIssueAccount = (
+    doc: Row,
+    line: Row,
+  ): { accountCode: string; accountName: string } => {
+    const reqId = text(line.issueRequestId) || text(doc.issueRequestId);
+    const req = reqId ? issueRequestById.get(reqId) : undefined;
+    const purposeId = text(req?.purposeId);
+    const purpose = purposeId ? issuePurposeById.get(purposeId) : undefined;
+    const code = text(purpose?.glAccountCode).trim();
+    if (!code) return { ...DEFAULT_ISSUE_ACCOUNT };
+    const name =
+      text(purpose?.glAccountName).trim() ||
+      text(purpose?.name).trim() ||
+      DEFAULT_ISSUE_ACCOUNT.accountName;
+    return { accountCode: code, accountName: name };
+  };
+
+  // Joint-product relative sales value reference pricing strictly scoped to this company:
+  // 1) Actual realized sales average from approved CNY sales orders on/before date
+  //    (preferring same YYYY-MM period, then latest approved order on/before date)
+  // 2) Mean active CNY salesPriceList effective on date
+  // 3) Fallback to latest approved CNY sales order within the reporting cutoff, else tonnage
+  const approvedSalesOrderById = new Map<string, { occurredOn: string }>();
+  for (const so of salesOrders) {
+    if (text(so.subjectId) !== subjectId) continue;
+    if (!APPROVED_SALES_ORDER_STATUSES.has(text(so.status))) continue;
+    if (so.currency && text(so.currency) !== 'CNY') continue;
+    const soId = text(so.id);
+    const occ = text(so.occurredOn).slice(0, 10);
+    if (soId && occ) approvedSalesOrderById.set(soId, { occurredOn: occ });
+  }
+  type RealizedSaleObs = {
+    occurredOn: string;
+    qtyMilli: bigint;
+    lineValueCents: bigint;
+    unitPriceCents: bigint;
+  };
+  const realizedSalesBySku = new Map<string, RealizedSaleObs[]>();
+  for (const sol of salesOrderLines) {
+    if (text(sol.subjectId) !== subjectId) continue;
+    if (text(sol.status) === 'cancelled') continue;
+    const order = approvedSalesOrderById.get(text(sol.orderId));
+    if (!order) continue;
+    const sku = text(sol.skuId);
+    const unitPriceCents = toCents(sol.unitPrice);
+    if (!sku || unitPriceCents <= 0n) continue;
+    const orderQtyMilli = toMilliTons(sol.quantity);
+    const baseQtyMilli = toMilliTons(sol.baseQuantity ?? sol.quantity);
+    const qtyMilli =
+      orderQtyMilli > 0n && baseQtyMilli > 0n ? baseQtyMilli : 0n;
+    const lineValueCents =
+      qtyMilli > 0n
+        ? multiplyQtyPriceToCents(
+            formatTons(orderQtyMilli),
+            text(sol.unitPrice),
+          )
+        : 0n;
+    const list = realizedSalesBySku.get(sku) ?? [];
+    list.push({
+      occurredOn: order.occurredOn,
+      qtyMilli,
+      lineValueCents,
+      unitPriceCents,
+    });
+    realizedSalesBySku.set(sku, list);
+  }
+  const weightedAvgSalesPrice = (
+    obsList: readonly RealizedSaleObs[],
+  ): string | undefined => {
+    if (obsList.length === 0) return undefined;
+    let totalVal = 0n;
+    let totalQty = 0n;
+    for (const o of obsList) {
+      if (o.qtyMilli > 0n && o.lineValueCents > 0n) {
+        totalVal += o.lineValueCents;
+        totalQty += o.qtyMilli;
+      }
+    }
+    if (totalQty > 0n) {
+      const avgCents = divideMoneyByTonsToCents(totalVal, totalQty);
+      if (avgCents > 0n) return formatMoney(avgCents);
+    }
+    let sumPrice = 0n;
+    for (const o of obsList) sumPrice += o.unitPriceCents;
+    const count = BigInt(obsList.length);
+    const meanCents = (sumPrice + count / 2n) / count;
+    return meanCents > 0n ? formatMoney(meanCents) : undefined;
+  };
+  const skuLatestSalePrice = new Map<string, string>();
+  for (const [sku, obsList] of realizedSalesBySku.entries()) {
+    const withinCutoff = obsList.filter(
+      (o) => !endDate || o.occurredOn <= endDate,
+    );
+    if (withinCutoff.length === 0) continue;
+    let latestDate = '';
+    for (const o of withinCutoff) {
+      if (o.occurredOn > latestDate) latestDate = o.occurredOn;
+    }
+    const latestPrice = weightedAvgSalesPrice(
+      withinCutoff.filter((o) => o.occurredOn === latestDate),
+    );
+    if (latestPrice) skuLatestSalePrice.set(sku, latestPrice);
+  }
+
   const marketPrices = new Map<string, Row[]>();
   for (const pl of priceLists) {
     if (
@@ -327,15 +493,46 @@ export async function computeMovingWeightedCostReport(
     ranges.push(pl);
     marketPrices.set(sku, ranges);
   }
-  function referencePrice(sku: string, date: string) {
+  function referencePrice(sku: string, date: string): string | undefined {
+    // 1) Actual realized sales average from approved orders on/before date
+    const eligibleSales = (realizedSalesBySku.get(sku) ?? []).filter(
+      (o) => o.occurredOn <= date,
+    );
+    if (eligibleSales.length > 0) {
+      const ym = date.slice(0, 7);
+      const samePeriod = eligibleSales.filter(
+        (o) => o.occurredOn.slice(0, 7) === ym,
+      );
+      if (samePeriod.length > 0) {
+        const p = weightedAvgSalesPrice(samePeriod);
+        if (p) return p;
+      }
+      let latestDate = '';
+      for (const o of eligibleSales) {
+        if (o.occurredOn > latestDate) latestDate = o.occurredOn;
+      }
+      const p = weightedAvgSalesPrice(
+        eligibleSales.filter((o) => o.occurredOn === latestDate),
+      );
+      if (p) return p;
+    }
+
+    // 2) Mean unit price across active valid customer price lists effective on date
     const valid = (marketPrices.get(sku) ?? []).filter(
       (p) =>
         text(p.effectiveFrom).slice(0, 10) <= date &&
         (!p.effectiveTo || text(p.effectiveTo).slice(0, 10) >= date),
     );
-    // Conflicting customer quotes are not a unique standard price.
-    const values = new Set(valid.map((p) => toCents(p.unitPrice)));
-    return values.size === 1 ? text(valid[0].unitPrice) : undefined;
+    if (valid.length > 0) {
+      let sumCents = 0n;
+      for (const p of valid) sumCents += toCents(p.unitPrice);
+      const count = BigInt(valid.length);
+      const meanCents = (sumCents + count / 2n) / count;
+      if (meanCents > 0n) return formatMoney(meanCents);
+    }
+
+    // 3) Fallback to latest approved sale within cutoff (else tonnage)
+    return skuLatestSalePrice.get(sku);
   }
 
   const docById = new Map<string, Row>();
@@ -393,6 +590,7 @@ export async function computeMovingWeightedCostReport(
     quantityMilli: bigint;
     quantityMicro: bigint;
     explicitCostCents?: bigint;
+    issueAccount?: { accountCode: string; accountName: string };
   };
 
   const byDate = new Map<string, StagedLine[]>();
@@ -445,11 +643,22 @@ export async function computeMovingWeightedCostReport(
       if (wb) {
         // Weighbill raw-slag receipt is external raw-material intake, not workshop output
         stage = 'ext_in';
-        explicitCostCents =
-          text(wb.settlementMode) === 'purchase_cost' ? toCents(wb.amount) : 0n;
+        if (text(wb.settlementMode) === 'purchase_cost') {
+          const grossCents = toCents(wb.amount);
+          const wbTaxCents =
+            toCents(wb.taxAmount) > 0n
+              ? toCents(wb.taxAmount)
+              : calcIncludedTaxCents(formatMoney(grossCents), wb.taxRate);
+          explicitCostCents =
+            wbTaxCents > 0n && wbTaxCents < grossCents
+              ? grossCents - wbTaxCents
+              : grossCents;
+        } else {
+          explicitCostCents = 0n;
+        }
       } else {
         stage = 'prod_in';
-        const explicitPrice = text(line.unitPrice);
+        const explicitPrice = text(line.unitPrice).trim();
         if (explicitPrice && toCents(explicitPrice) > 0n) {
           explicitCostCents = multiplyQtyPriceToCents(
             formatTons(qtyMilli),
@@ -470,7 +679,7 @@ export async function computeMovingWeightedCostReport(
         if (netDelta > 0n) {
           stage = 'ext_in';
           const unitPrice =
-            text(line.unitPrice) ||
+            text(line.unitPrice).trim() ||
             poLinePrice.get(text(line.purchaseOrderLineId)) ||
             skuLatestCostPrice.get(skuId) ||
             '0';
@@ -487,7 +696,7 @@ export async function computeMovingWeightedCostReport(
       ) {
         stage = 'ext_in';
         const unitPrice =
-          text(line.unitPrice) ||
+          text(line.unitPrice).trim() ||
           poLinePrice.get(text(line.purchaseOrderLineId)) ||
           skuLatestCostPrice.get(skuId) ||
           '0';
@@ -500,15 +709,29 @@ export async function computeMovingWeightedCostReport(
       }
     } else if (EXTERNAL_INBOUND_KINDS.has(kind)) {
       stage = 'ext_in';
+      const explicitLinePrice = text(line.unitPrice).trim();
       const unitPrice =
-        text(line.unitPrice) ||
+        explicitLinePrice ||
         poLinePrice.get(text(line.purchaseOrderLineId)) ||
         skuLatestCostPrice.get(skuId) ||
         '0';
-      explicitCostCents = multiplyQtyPriceToCents(
+      const inclusiveCents = multiplyQtyPriceToCents(
         formatTons(qtyMilli),
         unitPrice,
       );
+      if (kind === 'purchaseReceipt') {
+        const poId =
+          text(line.purchaseOrderId) ||
+          text(doc.purchaseOrderId) ||
+          poLineOrderId.get(text(line.purchaseOrderLineId)) ||
+          '';
+        explicitCostCents = netOfTaxCents(
+          inclusiveCents,
+          poId ? poTaxRateByOrderId.get(poId) : undefined,
+        );
+      } else {
+        explicitCostCents = inclusiveCents;
+      }
     } else if (EXTERNAL_OUTBOUND_KINDS.has(kind)) {
       stage = 'ext_out';
     }
@@ -526,6 +749,9 @@ export async function computeMovingWeightedCostReport(
       quantityMilli: qtyMilli,
       quantityMicro: qtyMicro,
       explicitCostCents,
+      ...(kind === 'issue'
+        ? { issueAccount: resolveIssueAccount(doc, line) }
+        : {}),
     });
     byDate.set(occurredOn, bucket);
   }
@@ -608,6 +834,27 @@ export async function computeMovingWeightedCostReport(
   const allocation: MovingAverageCostReport['allocation'] = [];
   let periodSalesCost = 0n;
   let periodIssueCost = 0n;
+  const periodIssueByAccount = new Map<
+    string,
+    { accountCode: string; accountName: string; cents: bigint }
+  >();
+  const addPeriodIssueBucket = (
+    accountCode: string,
+    accountName: string,
+    delta: bigint,
+  ) => {
+    const code = accountCode || DEFAULT_ISSUE_ACCOUNT.accountCode;
+    const existing = periodIssueByAccount.get(code);
+    if (existing) {
+      existing.cents += delta;
+    } else {
+      periodIssueByAccount.set(code, {
+        accountCode: code,
+        accountName: accountName || DEFAULT_ISSUE_ACCOUNT.accountName,
+        cents: delta,
+      });
+    }
+  };
   let periodPurchaseReturnCost = 0n;
   let periodOutboundTotal = 0n;
   let unabsorbedWipPoolCents = 0n;
@@ -619,6 +866,8 @@ export async function computeMovingWeightedCostReport(
     cost: bigint;
     restored: bigint;
     restoredCost: bigint;
+    accountCode?: string;
+    accountName?: string;
     parent?: SourceCost;
   };
   const sources = new Map<string, SourceCost>();
@@ -666,6 +915,8 @@ export async function computeMovingWeightedCostReport(
         cost,
         restored: 0n,
         restoredCost: 0n,
+        accountCode: source.accountCode,
+        accountName: source.accountName,
         parent: source,
       });
     }
@@ -674,7 +925,14 @@ export async function computeMovingWeightedCostReport(
       if (source.kind === 'salesShipment') periodSalesCost += delta;
       else if (source.kind === 'purchaseReturn')
         periodPurchaseReturnCost += delta;
-      else periodIssueCost += delta;
+      else {
+        periodIssueCost += delta;
+        addPeriodIssueBucket(
+          source.accountCode ?? DEFAULT_ISSUE_ACCOUNT.accountCode,
+          source.accountName ?? DEFAULT_ISSUE_ACCOUNT.accountName,
+          delta,
+        );
+      }
       periodOutboundTotal += delta;
     }
   };
@@ -783,9 +1041,20 @@ export async function computeMovingWeightedCostReport(
       if (e.stage !== 'ext_out') continue;
       const outCost = applyOut(e.skuId, e.quantityMilli);
       externalOutboundTotal += outCost;
+      const issueAcct =
+        e.kind === 'issue'
+          ? (e.issueAccount ?? DEFAULT_ISSUE_ACCOUNT)
+          : undefined;
       if (!startDate || date >= startDate) {
         if (e.kind === 'salesShipment') periodSalesCost += outCost;
-        if (e.kind === 'issue') periodIssueCost += outCost;
+        if (e.kind === 'issue') {
+          periodIssueCost += outCost;
+          addPeriodIssueBucket(
+            issueAcct!.accountCode,
+            issueAcct!.accountName,
+            outCost,
+          );
+        }
         if (e.kind === 'purchaseReturn') periodPurchaseReturnCost += outCost;
         periodOutboundTotal += outCost;
       }
@@ -802,6 +1071,12 @@ export async function computeMovingWeightedCostReport(
           cost: outCost,
           restored: 0n,
           restoredCost: 0n,
+          ...(issueAcct
+            ? {
+                accountCode: issueAcct.accountCode,
+                accountName: issueAcct.accountName,
+              }
+            : {}),
         });
         restore(e.lineId);
       }
@@ -838,6 +1113,17 @@ export async function computeMovingWeightedCostReport(
     (a, b) => b.endingValue - a.endingValue || b.inboundQty - a.inboundQty,
   );
 
+  const periodIssueCostByAccount: IssueCostBucket[] = [
+    ...periodIssueByAccount.values(),
+  ]
+    .filter((b) => b.cents !== 0n)
+    .sort((a, b) => a.accountCode.localeCompare(b.accountCode))
+    .map((b) => ({
+      accountCode: b.accountCode,
+      accountName: b.accountName,
+      amount: formatMoney(b.cents),
+    }));
+
   return {
     subjectId,
     period: period ?? null,
@@ -847,6 +1133,7 @@ export async function computeMovingWeightedCostReport(
     totals: {
       periodSalesCost: moneyNumber(periodSalesCost),
       periodIssueCost: moneyNumber(periodIssueCost),
+      periodIssueCostByAccount,
       periodPurchaseReturnCost: moneyNumber(periodPurchaseReturnCost),
       inboundCost: moneyNumber(externalInboundTotal),
       wipTransferCost: moneyNumber(wipTransferTotal),
@@ -920,14 +1207,36 @@ export function carryoverDraft(
     );
   };
   pair(sales, '6401', '主营业务成本', '1405', '库存商品', '资源化产品发货成本');
-  pair(
-    issues,
-    '6602',
-    '管理费用-日常及外协费用',
-    '1403.02',
-    '原材料-备件及生产辅料',
-    '一般领用，导出前复核用途及费用科目',
-  );
+  const issueBuckets = (totals.periodIssueCostByAccount ?? [])
+    .map((b) => ({
+      accountCode: b.accountCode || DEFAULT_ISSUE_ACCOUNT.accountCode,
+      accountName: b.accountName || DEFAULT_ISSUE_ACCOUNT.accountName,
+      cents: b.amountCents ?? toCents(b.amount),
+    }))
+    .filter((b) => b.cents !== 0n);
+  if (issueBuckets.length > 0) {
+    for (const bucket of issueBuckets) {
+      pair(
+        bucket.cents,
+        bucket.accountCode,
+        bucket.accountName,
+        '1403.02',
+        '原材料-备件及生产辅料',
+        bucket.accountCode === DEFAULT_ISSUE_ACCOUNT.accountCode
+          ? '一般领用，导出前复核用途及费用科目'
+          : `领用成本结转（${bucket.accountName}）`,
+      );
+    }
+  } else {
+    pair(
+      issues,
+      DEFAULT_ISSUE_ACCOUNT.accountCode,
+      DEFAULT_ISSUE_ACCOUNT.accountName,
+      '1403.02',
+      '原材料-备件及生产辅料',
+      '一般领用，导出前复核用途及费用科目',
+    );
+  }
   pair(
     other,
     '6401',
@@ -1011,17 +1320,18 @@ export async function generatePeriodVouchers(
   ]);
   const taxRes = await client.raw(
     `SELECT
-       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_total,
-       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS po_tax,
-       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_total,
-       COALESCE(SUM(CASE WHEN ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS manual_tax
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS po_total,
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'purchase_order' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS po_tax,
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.amount)} ELSE 0 END), 0) AS manual_total,
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'manual' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS manual_tax,
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'receivable' AND ${fp.cols.sourceType} = 'slag_weighbill' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS disposal_tax,
+       COALESCE(SUM(CASE WHEN ${fp.cols.direction} = 'payable' AND ${fp.cols.sourceType} = 'slag_weighbill' THEN ${numericCastExpr(conn.dialect, fp.cols.taxAmount)} ELSE 0 END), 0) AS raw_slag_tax
      FROM ${fp.tableSql}
      WHERE ${fp.cols.subjectId} = ?
        AND ${fp.cols.businessDate} >= ?
        AND ${fp.cols.businessDate} <= ?
        AND ${fp.cols.status} <> 'void'
-       AND ${fp.cols.direction} = 'payable'
-       AND ${fp.cols.sourceType} IN ('purchase_order', 'manual')`,
+       AND ${fp.cols.sourceType} IN ('purchase_order', 'manual', 'slag_weighbill')`,
     [subjectId, dateFrom, dateTo],
   );
   const nonSlagRow = extractSqlRows(taxRes)[0] ?? {};
@@ -1029,56 +1339,88 @@ export async function generatePeriodVouchers(
   const poInputVatCents = toCents(nonSlagRow.po_tax);
   const manualPayableCents = toCents(nonSlagRow.manual_total);
   const manualInputVatCents = toCents(nonSlagRow.manual_tax);
+  const disposalOutputVatCents = toCents(nonSlagRow.disposal_tax);
+  const rawSlagInputVatCents = toCents(nonSlagRow.raw_slag_tax);
 
   const drafts: VoucherDraft[] = [];
 
-  // 1. Slag disposal fee revenue voucher
+  // 1. Slag disposal fee revenue voucher (with output VAT separation when tax > 0)
   const disposalCents = toCents(summary.disposalFeeRevenue);
   if (disposalCents > 0n) {
+    const hasOutputVat =
+      disposalOutputVatCents > 0n && disposalOutputVatCents < disposalCents;
+    const netDisposalCents = hasOutputVat
+      ? disposalCents - disposalOutputVatCents
+      : disposalCents;
+    const lines: DoubleEntryLineDraft[] = [
+      {
+        accountCode: '1122.01',
+        accountName: '应收账款-炉渣处置费',
+        summary: `${period} 焚烧电厂原渣处置费应收`,
+        debitCents: disposalCents,
+        creditCents: 0n,
+      },
+      {
+        accountCode: '6001.01',
+        accountName: '主营业务收入-炉渣处置费',
+        summary: `${period} 确认原渣处置费收入`,
+        debitCents: 0n,
+        creditCents: netDisposalCents,
+      },
+    ];
+    if (hasOutputVat) {
+      lines.push({
+        accountCode: '2221.01.05',
+        accountName: '应交税费-应交增值税(销项税额)',
+        summary: `${period} 原渣处置费销项税额`,
+        debitCents: 0n,
+        creditCents: disposalOutputVatCents,
+      });
+    }
     drafts.push({
       sourceType: 'disposal_fee',
       summary: `${period} 原渣处置费收入结算`,
-      lines: [
-        {
-          accountCode: '1122.01',
-          accountName: '应收账款-炉渣处置费',
-          summary: `${period} 焚烧电厂原渣处置费应收`,
-          debitCents: disposalCents,
-          creditCents: 0n,
-        },
-        {
-          accountCode: '6001.01',
-          accountName: '主营业务收入-炉渣处置费',
-          summary: `${period} 确认原渣处置费收入`,
-          debitCents: 0n,
-          creditCents: disposalCents,
-        },
-      ],
+      lines,
     });
   }
 
-  // 2. Raw slag feedstock purchase voucher
+  // 2. Raw slag feedstock purchase voucher (with input VAT separation when tax > 0)
   const rawPurchaseCents = toCents(summary.rawSlagPurchaseCost);
   if (rawPurchaseCents > 0n) {
+    const hasInputVat =
+      rawSlagInputVatCents > 0n && rawSlagInputVatCents < rawPurchaseCents;
+    const netRawPurchaseCents = hasInputVat
+      ? rawPurchaseCents - rawSlagInputVatCents
+      : rawPurchaseCents;
+    const lines: DoubleEntryLineDraft[] = [
+      {
+        accountCode: '1403.01',
+        accountName: '原材料-炉渣原渣',
+        summary: `${period} 原渣进厂采购入库`,
+        debitCents: netRawPurchaseCents,
+        creditCents: 0n,
+      },
+    ];
+    if (hasInputVat) {
+      lines.push({
+        accountCode: '2221.01.01',
+        accountName: '应交税费-应交增值税(进项税额)',
+        summary: `${period} 原渣采购进项税额`,
+        debitCents: rawSlagInputVatCents,
+        creditCents: 0n,
+      });
+    }
+    lines.push({
+      accountCode: '2202.01',
+      accountName: '应付账款-原渣采购',
+      summary: `${period} 应付焚烧厂原渣款`,
+      debitCents: 0n,
+      creditCents: rawPurchaseCents,
+    });
     drafts.push({
       sourceType: 'raw_slag_purchase',
       summary: `${period} 炉渣原渣采购入库`,
-      lines: [
-        {
-          accountCode: '1403.01',
-          accountName: '原材料-炉渣原渣',
-          summary: `${period} 原渣进厂采购入库`,
-          debitCents: rawPurchaseCents,
-          creditCents: 0n,
-        },
-        {
-          accountCode: '2202.01',
-          accountName: '应付账款-原渣采购',
-          summary: `${period} 应付焚烧厂原渣款`,
-          debitCents: 0n,
-          creditCents: rawPurchaseCents,
-        },
-      ],
+      lines,
     });
   }
 

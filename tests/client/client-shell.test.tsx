@@ -94,10 +94,14 @@ describe('application shell', () => {
     expect(
       screen.queryByRole('link', { name: 'Settings' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText('Integrated Operations & Finance')).toBeVisible();
-    expect(screen.getByText('Qinwang Tech Group ERP')).toBeVisible();
     expect(screen.getByText('Default Template')).toHaveClass('truncate');
     expect(screen.getByText('v0.0.0')).toHaveClass('truncate');
+    expect(
+      screen.getByText('Default Template').closest('[title]'),
+    ).toHaveAttribute(
+      'title',
+      'Default Template v0.0.0 · Integrated Operations & Finance · Qinwang Tech Group ERP',
+    );
     // shadcn's edge rail, with a translated label in place of its built-in one.
     expect(
       screen.getByRole('button', { name: 'Expand or collapse navigation' }),

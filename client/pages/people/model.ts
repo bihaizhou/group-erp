@@ -15,6 +15,9 @@ export type Value =
   string | number | boolean | null | Value[] | { [key: string]: Value };
 export type Data = Record<string, Value>;
 export type Row = {
+  accountLinked?: boolean;
+  outstanding?: { title: string; owner: string }[];
+  unitId?: string;
   id: string;
   code: string;
   name: string;
@@ -236,11 +239,11 @@ export const fields: Record<Kind, FieldSpec[]> = {
     text('result'),
   ],
   workforcePlans: [
+    { key: 'previousId', source: 'workforcePlans' },
     { key: 'subjectId', source: 'orgSubjects', required: true },
     { key: 'period', required: true },
     { key: 'baselineDate', type: 'date', required: true },
     text('basis', true),
-    { key: 'previousId', source: 'workforcePlans' },
     text('progress'),
   ],
 };
@@ -399,4 +402,48 @@ export function currentPrimaryRow(
       textValue(row.data.type) === 'primary' &&
       isCurrentRow(row, on),
   );
+}
+
+export function assignmentLabel(row: Row, options?: Options) {
+  const position = options?.orgPositions?.rows.find(
+    (p) => p.id === row.positionId,
+  );
+  const unit = options?.orgUnits?.rows.find((u) => u.id === position?.unitId);
+  return [
+    position?.name ?? row.name,
+    unit?.name,
+    textValue(row.data.startDate),
+    row.code,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+export function periodOf(row: Row, on: string) {
+  if (textValue(row.data.startDate) > on) return 'future';
+  return isCurrentRow(row, on) ? 'current' : 'ended';
+}
+
+/** Shared field visibility rule for personnel change forms and detail views. */
+export function showChangeField(
+  type: string,
+  fieldKey: string,
+  changeEmployer: unknown = false,
+): boolean {
+  if (fieldKey === 'targetSubjectId' || fieldKey === 'targetPositionId')
+    return ['entry', 'transfer', 'partTime'].includes(type);
+  if (fieldKey === 'changeEmployer') return type === 'transfer';
+  if (
+    fieldKey === 'employmentType' ||
+    fieldKey === 'probationEnd' ||
+    fieldKey === 'contractEnd'
+  )
+    return (
+      type === 'entry' ||
+      (type === 'transfer' &&
+        (changeEmployer === true || changeEmployer === 'true'))
+    );
+  if (fieldKey === 'assignmentId') return type === 'endPartTime';
+  if (fieldKey === 'location')
+    return ['entry', 'transfer', 'partTime'].includes(type);
+  return true;
 }

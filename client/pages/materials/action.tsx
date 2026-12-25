@@ -1,3 +1,6 @@
+import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useQuery } from '@tanstack/react-query';
+import { useDebouncedValue } from '#hooks/use-debounced-value';
 import { PurchaseReferenceNotice } from '#components/purchase-reference-notice';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -28,10 +31,9 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from '#components/ui/alert-dialog';
-import { kindFromPath, actionPermission, type Row } from './model.js';
+import { kindFromPath, actionPermission, text, type Row } from './model.js';
 import {
   useMaterialRecord,
-  useMaterialOptions,
   useMaterialCan,
   useMaterialRefresh,
 } from './hooks.js';
@@ -41,7 +43,13 @@ export default function MaterialAction() {
     params = useParams(),
     kind = params.linkedSkuId ? 'skus' : kindFromPath(location.pathname),
     transition = params.transition ?? '',
-    permission = useMaterialCan(kind, actionPermission(kind, transition)),
+    maintain = useMaterialCan('skus'),
+    grant = useMaterialCan(kind, actionPermission(kind, transition)),
+    permission = {
+      can: grant.can && (transition !== 'propose' || maintain.can),
+      isPending:
+        grant.isPending || (transition === 'propose' && maintain.isPending),
+    },
     record = useMaterialRecord(
       kind,
       permission.can
@@ -85,11 +93,10 @@ function Action({
   const linkedSkus = Array.isArray(row?.linkedSkus)
     ? (row.linkedSkus as Row[])
     : [];
+  const choosing = transition === 'resolve' || transition === 'propose';
+  const active = linkedSkus.filter((v) => v.status === 'active');
   const defaultLinkedSkuId =
-    transition === 'resolve'
-      ? ((linkedSkus.find((item) => item.status === 'active') ?? linkedSkus[0])
-          ?.id ?? '')
-      : '';
+    transition === 'resolve' && active.length === 1 ? active[0].id : '';
   const [reason, setReason] = useState(''),
     [selectedSku, setSelectedSku] = useState<string | null>(null),
     [unitRule, setUnitRule] = useState('base'),
@@ -103,13 +110,29 @@ function Action({
   const sku = selectedSku ?? defaultLinkedSkuId;
   const completedRef = useRef(false);
   useNavigationGuard(() => completedRef.current || !busy);
-  const options = useMaterialOptions(
-    kind,
-    q,
-    sku ? [sku] : [],
-    permitted && transition === 'resolve',
+  const search = useDebouncedValue(q.trim());
+  const options = useQuery({
+    queryKey: ['material-options', 'active-catalog', search],
+    enabled: permitted && choosing,
+    retry: false,
+    queryFn: ({ signal }) =>
+      api.request<{ data: Row[]; meta: { total: number } }>({
+        path: 'materials/catalog',
+        query: { q: search, pageSize: 100 },
+        signal,
+      }),
+  });
+  const catalog = useMaterialRecord(
+    'skus',
+    choosing && sku ? sku : undefined,
+    true,
   );
-  const catalog = useMaterialRecord('skus', sku || undefined, true);
+  const candidates = options.data?.data ?? [];
+  const selected = catalog.data?.data;
+  const items =
+    selected && !candidates.some((v) => v.id === selected.id)
+      ? [selected, ...candidates]
+      : candidates;
   const material = catalog.data?.data as
     | {
         baseUnitId?: string;
@@ -129,8 +152,18 @@ function Action({
       ? material?.baseUnitId
       : material?.packages?.find((item) => item.id === unitRule)?.unitId;
 
+  const sourceReview = useCan({
+    resource: { type: 'composite', id: 'materials.sources' },
+    action: 'resolve',
+  });
   const allowed =
     permitted &&
+    !(
+      kind === 'requests' &&
+      row?.sourceLinked &&
+      ['resolve', 'return'].includes(transition) &&
+      !sourceReview.can
+    ) &&
     row?.workflow?.available.some((a) => a.name === transition && a.allowed);
   const exit = () => {
     if (!busy)
@@ -148,11 +181,18 @@ function Action({
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || !row || !allowed || conflict) return;
-    if (!reason.trim() || (transition === 'resolve' && (!sku || !unitId))) {
+    if (
+      !reason.trim() ||
+      (choosing &&
+        (!sku ||
+          catalog.isError ||
+          catalog.isLoading ||
+          (transition === 'resolve' && !unitId)))
+    ) {
       setInvalid(true);
       document
         .getElementById(
-          transition === 'resolve' && !sku
+          choosing && !sku
             ? 'material-resolved-sku'
             : transition === 'resolve' && !unitId
               ? 'material-resolved-unit'
@@ -171,6 +211,7 @@ function Action({
           version: row.lifecycleVersion,
           requestKey: key,
           reason,
+          ...(transition === 'propose' ? { resolvedSkuId: sku } : {}),
           ...(transition === 'resolve'
             ? {
                 resolvedSkuId: sku,
@@ -187,7 +228,11 @@ function Action({
       toaster.show({
         type: 'success',
         title: t('materials.actionSuccess', {
-          action: t(`materials.transitions.${transition}`),
+          action: t(
+            kind === 'requests' && transition === 'submit'
+              ? 'materials.flow.submitRequest'
+              : `materials.transitions.${transition}`,
+          ),
           name: row.name,
         }),
       });
@@ -224,10 +269,20 @@ function Action({
           busy ||
           !allowed ||
           conflict ||
-          (transition === 'resolve' && (!sku || !unitId || catalog.isLoading))
+          (choosing &&
+            (!sku ||
+              catalog.isError ||
+              catalog.isLoading ||
+              (transition === 'resolve' && !unitId)))
         }
       >
-        {t(busy ? 'materials.saving' : `materials.transitions.${transition}`)}
+        {t(
+          busy
+            ? 'materials.saving'
+            : kind === 'requests' && transition === 'submit'
+              ? 'materials.flow.submitRequest'
+              : `materials.transitions.${transition}`,
+        )}
       </Button>
     </>
   );
@@ -256,14 +311,20 @@ function Action({
           {t('materials.reload')}
         </Button>
       ) : null}
-      {transition === 'resolve' ? (
+      {choosing ? (
         <>
+          <p className='text-sm text-muted-foreground'>
+            {[row.name, text(row.specification), text(row.proposedUnit)]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
           <Field>
             <FieldLabel htmlFor='material-resolve-search'>
-              {t('materials.findRelated')}
+              {t('materials.search')}
             </FieldLabel>
             <Input
               id='material-resolve-search'
+              maxLength={200}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               disabled={busy}
@@ -275,6 +336,13 @@ function Action({
               retry={() => void options.refetch()}
             />
           ) : null}
+          {options.isSuccess &&
+            !options.isFetching &&
+            candidates.length === 0 && (
+              <p role='status' className='text-sm text-muted-foreground'>
+                {t('materials.noResults')}
+              </p>
+            )}
           <Field data-invalid={invalid && !sku}>
             <FieldLabel htmlFor='material-resolved-sku'>
               {t('materials.fields.resolvedSkuId')} *
@@ -291,20 +359,42 @@ function Action({
               invalid={invalid && !sku}
               items={[
                 { value: '', label: t('materials.choose') },
-                ...(options.data?.data.skus?.rows ?? [])
+                ...items
                   .filter((v) => v.status === 'active')
                   .map((v) => ({
                     value: v.id,
-                    label: `${v.name} · ${v.code}`,
+                    label: [
+                      v.name,
+                      ...Object.values(
+                        (v.attributeValues ?? {}) as Record<string, string>,
+                      ),
+                      v.code,
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
                   })),
               ]}
             />
-            <FieldDescription>{t('materials.resolveHelp')}</FieldDescription>
+            <FieldDescription>
+              {t(
+                transition === 'propose'
+                  ? 'materials.flow.proposeHelp'
+                  : row.sourceLinked
+                    ? 'materials.resolveHelp'
+                    : 'materials.flow.independentHelp',
+              )}
+            </FieldDescription>
             {invalid && !sku ? (
               <FieldError>{t('materials.required')}</FieldError>
             ) : null}
           </Field>
-          {material ? (
+          {catalog.isError ? (
+            <ErrorNotice
+              error={catalog.error}
+              retry={() => void catalog.refetch()}
+            />
+          ) : null}
+          {transition === 'resolve' && material ? (
             <Field data-invalid={invalid && !unitId}>
               <FieldLabel htmlFor='material-resolved-unit'>
                 {t('materials.fields.resolvedUnitId')} *
@@ -332,26 +422,27 @@ function Action({
               ) : null}
             </Field>
           ) : null}
-          <Field>
-            <label className='flex items-start gap-2 text-sm'>
-              <Checkbox
-                checked={addAlias}
-                onCheckedChange={(checked) => setAddAlias(checked === true)}
-                disabled={busy}
-              />
-              <span>{t('materials.addAlias', { name: row.name })}</span>
-            </label>
-            <FieldDescription>{t('materials.addAliasHelp')}</FieldDescription>
-          </Field>
-          {options.data &&
-          Object.values(options.data.data).some((v) => v.truncated) ? (
+          {transition === 'resolve' && Boolean(row.sourceLinked) && (
+            <Field>
+              <label className='flex items-start gap-2 text-sm'>
+                <Checkbox
+                  checked={addAlias}
+                  onCheckedChange={(checked) => setAddAlias(checked === true)}
+                  disabled={busy}
+                />
+                <span>{t('materials.addAlias', { name: row.name })}</span>
+              </label>
+              <FieldDescription>{t('materials.addAliasHelp')}</FieldDescription>
+            </Field>
+          )}
+          {options.data && options.data.meta.total > 100 ? (
             <p className='text-sm text-muted-foreground'>
               {t('materials.optionCap', { limit: 100 })}
             </p>
           ) : null}
         </>
       ) : null}
-      {!error && (
+      {!error && transition !== 'submit' && (
         <PurchaseReferenceNotice
           domain='materials'
           kind={kind}
@@ -381,7 +472,11 @@ function Action({
   const title =
     row?.name && permitted
       ? t('materials.actionTitle', {
-          action: t(`materials.transitions.${transition}`),
+          action: t(
+            kind === 'requests' && transition === 'submit'
+              ? 'materials.flow.submitRequest'
+              : `materials.transitions.${transition}`,
+          ),
           name: row.name,
         })
       : t('materials.detail');

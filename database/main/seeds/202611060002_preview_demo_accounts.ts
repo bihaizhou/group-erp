@@ -514,32 +514,48 @@ export default defineSeed({
       };
       const slagSku = await ensureSku('炉渣', 'SLAG01');
       const reagentSku = await ensureSku('浮选药剂', 'REAGENT01');
-      const metalSku = await repository('materialSkus').findOne({
-        filter: { code: 'METAL01' },
+      const iron = await repository('materialSkus').findOne({
+        filter: { code: 'FE01' },
       });
-      const sandSku = await repository('materialSkus').findOne({
+      const sand = await repository('materialSkus').findOne({
         filter: { code: 'SAND01' },
       });
+      const makeStore = async (code: string, name: string) => {
+        const existing = await repository('warehouses').findOne({ filter: { subjectId, code } });
+        if (existing?.id) return String(existing.id);
+        const id = randomUUID();
+        await repository('warehouses').createOne({
+          values: {
+            id, subjectId, name, code, notes: '', status: 'active', revision: 1,
+            lifecycleVersion: 1, statusChangedAt: now, createdBy, createdAt: now, updatedAt: now,
+          },
+        });
+        return id;
+      };
       const materials = [
         { skuId: slagSku, role: 'feedstock', warehouseId: null, sortOrder: 0 },
         {
-          skuId: metalSku?.id ? String(metalSku.id) : null,
+          skuId: iron?.id ? String(iron.id) : null,
           role: 'product',
           warehouseId: warehouse?.id ? String(warehouse.id) : null,
+          quantity: '40',
           sortOrder: 10,
         },
         {
-          skuId: sandSku?.id ? String(sandSku.id) : null,
-          role: 'byproduct',
-          warehouseId: warehouse?.id ? String(warehouse.id) : null,
-          sortOrder: 20,
+          skuId: await ensureSku('回收铝', 'AL01'),
+          role: 'product',
+          warehouseId: await makeStore('DEMO-AL', '铝料仓'),
+          quantity: '6.5',
+          sortOrder: 15,
         },
         {
-          skuId: reagentSku,
-          role: 'auxiliary',
-          warehouseId: null,
-          sortOrder: 30,
+          skuId: sand?.id ? String(sand.id) : null,
+          role: 'byproduct',
+          warehouseId: await makeStore('DEMO-SAND', '砂料仓'),
+          quantity: '120',
+          sortOrder: 20,
         },
+        { skuId: reagentSku, role: 'auxiliary', warehouseId: null, sortOrder: 30 },
       ];
       for (const material of materials) {
         if (!material.skuId) continue;
@@ -565,17 +581,14 @@ export default defineSeed({
           },
         });
       }
-      if (warehouse?.id && ton?.id) {
-        for (const [skuId, quantity] of [
-          [metalSku?.id ? String(metalSku.id) : '', '40'],
-          [sandSku?.id ? String(sandSku.id) : '', '120'],
-        ] as const) {
-          if (!skuId) continue;
+      if (ton?.id) {
+        for (const { skuId, warehouseId, quantity } of materials) {
+          if (!skuId || !warehouseId || !quantity) continue;
           const existing = await repository('stockBalances').findOne({
             filter: {
               subjectId,
               skuId,
-              warehouseId: String(warehouse.id),
+              warehouseId,
               quality: 'qualified',
             },
           });
@@ -583,11 +596,11 @@ export default defineSeed({
           await repository('stockBalances').createOne({
             values: {
               id: randomUUID(),
-              dimensionKey: `${subjectId}:warehouse:${String(warehouse.id)}:${skuId}:qualified`,
+              dimensionKey: `${subjectId}:warehouse:${warehouseId}:${skuId}:qualified`,
               subjectId,
               skuId,
               baseUnitId: String(ton.id),
-              warehouseId: String(warehouse.id),
+              warehouseId,
               quality: 'qualified',
               quantity,
               reservedQuantity: '0',

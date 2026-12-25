@@ -1,3 +1,5 @@
+import { seedLegacyIssue } from '../../helpers/legacy-issue.js';
+import { supplyChainMaterialServiceToken } from '../../../server/providers/supply-chain.js';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -88,60 +90,76 @@ if (process.argv[2] === 'prepare') {
       purposeId: purpose.id,
       lines: [...m.content.lines, f.line()],
     };
-    const created = await send(f.applicant.session, '/requisitions/requests', {
-      content,
-      requestKey: randomUUID(),
-    });
-    assert.equal(created.status, 201);
-    let row = (await created.json()).data;
-    const bytes = await readFile(
-      new URL(
-        '../../fixtures/demand-files/specification.docx',
-        import.meta.url,
-      ),
-    );
-    const form = new FormData();
-    form.set(
-      'file',
-      new File([bytes], 'restart.docx', {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      }),
-    );
-    const upload = await f.applicant.session.fetch(
-      `/supplyChainFiles/uploadOne?domain=requisitions&requestId=${row.id}`,
-      { method: 'POST', headers: { origin: 'http://localhost' }, body: form },
-    );
-    assert.equal(upload.status, 201);
-    const file = (await upload.json()).data.record;
-    const saved = await send(
-      f.applicant.session,
-      `/requisitions/requests/${row.id}`,
-      {
-        ...mutation(row),
-        content: {
-          ...content,
-          attachments: [
-            {
-              fileId: file.id,
-              lineId: row.lines[1].id,
-              shareWithGovernance: true,
+    const legacy = await seedLegacyIssue(
+      app.application.container.resolve(supplyChainMaterialServiceToken),
+      async () => {
+        const created = await send(
+          f.applicant.session,
+          '/requisitions/requests',
+          {
+            content,
+            requestKey: randomUUID(),
+          },
+        );
+        assert.equal(created.status, 201);
+        let row = (await created.json()).data;
+        const bytes = await readFile(
+          new URL(
+            '../../fixtures/demand-files/specification.docx',
+            import.meta.url,
+          ),
+        );
+        const form = new FormData();
+        form.set(
+          'file',
+          new File([bytes], 'restart.docx', {
+            type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          }),
+        );
+        const upload = await f.applicant.session.fetch(
+          `/supplyChainFiles/uploadOne?domain=requisitions&requestId=${row.id}`,
+          {
+            method: 'POST',
+            headers: { origin: 'http://localhost' },
+            body: form,
+          },
+        );
+        assert.equal(upload.status, 201);
+        const file = (await upload.json()).data.record;
+        const saved = await send(
+          f.applicant.session,
+          `/requisitions/requests/${row.id}`,
+          {
+            ...mutation(row),
+            content: {
+              ...content,
+              attachments: [
+                {
+                  fileId: file.id,
+                  lineId: row.lines[1].id,
+                  shareWithGovernance: true,
+                },
+              ],
             },
-          ],
-        },
+          },
+          'PATCH',
+        );
+        assert.equal(saved.status, 200);
+        row = (await saved.json()).data;
+        for (const action of ['submit', 'approve']) {
+          const response = await send(
+            action === 'submit' ? f.applicant.session : f.reviewer.session,
+            `/requisitions/requests/${row.id}/${action}`,
+            mutation(row),
+          );
+          assert.equal(response.status, 200);
+          row = (await response.json()).data;
+        }
+        return { row, file, bytes };
       },
-      'PATCH',
     );
-    assert.equal(saved.status, 200);
-    row = (await saved.json()).data;
-    for (const action of ['submit', 'approve']) {
-      const response = await send(
-        action === 'submit' ? f.applicant.session : f.reviewer.session,
-        `/requisitions/requests/${row.id}/${action}`,
-        mutation(row),
-      );
-      assert.equal(response.status, 200);
-      row = (await response.json()).data;
-    }
+    const { file, bytes } = legacy;
+    let row = legacy.row;
     const sourcesBefore = (
       await (
         await f.applicant.session.fetch(

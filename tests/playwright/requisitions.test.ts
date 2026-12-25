@@ -281,7 +281,7 @@ async function requestAction(page: Page, label: string, reason: string) {
   await dialog.getByRole('button', { name: label, exact: true }).click();
   await expect(dialog).toHaveCount(0);
 }
-test('creates a mixed issue request with recipient, exact packaging and recoverable nested selection', async ({
+test('creates a stock-only issue request with recipient, exact packaging and recoverable nested selection', async ({
   page,
 }) => {
   const f = await fixture(),
@@ -325,7 +325,9 @@ test('creates a mixed issue request with recipient, exact packaging and recovera
   await take(page, 'form-header');
   await form.getByRole('button', { name: '添加明细', exact: true }).click();
   const one = form.getByRole('group', { name: '明细1', exact: true });
-  await one.getByRole('radio', { name: '已有物料', exact: true }).click();
+  await expect(
+    one.getByRole('radio', { name: '描述未知物料', exact: true }),
+  ).toHaveCount(0);
   await one.getByRole('button', { name: '选择物料', exact: true }).click();
   const picker = page.locator('[data-slot=route-overlay-content]');
   await picker.getByRole('radio', { name: /耐磨手套/u }).click();
@@ -338,18 +340,11 @@ test('creates a mixed issue request with recipient, exact packaging and recovera
   await expect(picker).toHaveCount(0);
   await form.getByRole('button', { name: '添加明细', exact: true }).click();
   const two = form.getByRole('group', { name: '明细2', exact: true });
-  await two
-    .getByRole('textbox', { name: '原始名称 *', exact: true })
-    .pressSequentially('现场旧阀门');
-  await two
-    .getByRole('textbox', { name: '原始规格 *', exact: true })
-    .fill('耐高温，具体型号待确认');
-  await two
-    .getByRole('textbox', { name: '单位文字 *', exact: true })
-    .fill('套');
-  await two
-    .getByRole('textbox', { name: '需求数量 *', exact: true })
-    .fill('3.125');
+  await two.getByRole('button', { name: '选择物料', exact: true }).click();
+  await picker.getByRole('radio', { name: /耐磨手套/u }).click();
+  await picker.getByRole('textbox', { name: /需求数量/u }).fill('3');
+  await picker.getByRole('button', { name: '使用', exact: true }).click();
+  await expect(picker).toHaveCount(0);
   await take(page, 'mixed-form');
   const response = page.waitForResponse(
     (r) =>
@@ -359,11 +354,12 @@ test('creates a mixed issue request with recipient, exact packaging and recovera
   await form.getByRole('button', { name: '保存草稿', exact: true }).click();
   const saved = (await (await response).json()).data;
   expect(saved.lines[0].baseQuantity).toBe('24');
-  expect(saved.lines[1].requestedQuantity).toBe('3.125');
+  expect(saved.lines[1].requestedQuantity).toBe('3');
+  expect(saved.lines[1].identificationStatus).toBe('identified');
   expect(saved.recipientEmployeeId).toBeTruthy();
   await expect(page).toHaveURL(`${root}?subjectId=${f.companyId}`);
   await page.getByRole('link', { name: saved.code, exact: true }).click();
-  await requestAction(page, '提交', '混合领用需求，独立审核');
+  await requestAction(page, '提交', '库存领用需求，独立审核');
   await expect(
     active(page).getByText('待审核', { exact: true }).first(),
   ).toBeVisible();
@@ -608,9 +604,7 @@ test('refreshes a missing request out of the parent list and keeps rule removal 
   await take(rules, 'rule-removal-focus');
   await context.close();
 });
-test('locates unknown-line validation at each input on a narrow form', async ({
-  page,
-}) => {
+test('shows missing stock selection on a narrow form', async ({ page }) => {
   const f = await fixture();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(
@@ -620,12 +614,12 @@ test('locates unknown-line validation at each input on a narrow form', async ({
   await expect(form).toBeVisible();
   await form.getByRole('button', { name: '添加明细', exact: true }).click();
   await form.getByRole('button', { name: '保存草稿', exact: true }).click();
-  const name = form.getByLabel('原始名称 *', { exact: true });
-  await expect(name).toBeFocused();
+  await expect(form.getByLabel('原始名称 *', { exact: true })).toHaveCount(0);
   await expect(
-    form.locator('input[aria-invalid=true],textarea[aria-invalid=true]'),
-  ).toHaveCount(4);
-  await name.pressSequentially('现场检修');
-  await expect(name).toHaveAttribute('aria-invalid', 'false');
+    form.getByRole('button', { name: '选择物料', exact: true }),
+  ).toHaveAttribute('aria-invalid', 'true');
+  await expect(
+    form.getByRole('button', { name: '选择物料', exact: true }),
+  ).toBeFocused();
   await take(page, 'narrow-line-validation');
 });

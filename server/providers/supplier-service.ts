@@ -497,6 +497,12 @@ export class SupplierService {
   }
   async companies(query: SupplierPage, p: MaterialPolicies) {
     const repo = this.repo(this.db.connection(), 'orgSubjects', p);
+    const readPolicy = p.orgSubjects?.read;
+    const allowShortName =
+      readPolicy === true ||
+      (typeof readPolicy === 'object' &&
+        Array.isArray(readPolicy.fields) &&
+        readPolicy.fields.includes('shortName'));
     const filter = (f: FilterBuilder) =>
       f.and([
         f.string('status').eq('active'),
@@ -512,7 +518,10 @@ export class SupplierService {
     const [data, total] = await Promise.all([
       repo.findMany({
         filter,
-        select: (s) => s.fields('id', 'code', 'name'),
+        select: (s) =>
+          allowShortName
+            ? s.fields('id', 'code', 'name', 'shortName')
+            : s.fields('id', 'code', 'name'),
         limit: query.pageSize,
         offset: (query.page - 1) * query.pageSize,
         sort: (s) => [s.field('code').asc(), s.field('id').asc()],
@@ -525,10 +534,19 @@ export class SupplierService {
     };
   }
   async companyDetail(id: string, p: MaterialPolicies) {
+    const readPolicy = p.orgSubjects?.read;
+    const allowShortName =
+      readPolicy === true ||
+      (typeof readPolicy === 'object' &&
+        Array.isArray(readPolicy.fields) &&
+        readPolicy.fields.includes('shortName'));
     const row = await this.repo(this.db.connection(), 'orgSubjects', p).findOne(
       {
         filter: { id, status: 'active' },
-        select: (s) => s.fields('id', 'code', 'name'),
+        select: (s) =>
+          allowShortName
+            ? s.fields('id', 'code', 'name', 'shortName')
+            : s.fields('id', 'code', 'name'),
       },
     );
     if (!row) return this.missing();

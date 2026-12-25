@@ -18,7 +18,7 @@ export const materialSources = {
   candidate: 'Candidate',
   candidateHint:
     'This candidate has not changed the demand. Confirming it returns the request to draft for a new review.',
-  handler: 'Current handler',
+  handler: 'Source document handler',
   unavailable: 'Unavailable',
   noSourceHint:
     'Save and submit the demand, or request identification for this saved line.',
@@ -56,6 +56,11 @@ export const materialSources = {
   reason: 'Reason',
   reasonInvalid: 'Enter a reason of 1–3000 characters.',
   missingLine: 'This demand line is no longer available.',
+  draftMatchHint:
+    'Check the specifications and unit. Accepting updates your draft. Submit the request for approval afterwards.',
+  linkedSourceHint:
+    'A match already exists. Check its progress or contact the original handler.',
+  adoptMatch: 'Accept the match proposed by the material specialist',
   confirmHint:
     'Confirming the material replaces the current line selection, returns the request to draft and closes any unfinished review. Previous submitted versions remain available; submit the new content for review again.',
   rejectHint:

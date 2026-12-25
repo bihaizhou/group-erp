@@ -52,7 +52,11 @@ const setup = async (...args: Parameters<typeof fixture>) => {
     expect(r.status).toBe(200);
     return { source: v.data, body, line };
   };
-  const resolve = async (source: { requestId: string }, skuId: string) => {
+  const resolve = async (
+    source: { requestId: string },
+    skuId: string,
+    addAlias = false,
+  ) => {
     const task = (
       await (
         await f.admin.fetch(`/materials/requests/${source.requestId}`)
@@ -66,12 +70,97 @@ const setup = async (...args: Parameters<typeof fixture>) => {
         requestKey: randomUUID(),
         reason: 'Resolve isolated source',
         resolvedSkuId: skuId,
+        addAlias,
       },
     );
     return r;
   };
   return { ...f, get, request, resolve };
 };
+test('specialist suggestions move one authorized task between queues without accepting on behalf of the applicant', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database),
+    m = await purchaseMaterial(f, database);
+  const row = await f.draft();
+  const { source } = await f.request(row);
+  const path = '/materials/requests/' + source.requestId;
+  const getTask = async () => (await (await f.admin.fetch(path)).json()).data;
+  const initial = await getTask();
+  const body = {
+    version: initial.lifecycleVersion,
+    requestKey: randomUUID(),
+    reason: 'Existing part',
+    resolvedSkuId: m.sku.id,
+  };
+  const assign = (permissionSet: string) =>
+    f.authz.permissionSets.assign({
+      permissionSet,
+      subject: { type: 'user', id: f.agent.user.id },
+    });
+  await assign('materials-requester');
+  expect((await send(f.agent.session, path + '/propose', body)).status).toBe(
+    403,
+  );
+  await assign('materials-maintainer');
+  const queue = async (name: string) =>
+    await (
+      await f.agent.session.fetch('/materials/requests?queue=' + name)
+    ).json();
+  const pending = await queue('match');
+  expect(pending.data[0]).toMatchObject({
+    id: source.requestId,
+    stage: 'match',
+  });
+  expect(pending.data[0].source).toBeUndefined();
+  await assign('materials-source-handler');
+  expect((await queue('match')).data[0].source).toMatchObject({
+    documentCode: row.code,
+    lineNo: 1,
+    attempt: 1,
+  });
+  const proposal = await send(f.agent.session, path + '/propose', body);
+  expect({
+    status: proposal.status,
+    error: (await proposal.json()).error,
+  }).toEqual({ status: 200, error: undefined });
+  expect((await send(f.agent.session, path + '/propose', body)).status).toBe(
+    200,
+  );
+  expect(
+    (
+      await send(f.agent.session, path + '/propose', {
+        ...body,
+        requestKey: randomUUID(),
+      })
+    ).status,
+  ).toBe(409);
+  expect((await queue('match')).meta.total).toBe(0);
+  expect((await queue('review')).data[0]).toMatchObject({
+    stage: 'review',
+    id: source.requestId,
+  });
+  const proposed = await getTask();
+  expect(proposed.linkedSkus).toHaveLength(1);
+  expect(proposed.status).toBe('pending');
+  expect(
+    (
+      await send(f.agent.session, path + '/resolve', {
+        ...body,
+        requestKey: randomUUID(),
+        version: proposed.lifecycleVersion,
+      })
+    ).status,
+  ).toBe(403);
+  expect((await f.get(row.id)).lines[0].identificationStatus).toBe('governing');
+  expect((await f.resolve(source, m.sku.id)).status).toBe(200);
+  expect((await getTask()).linkedSkus).toHaveLength(1);
+  expect((await queue('review')).meta.total).toBe(0);
+  expect((await f.get(row.id)).lines[0].identificationStatus).toBe(
+    'awaitingConfirmation',
+  );
+});
 test('unknown line requests one governance task, offers a candidate without changing approval, accepts into a new draft once', async ({
   testApp,
   database,
@@ -81,6 +170,11 @@ test('unknown line requests one governance task, offers a candidate without chan
   await f.saveRules();
   let row = await f.draft();
   const { source, body, line } = await f.request(row);
+  const progress = await f.applicant.session.fetch(
+    '/procurement/requests/' + row.id + '/progress',
+  );
+  expect(progress.status).toBe(200);
+  expect((await progress.json()).data.totals.baseQuantity).toBe('0');
   const replay = await send(
     f.applicant.session,
     `/procurement/requests/${row.id}/lines/${line.id}/requestGovernance`,
@@ -99,7 +193,12 @@ test('unknown line requests one governance task, offers a candidate without chan
   row = await f.fire(row, 'approve', f.reviewer.session);
   const approvedVersion = row.approvedVersionId,
     contentVersion = row.contentVersion;
-  const resolution = await f.resolve(source, m.sku.id);
+  const resolution = await f.resolve(source, m.sku.id, true);
+  const aliases = () =>
+    database
+      .repository('materialReferences')
+      .count({ filter: { targetId: m.sku.id, sourceType: 'alias' } });
+  expect(await aliases()).toBe(0);
   const answer = await resolution.json();
   expect({ status: resolution.status, reason: answer.error?.reason }).toEqual({
     status: 200,
@@ -114,6 +213,14 @@ test('unknown line requests one governance task, offers a candidate without chan
   expect(row.lines[0]).toMatchObject({
     skuId: null,
     identificationStatus: 'awaitingConfirmation',
+  });
+  const limited = await f.reviewer.session.fetch(
+    '/procurement/requests/' + row.id + '/sources',
+  );
+  expect(limited.status).toBe(200);
+  expect(await limited.json()).toMatchObject({
+    data: [],
+    meta: { canReadHistory: false },
   });
   const sources = await (
     await f.applicant.session.fetch(`/procurement/requests/${row.id}/sources`)
@@ -162,6 +269,7 @@ test('unknown line requests one governance task, offers a candidate without chan
     contentVersion: contentVersion + 1,
     approvedVersionId: null,
   });
+  expect(await aliases()).toBe(1);
   expect(row.versions).toHaveLength(1);
   expect(row.lines[0]).toMatchObject({
     skuId: m.sku.id,
@@ -202,6 +310,7 @@ test('unknown line requests one governance task, offers a candidate without chan
       ).json()
     ).data.status,
   ).toBe('resolved');
+  expect(await aliases()).toBe(1);
   const newRound = await f.request(row, 0, {
     retry: true,
     sourceVersion: expired.revision,
@@ -332,7 +441,7 @@ test('returned governance input and rejected candidates recover through explicit
         .findOne({ filter: { id: first.source.requestId } })
     )?.status,
   ).toBe('withdrawn');
-  expect((await f.resolve(second.source, m.sku.id)).status).toBe(200);
+  expect((await f.resolve(second.source, m.sku.id, true)).status).toBe(200);
   row = await f.get(row.id);
   const offered = (await database
     .repository('materialRequestSources')
@@ -369,6 +478,11 @@ test('returned governance input and rejected candidates recover through explicit
     )?.status,
   ).toBe('resolved');
   row = await f.get(row.id);
+  expect(
+    await database
+      .repository('materialReferences')
+      .count({ filter: { targetId: m.sku.id, sourceType: 'alias' } }),
+  ).toBe(0);
   const third = await f.request(row, 0, {
     retry: true,
     sourceVersion: old.revision,

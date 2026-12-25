@@ -146,4 +146,9 @@ export const fieldLabel = {
   bankAccount: '银行账号',
   address: '注册/收发货地址',
   idempotencyKey: '幂等防重键',
+  taxRate: '税率 (%)',
+  taxAmount: '税额',
+  unitPrice: '单价',
+  glAccountCode: '费用科目编码',
+  glAccountName: '费用科目名称',
 };

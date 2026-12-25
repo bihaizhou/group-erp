@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Inbox,
   SlidersHorizontal,
+  History,
 } from 'lucide-react';
 import type { AppClientRouteDefinition } from '@nocobase/app-client/plugins';
 import { readOnly, type Kind } from './model.js';
@@ -163,6 +164,7 @@ export const peopleRoutes: AppClientRouteDefinition[] = [
         path: '/human-resources/history',
         auth: 'required',
         breadcrumb: { title: 'people.history' },
+        navigation: { title: 'people.history', icon: History },
         authz: {
           resource: { type: 'page', id: 'people-history' },
           action: 'access',

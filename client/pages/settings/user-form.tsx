@@ -297,6 +297,12 @@ function UserEditor(): ReactElement {
     search: location.search,
   };
   const USERNAME_RE = /^[a-zA-Z0-9_.]{3,30}$/;
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const emailValid = (emailValue: string, usernameValue: string) => {
+    const trimmedEmail = emailValue.trim();
+    if (creating && !trimmedEmail && usernameValue.trim()) return true;
+    return EMAIL_RE.test(trimmedEmail);
+  };
   const fieldError = (name: keyof typeof fields): string | undefined => {
     if (!submitted) return;
     if (serverErrors[name]) return serverErrors[name];
@@ -314,7 +320,7 @@ function UserEditor(): ReactElement {
         defaultValue:
           '用户名仅支持 3–30 位字母、数字、下划线或点号（不能包含连字符 -）。',
       });
-    if (name === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email))
+    if (name === 'email' && !emailValid(fields.email, fields.username))
       return t('settings.invalidEmail');
     return;
   };
@@ -325,7 +331,7 @@ function UserEditor(): ReactElement {
     if (
       !fields.name.trim() ||
       (fields.username.trim() && !USERNAME_RE.test(fields.username.trim())) ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email) ||
+      !emailValid(fields.email, fields.username) ||
       (creating && !fields.password.trim())
     ) {
       form.querySelector<HTMLInputElement>('input:invalid')?.focus();
@@ -365,11 +371,20 @@ function UserEditor(): ReactElement {
     setError(undefined);
     setServerErrors({});
     try {
+      const resolvedEmail =
+        creating && !fields.email.trim() && fields.username.trim()
+          ? `${
+              fields.username
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9._-]/g, '') || 'user'
+            }@no-email.local`
+          : fields.email.trim();
       const input = creating
         ? {
             ...fields,
             name: fields.name.trim(),
-            email: fields.email.trim(),
+            email: resolvedEmail,
             ...(fields.username.trim()
               ? { username: fields.username.trim() }
               : { username: undefined }),
@@ -515,50 +530,59 @@ function UserEditor(): ReactElement {
                 'email',
                 ...(creating ? ['password'] : []),
               ] as (keyof typeof fields)[]
-            ).map((name) => (
-              <div key={name} className='flex flex-col gap-2'>
-                <Label htmlFor={`${formId}-${name}`}>
-                  {t(`settings.${name}`)}
-                  {name !== 'username' ? ' *' : ''}
-                </Label>
-                <Input
-                  id={`${formId}-${name}`}
-                  name={name}
-                  required={name !== 'username'}
-                  type={
-                    name === 'password'
-                      ? 'password'
-                      : name === 'email'
-                        ? 'email'
-                        : 'text'
-                  }
-                  autoComplete={name === 'password' ? 'new-password' : 'off'}
-                  disabled={!(creating ? allowed : canUpdate) || busy}
-                  value={fields[name]}
-                  aria-invalid={Boolean(fieldError(name))}
-                  aria-describedby={
-                    fieldError(name) ? `${formId}-${name}-error` : undefined
-                  }
-                  onChange={(event) => {
-                    setDraftFields(() => ({
-                      ...fields,
-                      [name]: event.target.value,
-                    }));
-                    setServerErrors((old) => ({ ...old, [name]: '' }));
-                    setDirty(true);
-                  }}
-                />
-                {fieldError(name) && (
-                  <p
-                    data-feedback-field-error
-                    id={`${formId}-${name}-error`}
-                    className='text-xs text-destructive'
-                  >
-                    {fieldError(name)}
-                  </p>
-                )}
-              </div>
-            ))}
+            ).map((name) => {
+              const required =
+                name !== 'username' && !(creating && name === 'email');
+              return (
+                <div key={name} className='flex flex-col gap-2'>
+                  <Label htmlFor={`${formId}-${name}`}>
+                    {t(`settings.${name}`)}
+                    {required ? ' *' : ''}
+                  </Label>
+                  <Input
+                    id={`${formId}-${name}`}
+                    name={name}
+                    required={required}
+                    type={
+                      name === 'password'
+                        ? 'password'
+                        : name === 'email'
+                          ? 'email'
+                          : 'text'
+                    }
+                    autoComplete={name === 'password' ? 'new-password' : 'off'}
+                    disabled={!(creating ? allowed : canUpdate) || busy}
+                    value={fields[name]}
+                    aria-invalid={Boolean(fieldError(name))}
+                    aria-describedby={
+                      fieldError(name) ? `${formId}-${name}-error` : undefined
+                    }
+                    onChange={(event) => {
+                      setDraftFields(() => ({
+                        ...fields,
+                        [name]: event.target.value,
+                      }));
+                      setServerErrors((old) => ({ ...old, [name]: '' }));
+                      setDirty(true);
+                    }}
+                  />
+                  {creating && name === 'email' && (
+                    <p className='text-xs text-muted-foreground'>
+                      {t('enterprise.userForm.emailOptionalHint')}
+                    </p>
+                  )}
+                  {fieldError(name) && (
+                    <p
+                      data-feedback-field-error
+                      id={`${formId}-${name}-error`}
+                      className='text-xs text-destructive'
+                    >
+                      {fieldError(name)}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
             {options.data?.data.roleScopes.map((scope) => (
               <div key={scope.key}>
                 <RoleSelection

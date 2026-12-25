@@ -133,10 +133,18 @@
 
 /* The application's one toaster mounts before any dialog opens, and every
    overlay shares z-50, so a dialog portaled later would paint over its toasts.
-   Lift the viewport here rather than in the generated component; left outside
-   any layer so it outranks the component's z-50 utility. */
+   Anchor to top-center unlayered so toasts never cover bottom-right Submit
+   buttons without editing the generated `components/ui/toast.tsx` primitive. */
 [data-slot='toast-viewport'] {
   z-index: 100;
+  top: 1rem;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  margin-inline: 0;
+  width: 22rem;
+  max-width: calc(100vw - 2rem);
 }
 
 /* Application-wide interaction and badge treatment, outside generated primitives. */
@@ -290,17 +298,56 @@ label:has(> .sr-only:focus-visible),
   right: calc(var(--spacing) * 4);
 }
 [data-slot='toast'] {
+  top: 0;
+  bottom: auto;
+  transform-origin: top center;
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
+  --offset-y: calc(
+    var(--toast-offset-y) + calc(var(--toast-index) * var(--gap)) +
+      var(--toast-swipe-movement-y)
+  );
+  transform: translateX(var(--toast-swipe-movement-x))
+    translateY(
+      calc(
+        var(--toast-swipe-movement-y) + (var(--toast-index) * var(--peek)) +
+          (var(--shrink) * var(--height))
+      )
+    )
+    scale(var(--scale));
+}
+[data-slot='toast']::after {
+  top: auto;
+  bottom: 100%;
+}
+[data-slot='toast'][data-expanded] {
+  transform: translateX(var(--toast-swipe-movement-x))
+    translateY(var(--offset-y));
+}
+[data-slot='toast'][data-starting-style],
+[data-slot='toast'][data-ending-style]:not([data-limited]):not(
+    [data-swipe-direction]
+  ) {
+  transform: translateY(-150%);
+}
+[data-slot='toast'][data-ending-style][data-swipe-direction='up'] {
+  transform: translateY(calc(var(--toast-swipe-movement-y) - 150%));
+}
+[data-slot='toast'][data-ending-style][data-swipe-direction='down'] {
+  transform: translateY(calc(var(--toast-swipe-movement-y) + 150%));
+}
+[data-slot='toast'][data-ending-style][data-swipe-direction='left'] {
+  transform: translateX(calc(var(--toast-swipe-movement-x) - 150%))
+    translateY(var(--offset-y));
+}
+[data-slot='toast'][data-ending-style][data-swipe-direction='right'] {
+  transform: translateX(calc(var(--toast-swipe-movement-x) + 150%))
+    translateY(var(--offset-y));
 }
 [data-slot='toast-content'] {
   padding: calc(var(--spacing) * 4);
   align-items: center;
   gap: calc(var(--spacing) * 3);
-}
-[data-slot='toast-viewport'] {
-  width: 22rem;
-  max-width: calc(100vw - 2rem);
 }
 [data-slot='toast-content']:has([data-slot='toast-description']:not(:empty)) {
   align-items: flex-start;
@@ -623,6 +670,43 @@ label:has(> .sr-only:focus-visible),
     scrollbar-color: color-mix(
         in oklab,
         var(--muted-foreground) 25%,
+        transparent
+      )
+      transparent;
+  }
+}
+
+/* Keep a thin unobtrusive scrollbar visible on the sidebar scroll viewport so
+   users can clearly see scrollable menus on 1366×768 and 1440×900 displays. */
+[data-slot='sidebar-content']::-webkit-scrollbar,
+.app-navigation::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+[data-slot='sidebar-content']::-webkit-scrollbar-thumb,
+.app-navigation::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(
+    in oklab,
+    var(--sidebar-foreground) 18%,
+    transparent
+  );
+}
+[data-slot='sidebar-content']::-webkit-scrollbar-thumb:hover,
+.app-navigation::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(
+    in oklab,
+    var(--sidebar-foreground) 32%,
+    transparent
+  );
+}
+@supports not selector(::-webkit-scrollbar) {
+  [data-slot='sidebar-content'],
+  .app-navigation {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(
+        in oklab,
+        var(--sidebar-foreground) 18%,
         transparent
       )
       transparent;

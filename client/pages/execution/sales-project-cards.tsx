@@ -85,7 +85,7 @@ function CompanyCard({
         <h3 className='min-w-0 grow text-sm font-semibold wrap-anywhere'>
           <CompanyName
             caption={{
-              label: project.shortName || project.name || project.code,
+              label: project.shortName?.trim() || project.name || project.code,
               full: project.name,
               search: '',
             }}
@@ -199,9 +199,15 @@ function CompanyCard({
 export function SalesProjectCards({
   subjectId,
   compact = false,
+  pricePanel = false,
+  showAverageReference = false,
+  onOpenCompany,
 }: {
   subjectId: string;
   compact?: boolean;
+  pricePanel?: boolean;
+  showAverageReference?: boolean;
+  onOpenCompany?: (id: string) => void;
 }) {
   const { view, change } = useProjectView();
   const { t } = useTranslation();
@@ -244,16 +250,24 @@ export function SalesProjectCards({
       </div>
     );
   const { projectCards: projects, priceMasked } = report.data.data;
-  if (!projects?.length) return null;
-  const selected = compact
-    ? subjectId
-      ? [subjectId]
-      : []
-    : params
-        .getAll('project')
-        .filter((id) => projects.some((co) => co.id === id));
+  if (!projects?.length)
+    return compact ? null : (
+      <p role='status' className='text-sm text-muted-foreground'>
+        {t('dashboard.sales.summary.noPrices')}
+      </p>
+    );
+  const selected =
+    compact && !pricePanel
+      ? subjectId
+        ? [subjectId]
+        : []
+      : params
+          .getAll('project')
+          .filter((id) => projects.some((co) => co.id === id));
   const matches = projects.filter((co) =>
-    (co.name + ' ' + co.code)
+    [co.shortName, co.name, co.code]
+      .filter(Boolean)
+      .join(' ')
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
@@ -267,7 +281,7 @@ export function SalesProjectCards({
     ? [current, ...visible.filter((co) => co !== current)]
     : visible;
   const grouped = new Map<string, SalesProject['products'][number]>();
-  for (const co of compact ? visible : projects)
+  for (const co of compact && !pricePanel ? visible : projects)
     for (const product of co.products) {
       if (!grouped.has(product.id) || product.symbol)
         grouped.set(product.id, product);
@@ -277,7 +291,7 @@ export function SalesProjectCards({
       Number(!!b.symbol) - Number(!!a.symbol) || a.name.localeCompare(b.name),
   );
   const chosen =
-    (compact
+    (compact && !pricePanel
       ? undefined
       : grouped.get(params.get('priceSku') ?? params.get('skuId') ?? '')) ??
     grouped.get(view.product) ??
@@ -285,7 +299,7 @@ export function SalesProjectCards({
       ordered.some((co) => co.products.some((item) => item.id === p.id)),
     ) ??
     products[0];
-  const primary = !compact && !priceMasked && !!chosen;
+  const primary = (!compact || pricePanel) && !priceMasked && !!chosen;
   const chartView = {
     ...view,
     product: chosen?.id ?? '',
@@ -301,8 +315,10 @@ export function SalesProjectCards({
       compact || target === subjectId
         ? new URLSearchParams(params)
         : new URLSearchParams({ subjectId: target });
+    if (!compact && product) next.set('salesView', 'analytics');
     if (product) {
       next.set('skuId', product);
+      next.delete('lotId');
       next.delete('customerId');
     }
     next.delete('project');
@@ -405,7 +421,9 @@ export function SalesProjectCards({
                         checked={selected.includes(co.id)}
                         onCheckedChange={() => toggle(co.id)}
                       />
-                      <span>{co.name || co.code}</span>
+                      <span title={co.name || undefined}>
+                        {co.shortName?.trim() || co.name || co.code}
+                      </span>
                     </label>
                   ))}
                   {!matches.length && (
@@ -575,7 +593,12 @@ export function SalesProjectCards({
         period={view.months}
         changePeriod={(months) => change({ months })}
         select={choosePrices}
+        showAverageReference={showAverageReference}
         open={(id) => {
+          if (onOpenCompany) {
+            onOpenCompany(id);
+            return;
+          }
           select(selected, id, chosen.id);
           document
             .getElementById('sales-company-detail')

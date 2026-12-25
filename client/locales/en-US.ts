@@ -98,7 +98,7 @@ const enUS = {
     inspections: 'Site inspections',
     permits: 'Work permits',
     certificates: 'Certificate expiry',
-    requests: 'Review materials',
+    requests: 'Material matching',
     history: 'Organization history',
     counts: 'Stock counts',
     people: 'Personnel',

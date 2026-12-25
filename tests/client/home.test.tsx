@@ -97,9 +97,28 @@ describe('ERP home', () => {
   });
   it('keeps operations charts and their destination off the finance-only home', async () => {
     permission.grants = ['page:finance-overview:access'];
+    permission.request.mockImplementation(({ path }) =>
+      Promise.resolve({
+        data:
+          path === 'finance/summary'
+            ? {
+                totalRevenue: 125000,
+                salesReceivableOutstanding: 42000,
+                payableOutstanding: 18500,
+                pendingPricing: 3,
+              }
+            : { total: 0, countsByDomain: {} },
+      }),
+    );
     render(<HomePage />, { wrapper: Wrapper });
     expect(
       await screen.findByText(enUS.erp.shortcut.financeOverview),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(enUS.enterprise.rolePulse.financeTitle),
+    ).toBeVisible();
+    expect(
+      screen.getByText(enUS.enterprise.rolePulse.financeRevenue),
     ).toBeVisible();
     expect(permission.request).not.toHaveBeenCalledWith(
       expect.objectContaining({ path: 'slag/trends' }),
@@ -107,6 +126,47 @@ describe('ERP home', () => {
     expect(
       document.querySelector('a[href="/functions/operations/overview"]'),
     ).toBeNull();
+  });
+  it('renders shift-lead role pulse with equipment and maintenance quick links', async () => {
+    permission.grants = [
+      'page:production-report:access',
+      'page:production-equipment:access',
+      'page:production-maintenance-plans:access',
+    ];
+    permission.request.mockImplementation(({ path }) => {
+      if (path === 'production/report-context')
+        return Promise.resolve({
+          data: {
+            businessDate: '2026-12-25',
+            reportDate: '2026-12-25',
+            shift: 'day',
+            identity: {
+              defaultUnitId: 'u-1',
+              units: [{ id: 'u-1', name: 'Line 1' }],
+            },
+          },
+        });
+      if (path === 'production/report')
+        return Promise.resolve({
+          data: { report: { status: 'draft' } },
+        });
+      return Promise.resolve({ data: { total: 0, countsByDomain: {} } });
+    });
+    render(<HomePage />, { wrapper: Wrapper });
+    expect(
+      await screen.findByText(enUS.enterprise.rolePulse.shiftLeadTitle),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(enUS.enterprise.rolePulse.shiftStatusDraft),
+    ).toBeVisible();
+    expect(
+      document.querySelector('a[href="/functions/production/equipment"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelector(
+        'a[href="/functions/production/maintenance-plans"]',
+      ),
+    ).not.toBeNull();
   });
   it('uses actual delegated work, omits empty queues and opens the filtered inbox', async () => {
     permission.grants = [

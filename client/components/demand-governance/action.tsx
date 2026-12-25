@@ -165,8 +165,13 @@ function SourceActionForm({
     toast = useToaster(),
     confirmation = useConfirm(),
     key = useRequestKey();
+  const draftMatch =
+    domain === 'procurement' &&
+    action === 'confirmMaterial' &&
+    initial.row.status === 'draft';
+  const initialReason = draftMatch ? t(sourceUi('adoptMatch')) : '';
   const [basis, setBasis] = useState(initial),
-    [reason, setReason] = useState(''),
+    [reason, setReason] = useState(initialReason),
     [rule, setRule] = useState('base'),
     [invalid, setInvalid] = useState(false),
     [busy, setBusy] = useState(false),
@@ -175,7 +180,11 @@ function SourceActionForm({
     [latest, setLatest] = useState<typeof initial>(),
     [completed, setCompleted] = useState<Source>();
   const busyRef = useRef(false),
-    guard = useLeaveGuard(!!reason.trim(), busy, path),
+    guard = useLeaveGuard(
+      reason !== initialReason || rule !== 'base',
+      busy,
+      path,
+    ),
     line = basis.row.lines.find((l) => l.id === lineId),
     source = basis.source;
   const caps = useDemandQuery<{ data: SourceCapabilities }>(
@@ -340,6 +349,7 @@ function SourceActionForm({
     }
     if (
       (action !== 'requestGovernance' || source) &&
+      !(draftMatch && basis.row.status === 'draft') &&
       !(await confirmation.ask(
         title,
         t(
@@ -426,7 +436,9 @@ function SourceActionForm({
     <>
       <RouteDialog
         title={title}
-        description={t(sourceUi('actionDescription'))}
+        description={t(
+          sourceUi(draftMatch ? 'adoptMatch' : 'actionDescription'),
+        )}
         className={action === 'confirmMaterial' ? undefined : 'sm:max-w-md'}
         beforeClose={() => {
           if (busy) return false;
@@ -520,7 +532,15 @@ function SourceActionForm({
               </div>
               {action === 'confirmMaterial' && (
                 <>
-                  <p className='text-sm'>{t(sourceUi('confirmHint'))}</p>
+                  <p className='text-sm'>
+                    {t(
+                      sourceUi(
+                        draftMatch && basis.row.status === 'draft'
+                          ? 'draftMatchHint'
+                          : 'confirmHint',
+                      ),
+                    )}
+                  </p>
                   {material.error && (
                     <SourceError
                       error={material.error}
@@ -534,6 +554,15 @@ function SourceActionForm({
                       <>
                         <p className='font-medium'>
                           {candidate.code} · {candidate.name}
+                          {Object.values(
+                            candidate.attributeValues ?? {},
+                          ).filter(Boolean).length > 0 && (
+                            <span className='block break-words text-sm font-normal text-muted-foreground'>
+                              {Object.values(candidate.attributeValues ?? {})
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
                         </p>
                         <Field>
                           <FieldLabel htmlFor='source-confirm-unit'>

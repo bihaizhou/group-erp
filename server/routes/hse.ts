@@ -313,6 +313,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             id: subject.id,
             code: subject.code,
             name: subject.name,
+            shortName: subject.shortName ?? null,
           }));
         return c.json({
           data: items,
@@ -1233,7 +1234,7 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       allowed('manage'),
       describe(
         'hseTrainingRecordCreate',
-        'Create an HSE training record',
+        'Create one or more HSE training records',
         dataResponse(object),
         201,
       ),
@@ -1246,7 +1247,31 @@ export const hseRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           principal,
           'hse-training-records',
         );
-        await rejectHiddenWrites(policies, TRAINING_RESOURCE, input);
+        await rejectHiddenWrites(
+          policies,
+          TRAINING_RESOURCE,
+          input.personIds?.length
+            ? { ...input, personId: input.personIds[0] }
+            : input,
+        );
+        if (input.personIds?.length) {
+          const created = await service.createTrainingRecordsBatch(
+            principal,
+            input,
+            await scoped(c),
+          );
+          const redacted = redactRows(created, policies, TRAINING_RESOURCE);
+          return c.json(
+            {
+              data: {
+                ...(redacted[0] ?? {}),
+                count: redacted.length,
+                items: redacted,
+              },
+            },
+            201,
+          );
+        }
         const created = await service.createTrainingRecord(
           principal,
           input,

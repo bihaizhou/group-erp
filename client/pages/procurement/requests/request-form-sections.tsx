@@ -40,7 +40,7 @@ export function RequestOptionalFields({
         }
       >
         {label}
-        <ChevronDown className='group-aria-expanded/button:rotate-180 md:hidden' />
+        <ChevronDown className='group-aria-expanded/button:rotate-180' />
       </CollapsibleTrigger>
       <CollapsibleContent className='mt-3 grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2'>
         {children}
@@ -54,7 +54,7 @@ export const requestFormClass =
   'flex min-w-0 max-w-4xl flex-col gap-6 max-md:gap-4 max-md:[&_input]:min-h-11 max-md:[&_button:not([role=radio])]:min-h-10 max-md:[_:is(input,button,textarea)]:scroll-mb-24 max-md:[_:is(input,button,textarea)]:scroll-mt-12';
 
 export const requestActionsClass =
-  'flex flex-wrap justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-5 max-md:border-t max-md:bg-background max-md:py-2 max-md:[&>button]:h-11 max-md:[&>button:last-child]:flex-1';
+  'flex flex-wrap justify-end gap-2 sticky bottom-0 z-5 border-t bg-background py-2 max-md:[&>button]:h-11 max-md:[&>button:last-child]:flex-1';
 
 export function RequestAddLine({
   prefix,

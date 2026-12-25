@@ -332,7 +332,14 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
                 offset: (q.page - 1) * q.pageSize,
                 sort: (s) => [s.field('code').asc()],
               })
-            ).map((row) => ({ id: row.id, code: row.code, name: row.name })),
+            ).map((row) => ({
+              id: row.id,
+              code: row.code,
+              name: row.name,
+              ...(typeof row.shortName === 'string' && row.shortName
+                ? { shortName: row.shortName }
+                : {}),
+            })),
             meta: {
               businessDate: businessDate(records.timeZone),
               page: q.page,
@@ -551,6 +558,15 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
               actor(c).id,
               p(c),
               decisions,
+              kind === 'stockDocuments'
+                ? async (head) =>
+                    warehouse.assertDocumentType(
+                      db.connection(),
+                      head,
+                      actor(c),
+                      await access(c, head.kind),
+                    )
+                : undefined,
             ),
           });
         },
@@ -797,7 +813,8 @@ export const warehouseRoutes: AppApiRouteContribution<Application> =
             }
             let data: unknown;
             if (kind === 'stockDocuments') {
-              const kindCheck = action === 'post' || action === 'submit';
+              const kindCheck =
+                action === 'post' || action === 'submit' || action === 'cancel';
               const document = kindCheck
                 ? await repo(db.connection(), 'stockDocuments', p(c)).findOne({
                     filter: { id },

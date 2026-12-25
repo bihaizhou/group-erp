@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { usePeopleOptions } from './hooks.js';
 import { PeopleSelect } from './controls.js';
 import type { Kind } from './model.js';
@@ -126,8 +126,22 @@ export default function PersonnelOverviewPage() {
     'people',
     'activeEmployees',
     'people/employees',
-    { ...scope, status: 'active' },
-    employees.can,
+    { ...scope, period: 'working' },
+    employees.can && employments.can,
+  );
+  const waiting = useDashboardCount(
+    'people',
+    'waiting',
+    'people/employees',
+    { ...scope, period: 'waiting' },
+    employees.can && employments.can,
+  );
+  const handover = useDashboardCount(
+    'people',
+    'handover',
+    'people/changes',
+    { ...scope, period: 'handover' },
+    changes.can,
   );
   const pendingChanges = useDashboardCount(
     'people',
@@ -140,14 +154,14 @@ export default function PersonnelOverviewPage() {
     'people',
     'employments',
     'people/employments',
-    scope,
+    { ...scope, period: 'current' },
     employments.can,
   );
   const assignmentCount = useDashboardCount(
     'people',
     'assignments',
     'people/assignments',
-    scope,
+    { ...scope, period: 'current' },
     assignments.can,
   );
   const recentContracts = useDashboardList<ContractRow>(
@@ -180,16 +194,35 @@ export default function PersonnelOverviewPage() {
         actions={<DashboardRefresh busy={busy} onClick={refresh} />}
       />
       {filterKind && <ProjectFilter kind={filterKind} />}
-      <DashboardMetricGrid>
-        {employees.can ? (
+      <DashboardMetricGrid className='lg:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]!'>
+        {employees.can && employments.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.activeEmployees')}
             value={activeEmployees.data}
             isLoading={activeEmployees.isLoading}
             icon={Contact}
-            to={detail('/functions/personnel/employees?status=active')}
+            to={detail('/functions/personnel/employees?period=working')}
           />
         ) : null}
+        {employees.can && employments.can && (
+          <DashboardMetric
+            label={t('people.ux.waiting')}
+            value={waiting.data}
+            isLoading={waiting.isLoading}
+            icon={CalendarClock}
+            to={detail('/functions/personnel/employees?period=waiting')}
+          />
+        )}
+        {changes.can && (
+          <DashboardMetric
+            label={t('people.ux.handover')}
+            value={handover.data}
+            isLoading={handover.isLoading}
+            icon={ArrowLeftRight}
+            to={detail('/functions/personnel/changes?period=handover')}
+          />
+        )}
+
         {changes.can ? (
           <DashboardMetric
             label={t('dashboard.people.metrics.pendingChanges')}
@@ -223,13 +256,13 @@ export default function PersonnelOverviewPage() {
             value={recentContracts.total}
             isLoading={recentContracts.isLoading}
             icon={CalendarClock}
-            to={detail('/functions/personnel/employments')}
+            to={detail('/functions/personnel/employments?period=expiring')}
           />
         ) : null}
       </DashboardMetricGrid>
       {employments.can ? (
         <PersonnelContractChart
-          detailUrl={detail('/functions/personnel/employments')}
+          detailUrl={detail('/functions/personnel/employments?period=expiring')}
           contracts={recentContracts.data ?? []}
           loading={recentContracts.isLoading}
         />
@@ -248,14 +281,27 @@ export default function PersonnelOverviewPage() {
           onRetry={() => void recentContracts.refetch()}
           isEmpty={recentContracts.data?.length === 0}
           footer={
-            <DashboardViewAll to={detail('/functions/personnel/employments')}>
+            <DashboardViewAll
+              to={detail('/functions/personnel/employments?period=expiring')}
+            >
               {t('dashboard.viewAll')}
             </DashboardViewAll>
           }
         >
           {recentContracts.data?.slice(0, 5).map((row) => (
             <TableRow key={row.id}>
-              <TableCell className='font-medium'>{row.name}</TableCell>
+              <TableCell className='font-medium'>
+                <Link
+                  className='text-primary hover:underline'
+                  to={detail(
+                    '/functions/personnel/employments/' +
+                      row.id +
+                      '?period=expiring',
+                  )}
+                >
+                  {row.name}
+                </Link>
+              </TableCell>
               <TableCell className='text-muted-foreground'>
                 {formatDashboardDate(row.contractEnd, i18n.language)}
               </TableCell>
@@ -351,11 +397,11 @@ export default function PersonnelOverviewPage() {
         title={t('dashboard.people.todos')}
         description={t('dashboard.people.todosDescription')}
         items={[
-          ...(employees.can
+          ...(employees.can && employments.can
             ? [
                 {
                   label: t('dashboard.people.todo.employees'),
-                  to: detail('/functions/personnel/employees'),
+                  to: detail('/functions/personnel/employees?period=working'),
                   icon: Contact,
                   count: activeEmployees.data,
                 },

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileCheck2, Plus, Printer } from 'lucide-react';
 import { buildExcelCsv, downloadCsvFile } from '#lib/data-exchange';
@@ -82,6 +83,8 @@ export default function HseWorkPermitsPage() {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
   const toast = useToaster();
+  const { session } = useAuthentication();
+  const currentUserId = session?.user?.id ?? '';
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
   const subjectId = params.get('subjectId') ?? '';
@@ -236,15 +239,23 @@ export default function HseWorkPermitsPage() {
   const openCreate = () => {
     setEditing(null);
     setValidationError('');
+    const subjects = options.data?.data.subjects ?? [];
+    const defaultSubjectId =
+      subjectId ||
+      currentEmployee?.subjectId ||
+      (subjects.length === 1 ? subjects[0].id : '');
+    const companyUnits = (options.data?.data.units ?? []).filter(
+      (unit) => !defaultSubjectId || unit.subjectId === defaultSubjectId,
+    );
     const defaultUnit =
-      currentEmployee?.unitId &&
-      (!subjectId || currentEmployee.subjectId === subjectId)
+      (currentEmployee?.unitId &&
+      (!defaultSubjectId || currentEmployee.subjectId === defaultSubjectId)
         ? currentEmployee.unitId
-        : '';
+        : '') || (companyUnits.length === 1 ? companyUnits[0].id : '');
     const base = emptyForm();
     setForm({
       ...base,
-      subjectId,
+      subjectId: defaultSubjectId,
       unitId: defaultUnit,
       permitNo: suggestPermitNo(),
       riskMeasures: t(`hse.permitTemplates.${base.type}`),
@@ -306,6 +317,10 @@ export default function HseWorkPermitsPage() {
   };
   const total = list.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / 20));
+  const visibleStatusKeys =
+    !canManage && canApprove
+      ? workPermitStatusKeys.filter((key) => key !== 'draft')
+      : workPermitStatusKeys;
   const set = (key: keyof ReturnType<typeof emptyForm>, value: string) =>
     setForm((current) => ({ ...current, [key]: value }));
   const stamp = (value: string | null) =>
@@ -381,7 +396,7 @@ export default function HseWorkPermitsPage() {
             }}
           >
             <option value=''>{t('hse.allStatus')}</option>
-            {workPermitStatusKeys.map((key) => (
+            {visibleStatusKeys.map((key) => (
               <option key={key} value={key}>
                 {t(`hse.status.${key}`)}
               </option>
@@ -548,7 +563,9 @@ export default function HseWorkPermitsPage() {
                             {t('hse.action.submitApproval')}
                           </Button>
                         </>
-                      ) : row.status === 'submitted' && canApprove ? (
+                      ) : row.status === 'submitted' &&
+                        canApprove &&
+                        row.applicantId !== currentUserId ? (
                         <>
                           <Button
                             size='sm'
@@ -642,6 +659,30 @@ export default function HseWorkPermitsPage() {
           </DialogHeader>
           <div className='grid gap-4'>
             <div className='grid gap-2 sm:grid-cols-2'>
+              {!editing &&
+              !subjectId &&
+              (options.data?.data.subjects.length ?? 0) > 1 ? (
+                <label className='grid gap-1.5 text-sm sm:col-span-2'>
+                  <span>{t('hse.fields.subject')} *</span>
+                  <HseSelect
+                    value={form.subjectId}
+                    onChange={(value) => {
+                      setValidationError('');
+                      const companyUnits = (
+                        options.data?.data.units ?? []
+                      ).filter((unit) => unit.subjectId === value);
+                      setForm((current) => ({
+                        ...current,
+                        subjectId: value,
+                        unitId:
+                          companyUnits.length === 1 ? companyUnits[0].id : '',
+                      }));
+                    }}
+                    options={options.data?.data.subjects ?? []}
+                    placeholder={t('hse.selectCompany')}
+                  />
+                </label>
+              ) : null}
               <label className='grid gap-1.5 text-sm'>
                 <span>{t('hse.fields.permitNo')} *</span>
                 <Input
@@ -985,10 +1026,63 @@ export default function HseWorkPermitsPage() {
               </div>
             </div>
           ) : null}
-          <DialogFooter>
+          <DialogFooter className='flex-wrap gap-2'>
             <Button variant='outline' onClick={() => setDetailRow(null)}>
-              {t('hse.cancel')}
+              {t('hse.closeDialog')}
             </Button>
+            {detailRow &&
+            (detailRow.status === 'draft' || detailRow.status === 'rejected') &&
+            canManage ? (
+              <Button
+                onClick={() => {
+                  const target = detailRow;
+                  setDetailRow(null);
+                  openTransition(target, 'submit');
+                }}
+              >
+                {t('hse.action.submitApproval')}
+              </Button>
+            ) : null}
+            {detailRow &&
+            detailRow.status === 'submitted' &&
+            canApprove &&
+            detailRow.applicantId !== currentUserId ? (
+              <>
+                <Button
+                  variant='outline'
+                  onClick={() => {
+                    const target = detailRow;
+                    setDetailRow(null);
+                    openTransition(target, 'reject');
+                  }}
+                >
+                  {t('hse.action.reject')}
+                </Button>
+                <Button
+                  onClick={() => {
+                    const target = detailRow;
+                    setDetailRow(null);
+                    openTransition(target, 'approve');
+                  }}
+                >
+                  {t('hse.action.approve')}
+                </Button>
+              </>
+            ) : null}
+            {detailRow &&
+            detailRow.status === 'approved' &&
+            (canManage || canApprove) ? (
+              <Button
+                variant='outline'
+                onClick={() => {
+                  const target = detailRow;
+                  setDetailRow(null);
+                  openTransition(target, 'close');
+                }}
+              >
+                {t('hse.action.closePermit')}
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -10,6 +10,7 @@ import type { MaterialPolicies } from './material-service.js';
 import type { SupplyChainMaterialService } from './supply-chain-material-service.js';
 import { InventoryService } from './inventory-service.js';
 import { warehousePosting } from './warehouse-posting.js';
+import { nextDocumentCode } from './document-code.js';
 import {
   executionActor,
   executionCompany,
@@ -144,11 +145,12 @@ export class StockCountService {
       const chunk = differences.slice(offset, offset + 100),
         now = new Date(),
         documentId = randomUUID(),
+        code = await nextDocumentCode(c, 'CA', this.records.timeZone, now),
         created = await this.records.runtime.create(
           'stockDocuments',
           {
             id: documentId,
-            code: `CA-${randomUUID().replaceAll('-', '').toUpperCase()}`,
+            code,
             subjectId: head.subjectId,
             warehouseId: head.warehouseId,
             kind: 'countAdjustment',

@@ -1,3 +1,4 @@
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { FuturesLabel } from './futures.js';
 import { useMobileWorkspace } from '../../hooks/use-mobile-workspace.js';
 import { useSourceReason } from '#hooks/use-source-reason';
@@ -16,6 +17,8 @@ import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '#components/ui/card';
 import {
+  statusKey,
+  pathFor,
   kindFromPath,
   fields,
   pageId,
@@ -36,6 +39,41 @@ import {
 } from './hooks.js';
 import { ErrorNotice, Loading, Refresh } from './controls.js';
 import { MaterialRecordHistory } from './record-history.js';
+const openSuggestion = (row: Row) =>
+  Array.isArray(row.linkedSkus) &&
+  (row.linkedSkus as Row[]).find(
+    (v) => v.relation === 'proposed' && v.status !== 'inactive',
+  );
+function RelatedLink({
+  kind,
+  row,
+}: {
+  kind: 'unitRules' | 'references' | 'tagLinks';
+  row: Row;
+}) {
+  const { t } = useTranslation(),
+    location = useLocation(),
+    write = useMaterialCan(kind);
+  const page = useCan({
+    resource: { type: 'page', id: pageId(kind) },
+    action: 'access',
+  });
+  return write.can && page.can ? (
+    <Button
+      variant='outline'
+      size='sm'
+      nativeButton={false}
+      render={
+        <Link
+          state={{ fromMaterial: row.id, returnSearch: location.search }}
+          to={pathFor(kind) + '/new?fromSku=' + row.id}
+        />
+      }
+    >
+      {t('materials.flow.' + kind)}
+    </Button>
+  ) : null;
+}
 export function WorkflowActions({
   kind,
   row,
@@ -45,14 +83,42 @@ export function WorkflowActions({
 }) {
   const { t } = useTranslation(),
     location = useLocation(),
+    maintain = useMaterialCan('skus'),
     update = useMaterialCan(kind),
-    review = useMaterialCan(kind, 'review');
+    review = useMaterialCan(kind, 'review'),
+    sourceReview = useCan({
+      resource: { type: 'composite', id: 'materials.sources' },
+      action: 'resolve',
+    });
+  const needsSource = kind === 'requests' && Boolean(row.sourceLinked);
   const actions = (row.workflow?.available ?? []).filter(
     (a) =>
       a.allowed &&
+      (!needsSource ||
+        !['resolve', 'return'].includes(a.name) ||
+        sourceReview.can) &&
+      (a.name !== 'propose' || (maintain.can && !openSuggestion(row))) &&
       (actionPermission(kind, a.name) === 'review' ? review.can : update.can) &&
       !a.name.startsWith('edit'),
   );
+  const primary = actions.find((a) =>
+    ['propose', 'resolve', 'submit', 'approve'].includes(a.name),
+  );
+  if (
+    !actions.length &&
+    needsSource &&
+    review.can &&
+    !sourceReview.can &&
+    !sourceReview.isPending &&
+    row.workflow?.available.some(
+      (a) => a.allowed && ['resolve', 'return'].includes(a.name),
+    )
+  )
+    return (
+      <p role='status' className='text-sm text-muted-foreground'>
+        {t('materials.sourceReviewAccess')}
+      </p>
+    );
   return actions.length ? (
     <Card>
       <CardHeader>
@@ -62,7 +128,7 @@ export function WorkflowActions({
         {actions.map((a) => (
           <Button
             key={a.name}
-            variant='outline'
+            variant={a === primary ? 'default' : 'outline'}
             nativeButton={false}
             render={
               <Link
@@ -70,7 +136,11 @@ export function WorkflowActions({
               />
             }
           >
-            {t(`materials.transitions.${a.name}`)}
+            {t(
+              kind === 'requests' && a.name === 'submit'
+                ? 'materials.flow.submitRequest'
+                : `materials.transitions.${a.name}`,
+            )}
           </Button>
         ))}
       </CardContent>
@@ -131,14 +201,20 @@ export default function MaterialDetail({
     if (spec?.choices) return t(`materials.enums.${text(value)}`);
     if (typeof value === 'boolean')
       return t(value ? 'materials.yes' : 'materials.no');
+    if (key === 'warnPercent' && text(value)) return `${text(value)}%`;
     return text(value) || '—';
   };
   const edit =
     row && write.can && canEdit(kind, row) && !row.sourceLinked ? (
-      <Button nativeButton={false} render={<Link to={link('edit')} />}>
+      <Button
+        variant='outline'
+        nativeButton={false}
+        render={<Link to={link('edit')} />}
+      >
         {t('materials.edit')}
       </Button>
     ) : null;
+  const fromSku = new URLSearchParams(location.search).get('fromSku');
   const extra = catalog ? row : publicDetail.data?.data;
   const content =
     linkedUnavailable && !read.isPending ? (
@@ -149,6 +225,24 @@ export default function MaterialDetail({
       <Loading variant='detail' />
     ) : (
       <div className='flex flex-col gap-6'>
+        {fromSku &&
+          /^[a-f0-9-]{36}$/i.test(fromSku) &&
+          (kind === 'references' || kind === 'unitRules') && (
+            <Link
+              className='text-sm text-primary underline'
+              to={pathFor('skus') + '/' + fromSku}
+            >
+              {t('materials.flow.backToMaterial')}
+            </Link>
+          )}
+        {!catalog ? <WorkflowActions kind={kind} row={row} /> : null}
+        {kind === 'skus' && row.status === 'active' && !catalog && !mobile && (
+          <div className='flex flex-wrap gap-2'>
+            <RelatedLink kind='unitRules' row={row} />
+            <RelatedLink kind='references' row={row} />
+            <RelatedLink kind='tagLinks' row={row} />
+          </div>
+        )}
         <Card>
           <CardHeader>
             <CardTitle>{t('materials.basic')}</CardTitle>
@@ -204,7 +298,7 @@ export default function MaterialDetail({
                           : 'neutral'
                     }
                   >
-                    {t(`materials.states.${row.status}`)}
+                    {t(statusKey(row))}
                   </StatusBadge>
                 </dd>
               </div>
@@ -241,7 +335,11 @@ export default function MaterialDetail({
                       className='grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2'
                     >
                       <dt className='text-sm text-muted-foreground'>
-                        {attr?.title ?? publicLabel?.title ?? key}
+                        {attr?.title ??
+                          publicLabel?.title ??
+                          (key === 'specification'
+                            ? t('materials.flow.specification')
+                            : key)}
                         {attr?.unit || publicLabel?.unit
                           ? ` (${attr?.unit ?? publicLabel?.unit})`
                           : ''}
@@ -382,6 +480,38 @@ export default function MaterialDetail({
                     {t(`materials.states.${sku.status}`)} ·{' '}
                     {t(`materials.relations.${text(sku.relation)}`)}
                   </span>
+                  {!mobile &&
+                    newSku.can &&
+                    skuRead.can &&
+                    sku.status === 'draft' &&
+                    row.status === 'pending' && (
+                      <div className='flex flex-wrap gap-2'>
+                        <Button
+                          nativeButton={false}
+                          variant='outline'
+                          render={
+                            <Link to={link('skus/' + sku.id + '/edit')} />
+                          }
+                        >
+                          {t('materials.flow.resume')}
+                        </Button>
+                        <Button
+                          nativeButton={false}
+                          render={
+                            <Link
+                              to={link('skus/' + sku.id + '/actions/submit')}
+                            />
+                          }
+                        >
+                          {t('materials.transitions.submit')}
+                        </Button>
+                      </div>
+                    )}
+                  {!mobile && skuRead.can && sku.status === 'pending' && (
+                    <span className='text-sm text-muted-foreground'>
+                      {t('materials.flow.building')}
+                    </span>
+                  )}
                   {!mobile && skuRead.can ? (
                     <Button
                       variant='outline'
@@ -399,10 +529,11 @@ export default function MaterialDetail({
         {kind === 'requests' && Boolean(row.sourceLinked) && (
           <GovernanceTaskSource taskId={row.id} />
         )}
-        {!catalog ? <WorkflowActions kind={kind} row={row} /> : null}
         {kind === 'requests' &&
         row.status === 'pending' &&
         newSku.can &&
+        write.can &&
+        !openSuggestion(row) &&
         !mobile ? (
           <Card>
             <CardHeader>
@@ -438,9 +569,14 @@ export default function MaterialDetail({
                 {[...row.workflow.history].reverse().map((entry) => (
                   <div key={entry.id} className='border-b pb-3 last:border-0'>
                     <p>
-                      {t(`materials.transitions.${entry.transition}`, {
-                        defaultValue: t('materials.updated'),
-                      })}
+                      {t(
+                        kind === 'requests' && entry.transition === 'submit'
+                          ? 'materials.flow.submitRequest'
+                          : `materials.transitions.${entry.transition}`,
+                        {
+                          defaultValue: t('materials.updated'),
+                        },
+                      )}
                     </p>
                     <p className='text-sm text-muted-foreground'>
                       {entry.at
@@ -459,7 +595,13 @@ export default function MaterialDetail({
   return full ? (
     <RouteChildPage>
       <PageContainer>
-        <BackButton />
+        <BackButton
+          to={
+            new URLSearchParams(location.search).get('from') === 'overview'
+              ? pathFor('skus') + '/overview'
+              : undefined
+          }
+        />
         <PageHeader
           title={row?.name ?? t('materials.detail')}
           actions={
@@ -500,7 +642,17 @@ export default function MaterialDetail({
       </PageContainer>
     </RouteChildPage>
   ) : (
-    <RouteDrawer title={row?.name ?? t('materials.detail')} footer={edit}>
+    <RouteDrawer
+      title={row?.name ?? t('materials.detail')}
+      footer={edit}
+      closeTo={
+        fromSku &&
+        /^[a-f0-9-]{36}$/i.test(fromSku) &&
+        (kind === 'references' || kind === 'unitRules')
+          ? pathFor('skus') + '/' + fromSku
+          : undefined
+      }
+    >
       {content}
       <Outlet />
     </RouteDrawer>

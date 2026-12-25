@@ -1,8 +1,32 @@
 import type { DatabaseConnection, RepositoryRecord } from '@nocobase/db';
 import { executionText as text } from './execution-access.js';
+import { executionRuleGroup } from './execution-workflow.js';
+import { reviewScope } from './review-scope.js';
 
 const alwaysControlled = new Set(['loss', 'transferDiscrepancy']);
 const productionKinds = new Set(['productionReceipt', 'productionIssue']);
+
+async function hasStockDocumentReviewRules(
+  c: DatabaseConnection,
+  subjectId: string,
+): Promise<boolean> {
+  if (!subjectId) return false;
+  try {
+    const rule = await c.repository('supplyChainParameterHeads').findOne({
+      filter: {
+        scope: reviewScope('stockDocuments', subjectId),
+        groupKey: executionRuleGroup.key,
+      },
+    });
+    return Boolean(
+      rule &&
+        Number(rule.revision ?? 0) > 0 &&
+        text(rule.status) !== 'inactive',
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Returns true when a `productionReceipt` or `productionIssue` document is
@@ -67,6 +91,9 @@ export async function stockDocumentRequiresReview(
 ): Promise<boolean> {
   const kind = text(head.kind);
   if (alwaysControlled.has(kind)) return true;
+  if (kind === 'initial') {
+    return hasStockDocumentReviewRules(c, text(head.subjectId));
+  }
   if (productionKinds.has(kind)) {
     if (await isConfirmedShiftReportStockDocument(c, head)) return false;
     if (

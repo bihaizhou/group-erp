@@ -137,6 +137,9 @@ export function useMaterialRefresh() {
     if (kind && ['skus', 'names', 'tags', 'tagLinks'].includes(kind)) {
       await cache.invalidateQueries({ queryKey: ['moduleDashboard', 'sales'] });
     }
+    await cache.invalidateQueries({
+      queryKey: ['moduleDashboard', 'materials'],
+    });
     if (row && kind) {
       cache.setQueryData(['material-record', kind, row.id], { data: row });
       await cache.invalidateQueries({
@@ -149,6 +152,7 @@ export function useMaterialRefresh() {
         'material-list',
         'material-options',
         'material-history',
+        'material-record-history',
         'material-record',
         'material-source',
       ].map((key) => cache.invalidateQueries({ queryKey: [key] })),

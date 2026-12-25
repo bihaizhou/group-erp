@@ -529,4 +529,37 @@ it('keeps handoff on the warehouse document when its business reviewer is fixed'
   expect(
     screen.getByRole('button', { name: enterprise.inbox.addSigner }),
   ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: enterprise.inbox.pushDingtalk }),
+  ).toBeNull();
+});
+
+it('shows DingTalk nudge only on pending initiated requests, never on pending-me queue', async () => {
+  await renderInbox('/inbox?tab=approvals&view=initiated', ({ path }) => {
+    if (path === 'approvals/pending') return { data: { total: 0, items: [] } };
+    if (path === 'approvals/initiated')
+      return {
+        data: {
+          total: 1,
+          items: [
+            {
+              id: 'init-1',
+              entityId: 'pr-1',
+              domain: 'pr',
+              code: 'PR-100',
+              title: 'Bearing order',
+              status: 'pending',
+              totalStages: 1,
+              currentStageIndex: 0,
+              currentStageName: 'Review',
+              detailUrl: '/functions/procurement/requests/pr-1',
+              createdAt: '2026-12-20T08:00:00.000Z',
+            },
+          ],
+        },
+      };
+  });
+  expect(
+    await screen.findByRole('button', { name: enterprise.inbox.pushDingtalk }),
+  ).toBeVisible();
 });

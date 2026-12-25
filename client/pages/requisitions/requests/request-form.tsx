@@ -232,7 +232,17 @@ function FormBody({
       ? requestContent(initial)
       : blankContent(scope?.id ?? params.get('subjectId') ?? '');
     if (mode === 'copy') {
-      c.lines = c.lines.map((l) => ({ ...l, id: randomUuid() }));
+      c.lines = c.lines.map((l) => ({
+        ...l,
+        id: randomUuid(),
+        selection:
+          l.selection.kind === 'known'
+            ? l.selection
+            : {
+                ...newLine(c.subjectId).selection,
+                quantity: l.selection.quantity,
+              },
+      }));
       c.attachments = [];
     }
     return c;
@@ -469,6 +479,7 @@ function FormBody({
           : 'editTitle',
     ),
   );
+
   const exit = () =>
     void navigate(
       { pathname: '..', search: location.search },
@@ -801,6 +812,14 @@ function FormBody({
   };
   const company =
     scope?.id === draft.subjectId ? scope : (row?.display.company ?? null);
+  const mobileCompanyLabel =
+    (company &&
+      'shortName' in company &&
+      typeof company.shortName === 'string' &&
+      company.shortName.trim()) ||
+    company?.name ||
+    company?.code ||
+    '—';
   const notes = pageFields.visible('issue.request', 'notes') && (
     <Field data-invalid={!!errors.notes} className='md:col-span-2'>
       <FieldLabel htmlFor='issue-notes'>{t(ui('notes'))}</FieldLabel>
@@ -974,13 +993,12 @@ function FormBody({
                 <div
                   id='issue-subjectId'
                   tabIndex={-1}
-                  className='text-sm [overflow-wrap:anywhere]'
+                  className='text-sm break-words'
                 >
                   <span className='me-3 text-muted-foreground'>
                     {t(ui('company'))}
                   </span>
-                  {[company?.code, company?.name].filter(Boolean).join(' · ') ||
-                    '—'}
+                  {mobileCompanyLabel}
                   {fieldError('subjectId')}
                 </div>
               ) : (

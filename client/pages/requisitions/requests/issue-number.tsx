@@ -6,6 +6,20 @@ export function IssueNumber({
   code: string;
   compact?: boolean;
 }) {
+  if (code.length <= 20) {
+    return (
+      <span
+        title={code}
+        className={
+          compact
+            ? 'truncate font-mono text-xs font-medium'
+            : 'font-mono text-xs font-medium break-all'
+        }
+      >
+        {code}
+      </span>
+    );
+  }
   return (
     <span
       title={code}

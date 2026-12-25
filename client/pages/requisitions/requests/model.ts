@@ -285,17 +285,8 @@ export function validateContent(
       errors[`line-${line.id}-${field}`] = error;
     };
     if (s.kind === 'known' && (!s.skuId || !s.unitId))
-      add('selection', 'invalidReference');
-    if (s.kind === 'unknown') {
-      for (const [field, max] of [
-        ['originalName', 200],
-        ['originalSpecification', 6000],
-        ['requestedUnitText', 100],
-      ] as const) {
-        if (!s[field].trim()) add(field, 'required');
-        else if (s[field].trim().length > max) add(field, 'tooLarge');
-      }
-    }
+      add('selection', 'stockOnly');
+    if (s.kind === 'unknown') add('selection', 'stockOnly');
     if (
       !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(s.quantity) ||
       !/[1-9]/.test(s.quantity)

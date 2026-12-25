@@ -17,6 +17,7 @@ unitTest(
     expect(quotes).toEqual({
       monthly: { '2026-01': 11.5, '2026-03': 17 },
       lastDate: '2026-03-02',
+      daily: { '2026-01-03': 10, '2026-01-04': 13, '2026-03-02': 17 },
     });
     expect(() => monthlyCloses('callback([])')).toThrow();
   },
@@ -52,6 +53,8 @@ unitTest(
       links: new Map([['a/s', 'CU0']]),
     };
     const [a, b, c] = salesProjectCards(projects, months, lines, false, inputs);
+    expect(a.avgUnitPrice).toBeNull();
+    expect(a.monthly[0].avgUnitPrice).toBeNull();
     expect(a.products[0].symbol).toBe('CU0');
     expect(a.products[0].trend[0]).toMatchObject({
       price: 30,
@@ -163,6 +166,7 @@ async function seedSalesAnalytics(
     unitPrice: string;
     fulfilled?: string;
     status?: string;
+    aluminiumId?: string;
   }) => {
     const orderId = randomUUID();
     await database.repository('salesOrders').createOne({
@@ -197,7 +201,7 @@ async function seedSalesAnalytics(
         id: randomUUID(),
         orderId,
         subjectId: args.subjectId,
-        skuId,
+        skuId: args.aluminiumId ?? skuId,
         unitId: baseUnitId,
         baseUnitId,
         lineNo: 1,
@@ -216,11 +220,13 @@ async function seedSalesAnalytics(
         managementModeSnapshot: 'standard',
         selectionInput: {
           kind: 'known',
-          skuId,
+          skuId: args.aluminiumId ?? skuId,
           unitId: baseUnitId,
           quantity: args.qty,
         },
-        materialSnapshot: snap,
+        materialSnapshot: args.aluminiumId
+          ? { ...snap, name: 'Aluminium', code: 'AL', specification: '' }
+          : snap,
         notes: '',
       } as never,
     });
@@ -283,8 +289,76 @@ async function seedSalesAnalytics(
     qty: '250',
     unitPrice: '600',
   });
-  return { f, skuId, partnerIds: [customerA.partnerId, customerB.partnerId] };
+  return {
+    f,
+    skuId,
+    insertOrder,
+    partnerIds: [customerA.partnerId, customerB.partnerId],
+  };
 }
+
+test('never blends iron and aluminium prices, even when both products use tonnes', async ({
+  testApp,
+  database,
+}) => {
+  const { f, skuId, insertOrder, partnerIds } = await seedSalesAnalytics(
+    testApp,
+    database,
+  );
+  const aluminium = await f.create('/materials/skus', {
+    name: 'Aluminium',
+    materialNameId: f.m.name.id,
+    baseUnitId: f.m.each.id,
+    managementMode: 'stock',
+    attributeValues: { model: 'AL' },
+  });
+  await insertOrder({
+    subjectId: f.a.id,
+    warehouseId: String(f.warehouse.id),
+    partnerId: partnerIds[0],
+    partnerName: 'Alpha Steel',
+    occurredOn: monthDate(0),
+    qty: '2',
+    unitPrice: '14500',
+    aluminiumId: aluminium.id,
+  });
+  const data = async (id?: string) =>
+    (
+      await (
+        await f.admin.fetch(
+          '/sales/analytics?months=3&subjectId=' +
+            f.a.id +
+            (id ? '&skuId=' + id : ''),
+        )
+      ).json()
+    ).data;
+  const mixed = await data();
+  expect(mixed.summary).toMatchObject({
+    avgUnitPrice: null,
+    groupAvgUnitPrice: null,
+    minUnitPrice: null,
+    maxUnitPrice: null,
+    priceChangePct: null,
+    totalAmount: 163000,
+  });
+  expect(mixed.monthlyTrend[2]).toMatchObject({
+    avgUnitPrice: null,
+    groupAvgUnitPrice: null,
+  });
+  expect(
+    mixed.companyComparison.find(
+      (c: { subjectId: string }) => c.subjectId === f.a.id,
+    ).avgUnitPrice,
+  ).toBeNull();
+  expect(mixed.skuBreakdown).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ skuId, avgUnitPrice: 536 }),
+      expect.objectContaining({ skuId: aluminium.id, avgUnitPrice: 14500 }),
+    ]),
+  );
+  expect((await data(skuId)).summary.avgUnitPrice).toBe(536);
+  expect((await data(aluminium.id)).summary.avgUnitPrice).toBe(14500);
+}, 120000);
 
 test('GET /sales/analytics computes longitudinal price/volume trends, cross-company benchmarks, and respects price masking', async ({
   testApp,

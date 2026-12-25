@@ -6,6 +6,7 @@ import { useReadIdentity } from '#hooks/use-read-identity';
 import { useSalesAnalytics } from '../execution/use-sales-analytics.js';
 import {
   autoLayout,
+  inferProductOutputType,
   uses,
   type Layout,
   type Board,
@@ -84,19 +85,46 @@ export function useProductSnapshot(
           unit: p.unit,
           active: true,
         });
+  const boardTypes = (
+    payload as
+      | (typeof payload & { boardTypes?: Record<string, string> })
+      | undefined
+  )?.boardTypes;
+  const resolveProductType = (
+    companyId: string,
+    skuId: string,
+    explicit?: string | null,
+  ) => {
+    if (explicit === 'metal' || explicit === 'sand') return explicit;
+    const fromBoard = boardTypes?.[companyId + '/' + skuId];
+    if (fromBoard === 'metal' || fromBoard === 'sand') return fromBoard;
+    const saleProd = sale(companyId)?.products.find((p) => p.id === skuId) as
+      | { outputType?: string | null; name?: string; code?: string }
+      | undefined;
+    if (saleProd?.outputType === 'metal' || saleProd?.outputType === 'sand')
+      return saleProd.outputType;
+    const item = catalog.get(skuId);
+    return inferProductOutputType(
+      item?.name ?? saleProd?.name,
+      item?.code ?? saleProd?.code,
+    );
+  };
   const companies: Company[] = withOps
     ? (data?.companies ?? [])
         .filter((c) => !salesOnly || !!sale(c.id))
         .map((c) => ({
           ...c,
+          shortName: c.shortName || sale(c.id)?.shortName,
           products: c.products.map((p) => ({
             ...p,
+            type: resolveProductType(c.id, p.id, p.type),
             symbol: payload?.boardLinks?.[c.id + '/' + p.id] ?? null,
           })),
         }))
     : cards.map((c) => ({
         id: c.id,
         name: c.name,
+        shortName: c.shortName,
         code: c.code,
         products: (payload?.boards?.[c.id]?.layout?.products ?? [])
           .filter((p) => p.visible)
@@ -105,7 +133,7 @@ export function useProductSnapshot(
             stock: null,
             day: null,
             series: [],
-            type: '',
+            type: resolveProductType(c.id, p.id),
             symbol: payload?.boardLinks?.[c.id + '/' + p.id] ?? null,
           })),
         layout: payload?.boards?.[c.id]?.layout ?? null,
@@ -122,7 +150,10 @@ export function useProductSnapshot(
     c.products.find((p) => p.id === id)?.symbol;
 
   const layouts = new Map(
-    companies.map((c) => [c.id, c.layout ?? autoLayout(c, sale(c.id), t)]),
+    companies.map((c) => [
+      c.id,
+      c.layout ?? autoLayout(c, sale(c.id), t, catalog),
+    ]),
   );
   const metricsFor = (layout: Layout) =>
     layout.metrics.filter((m) => m.visible && !uses(m, disallowed));

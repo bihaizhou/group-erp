@@ -40,6 +40,7 @@ import type { SupplierService } from './supplier-service.js';
 import type { SupplyChainMaterialService } from './supply-chain-material-service.js';
 import { materialIdFilter } from './material-filters.js';
 import { businessDate } from './business-date.js';
+import { nextDocumentCode } from './document-code.js';
 import {
   purchaseVersionColumns,
   purchaseTaskColumns,
@@ -351,17 +352,45 @@ export class PurchaseRequestService {
    * request line by the allocation share of the order line they belong to.
    */
   async progress(id: string, p: MaterialPolicies) {
+    const safeMicros = (value: unknown): bigint => {
+      const raw = text(value).trim();
+      if (!raw) return 0n;
+      try {
+        return stockMicros(raw);
+      } catch {
+        return 0n;
+      }
+    };
     const c = this.db.connection();
-    await this.head(c, id, p);
-    const lines = await this.lines(c, id, p),
-      rows = await c.repository('purchaseAllocations').findMany({
-        filter: (f) =>
-          f.and([
-            f.string('requestId').eq(id),
-            f.string('status').eq('active'),
-          ]),
-        limit: 10001,
+    const head = await this.head(c, id, p);
+    const lines = await this.lines(c, id, p);
+    if (text(head.status) !== 'approved') {
+      const detail = lines.map((line) => ({
+        lineId: text(line.id),
+        baseQuantity: text(line.baseQuantity),
+        orderedBaseQuantity: '0',
+        receivedBaseQuantity: '0',
+      }));
+      return json({
+        requestId: id,
+        lines: detail,
+        totals: {
+          baseQuantity: stockQuantity(
+            detail.reduce(
+              (sum, line) => sum + safeMicros(line.baseQuantity),
+              0n,
+            ),
+          ),
+          orderedBaseQuantity: '0',
+          receivedBaseQuantity: '0',
+        },
       });
+    }
+    const rows = await c.repository('purchaseAllocations').findMany({
+      filter: (f) =>
+        f.and([f.string('requestId').eq(id), f.string('status').eq('active')]),
+      limit: 10001,
+    });
     const allocations = rows.filter(
         (row) => text(row.requestId) === id && text(row.status) === 'active',
       ),
@@ -383,7 +412,7 @@ export class PurchaseRequestService {
     // closed. Use the same order line's commitments across all requests only
     // for that denominator. Never return peers or use them as numerators.
     const adjustedIds = orderLines
-      .filter((line) => stockMicros(text(line.closedQuantity)) > 0n)
+      .filter((line) => safeMicros(line.closedQuantity) > 0n)
       .map((line) => text(line.id));
     const peers = adjustedIds.length
       ? await c.repository('purchaseAllocations').findMany({
@@ -404,13 +433,13 @@ export class PurchaseRequestService {
     for (const orderLine of orderLines) {
       const orderLineId = text(orderLine.id),
         base = basis(orderLine),
-        fulfilled = stockMicros(text(orderLine.fulfilledQuantity)),
-        returned = stockMicros(text(orderLine.returnedQuantity)),
+        fulfilled = safeMicros(orderLine.fulfilledQuantity),
+        returned = safeMicros(orderLine.returnedQuantity),
         net = fulfilled > returned ? fulfilled - returned : 0n;
       if (!base || net <= 0n) continue;
       for (const allocation of byOrderLine.get(orderLineId) ?? []) {
         const lineId = text(allocation.requestLineId),
-          share = (net * stockMicros(text(allocation.baseQuantity))) / base;
+          share = (net * safeMicros(allocation.baseQuantity)) / base;
         received.set(lineId, (received.get(lineId) ?? 0n) + share);
       }
     }
@@ -418,7 +447,7 @@ export class PurchaseRequestService {
       const lineId = text(line.id),
         ordered = allocations
           .filter((row) => text(row.requestLineId) === lineId)
-          .reduce((sum, row) => sum + stockMicros(text(row.baseQuantity)), 0n);
+          .reduce((sum, row) => sum + safeMicros(row.baseQuantity), 0n);
       return {
         lineId,
         baseQuantity: text(line.baseQuantity),
@@ -432,19 +461,20 @@ export class PurchaseRequestService {
       totals: {
         baseQuantity: stockQuantity(
           detail.reduce(
-            (sum, line) => sum + stockMicros(line.baseQuantity),
+            // A free-text request has no base unit until the applicant accepts a match.
+            (sum, line) => sum + safeMicros(line.baseQuantity),
             0n,
           ),
         ),
         orderedBaseQuantity: stockQuantity(
           detail.reduce(
-            (sum, line) => sum + stockMicros(line.orderedBaseQuantity),
+            (sum, line) => sum + safeMicros(line.orderedBaseQuantity),
             0n,
           ),
         ),
         receivedBaseQuantity: stockQuantity(
           detail.reduce(
-            (sum, line) => sum + stockMicros(line.receivedBaseQuantity),
+            (sum, line) => sum + safeMicros(line.receivedBaseQuantity),
             0n,
           ),
         ),
@@ -909,6 +939,7 @@ export class PurchaseRequestService {
       await prepareTransactionCollections(c, [
         'supplyChainMutationLock',
         'supplyChainActionRequests',
+        'supplyChainDocSequences',
         'purchaseRequests',
         'purchaseRequestLines',
         'orgSubjects',
@@ -1515,12 +1546,13 @@ export class PurchaseRequestService {
       access,
     );
     const id = randomUUID(),
-      now = new Date();
+      now = new Date(),
+      code = await nextDocumentCode(c, 'PR', this.timeZone, now);
     const next: Row = {
       ...values,
       id,
       sourceChannel: content.sourceChannel,
-      code: `PR-${businessDate(this.timeZone, now).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').toUpperCase()}`,
+      code,
       revision: 1,
       contentVersion: 1,
       governanceEpoch: 1,

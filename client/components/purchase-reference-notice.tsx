@@ -4,6 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import { SearchCheckIcon } from 'lucide-react';
 import { StatusBadge } from '#components/status-badge';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '#components/ui/collapsible';
 import { SessionExpiredAlert } from '#components/session-expired-alert';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
@@ -95,6 +100,36 @@ function NoticeBody({ domain, kind, id, subjectId, busy }: Target) {
             ? 'tooBroad'
             : undefined
       : undefined;
+  if (
+    (domain === 'people' || domain === 'materials') &&
+    !error &&
+    data &&
+    (data.visibility === 'restricted' || data.total === 0)
+  )
+    return (
+      <Collapsible
+        className='min-w-0 text-sm text-muted-foreground'
+        data-purchase-references
+      >
+        <CollapsibleTrigger className='cursor-pointer text-left'>
+          {t('purchaseReferences.title')} ·{' '}
+          {t(
+            data.visibility === 'restricted'
+              ? domain === 'materials'
+                ? 'purchaseReferences.restricted'
+                : 'people.ux.restricted'
+              : 'purchaseReferences.empty',
+          )}
+        </CollapsibleTrigger>
+        <CollapsibleContent className='mt-1'>
+          {t(
+            data.visibility === 'restricted'
+              ? 'purchaseReferences.restricted'
+              : 'purchaseReferences.emptyHint',
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+    );
   return (
     <section
       aria-labelledby={headingId}

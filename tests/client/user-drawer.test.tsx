@@ -520,7 +520,7 @@ it('focuses and describes the required role dropdown when creating without a rol
     'New user',
   );
   await user.type(
-    screen.getByRole('textbox', { name: 'Email *' }),
+    screen.getByRole('textbox', { name: 'Email' }),
     'new@example.test',
   );
   await user.type(
@@ -566,7 +566,7 @@ it('uses Member only as a creation default and respects explicitly cleared selec
   expect(screen.getByText(enUS.settings.noRoleAccess)).toBeVisible();
   await user.type(screen.getByRole('textbox', { name: 'Name *' }), 'Roleless');
   await user.type(
-    screen.getByRole('textbox', { name: 'Email *' }),
+    screen.getByRole('textbox', { name: 'Email' }),
     'roleless@example.test',
   );
   await user.type(
@@ -580,6 +580,37 @@ it('uses Member only as a creation default and respects explicitly cleared selec
         method: 'POST',
         path: 'users',
         json: expect.objectContaining({ roleScopes: { app: [] } }),
+      }),
+    ),
+  );
+});
+
+it('synthesizes a local placeholder email when creating a user with username only', async () => {
+  const user = userEvent.setup();
+  const view = await renderUsers('/users', '/create', true, false);
+  await user.type(
+    await screen.findByRole('textbox', { name: 'Name *' }),
+    'Shift Lead',
+  );
+  await user.type(
+    screen.getByRole('textbox', { name: 'Username' }),
+    'Shift.Lead_01',
+  );
+  await user.type(
+    screen.getByLabelText(`${enUS.settings.password} *`),
+    'ShiftLead-test-123!',
+  );
+  await user.click(screen.getByRole('button', { name: 'Create', exact: true }));
+  await waitFor(() =>
+    expect(view.calls).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'POST',
+        path: 'users',
+        json: expect.objectContaining({
+          name: 'Shift Lead',
+          username: 'Shift.Lead_01',
+          email: 'shift.lead_01@no-email.local',
+        }),
       }),
     ),
   );

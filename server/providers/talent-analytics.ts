@@ -208,7 +208,8 @@ export function summarize(
       y = band(potential, layout.potential);
     members.push({
       id,
-      name: person?.name ?? card?.name ?? '',
+      // A scoped primary assignment can predate the employee's talent card.
+      name: person?.name || card?.name || a.name || a.code,
       profileId: card?.id ?? '',
       job,
       skills,

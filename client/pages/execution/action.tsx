@@ -37,6 +37,8 @@ import { Loading, ErrorNotice, EmptyState } from './controls.js';
 import {
   pageFor,
   isOrder,
+  isWarehouse,
+  warehouseLabel,
   lineFacts,
   type ExecutionRecord,
   type Capabilities,
@@ -78,9 +80,12 @@ export default function ExecutionAction() {
     row = record.data?.data,
     actionLabel = t(ui(`actions.${action}`)),
     mobile = useIsMobile(),
-    review = mobile && (action === 'approve' || action === 'return'),
+    review =
+      (mobile || isWarehouse(config) || isOrder(config)) &&
+      (action === 'approve' || action === 'return'),
+    showPosting = action === 'post' && isWarehouse(config),
     fields = usePageFieldVisibility(
-      review
+      review || showPosting
         ? `${config.page}-${documentId ? 'execution-document' : 'detail'}`
         : '',
     ),
@@ -96,7 +101,11 @@ export default function ExecutionAction() {
       showLine('unitPrice') &&
       showLine('amount'),
     warehouse =
-      review && !show('warehouse') ? '—' : row?.display.warehouse?.name,
+      (review || showPosting) && !show('warehouse')
+        ? '—'
+        : isWarehouse(config)
+          ? warehouseLabel(row?.display.warehouse)
+          : row?.display.warehouse?.name,
     routine = ['submit', 'approve', 'post', 'start'].includes(action),
     defaultReason =
       review && action === 'approve'
@@ -272,7 +281,13 @@ export default function ExecutionAction() {
       <RouteDialog
         title={row ? `${actionLabel} · ${row.code}` : actionLabel}
         className={approvalDialogClass}
-        description={review ? undefined : (warehouse ?? t(ui('loading')))}
+        description={
+          review
+            ? undefined
+            : showPosting
+              ? t(ui('checkBeforePosting'))
+              : (warehouse ?? t(ui('loading')))
+        }
         beforeClose={() => !lockRef.current && guard.leave()}
         closeTo={back}
         footer={
@@ -294,6 +309,7 @@ export default function ExecutionAction() {
                 variant={danger ? 'destructive' : 'default'}
                 disabled={
                   busy ||
+                  ((showPosting || review) && fields.loading) ||
                   !allowed ||
                   conflicted ||
                   record.isFetching ||
@@ -327,8 +343,9 @@ export default function ExecutionAction() {
         ) : (
           <div className='flex flex-col gap-5'>
             {!committed && workflow.note}
-            {review && !committed && !fields.loading && (
+            {(review || showPosting) && !committed && !fields.loading && (
               <MobileApprovalSummary
+                includeDesktop={isWarehouse(config) || isOrder(config)}
                 total={
                   showAmount && row.totalAmount
                     ? `${t(ui('totalAmount'))} ${amount(row.totalAmount)}`
@@ -356,7 +373,10 @@ export default function ExecutionAction() {
                     t(ui('occurredOn')),
                     show('occurredOn') ? row.occurredOn : undefined,
                   ],
-                  [t(ui('reason')), show('reason') ? row.reason : undefined],
+                  [
+                    t(ui('reason')),
+                    !showPosting && show('reason') ? row.reason : undefined,
+                  ],
                 ]}
                 lines={
                   row.linesRestricted

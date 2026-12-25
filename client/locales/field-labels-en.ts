@@ -148,4 +148,9 @@ export const fieldLabel = {
   bankAccount: 'Bank account',
   address: 'Address',
   idempotencyKey: 'Idempotency key',
+  taxRate: 'VAT rate (%)',
+  taxAmount: 'Tax amount',
+  unitPrice: 'Unit price',
+  glAccountCode: 'GL account code',
+  glAccountName: 'GL account name',
 };

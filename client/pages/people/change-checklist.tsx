@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from '#components/ui/card';
-import { usePeopleError } from './hooks.js';
+import { usePeopleRefresh, usePeopleError } from './hooks.js';
 
 export type ChecklistItem = {
   id: string;
@@ -44,7 +44,8 @@ export function ChangeChecklist({
   const { t } = useTranslation(),
     api = useApiClient(),
     toaster = useToaster(),
-    errorText = usePeopleError();
+    errorText = usePeopleError(),
+    refresh = usePeopleRefresh();
   const [items, setItems] = useState<ChecklistItem[]>(checklist.items);
   const [editing, setEditing] = useState<string | null>(null),
     [draft, setDraft] = useState(''),
@@ -74,6 +75,7 @@ export function ChangeChecklist({
         },
       });
       setItems(response.data.items);
+      void refresh();
       if (values.note !== undefined) setEditing(null);
     } catch (error) {
       setItems(before);

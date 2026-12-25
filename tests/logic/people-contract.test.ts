@@ -117,7 +117,11 @@ test('reminds on contracts that end soon and records a new end date', async ({
       meta: { total: number };
     };
   };
+  const expiringList = async () =>
+    (await (await admin.fetch('/people/employments?period=expiring')).json())
+      .data;
   const soon = await expiries(90);
+  expect(await expiringList()).toMatchObject([{ id: employment!.id }]);
   expect(soon.meta.total).toBe(1);
   expect((await expiries(90, subject.id)).meta.total).toBe(1);
   expect((await expiries(90, randomUUID())).meta.total).toBe(0);
@@ -146,6 +150,7 @@ test('reminds on contracts that end soon and records a new end date', async ({
       .data.contractEnd,
   ).toBe(day(200));
   expect((await expiries(90)).meta.total).toBe(0);
+  expect(await expiringList()).toEqual([]);
 
   const invalid = await send(
     `/people/employments/${employment!.id}/contract-end`,

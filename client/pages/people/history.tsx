@@ -22,7 +22,7 @@ import { LongText } from '#components/long-text';
 import { PeopleLoading, PeopleErrorNotice, PeopleRefresh } from './controls.js';
 import { ChangeList } from './change-list.js';
 import { fieldChanges } from './field-changes.js';
-import type { AuditRow, Kind } from './model.js';
+import type { AuditRow, Kind, Data } from './model.js';
 
 export default function PeopleHistoryPage() {
   const { t, i18n } = useTranslation(),
@@ -44,7 +44,11 @@ export default function PeopleHistoryPage() {
   const page = Number(search.searchParams.get('page') ?? 1);
   const searchRef = useRef<HTMLInputElement>(null);
   const clear = () => {
-    search.clear((p) => p.delete('page'));
+    search.clear((p) => {
+      p.delete('page');
+      p.delete('personId');
+      p.delete('recordId');
+    });
     searchRef.current?.focus();
   };
   return (
@@ -63,9 +67,15 @@ export default function PeopleHistoryPage() {
         ref={searchRef}
         className='sm:max-w-xs'
         aria-label={t('people.search')}
-        placeholder={t('people.search')}
+        placeholder={t('people.ux.auditSearch')}
         {...search.inputProps}
       />
+      {(search.searchParams.has('personId') ||
+        search.searchParams.has('recordId')) && (
+        <Button className='w-fit' variant='outline' onClick={clear}>
+          {t('people.clearFilters')}
+        </Button>
+      )}
       {data.isError ? (
         <PeopleErrorNotice
           error={data.error}
@@ -81,6 +91,8 @@ export default function PeopleHistoryPage() {
                 changes = row.beforeValue
                   ? fieldChanges(kind, row.beforeValue, row.afterValue)
                   : [],
+                before = row.beforeValue?.checklistItem as Data | undefined,
+                after = row.afterValue?.checklistItem as Data | undefined,
                 reason = textValue(row.reason).trim(),
                 showReason =
                   reason.length > 0 &&
@@ -99,7 +111,33 @@ export default function PeopleHistoryPage() {
                       · {textValue(row.actorName)}
                     </p>
                     {showReason ? <LongText>{reason}</LongText> : null}
-                    {changes.length ? (
+                    {row.operation === 'checklist' ? (
+                      <p className='text-sm'>
+                        {after ? (
+                          <>
+                            {textValue(after.title)} ·{' '}
+                            {t(
+                              before?.done
+                                ? 'people.ux.done'
+                                : 'people.ux.todo',
+                            )}{' '}
+                            →{' '}
+                            {t(
+                              after.done ? 'people.ux.done' : 'people.ux.todo',
+                            )}
+                            {before?.note !== after.note && (
+                              <>
+                                {' '}
+                                · {textValue(before?.note) || '—'} →{' '}
+                                {textValue(after.note) || '—'}
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          t('people.ux.legacyChecklist')
+                        )}
+                      </p>
+                    ) : changes.length ? (
                       <ChangeList
                         kind={kind}
                         before={row.beforeValue}

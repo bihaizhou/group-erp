@@ -96,6 +96,7 @@ export const materialLifecycles = Object.fromEntries(
           },
           submit: transition('draft', 'pending', 'submit'),
           return: transition('pending', 'draft', 'return'),
+          propose: transition('pending', 'pending', 'propose'),
           resolve: transition('pending', 'resolved', 'resolve'),
           withdraw: transition(['draft', 'pending'], 'withdrawn', 'withdraw'),
         }

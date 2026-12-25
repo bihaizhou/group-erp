@@ -1,3 +1,7 @@
+import {
+  warehouseAddressKeys,
+  warehouseAddressParts,
+} from '../../shared/warehouse-address.js';
 import { productIndex, productFutures } from './material-futures.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type {
@@ -143,10 +147,190 @@ export class MaterialService {
       values: { nonce: randomUUID() },
     });
   }
+  // All creation paths hold the same write lock. A stale tab cannot start
+  // a second draft while another operator is already handling this request.
+  private async assertNoOpenSuggestion(
+    c: DatabaseConnection,
+    requestId: string,
+  ) {
+    const links = await c
+      .repository('materialRequestLinks')
+      .findMany({ filter: { requestId, relation: 'proposed' }, limit: 101 });
+    if (
+      links.length &&
+      (await c.repository('materialSkus').exists({
+        filter: (f) =>
+          f.and([
+            materialIdFilter(
+              f,
+              'id',
+              links.map((link) => scalar(link.skuId)),
+            ),
+            f.string('status').ne('inactive'),
+          ]),
+      }))
+    )
+      return fail('MATERIAL_VERSION_CONFLICT');
+  }
+
+  private async requestStages(
+    rows: RepositoryRecord[],
+    policies: MaterialPolicies,
+  ) {
+    const stage = new Map<string, string>();
+    const pending = rows
+      .filter((item) => item.status === 'pending')
+      .map((item) => scalar(item.id));
+    if (!pending.length) return stage;
+    const links = await this.db.repository('materialRequestLinks').findMany({
+      filter: (f) =>
+        f.and([
+          materialIdFilter(f, 'requestId', pending),
+          f.string('relation').eq('proposed'),
+        ]),
+      limit: pending.length * 100,
+    });
+    if (!links.length) return stage;
+    const ids = [...new Set(links.map((l) => scalar(l.skuId)))];
+    const skus = await this.repo(
+      this.db.connection(),
+      'materialSkus',
+      policies,
+    ).findMany({
+      filter: (f) => materialIdFilter(f, 'id', ids),
+      limit: ids.length,
+    });
+    const statuses = new Map(skus.map((item) => [item.id, item.status]));
+    for (const link of links) {
+      const id = scalar(link.requestId),
+        status = statuses.get(link.skuId);
+      if (status === 'active') stage.set(id, 'review');
+      else if (status === 'pending' && !stage.has(id))
+        stage.set(id, 'building');
+    }
+    return stage;
+  }
+
+  private async requestOrigins(rows: RepositoryRecord[], p?: MaterialPolicies) {
+    const result = new Map<
+      string,
+      {
+        documentCode: string;
+        lineNo: number;
+        attempt: number;
+        status: string;
+        kind: string;
+      }
+    >();
+    if (
+      !rows.length ||
+      !p?.materialRequests ||
+      !p.materialRequestSources ||
+      p.materialRequestSources.read === false ||
+      p.materialRequests.read === false
+    )
+      return result;
+    const tasks = await this.repo(
+      this.db.connection(),
+      'materialRequests',
+      p,
+    ).findMany({
+      filter: (f) =>
+        materialIdFilter(
+          f,
+          'id',
+          rows.map((item) => scalar(item.id)),
+        ),
+      limit: rows.length,
+    });
+    if (!tasks.length) return result;
+    const sources = await this.repo(
+      this.db.connection(),
+      'materialRequestSources',
+      p,
+    ).findMany({
+      filter: (f) =>
+        materialIdFilter(
+          f,
+          'requestId',
+          tasks.map((item) => scalar(item.id)),
+        ),
+      limit: tasks.length,
+    });
+    for (const source of sources) {
+      const snapshot = source.inputSnapshot as JsonObject;
+      result.set(scalar(source.requestId), {
+        documentCode: scalar(snapshot.documentCode),
+        lineNo: Number(snapshot.lineNo),
+        attempt: Number(source.sourceAttempt),
+        status: scalar(source.status),
+        kind: scalar(source.sourceKind),
+      });
+    }
+    return result;
+  }
+
+  private async warehouseLimits(
+    c: DatabaseConnection,
+    warehouseIds: readonly string[],
+  ) {
+    const result = new Map<
+      string,
+      {
+        capacity: string;
+        capacityUnitId: string;
+        capacityUnitName: string | null;
+        warnPercent: number;
+      }
+    >();
+    const ids = [...new Set(warehouseIds.filter(Boolean))];
+    if (!ids.length) return result;
+    const limits = await c.repository('salesWarehouseLimits').findMany({
+      filter: (f) => materialIdFilter(f, 'warehouseId', ids),
+      limit: ids.length,
+    });
+    if (!limits.length) return result;
+    const unitIds = [
+      ...new Set(limits.map((l) => scalar(l.unitId)).filter(Boolean)),
+    ];
+    const units = unitIds.length
+      ? await c.repository('measureUnits').findMany({
+          filter: (f) => materialIdFilter(f, 'id', unitIds),
+          limit: unitIds.length,
+        })
+      : [];
+    const unitNames = new Map(
+      units.map((u) => [scalar(u.id), scalar(u.name) || null]),
+    );
+    for (const limit of limits) {
+      const unitId = scalar(limit.unitId);
+      result.set(scalar(limit.warehouseId), {
+        capacity: scalar(limit.capacity),
+        capacityUnitId: unitId,
+        capacityUnitName: unitNames.get(unitId) ?? null,
+        warnPercent: Number(limit.warnPercent ?? 80),
+      });
+    }
+    return result;
+  }
+
+  private async defaultTonUnitId(c: DatabaseConnection) {
+    const units = await c.repository('measureUnits').findMany({
+      filter: { status: 'active' },
+      limit: 200,
+    });
+    const ton = units.find((u) =>
+      /^(吨|吨位|公吨|t|ton|tonne)$/i.test(scalar(u.name).trim()) ||
+      /^(t|ton|tonne)$/i.test(scalar(u.code).trim()),
+    );
+    return ton ? scalar(ton.id) : '';
+  }
+
   async list(
     kind: MaterialKind,
     query: MaterialQuery,
     policies: MaterialPolicies,
+    sourcePolicies?: MaterialPolicies,
   ) {
     const repository = this.repo(
       this.db.connection(),
@@ -157,6 +341,8 @@ export class MaterialService {
       kind === 'skus' || kind === 'names'
         ? await productIndex(this.db.connection())
         : undefined;
+    if (query.queue && kind !== 'requests')
+      return fail('MATERIAL_INVALID_INPUT', 'queue');
     const matching =
       query.futures && kind === 'skus' && products
         ? [...(await productFutures(this.db.connection(), products)).values()]
@@ -233,6 +419,7 @@ export class MaterialService {
     }
     const filter = (f: FilterBuilder) =>
       f.and([
+        ...(query.queue ? [f.string('status').eq('pending')] : []),
         ...(matching ? [materialIdFilter(f, 'id', matching)] : []),
         ...(tagged
           ? [
@@ -282,25 +469,89 @@ export class MaterialService {
           .map((key) => f.string(key).eq(query[key]!)),
       ]);
     const field = query.orderBy.replace('-', '');
-    const [records, total] = await Promise.all([
+    const fetchPage = (limit: number, offset: number) =>
       repository.findMany({
         filter,
-        limit: query.pageSize,
-        offset: (query.page - 1) * query.pageSize,
+        limit,
+        offset,
         sort: (s) => [
           query.orderBy.startsWith('-')
             ? s.field(field).desc()
             : s.field(field).asc(),
           s.field('id').asc(),
         ],
-      }),
-      repository.count({ filter }),
-    ]);
+      });
+    const offset = (query.page - 1) * query.pageSize;
+    const records: RepositoryRecord[] = [];
+    let total = 0;
+    if (query.queue) {
+      // Stage depends on the linked SKU. Filter before pagination, using
+      // bounded batches of *authorized pending* requests only.
+      for (let start = 0; ; start += 200) {
+        const batch = await fetchPage(200, start);
+        const stages = await this.requestStages(batch, policies);
+        for (const item of batch) {
+          const stage = stages.get(scalar(item.id)) ?? 'match';
+          if (
+            query.queue === 'work'
+              ? stage === 'building'
+              : stage !== query.queue
+          )
+            continue;
+          if (total >= offset && records.length < query.pageSize)
+            records.push(item);
+          total++;
+        }
+        if (batch.length < 200) break;
+      }
+    } else {
+      const [page, count] = await Promise.all([
+        fetchPage(query.pageSize, offset),
+        repository.count({ filter }),
+      ]);
+      records.push(...page);
+      total = count;
+    }
+    const stages =
+      kind === 'requests'
+        ? await this.requestStages(records, policies)
+        : undefined;
+    const origins =
+      kind === 'requests'
+        ? await this.requestOrigins(records, sourcePolicies)
+        : undefined;
+    const limits =
+      kind === 'warehouses'
+        ? await this.warehouseLimits(
+            this.db.connection(),
+            records.map((item) => scalar(item.id)),
+          )
+        : undefined;
     return {
-      data: records.map((item) => ({
-        ...materialView(item),
-        ...(products ? { futuresSymbol: products.describe(kind, item) } : {}),
-      })),
+      data: records.map((item) => {
+        const limit = limits?.get(scalar(item.id));
+        return {
+          ...materialView(item),
+          ...(kind === 'warehouses'
+            ? {
+                capacity: limit?.capacity ?? null,
+                capacityUnitId: limit?.capacityUnitId ?? null,
+                capacityUnitName: limit?.capacityUnitName ?? null,
+                warnPercent: limit?.warnPercent ?? null,
+              }
+            : {}),
+          ...(kind === 'requests'
+            ? {
+                stage:
+                  item.status === 'pending'
+                    ? (stages?.get(scalar(item.id)) ?? 'match')
+                    : undefined,
+                source: origins?.get(scalar(item.id)),
+              }
+            : {}),
+          ...(products ? { futuresSymbol: products.describe(kind, item) } : {}),
+        };
+      }),
       meta: {
         page: query.page,
         pageSize: query.pageSize,
@@ -330,7 +581,13 @@ export class MaterialService {
       (await this.db
         .repository('materialRequestSources')
         .exists({ filter: { requestId: id } }));
-    const linkedSkus = [];
+    const linkedSkus: {
+      id: unknown;
+      name: unknown;
+      code: unknown;
+      status: unknown;
+      relation: unknown;
+    }[] = [];
     if (kind === 'requests') {
       const links = await this.db
         .repository('materialRequestLinks')
@@ -351,10 +608,27 @@ export class MaterialService {
           });
       }
     }
+    const limit =
+      kind === 'warehouses'
+        ? (await this.warehouseLimits(this.db.connection(), [id])).get(id)
+        : undefined;
     return {
-      linkedSkus,
-
+      linkedSkus: linkedSkus.filter(
+        (link) =>
+          link.relation !== 'proposed' ||
+          !linkedSkus.some(
+            (other) => other.relation === 'resolved' && other.id === link.id,
+          ),
+      ),
       ...materialView(record),
+      ...(kind === 'warehouses'
+        ? {
+            capacity: limit?.capacity ?? null,
+            capacityUnitId: limit?.capacityUnitId ?? null,
+            capacityUnitName: limit?.capacityUnitName ?? null,
+            warnPercent: limit?.warnPercent ?? null,
+          }
+        : {}),
       ...(kind === 'names' || kind === 'skus'
         ? {
             futuresSymbol: (await productIndex(this.db.connection())).describe(
@@ -363,7 +637,19 @@ export class MaterialService {
             ),
           }
         : {}),
-      ...(kind === 'requests' ? { sourceLinked } : {}),
+      ...(kind === 'requests'
+        ? {
+            sourceLinked,
+            stage:
+              record.status === 'pending'
+                ? linkedSkus.some((link) => link.status === 'active')
+                  ? 'review'
+                  : linkedSkus.some((link) => link.status === 'pending')
+                    ? 'building'
+                    : 'match'
+                : undefined,
+          }
+        : {}),
       workflow: {
         available: sourceLinked
           ? view.available.filter(
@@ -512,6 +798,60 @@ export class MaterialService {
         truncated: total > records.length,
       };
     }
+    if (kind === 'warehouses') {
+      const connection = this.db.connection();
+      const unitRepo = policies.measureUnits
+        ? this.repo(connection, 'measureUnits', policies)
+        : connection.repository('measureUnits');
+      const selectedWarehouseIds = [...expandedIds];
+      const selectedLimits = selectedWarehouseIds.length
+        ? await this.warehouseLimits(connection, selectedWarehouseIds)
+        : new Map<string, { capacityUnitId: string }>();
+      const extraUnitIds = new Set<string>();
+      for (const limit of selectedLimits.values()) {
+        if (limit.capacityUnitId) extraUnitIds.add(limit.capacityUnitId);
+      }
+      const unitFilter = (f: FilterBuilder) =>
+        f.and([
+          f.string('status').eq('active'),
+          ...(q
+            ? [
+                f.or([
+                  f.string('name').includes(q, { mode: 'insensitive' }),
+                  f.string('code').includes(q, { mode: 'insensitive' }),
+                ]),
+              ]
+            : []),
+        ]);
+      const [unitRecords, unitTotal] = await Promise.all([
+        unitRepo.findMany({
+          filter: unitFilter,
+          limit: 100,
+          sort: (s) => s.field('code').asc(),
+        }),
+        unitRepo.count({ filter: unitFilter }),
+      ]);
+      const selectedUnits = extraUnitIds.size
+        ? await unitRepo.findMany({
+            filter: (f) =>
+              f.or([...extraUnitIds].map((id) => f.string('id').eq(id))),
+            limit: 100,
+          })
+        : [];
+      const combinedUnits = [
+        ...new Map(
+          [...unitRecords, ...selectedUnits].map((record) => [
+            record.id,
+            record,
+          ]),
+        ).values(),
+      ];
+      result.units = {
+        rows: combinedUnits.map((item) => materialView(item)),
+        total: unitTotal,
+        truncated: unitTotal > unitRecords.length,
+      };
+    }
     const organizationRows: Record<string, RepositoryRecord[]> = {};
     for (const [table, columns] of Object.entries(materialOrgColumns)) {
       if (!policies[table]) continue;
@@ -550,6 +890,9 @@ export class MaterialService {
       const matching = records.filter(
         (item) =>
           item.status === 'active' &&
+          (kind !== 'warehouses' ||
+            table !== 'orgSubjects' ||
+            item.type === 'company') &&
           (!needle ||
             [item.name, item.code].some((value) =>
               scalar(value).normalize('NFKC').toLowerCase().includes(needle),
@@ -717,6 +1060,47 @@ export class MaterialService {
       ...editable,
       ...patch,
     }) as Record<string, unknown>;
+    const hasCapacityPatch =
+      kind === 'warehouses' &&
+      ('capacity' in patch ||
+        'capacityUnitId' in patch ||
+        'warnPercent' in patch);
+    const capacityInput =
+      kind === 'warehouses' ? scalar(values.capacity).trim() : '';
+    const capacityUnitIdInput =
+      kind === 'warehouses' ? scalar(values.capacityUnitId).trim() : '';
+    const warnPercentInput =
+      kind === 'warehouses' &&
+      values.warnPercent !== null &&
+      values.warnPercent !== undefined
+        ? Number(values.warnPercent)
+        : null;
+    if (kind === 'warehouses') {
+      delete values.capacity;
+      delete values.capacityUnitId;
+      delete values.warnPercent;
+    }
+    if (kind === 'tagLinks' && !scalar(values.name).trim()) {
+      const targetKind = values.targetKind === 'names' ? 'names' : 'skus';
+      const tag = await this.active(
+        c,
+        'materialTags',
+        values.tagId,
+        'tagId',
+        policies,
+      );
+      const target = await this.active(
+        c,
+        materialTables[targetKind],
+        values.targetId,
+        'targetId',
+        policies,
+      );
+      values.name = `${scalar(tag.name)} · ${scalar(target.name)}`.slice(
+        0,
+        200,
+      );
+    }
     if (
       previous &&
       kind === 'references' &&
@@ -790,6 +1174,7 @@ export class MaterialService {
         filter: { id: requestId, status: 'pending' },
       });
       if (!request) return fail('MATERIAL_INVALID_REFERENCE', 'requestId');
+      await this.assertNoOpenSuggestion(c, requestId);
     }
     let saved: MaterialRow;
     if (previous) {
@@ -854,6 +1239,89 @@ export class MaterialService {
           },
         });
     }
+    if (kind === 'warehouses') {
+      const savedSubjectId = scalar(saved.subjectId);
+      if (hasCapacityPatch) {
+        const limitRepo = c.repository('salesWarehouseLimits');
+        const existingLimit = await limitRepo.findOne({
+          filter: { warehouseId: saved.id },
+        });
+        if (capacityInput) {
+          let unitId = capacityUnitIdInput;
+          if (unitId) {
+            const unitRepo = policies.measureUnits
+              ? this.repo(c, 'measureUnits', policies)
+              : c.repository('measureUnits');
+            const unitRow = await unitRepo.findOne({ filter: { id: unitId } });
+            if (!unitRow || unitRow.status !== 'active')
+              return fail('MATERIAL_INACTIVE_REFERENCE', 'capacityUnitId');
+          } else if (existingLimit && scalar(existingLimit.unitId)) {
+            unitId = scalar(existingLimit.unitId);
+          } else {
+            unitId = await this.defaultTonUnitId(c);
+          }
+          if (!unitId) return fail('MATERIAL_REQUIRED', 'capacityUnitId');
+          const warnPercent =
+            warnPercentInput ??
+            (existingLimit ? Number(existingLimit.warnPercent) : 80);
+          const normalizedCapacity = normalizeDecimal(capacityInput);
+          const now = new Date();
+          if (existingLimit) {
+            await limitRepo.updateOne({
+              filter: { warehouseId: saved.id },
+              values: {
+                subjectId: savedSubjectId,
+                unitId,
+                capacity: normalizedCapacity,
+                warnPercent,
+                version: Number(existingLimit.version) + 1,
+                updatedBy: actor.id,
+                updatedAt: now,
+              },
+            });
+          } else {
+            await limitRepo.createOne({
+              values: {
+                warehouseId: saved.id,
+                subjectId: savedSubjectId,
+                unitId,
+                capacity: normalizedCapacity,
+                warnPercent,
+                version: 1,
+                updatedBy: actor.id,
+                updatedAt: now,
+              },
+            });
+          }
+        } else if ('capacity' in patch && existingLimit) {
+          await limitRepo.deleteMany({ filter: { warehouseId: saved.id } });
+        }
+      } else if (previous && scalar(previous.subjectId) !== savedSubjectId) {
+        const limitRepo = c.repository('salesWarehouseLimits');
+        const existingLimit = await limitRepo.findOne({
+          filter: { warehouseId: saved.id },
+        });
+        if (existingLimit) {
+          await limitRepo.updateOne({
+            filter: { warehouseId: saved.id },
+            values: {
+              subjectId: savedSubjectId,
+              version: Number(existingLimit.version) + 1,
+              updatedBy: actor.id,
+              updatedAt: new Date(),
+            },
+          });
+        }
+      }
+      const limit = (await this.warehouseLimits(c, [saved.id])).get(saved.id);
+      return {
+        ...materialView(saved),
+        capacity: limit?.capacity ?? null,
+        capacityUnitId: limit?.capacityUnitId ?? null,
+        capacityUnitName: limit?.capacityUnitName ?? null,
+        warnPercent: limit?.warnPercent ?? null,
+      };
+    }
     return materialView(saved);
   }
   async fire(
@@ -868,7 +1336,7 @@ export class MaterialService {
       this.db.transaction((c) =>
         this.fireInTransaction(c, kind, id, transition, input, actor, policies),
       );
-    return kind === 'requests' && this.sources
+    return kind === 'requests' && transition !== 'propose' && this.sources
       ? this.sources.runTask(id, actor, run)
       : run();
   }
@@ -886,7 +1354,7 @@ export class MaterialService {
     const current = await repository.findOne({ filter: { id } });
     if (!current) return fail('MATERIAL_NOT_FOUND');
     // Runtime resolves an identical request key before the expected-version check.
-    if (transition === 'resolve') {
+    if (transition === 'resolve' || transition === 'propose') {
       if (kind !== 'requests' || !input.resolvedSkuId)
         return fail('MATERIAL_REQUIRED', 'resolvedSkuId');
       const sku = await this.repo(c, 'materialSkus', policies).findOne({
@@ -1256,6 +1724,15 @@ export class MaterialService {
           return fail('MATERIAL_REFERENCE_EXISTS', 'tagId');
       }
     }
+    if (kind === 'warehouses') {
+      const parts = warehouseAddressParts(next);
+      const missing = parts.indexOf('');
+      if (missing >= 0 && parts.some(Boolean))
+        return fail(
+          'MATERIAL_INVALID_REFERENCE',
+          warehouseAddressKeys[missing],
+        );
+    }
     if (kind === 'warehouses' && next.responsiblePositionId) {
       const position = await this.active(
         c,
@@ -1511,7 +1988,20 @@ export class MaterialService {
           },
         });
     }
-    if (kind === 'requests') await this.sources?.afterTask(c, context);
+    if (kind === 'requests' && context.entry.transition === 'propose') {
+      const requestId = context.record.id;
+      await this.assertNoOpenSuggestion(c, requestId);
+      await c.repository('materialRequestLinks').createOne({
+        values: {
+          id: randomUUID(),
+          requestId,
+          skuId: scalar(context.input.resolvedSkuId),
+          relation: 'proposed',
+          createdAt: new Date(),
+          createdBy: context.actor.id,
+        },
+      });
+    } else if (kind === 'requests') await this.sources?.afterTask(c, context);
     await this.audit(
       c,
       kind,
@@ -1521,87 +2011,6 @@ export class MaterialService {
       context.entry.transition,
       scalar(context.input.reason) || context.entry.transition,
     );
-  }
-  /**
-   * A SKU created from an unmatched material request is linked as `proposed`.
-   * Once it becomes active, resolve the request so the submitted purchase line
-   * is associated without a second manual step. This runs after the approval
-   * transaction commits: SQLite has a single writer connection, so resolving
-   * inside the approval transaction would deadlock while reading authorization
-   * access on another connection. Failures leave the task pending for manual
-   * resolution and must never roll back the approval.
-   */
-  async autoLinkApprovedSku(
-    kind: MaterialKind,
-    id: string,
-    actor: MaterialActor,
-  ) {
-    if (!this.sources || kind !== 'skus') return;
-    const record = await this.db.repository('materialSkus').findOne({
-      filter: { id, status: 'active' },
-    });
-    if (!record) return;
-    const skuId = scalar(record.id);
-    const links = await this.db.repository('materialRequestLinks').findMany({
-      filter: { skuId, relation: 'proposed' },
-      limit: 101,
-    });
-    for (const link of links) {
-      const requestId = scalar(link.requestId);
-      if (!requestId) continue;
-      const task = await this.db.repository('materialRequests').findOne({
-        filter: { id: requestId, status: 'pending' },
-      });
-      if (!task) continue;
-      const source = await this.db
-        .repository('materialRequestSources')
-        .findOne({ filter: { requestId, status: 'pending' } });
-      const sourceKind = scalar(source?.sourceKind);
-      if (
-        !source ||
-        (sourceKind !== 'purchaseRequestLine' &&
-          sourceKind !== 'materialIssueRequestLine')
-      )
-        continue;
-      const previousHandlerId = scalar(source.sourceHandlerId);
-      if (!previousHandlerId) continue;
-      // Approving a SKU is the material center taking over the unmatched item,
-      // so the approver becomes the handler before the automatic resolution.
-      await this.db.repository('materialRequestSources').updateOne({
-        filter: { id: scalar(source.id), status: 'pending' },
-        values: { sourceHandlerId: actor.id, updatedAt: new Date() },
-      });
-      const version = Number(task.lifecycleVersion);
-      const key = `auto-link-${requestId}`;
-      try {
-        await this.sources.runTask(requestId, actor, async () => {
-          await this.runtime.fire('materialRequests', requestId, 'resolve', {
-            actor,
-            expect: { version },
-            requestId: key,
-            input: {
-              version,
-              requestKey: key,
-              reason: 'SYSTEM_SKU_APPROVED',
-              resolvedSkuId: skuId,
-              resolvedUnitId: scalar(record.baseUnitId),
-            },
-          });
-        });
-      } catch {
-        // Restore the original handler so a failed auto-resolution never strands the task.
-        await this.db
-          .repository('materialRequestSources')
-          .updateOne({
-            filter: { id: scalar(source.id), status: 'pending' },
-            values: {
-              sourceHandlerId: previousHandlerId,
-              updatedAt: new Date(),
-            },
-          })
-          .catch(() => undefined);
-      }
-    }
   }
   private async audit(
     c: DatabaseConnection,

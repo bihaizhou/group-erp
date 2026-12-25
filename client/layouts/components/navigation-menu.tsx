@@ -111,7 +111,7 @@ export function NavigationMenu({
   }
   return (
     <NavigationBadgesContext value={badges}>
-      <nav aria-label={label}>
+      <nav aria-label={label} className='pb-6'>
         {runs.map((run) =>
           Array.isArray(run) ? (
             <SidebarGroup key={routeKey(run[0].route)}>

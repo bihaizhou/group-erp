@@ -246,6 +246,7 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
         const [
           positions,
           units,
+          subjects,
           sets,
           templates,
           mappings,
@@ -261,6 +262,13 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
             ],
           }),
           db.repository('orgUnits').findMany({ limit: 2000 }),
+          db.repository('orgSubjects').findMany({
+            limit: 1000,
+            sort: (sort) => [
+              sort.field('sortOrder').asc(),
+              sort.field('name').asc(),
+            ],
+          }),
           db.repository('authorizationPermissionSets').findMany({
             limit: 500,
             sort: (sort) => sort.field('key').asc(),
@@ -282,8 +290,11 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
             limit: 10000,
           }),
         ]);
-        const unitNames = new Map(
-          units.map((unit) => [text(unit.id), text(unit.name)]),
+        const unitById = new Map(
+          units.map((unit) => [text(unit.id), unit] as const),
+        );
+        const subjectById = new Map(
+          subjects.map((subject) => [text(subject.id), subject] as const),
         );
         const templateNames = new Map(
           templates.map((template) => [text(template.id), text(template.name)]),
@@ -334,24 +345,51 @@ export const positionPermissionRoutes: AppApiRouteContribution<Application> =
             );
           }
         }
+        const referencedSubjects = new Set<string>();
+        const positionSummaries = positions.map((position) => {
+          const id = text(position.id);
+          const keys = keysByPosition.get(id) ?? [];
+          const templateId = text(position.templateId);
+          const unitId = text(position.unitId);
+          const unit = unitById.get(unitId);
+          const subjectId = text(unit?.subjectId);
+          const subject = subjectById.get(subjectId);
+          if (subjectId && subject) referencedSubjects.add(subjectId);
+          const companyName = text(subject?.name);
+          const companyShortName =
+            text(subject?.shortName).trim() || companyName;
+          return {
+            id,
+            code: text(position.code),
+            name: text(position.name),
+            unitId,
+            unitName: text(unit?.name),
+            subjectId,
+            companyCode: text(subject?.code),
+            companyName,
+            companyShortName,
+            permissionSetKeys: keys.sort(),
+            templateId,
+            templateName: templateNames.get(templateId) ?? '',
+            templateKeys: templateKeys.get(templateId) ?? [],
+            memberCount: membersByPosition.get(id) ?? 0,
+          };
+        });
+        const companies = subjects
+          .filter((subject) => referencedSubjects.has(text(subject.id)))
+          .map((subject) => {
+            const name = text(subject.name);
+            return {
+              id: text(subject.id),
+              code: text(subject.code),
+              name,
+              shortName: text(subject.shortName).trim() || name,
+            };
+          });
         return c.json({
           data: {
-            positions: positions.map((position) => {
-              const id = text(position.id);
-              const keys = keysByPosition.get(id) ?? [];
-              const templateId = text(position.templateId);
-              return {
-                id,
-                code: text(position.code),
-                name: text(position.name),
-                unitName: unitNames.get(text(position.unitId)) ?? '',
-                permissionSetKeys: keys.sort(),
-                templateId,
-                templateName: templateNames.get(templateId) ?? '',
-                templateKeys: templateKeys.get(templateId) ?? [],
-                memberCount: membersByPosition.get(id) ?? 0,
-              };
-            }),
+            positions: positionSummaries,
+            companies,
             templates: templates.map((template) => {
               const id = text(template.id);
               return {

@@ -1,3 +1,4 @@
+import { useReadIdentity } from '#hooks/use-read-identity';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useApiClient } from '@nocobase/app-client';
@@ -62,28 +63,37 @@ function daysBetweenYmd(fromYmd: string, toYmd: string): number {
 export function SalesOverviewCharts({
   subjectId,
   canOrders,
+  showAmounts,
+  canOpenOrders,
 }: {
   subjectId: string;
   canOrders: boolean;
+  showAmounts: boolean;
+  canOpenOrders: boolean;
 }) {
   const { t } = useTranslation();
   const api = useApiClient();
   const navigate = useNavigate();
   const themeVersion = useChartThemeVersion();
 
+  const { identity, ready } = useReadIdentity();
   const ordersQuery = useQuery({
     retry: false,
     staleTime: 60_000,
-    enabled: Boolean(subjectId) && canOrders,
-    queryKey: ['moduleDashboard', 'sales', 'analytics-orders', subjectId],
+    enabled: ready && Boolean(subjectId) && canOrders,
+    queryKey: [
+      'moduleDashboard',
+      'sales',
+      'analytics-orders',
+      subjectId,
+      identity,
+    ],
     queryFn: ({ signal }) =>
-      api
-        .request<{ data?: GenericOrderRow[] }>({
-          path: 'sales/orders',
-          query: { subjectId, projection: 'list', page: 1, pageSize: 100 },
-          signal,
-        })
-        .catch(() => ({ data: [] as GenericOrderRow[] })),
+      api.request<{ data?: GenericOrderRow[] }>({
+        path: 'sales/orders',
+        query: { subjectId, projection: 'list', page: 1, pageSize: 100 },
+        signal,
+      }),
   });
 
   const rows = useMemo(
@@ -106,7 +116,7 @@ export function SalesOverviewCharts({
   const topCustomers = useMemo(() => {
     const totals = new Map<string, number>();
     for (const r of rows) {
-      if (r.status === 'cancelled') continue;
+      if (r.status === 'cancelled' || r.status === 'draft') continue;
       const name = r.display?.partner?.name || '—';
       const amt = Number(r.totalAmount) || 0;
       totals.set(name, (totals.get(name) ?? 0) + amt);
@@ -122,7 +132,7 @@ export function SalesOverviewCharts({
     void themeVersion;
     const tokens = resolveChartTokens();
     return {
-      color: tokens.palette,
+      color: [tokens.palette[0], tokens.mutedColor, ...tokens.palette.slice(1)],
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
       legend: {
         bottom: 0,
@@ -133,7 +143,11 @@ export function SalesOverviewCharts({
           type: 'pie',
           radius: ['46%', '70%'],
           center: ['50%', '44%'],
-          label: { color: tokens.textColor, fontSize: 11 },
+          label: {
+            color: tokens.textColor,
+            fontSize: 11,
+            formatter: '{b}  {c}',
+          },
           data: statusData.map((d) => ({ name: d.name, value: d.value })),
         },
       ],
@@ -144,7 +158,7 @@ export function SalesOverviewCharts({
     void themeVersion;
     const tokens = resolveChartTokens();
     return {
-      color: [tokens.palette[1]],
+      color: [tokens.palette[0]],
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       grid: { top: 12, left: 12, right: 20, bottom: 20, containLabel: true },
       xAxis: {
@@ -175,9 +189,15 @@ export function SalesOverviewCharts({
   }, [topCustomers, t, themeVersion]);
 
   if (!canOrders || !subjectId) return null;
+  if (ordersQuery.isError)
+    return (
+      <p role='alert' className='text-sm text-muted-foreground'>
+        {t('dashboard.sales.summary.incomplete')}
+      </p>
+    );
 
   return (
-    <div className='grid gap-4 lg:grid-cols-2'>
+    <div className={showAmounts ? 'grid gap-4 lg:grid-cols-2' : 'grid'}>
       <Card>
         <CardHeader className='pb-2'>
           <CardTitle className='text-base'>
@@ -193,7 +213,7 @@ export function SalesOverviewCharts({
             exportFileName='sales-order-status'
             onItemClick={({ dataIndex }) => {
               const st = statusData[dataIndex]?.status;
-              if (st) {
+              if (st && canOpenOrders) {
                 void navigate(
                   withParam(
                     `/functions/sales/orders?status=${encodeURIComponent(st)}`,
@@ -205,22 +225,24 @@ export function SalesOverviewCharts({
           />
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader className='pb-2'>
-          <CardTitle className='text-base'>
-            {t('enterprise.charts.salesTopCustomersTitle')}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <EChartBox
-            option={customerOption}
-            height={230}
-            loading={ordersQuery.isPending}
-            empty={!ordersQuery.isPending && topCustomers.length === 0}
-            exportFileName='sales-top-customers'
-          />
-        </CardContent>
-      </Card>
+      {showAmounts && (
+        <Card>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-base'>
+              {t('enterprise.charts.salesTopCustomersTitle')}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <EChartBox
+              option={customerOption}
+              height={230}
+              loading={ordersQuery.isPending}
+              empty={!ordersQuery.isPending && topCustomers.length === 0}
+              exportFileName='sales-top-customers'
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
@@ -729,7 +751,7 @@ export function ProductionOverviewCharts({
     void themeVersion;
     const tokens = resolveChartTokens();
     return {
-      color: tokens.palette,
+      color: [tokens.palette[0], tokens.palette[1], tokens.palette[3]],
       tooltip: { trigger: 'axis' },
       legend: {
         bottom: 0,
@@ -770,6 +792,10 @@ export function ProductionOverviewCharts({
           name: t('enterprise.charts.metalTons'),
           type: 'line',
           smooth: true,
+          symbol: 'circle',
+          symbolSize: 6,
+          itemStyle: { color: tokens.palette[1] },
+          lineStyle: { width: 2, color: tokens.palette[1] },
           data: series.map((p) => p.metalTons),
         },
         {
@@ -777,6 +803,10 @@ export function ProductionOverviewCharts({
           type: 'line',
           yAxisIndex: 1,
           smooth: true,
+          symbol: 'diamond',
+          symbolSize: 7,
+          itemStyle: { color: tokens.palette[3] },
+          lineStyle: { type: 'dashed', width: 2, color: tokens.palette[3] },
           data: series.map((p) => p.metalRatePct),
         },
       ],
@@ -1013,6 +1043,8 @@ export function HseOverviewCharts({
           <EChartBox
             option={riskOption}
             height={230}
+            empty={riskItems.every((item) => item.value === 0)}
+            emptyText={t('dashboard.hseRiskEmpty')}
             exportFileName='hse-risk-status'
             onItemClick={({ dataIndex }) => {
               const target = riskItems[dataIndex]?.to;

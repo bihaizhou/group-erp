@@ -30,12 +30,7 @@ import { DatePicker } from '#components/date-picker';
 import { Button } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { Input } from '#components/ui/input';
-import { ChevronRight } from 'lucide-react';
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from '#components/ui/collapsible';
+import { matchSavedLines } from './match-lines.js';
 import {
   Field,
   FieldLabel,
@@ -43,7 +38,6 @@ import {
   FieldDescription,
 } from '#components/ui/field';
 import { Card, CardHeader, CardTitle, CardContent } from '#components/ui/card';
-import { CompanyIdentity } from '#components/company-scope';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Spinner } from '#components/ui/spinner';
 import { randomUuid } from '#lib/random-id';
@@ -347,7 +341,8 @@ function FormBody({
   const dirty = !same(baseline, draft) || !!reason.trim(),
     guard = useLeaveGuard(dirty, busy || uploading, path);
   const cap = useCapabilities(mode === 'new' ? undefined : initial?.id),
-    create = usePurchaseCan('create');
+    create = usePurchaseCan('create'),
+    matchPermission = usePurchaseCan('requestGovernance');
   const currentCapability =
     cap.data?.data.actions[mode === 'copy' ? 'copy' : 'update'];
   const allowed =
@@ -393,6 +388,17 @@ function FormBody({
           : 'editTitle',
     ),
   );
+  const unknownLines = draft.lines.some(
+    (line) => line.selection.kind === 'unknown',
+  );
+  const canSendMatch =
+    mode !== 'copy' &&
+    matchPermission.can &&
+    draft.lines.some(
+      (line) =>
+        line.selection.kind === 'unknown' &&
+        !initial?.lines.find((item) => item.id === line.id)?.activeSourceLinkId,
+    );
   const exit = () =>
     void navigate(
       { pathname: '..', search: location.search },
@@ -401,7 +407,11 @@ function FormBody({
   const cancel = async () => {
     if (await guard.leave()) exit();
   };
-  const submit = async (event: FormEvent, alsoSubmit = false) => {
+  const submit = async (
+    event: FormEvent,
+    alsoSubmit = false,
+    sendMatch = false,
+  ) => {
     event.preventDefault();
     if (busyRef.current || uploading || !allowed || terminal || remoteNotDraft)
       return;
@@ -476,6 +486,59 @@ function FormBody({
         headers: { 'x-page-key': pageKey },
       });
       guard.complete();
+      if (sendMatch && canSendMatch) {
+        const saved = result.data;
+        const path = 'procurement/requests/' + saved.id;
+        let sent = 0;
+        try {
+          const batch = await matchSavedLines(
+            saved,
+            async (current, line) => {
+              const values = {
+                version: current.revision,
+                lifecycleVersion: current.lifecycleVersion,
+                lineVersion: line.revision,
+                inputRevision: line.inputRevision,
+                retry: false,
+                reason: draft.usage.trim() || t(ui('matchReason')),
+              };
+              await api.request({
+                path: path + '/lines/' + line.id + '/requestGovernance',
+                method: 'POST',
+                json: {
+                  ...values,
+                  requestKey: key.for({ lineId: line.id, ...values }),
+                },
+              });
+              sent++;
+            },
+            async () =>
+              (await api.request<{ data: PurchaseRequest }>({ path })).data,
+          );
+          const complete = sent > 0 && sent === batch.total;
+          toaster.show({
+            type: complete ? 'success' : 'warning',
+            title: t(ui(complete ? 'matchesSent' : 'matchStopped'), {
+              count: sent,
+            }),
+          });
+        } catch (cause) {
+          toaster.show({
+            type: 'warning',
+            title: t(ui('matchStopped'), { count: sent }),
+            description:
+              cause instanceof ApiClientError && cause.status === 403
+                ? t(ui('noMatchPermission'))
+                : t(ui('checkProgress')),
+          });
+        }
+        void refresh();
+        void navigate(
+          { pathname: '/functions/' + path, search: location.search },
+          { replace: true, relative: 'route' },
+        );
+        return;
+      }
       if (alsoSubmit) {
         try {
           const submitted = await api.request<{ data: PurchaseRequest }>({
@@ -515,10 +578,7 @@ function FormBody({
           });
           void navigate(
             {
-              pathname:
-                mode === 'new'
-                  ? `../${result.data.id}`
-                  : `../../${result.data.id}`,
+              pathname: '/functions/procurement/requests/' + result.data.id,
               search: location.search,
             },
             { replace: true, relative: 'route' },
@@ -534,7 +594,15 @@ function FormBody({
           { code: result.data.code, sourceCode: row?.code },
         ),
       });
-      exit();
+      if (unknownLines) {
+        void navigate(
+          {
+            pathname: '/functions/procurement/requests/' + result.data.id,
+            search: location.search,
+          },
+          { replace: true, relative: 'route' },
+        );
+      } else exit();
     } catch (e) {
       setError(e);
       if (e instanceof ApiClientError && e.status === 400) {
@@ -807,6 +875,15 @@ function FormBody({
   const company =
     refs.company ??
     (scope?.id === draft.subjectId ? scope : (row?.display.company ?? null));
+  const mobileCompanyLabel =
+    (scope?.id === draft.subjectId ? scope?.shortName?.trim() : '') ||
+    (company &&
+      'shortName' in company &&
+      typeof company.shortName === 'string' &&
+      company.shortName.trim()) ||
+    company?.name ||
+    company?.code ||
+    '—';
   const identityLabel = (value?: { name?: string; code?: string } | null) =>
     [value?.code, value?.name].filter(Boolean).join(' · ') || '—';
   return (
@@ -951,81 +1028,47 @@ function FormBody({
               </CardTitle>
             </CardHeader>
             <CardContent className='grid grid-cols-1 gap-4 max-md:gap-3 md:grid-cols-2'>
-              {mobile ? (
-                <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm'>
-                  <dt className='text-muted-foreground'>{t(ui('company'))}</dt>
-                  <dd
-                    id='purchase-subjectId'
-                    className='[overflow-wrap:anywhere]'
-                    tabIndex={-1}
-                  >
-                    {identityLabel(company)}
-                    {fieldError('subjectId')}
-                  </dd>
-                  <dt className='text-muted-foreground'>
-                    {t(ui('requester'))}
-                  </dt>
-                  <dd
-                    id='purchase-requesterEmployeeId'
-                    className='[overflow-wrap:anywhere]'
-                    tabIndex={-1}
-                  >
-                    {identityLabel(refs.requester ?? row?.display.requester)}
-                    {fieldError('requesterEmployeeId')}
-                  </dd>
-                  <dt className='text-muted-foreground'>{t(ui('unit'))}</dt>
-                  <dd
-                    id='purchase-requestingUnitId'
-                    className='[overflow-wrap:anywhere]'
-                    tabIndex={-1}
-                  >
-                    {identityLabel(refs.unit ?? row?.display.unit)}
-                    {fieldError('requestingUnitId')}
-                  </dd>
-                </dl>
-              ) : (
-                <>
-                  <div className='md:col-span-2'>
-                    <CompanyIdentity
-                      company={company}
-                      hint={t(ui('identityLockedHint'))}
-                    />
-                    {fieldError('subjectId')}
-                  </div>
-                  <Field
-                    data-invalid={!!errors.requesterEmployeeId}
-                    className='flex flex-col gap-2'
-                  >
-                    <FieldLabel htmlFor='purchase-requesterEmployeeId'>
-                      {requiredLabel('requester')}
-                    </FieldLabel>
-                    <div
-                      id='purchase-requesterEmployeeId'
-                      aria-readonly='true'
-                      className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
-                    >
-                      {identityLabel(refs.requester ?? row?.display.requester)}
-                    </div>
-                    {fieldError('requesterEmployeeId')}
-                  </Field>
-                  <Field
-                    data-invalid={!!errors.requestingUnitId}
-                    className='flex flex-col gap-2'
-                  >
-                    <FieldLabel htmlFor='purchase-requestingUnitId'>
-                      {requiredLabel('unit')}
-                    </FieldLabel>
-                    <div
-                      id='purchase-requestingUnitId'
-                      aria-readonly='true'
-                      className='flex min-h-9 items-center rounded-md border bg-muted/30 px-3 text-sm'
-                    >
-                      {identityLabel(refs.unit ?? row?.display.unit)}
-                    </div>
-                    {fieldError('requestingUnitId')}
-                  </Field>
-                </>
-              )}
+              <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm md:col-span-2 md:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] rounded-md bg-muted/40 px-3 py-2'>
+                <dt className='text-muted-foreground'>{t(ui('company'))}</dt>
+                <dd
+                  id='purchase-subjectId'
+                  className={
+                    mobile ? 'break-words' : '[overflow-wrap:anywhere]'
+                  }
+                  tabIndex={-1}
+                >
+                  {mobile ? mobileCompanyLabel : identityLabel(company)}
+                  {fieldError('subjectId')}
+                </dd>
+                <dt className='text-muted-foreground'>{t(ui('requester'))}</dt>
+                <dd
+                  id='purchase-requesterEmployeeId'
+                  className={
+                    mobile ? 'break-words' : '[overflow-wrap:anywhere]'
+                  }
+                  tabIndex={-1}
+                >
+                  {mobile
+                    ? (refs.requester ?? row?.display.requester)?.name ||
+                      identityLabel(refs.requester ?? row?.display.requester)
+                    : identityLabel(refs.requester ?? row?.display.requester)}
+                  {fieldError('requesterEmployeeId')}
+                </dd>
+                <dt className='text-muted-foreground'>{t(ui('unit'))}</dt>
+                <dd
+                  id='purchase-requestingUnitId'
+                  className={
+                    mobile ? 'break-words' : '[overflow-wrap:anywhere]'
+                  }
+                  tabIndex={-1}
+                >
+                  {mobile
+                    ? (refs.unit ?? row?.display.unit)?.name ||
+                      identityLabel(refs.unit ?? row?.display.unit)
+                    : identityLabel(refs.unit ?? row?.display.unit)}
+                  {fieldError('requestingUnitId')}
+                </dd>
+              </dl>
               <Field data-invalid={!!errors.usage} className='md:col-span-2'>
                 <FieldLabel htmlFor='purchase-usage'>
                   {requiredLabel('usage')}
@@ -1073,8 +1116,9 @@ function FormBody({
                   )}
                 {fieldError('neededOn')}
               </Field>
-              {mobile ? (
-                (notes || visibleSources.length > 0) && (
+              {(notes || visibleSources.length > 0) && (
+                <div className='md:col-span-2'>
+                  {' '}
                   <RequestOptionalFields
                     label={t(ui('additionalFields'))}
                     populated={
@@ -1089,30 +1133,7 @@ function FormBody({
                     {notes}
                     {sourceFields}
                   </RequestOptionalFields>
-                )
-              ) : (
-                <>
-                  {visibleSources.length > 0 && (
-                    <Collapsible className='rounded-md border bg-muted/20 px-3 py-2 md:col-span-2'>
-                      <CollapsibleTrigger
-                        render={
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            className='h-auto w-full justify-start p-0 text-xs text-muted-foreground'
-                          />
-                        }
-                      >
-                        <ChevronRight className='group-aria-expanded/button:rotate-90' />
-                        {t(ui('moreOptionalFields'))}
-                      </CollapsibleTrigger>
-                      <CollapsibleContent className='mt-3 grid gap-4 md:grid-cols-3'>
-                        {sourceFields}
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
-                  {notes}
-                </>
+                </div>
               )}
             </CardContent>
           </Card>
@@ -1255,6 +1276,11 @@ function FormBody({
             </Card>
           )}
         </fieldset>
+        {unknownLines && (
+          <p className='text-sm text-muted-foreground'>
+            {t(ui(canSendMatch ? 'sendMatchHint' : 'matchLater'))}
+          </p>
+        )}
         <div className={requestActionsClass}>
           <Button
             type='button'
@@ -1266,7 +1292,7 @@ function FormBody({
           </Button>
           <Button
             type='submit'
-            variant={mobile && mode === 'copy' ? 'default' : 'outline'}
+            variant='outline'
             disabled={
               busy ||
               uploading ||
@@ -1290,10 +1316,36 @@ function FormBody({
                 !!remoteNotDraft ||
                 !!latest
               }
+              variant={unknownLines ? 'outline' : 'default'}
               onClick={(event) => void submit(event, true)}
             >
               {busy && <Spinner />}
-              {t(ui(mobile ? 'submit' : 'saveAndSubmit'))}
+              {t(
+                ui(
+                  unknownLines
+                    ? 'parallelReview'
+                    : mobile
+                      ? 'submit'
+                      : 'saveAndSubmit',
+                ),
+              )}
+            </Button>
+          )}
+          {canSendMatch && (
+            <Button
+              type='button'
+              disabled={
+                busy ||
+                uploading ||
+                !allowed ||
+                !!terminal ||
+                !!remoteNotDraft ||
+                !!latest
+              }
+              onClick={(event) => void submit(event, false, true)}
+            >
+              {busy && <Spinner />}
+              {t(ui('sendMatch'))}
             </Button>
           )}
         </div>

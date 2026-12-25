@@ -55,6 +55,7 @@ export interface Demand {
   lifecycleVersion: number;
   subjectId: string;
   status: string;
+  identificationStatus?: string;
   lines: SourceLine[];
 }
 export interface SourceCapabilities {
@@ -70,6 +71,7 @@ export interface SourcePage {
   meta: { page: number; pageSize: number; total: number };
 }
 export interface Candidate {
+  attributeValues?: Record<string, string>;
   id: string;
   code: string;
   name: string;

@@ -26,7 +26,6 @@ import {
   EmptyMedia,
   EmptyTitle,
   EmptyDescription,
-  EmptyContent,
 } from '#components/ui/empty';
 import {
   DropdownMenu,
@@ -45,6 +44,7 @@ import {
 import { Label } from '#components/ui/label';
 import { Textarea } from '#components/ui/textarea';
 import { DateRangePicker } from '#components/date-picker';
+import { useIsMobile } from '#hooks/use-mobile';
 import { useUrlSearch } from '#hooks/use-url-search';
 import { useCurrentCompany } from '../../../company/use-company-scope.js';
 import {
@@ -85,6 +85,7 @@ export default function RequestsPage() {
     pageFields = usePageFieldVisibility('procurement-requests'),
     unrestricted = useCan('unrestricted'),
     currentCompany = useCurrentCompany(),
+    mobile = useIsMobile(),
     api = useApiClient(),
     toaster = useToaster(),
     key = useRequestKey();
@@ -480,7 +481,7 @@ export default function RequestsPage() {
               create.can &&
               hasPosition &&
               rows &&
-              (total > 0 || hasFilters)
+              !result.error
                 ? newButton
                 : null}
             </>
@@ -582,19 +583,25 @@ export default function RequestsPage() {
                   onChange={(v) => change('status', v === 'all' ? '' : v)}
                 />
               </div>
-              <div className='w-full sm:w-40'>
-                <PurchaseSelect
-                  label={t(ui('identificationState'))}
-                  value={identification || 'all'}
-                  items={['all', 'identified', 'unidentified'].map((value) => ({
-                    value,
-                    label: t(ui(value === 'all' ? 'allIdentification' : value)),
-                  }))}
-                  onChange={(v) =>
-                    change('identification', v === 'all' ? '' : v)
-                  }
-                />
-              </div>
+              {(!mobile || Boolean(identification)) && (
+                <div className='w-full sm:w-40'>
+                  <PurchaseSelect
+                    label={t(ui('identificationState'))}
+                    value={identification || 'all'}
+                    items={['all', 'identified', 'unidentified'].map(
+                      (value) => ({
+                        value,
+                        label: t(
+                          ui(value === 'all' ? 'allIdentification' : value),
+                        ),
+                      }),
+                    )}
+                    onChange={(v) =>
+                      change('identification', v === 'all' ? '' : v)
+                    }
+                  />
+                </div>
+              )}
               <div className='w-full sm:w-36'>
                 <PurchaseSelect
                   label={t(ui('allRequests'))}
@@ -659,9 +666,6 @@ export default function RequestsPage() {
                     {t(ui(create.can ? 'emptyHint' : 'emptyReadOnly'))}
                   </EmptyDescription>
                 </EmptyHeader>
-                {create.can && hasPosition && (
-                  <EmptyContent>{newButton}</EmptyContent>
-                )}
               </Empty>
             ) : (
               <div
@@ -731,14 +735,7 @@ export default function RequestsPage() {
                       desc: orderBy.startsWith('-'),
                     },
                   ]}
-                  empty={
-                    <div className='flex flex-col items-center gap-2'>
-                      <span>{t(ui('noResults'))}</span>
-                      <Button variant='link' onClick={clearFilters}>
-                        {t(ui('clearFilters'))}
-                      </Button>
-                    </div>
-                  }
+                  empty={<span>{t(ui('noResults'))}</span>}
                 />
                 <div className='flex flex-wrap items-center justify-between gap-3'>
                   <div className='w-full sm:w-auto'>

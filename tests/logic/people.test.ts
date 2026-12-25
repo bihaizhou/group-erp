@@ -106,12 +106,20 @@ test('creates employees, applies entry atomically and keeps evaluation standards
     name: 'Test engineer',
     unitId: unit.id,
   });
+  const countFor = async (path: string) => {
+    const response = await admin.fetch(path);
+    const result = await response.json();
+    expect(response.status, JSON.stringify(result.error)).toBe(200);
+    return result.meta.total;
+  };
   const employee = await create('/people/employees', {
     code: 'E-001',
     name: 'Test employee',
     subjectId: subject.id,
     data: {},
   });
+  expect(await countFor('/people/employees?period=working')).toBe(0);
+  expect(await countFor('/people/employees?period=waiting')).toBe(1);
   const change = await create('/people/changes', {
     code: 'ENTRY-001',
     name: 'Entry',
@@ -146,6 +154,11 @@ test('creates employees, applies entry atomically and keeps evaluation standards
   expect(effective.status).toBe('effective');
   expect(await database.repository('personnelEmployments').count()).toBe(1);
   expect(await database.repository('personnelAssignments').count()).toBe(1);
+  expect(await countFor('/people/employees?period=working')).toBe(1);
+  expect(await countFor('/people/employees?period=waiting')).toBe(0);
+  expect(
+    (await (await admin.fetch('/people/history?q=E-001')).json()).meta.total,
+  ).toBeGreaterThan(0);
   const dimension = await create('/people/dimensions', {
     code: 'LEARN',
     name: 'Learning',

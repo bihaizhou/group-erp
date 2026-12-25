@@ -198,6 +198,10 @@ export const finance = {
       deactivate_price: 'Contract price deactivated',
     },
     contractPricesMenu: 'Plant slag contract prices',
+    contractPricesBtn: 'Plant contract prices',
+    contractTaxRate: 'VAT rate (%)',
+    contractTaxRateInvalid: 'VAT rate must be between 0% and 50%.',
+    contractOngoing: 'Ongoing',
     syncPoCreated: 'Synced {{created}} payable record(s)',
     syncPoCreatedSkipped:
       'Synced {{created}} payable record(s) (skipped {{skipped}} in locked periods)',
@@ -323,6 +327,7 @@ export const finance = {
     wipTransferSummary: 'WIP absorbed:',
     outboundSummary: 'COGS / outbound:',
     endingSummary: 'Ending value:',
+    issueAccountBreakdown: 'By requisition expense account:',
     exportExcel: 'Export Excel',
     exportFilename: 'moving-average-costing',
     colCode: 'SKU code',

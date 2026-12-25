@@ -767,6 +767,18 @@ test('runs company -> schedule -> attendance -> shift report -> inbound draft ->
   );
   expect(receiptCaps.actions.post?.enabled).toBe(true);
   expect(receiptCaps.actions.submit?.enabled).toBe(false);
+  expect(receiptCaps.actions.cancel?.visible).toBe(false);
+  expect(receiptCaps.actions.update?.visible).toBe(false);
+  expect(receiptCaps.actions.copy?.visible).toBe(false);
+  const directCancel = await send(
+    f.admin,
+    `/warehouse/documents/${documentId}/cancel`,
+    mutation(document),
+  );
+  expect(directCancel.ok).toBe(false);
+  expect((await directCancel.json()).error.reason).toBe(
+    'STOCK_DOCUMENT_IDENTITY_FROZEN',
+  );
   const redundantSubmit = await send(
     f.admin,
     `/warehouse/documents/${documentId}/submit`,

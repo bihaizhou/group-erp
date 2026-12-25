@@ -41,6 +41,7 @@ import {
 import { Label } from '#components/ui/label';
 import { Textarea } from '#components/ui/textarea';
 import { DateRangePicker } from '#components/date-picker';
+import { useIsMobile } from '#hooks/use-mobile';
 import { useUrlSearch } from '#hooks/use-url-search';
 import {
   ui,
@@ -76,6 +77,7 @@ export default function RequestsPage() {
     api = useApiClient(),
     toaster = useToaster(),
     key = useRequestKey(),
+    mobile = useIsMobile(),
     pageFields = usePageFieldVisibility('requisitions-requests');
   const [selection, setSelection] = useState<{
       key: string;
@@ -508,19 +510,25 @@ export default function RequestsPage() {
                   onChange={(v) => change('status', v === 'all' ? '' : v)}
                 />
               </div>
-              <div className='w-full sm:w-40'>
-                <IssueSelect
-                  label={t(ui('identificationState'))}
-                  value={identification || 'all'}
-                  items={['all', 'identified', 'unidentified'].map((value) => ({
-                    value,
-                    label: t(ui(value === 'all' ? 'allIdentification' : value)),
-                  }))}
-                  onChange={(v) =>
-                    change('identification', v === 'all' ? '' : v)
-                  }
-                />
-              </div>
+              {(!mobile || Boolean(identification)) && (
+                <div className='w-full sm:w-40'>
+                  <IssueSelect
+                    label={t(ui('identificationState'))}
+                    value={identification || 'all'}
+                    items={['all', 'identified', 'unidentified'].map(
+                      (value) => ({
+                        value,
+                        label: t(
+                          ui(value === 'all' ? 'allIdentification' : value),
+                        ),
+                      }),
+                    )}
+                    onChange={(v) =>
+                      change('identification', v === 'all' ? '' : v)
+                    }
+                  />
+                </div>
+              )}
               <div className='w-full sm:w-36'>
                 <IssueSelect
                   label={t(ui('allRequests'))}

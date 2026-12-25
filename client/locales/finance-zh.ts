@@ -186,6 +186,10 @@ export const finance = {
       deactivate_price: '停用电厂合同价',
     },
     contractPricesMenu: '电厂原渣合同价目表',
+    contractPricesBtn: '电厂合同价目表',
+    contractTaxRate: '税率（%）',
+    contractTaxRateInvalid: '税率须在 0%～50% 之间。',
+    contractOngoing: '长期',
     syncPoCreated: '已同步生成 {{created}} 条应付记录',
     syncPoCreatedSkipped:
       '已同步生成 {{created}} 条应付记录（跳过 {{skipped}} 条已锁账期间订单）',
@@ -306,6 +310,7 @@ export const finance = {
     wipTransferSummary: '生产投入结转产成品：',
     outboundSummary: '结转出库成本：',
     endingSummary: '期末结存成本：',
+    issueAccountBreakdown: '按领用用途费用科目归集：',
     exportExcel: '导出 Excel',
     exportFilename: '移动加权平均成本核算',
     colCode: '物料编码',

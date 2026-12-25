@@ -1721,25 +1721,6 @@ export default function InboxPage(): ReactElement {
                                   )}
                                   <Button
                                     size='sm'
-                                    variant='outline'
-                                    disabled={remindMutation.isPending}
-                                    onClick={() =>
-                                      remindMutation.mutate({
-                                        domain: item.domain,
-                                        entityId: item.id,
-                                        code: item.code,
-                                        title: item.title,
-                                        subjectId: item.subjectId,
-                                        detailUrl: item.detailUrl,
-                                      })
-                                    }
-                                    className='min-h-10 sm:min-h-8'
-                                  >
-                                    <Send className='size-3.5' />
-                                    {t('enterprise.inbox.pushDingtalk')}
-                                  </Button>
-                                  <Button
-                                    size='sm'
                                     variant='ghost'
                                     onClick={() => toggleTimeline(cardKey)}
                                     className='min-h-10 sm:min-h-8'

@@ -6,6 +6,8 @@ export const issuePurposeColumns = [
   'code',
   'name',
   'description',
+  'glAccountCode',
+  'glAccountName',
   'status',
   'revision',
   'lifecycleVersion',
@@ -20,6 +22,8 @@ export const issuePurposeContent = z.strictObject({
   code: z.string().trim().min(1).max(64),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(6000).default(''),
+  glAccountCode: z.string().trim().max(32).nullable().optional(),
+  glAccountName: z.string().trim().max(128).nullable().optional(),
 });
 export const issuePurposeMutation = z.strictObject({
   version: z.number().int().min(1),

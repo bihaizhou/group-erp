@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { seedLegacyIssue } from '../helpers/legacy-issue.js';
+import { supplyChainMaterialServiceToken } from '../../server/providers/supply-chain.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, vi } from 'vitest';
 import { createAppTest } from '@nocobase/app-testing/server';
@@ -46,10 +48,23 @@ const setup = async (...args: Parameters<typeof fixture>) => {
   const purposeBody = await purposeResponse.json();
   expect(purposeResponse.status).toBe(201);
   const purpose = purposeBody.data;
+  const material = await purchaseMaterial(f, args[1]);
   const content = () => {
     const { suggestedSupplierId: _supplier, ...base } = f.content();
     return {
       ...base,
+      lines: [
+        {
+          ...f.line(),
+          selection: {
+            kind: 'known' as const,
+            subjectId: f.a.id,
+            skuId: material.sku.id,
+            unitId: String(material.each.id),
+            quantity: '20',
+          },
+        },
+      ],
       recipientEmployeeId: f.applicant.employee.id,
       purposeId: purpose.id,
     };
@@ -93,9 +108,82 @@ const setup = async (...args: Parameters<typeof fixture>) => {
     expect(response.status).toBe(200);
     return body.data;
   };
-  return { ...f, purpose, content, draft, fire, rules };
+  return { ...f, purpose, material, content, draft, fire, rules };
 };
 
+test('requisitions reject free text in preview, create, edit and copy while purchase requests retain matching', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database);
+  const unknown = f.line();
+  const content = { ...f.content(), lines: [unknown] };
+  const request = '/requisitions/requests';
+  const reject = async (path: string, body: unknown, method = 'POST') => {
+    const response = await send(f.applicant.session, path, body, method);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.reason).toBe(
+      'SUPPLY_STOCK_MATERIAL_REQUIRED',
+    );
+  };
+  await reject('/requisitions/requestMaterialSelections', unknown.selection);
+  await reject(request, { content, requestKey: randomUUID() });
+  const row = await f.draft();
+  await reject(request + '/' + row.id, { ...mutation(row), content }, 'PATCH');
+  await reject(request + '/' + row.id + '/copy', { ...mutation(row), content });
+  expect(await database.repository('materialIssueRequests').count()).toBe(1);
+  expect(await database.repository('materialRequestSources').count()).toBe(0);
+  const purchase = await send(
+    f.applicant.session,
+    '/procurement/requestMaterialSelections',
+    unknown.selection,
+  );
+  expect(purchase.status).toBe(200);
+});
+test('legacy free-text lines remain readable and can request a match, but cannot submit before selection', async ({
+  testApp,
+  database,
+}) => {
+  const f = await setup(testApp, database);
+  await f.rules();
+  const row = await seedLegacyIssue(
+    testApp.application.container.resolve(supplyChainMaterialServiceToken),
+    async () => {
+      const response = await send(
+        f.applicant.session,
+        '/requisitions/requests',
+        {
+          content: { ...f.content(), lines: [f.line()] },
+          requestKey: randomUUID(),
+        },
+      );
+      expect(response.status).toBe(201);
+      return (await response.json()).data;
+    },
+  );
+  const path = '/requisitions/requests/' + row.id;
+  expect((await f.applicant.session.fetch(path)).status).toBe(200);
+  const invalid = await send(
+    f.applicant.session,
+    path + '/submit',
+    mutation(row),
+  );
+  expect(invalid.status).toBe(400);
+  expect((await invalid.json()).error.reason).toBe(
+    'SUPPLY_STOCK_MATERIAL_REQUIRED',
+  );
+  const line = row.lines[0];
+  const request = await send(
+    f.applicant.session,
+    path + '/lines/' + line.id + '/requestGovernance',
+    {
+      ...mutation(row),
+      lineVersion: line.revision,
+      inputRevision: line.inputRevision,
+    },
+  );
+  expect(request.status).toBe(200);
+});
 test('authenticates issue routes and independently denies ungranted purpose/request/settings actions', async ({
   testApp,
   request,
@@ -231,7 +319,7 @@ test('uses exact stock selection quantities independent of purchasing and sellin
   database,
 }) => {
   const f = await setup(testApp, database),
-    m = await purchaseMaterial(f as never, database);
+    m = f.material;
   const row = await f.draft({ ...f.content(), lines: m.content.lines });
   expect(row.lines[0].baseQuantity).toBe('24');
   expect(row.lines[0].managementModeSnapshot).toBe('stock');
@@ -405,7 +493,7 @@ test('rejects non-stock issue selection and protects organization ownership with
   database,
 }) => {
   const f = await setup(testApp, database),
-    m = await purchaseMaterial(f as never, database);
+    m = f.material;
   await database.repository('materialSkus').updateOne({
     filter: { id: m.sku.id },
     values: { managementMode: 'nonStock' },
@@ -415,6 +503,10 @@ test('rejects non-stock issue selection and protects organization ownership with
     requestKey: randomUUID(),
   });
   expect(response.status).toBe(400);
+  await database.repository('materialSkus').updateOne({
+    filter: { id: m.sku.id },
+    values: { managementMode: 'stock' },
+  });
   await f.draft();
   const { hasOpenIssueOrganizationReferences } =
     await import('../../server/providers/issue-request-references.js');
@@ -678,7 +770,7 @@ test('only the designated recipient can acknowledge issued quantities, and histo
   database,
 }) => {
   const f = await setup(testApp, database),
-    m = await purchaseMaterial(f as never, database);
+    m = f.material;
   await f.rules();
   let row = await f.draft({ ...f.content(), lines: m.content.lines });
   row = await f.fire(row, 'submit');
@@ -781,7 +873,7 @@ test('a second issue before confirmation invalidates the receipt even without a 
   database,
 }) => {
   const f = await setup(testApp, database),
-    m = await purchaseMaterial(f as never, database);
+    m = f.material;
   await f.rules();
   let row = await f.draft({ ...f.content(), lines: m.content.lines });
   row = await f.fire(row, 'submit');

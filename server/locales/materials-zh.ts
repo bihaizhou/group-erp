@@ -1,7 +1,7 @@
 export const materials = {
-  title: '物料治理',
+  title: '物料中心',
   kinds: {
-    skus: '物料中心',
+    skus: '物料档案',
     names: '标准名称',
     templates: '属性模板',
     units: '计量单位',
@@ -9,7 +9,7 @@ export const materials = {
     references: '别名与旧码',
     tags: '标签字典',
     tagLinks: '标签关联',
-    requests: '待治理物料',
+    requests: '物料匹配',
     warehouses: '仓库设置',
   },
   actions: {
@@ -18,7 +18,7 @@ export const materials = {
     review: '审核',
   },
   catalog: '物料目录',
-  history: '治理记录',
+  history: '操作记录',
   scopeOwn: '本人申请',
   scopeCompany: '本公司',
   scopeCompanies: '指定公司',

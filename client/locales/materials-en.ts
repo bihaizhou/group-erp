@@ -1,4 +1,48 @@
 export const materials = {
+  entry: {
+    more: 'Code and notes (optional)',
+    skuHelp:
+      'Select the standard name and unit, then check the name and specification. The code is automatic.',
+    nameHint: 'Filled from the standard name, editable',
+    name: 'Material name',
+    convert: '{{denominator}} conversion units equal {{numerator}} base units.',
+    moreEdit: 'Code and notes',
+  },
+
+  flow: {
+    backToMaterial: 'Back to material',
+    settings: 'Setup',
+    match: 'To match',
+    review: 'Matches to review',
+    building: 'Material under review',
+    work: 'My queue',
+    origin: '{{code}} · Line {{line}} · Round {{attempt}}',
+    drafts: 'Material drafts',
+    check: 'Review {{kind}}',
+    unitRules: 'Add packaging',
+    references: 'Add alias or old code',
+    tagLinks: 'Add tag',
+    resume: 'Resume draft',
+    specification: 'Specification',
+    submitRequest: 'Submit for matching',
+    proposeHelp: 'Select an active material for the reviewer to check.',
+    independentHelp: 'Confirm to complete this standalone request.',
+    names: 'Add standard name',
+    units: 'Add unit',
+    quickHint:
+      'For a single specification field. For multiple fields, assign a template in Setup before creating the material.',
+    use: 'Save and select',
+    original: 'Original input',
+    chooseName: 'Choose a standard name to enter the specification.',
+    saveDraft: 'Save draft',
+    unknownHint:
+      'Some lines need a match. Save first and request matching from the line. If you submit now, confirmation will require another submission.',
+    checkFirst: 'Save and check materials',
+    offerHint:
+      'Waiting for the source handler to confirm. The document will return to draft and need resubmission.',
+    retryHint: 'Check the original line and request another match if needed.',
+    confirmed: 'The material was accepted on the source document.',
+  },
   futures: {
     inheritNew: 'Use name default',
     setupHint:
@@ -27,12 +71,13 @@ export const materials = {
   warehouse: 'Warehouse',
   center: 'Material center',
   catalog: 'Material catalog',
-  history: 'Governance history',
+  history: 'Activity log',
   actionsLabel: 'Actions',
+  sourceReviewAccess:
+    'A reviewer with both material review and source handling permissions must confirm this match.',
   reviewHint:
     'Open a record to review it and see available actions. Direct editing is unavailable.',
-  requestHint:
-    'If no SKU fits, request a new material for the catalog team to add.',
+  requestHint: 'Submit a material request if you cannot find a match.',
   workbenchDescription: 'Open an authorized business module.',
   centerDescription:
     'Maintain shared material names, specifications, units and tags for every business module.',
@@ -84,7 +129,7 @@ export const materials = {
   emptyDescription:
     'Create the first record to begin maintaining shared material data.',
   requestsEmptyDescription:
-    'Unmatched materials submitted from purchase or requisition requests appear here automatically for governance.',
+    'No requests here. Submit unmatched materials from a purchase request line.',
   readOnlyEmpty: 'No materials are available. Contact the material maintainer.',
   noResults: 'No matching records',
   noResultsDescription: 'Try another name or code, or clear the filters.',
@@ -141,7 +186,7 @@ export const materials = {
   attributesHelp:
     'The standard name’s attribute template defines the specification.',
   noTemplate:
-    'This standard name has no attribute template. Configure one before adding multiple specifications.',
+    'Enter the specification directly. Each name and specification pair must be unique.',
   noAttributes: 'No specification attributes.',
   templateFields: 'Template attributes',
   templateHelp:
@@ -161,14 +206,14 @@ export const materials = {
   actionConsequence:
     'This changes the record status and retains its reason and history. Records with active dependencies cannot be deactivated.',
   resolveHelp:
-    'Select an approved, active SKU. The purchase request line is linked automatically; the requester does not confirm again.',
-  addAlias: 'Also add “{{name}}” as an alias for this material',
+    'Send the candidate back for confirmation. Acceptance returns the document to draft for resubmission.',
+  addAlias: 'Save “{{name}}” as a company alias after acceptance',
   addAliasHelp:
-    'Future requests using the same name will match this material. Existing aliases are left unchanged.',
-  requestHandling: 'Handle material request',
+    'Only add the alias after confirmation. Existing entries are preserved.',
+  requestHandling: 'No matching material?',
   requestHandlingHelp:
-    'Resolve with an existing SKU, or create a new one from this request and resolve after it is approved.',
-  newSkuFromRequest: 'Create SKU from request',
+    'Check existing materials first. Create a new specification only if needed. The reviewer confirms the match after activation.',
+  newSkuFromRequest: 'Create material from request',
   recordHistory: 'Recent action history',
   auditHistory: 'Change timeline',
   auditHistoryDescription:
@@ -208,7 +253,7 @@ export const materials = {
     'Record creation, changes and state actions will appear here.',
   changeDetails: 'View change details',
   kinds: {
-    skus: 'Material center',
+    skus: 'Material records',
     names: 'Standard names',
     templates: 'Attribute templates',
     units: 'Units of measure',
@@ -216,7 +261,7 @@ export const materials = {
     references: 'Aliases and legacy codes',
     tags: 'Tags',
     tagLinks: 'Tag assignments',
-    requests: 'Materials to govern',
+    requests: 'Material matching',
     warehouses: 'Warehouse settings',
   },
   descriptions: {
@@ -233,10 +278,21 @@ export const materials = {
     tagLinks:
       'Assign tags; SKUs display tags inherited from their standard name.',
     requests:
-      'Unmatched materials submitted from purchase or requisition; linking updates the source line automatically.',
+      'Check the requested name, specification and unit. Use existing materials first.',
     warehouses:
-      'Maintain warehouses using existing organization and position records.',
+      'Maintain warehouse companies, responsible positions and dispatch addresses.',
   },
+  warehouseAddress: 'Warehouse address',
+  warehouseAddressHint:
+    'Sales listings from this warehouse use this address. Fill in all four fields or leave them all blank.',
+  warehouseAddressRequired:
+    'Complete the warehouse address or clear all four fields.',
+  warehouseAddressInvalid: 'Remove angle brackets from the address.',
+  warehouseCapacity: 'Capacity & alert settings',
+  warehouseCapacityHint:
+    'Optional. Used for sales dashboard and capacity alerts. Leave blank for no limit.',
+  warnPercentRange: 'Alert threshold must be an integer between 1 and 100.',
+  tagLinkAutoName: 'Leave blank to auto-generate: Tag · Target',
   fields: {
     futuresSymbol: 'Futures benchmark',
     name: 'Name',
@@ -267,7 +323,14 @@ export const materials = {
     proposedUnit: 'Suggested unit',
     usage: 'Purpose',
     responsiblePositionId: 'Responsible position',
-    resolvedSkuId: 'Resolved SKU',
+    capacity: 'Design capacity',
+    capacityUnitId: 'Capacity unit',
+    warnPercent: 'Alert threshold (%)',
+    addressProvince: 'Province',
+    addressCity: 'City',
+    addressArea: 'District',
+    addressStreet: 'Street and warehouse location',
+    resolvedSkuId: 'Matching material',
     resolvedUnitId: 'Resolution unit',
   },
   enums: {
@@ -299,6 +362,7 @@ export const materials = {
     withdrawn: 'Withdrawn',
   },
   transitions: {
+    propose: 'Suggest existing material',
     invalidateSource: 'Demand source invalidated',
     create: 'Created',
     edit: 'Edited',
@@ -309,7 +373,7 @@ export const materials = {
     approve: 'Approve and activate',
     deactivate: 'Deactivate',
     reactivate: 'Reactivate',
-    resolve: 'Resolve with SKU',
+    resolve: 'Confirm match',
     withdraw: 'Withdraw request',
   },
   attribute: {
@@ -365,9 +429,12 @@ export const materials = {
   scopeOwn: 'Own requests',
   scopeCompany: 'Own company',
   scopeCompanies: 'Selected companies',
-  title: 'Material governance',
-  linkedSkus: 'Linked material SKUs',
-  createSku: 'New material SKU',
+  title: 'Material center',
+  linkedSkus: 'Linked materials',
+  addWarehouse: 'New warehouse',
+  warehouseEntry:
+    'Enter the warehouse name, confirm the company and optionally add a position and dispatch address.',
+  createSku: 'New material',
   allRelated: 'All related records',
   findExisting: 'Find existing material (new window)',
   historySearch: 'Search record name',
@@ -376,7 +443,7 @@ export const materials = {
   oldest: 'Oldest first',
   recordFilter: 'Filtered to one record',
   requestMissing: 'Request missing material',
-  requestNew: 'Request new material',
+  requestNew: 'Request a material',
   filterOptions: 'Filter {{label}}…',
   contactMaintainer:
     'If you cannot find the material, contact a material maintainer.',
@@ -384,7 +451,7 @@ export const materials = {
     'Matched standard names: {{names}}. Choose a SKU with the required specification.',
   initialCreation: 'Initial record creation',
   relations: {
-    proposed: 'Proposed material',
+    proposed: 'Suggested match',
     resolved: 'Resolved material',
   },
   mappingLocked:

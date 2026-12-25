@@ -8,6 +8,7 @@ import {
 } from '@nocobase/app-plugin-authorization/server';
 import type { DatabaseManager } from '@nocobase/db';
 import { executionCompanyForCheck } from './execution-company-check.js';
+import { warehouseAddressKeys } from '../../shared/warehouse-address.js';
 import { businessMaterialColumns } from './supply-chain-resources.js';
 import {
   supplierIdentityColumns,
@@ -88,6 +89,7 @@ export const executionColumns: Record<string, string[]> = {
     'period',
     'partnerId',
     'currency',
+    'taxRate',
     'deliveryOn',
     'deliveryTerms',
     'partnerSnapshot',
@@ -158,6 +160,7 @@ export const executionColumns: Record<string, string[]> = {
     'quality',
     'targetQuality',
     'condition',
+    'unitPrice',
     'selectionInput',
   ],
   stockTransferLines: [
@@ -320,7 +323,7 @@ export const executionColumns: Record<string, string[]> = {
 };
 export const executionReferences: Record<string, string[]> = {
   ...businessMaterialColumns,
-  orgSubjects: ['id', 'code', 'name', 'status', 'type', 'regionId'],
+  orgSubjects: ['id', 'code', 'name', 'shortName', 'status', 'type', 'regionId'],
   warehouses: [
     'id',
     'code',
@@ -395,6 +398,10 @@ export const executionSourceReferences: Record<string, string[]> = {
     'approvedVersionId',
     'requesterEmployeeId',
     'recipientEmployeeId',
+    'neededOn',
+    'approvedAt',
+    'createdAt',
+    'updatedAt',
   ],
   materialIssueRequestLines: [
     'id',
@@ -577,6 +584,14 @@ export const executionResources: CompositeResource[] = (
           {
             ...executionReferences,
             ...executionSourceReferences,
+            ...(kind === 'salesOrders' && action === 'update'
+              ? {
+                  warehouses: [
+                    ...executionReferences.warehouses,
+                    ...warehouseAddressKeys,
+                  ],
+                }
+              : {}),
             // Only the purchase order picker needs delivery and supplier hints.
             ...(kind === 'purchaseOrders' && action === 'read'
               ? {

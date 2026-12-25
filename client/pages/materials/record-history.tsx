@@ -91,6 +91,8 @@ function formatValue(
     );
   }
   if (spec?.choices) return t(`materials.enums.${text(value)}`);
+  if (key === 'status' && kind === 'requests' && value === 'pending')
+    return t('dashboard.materials.metrics.pendingRequests');
   if (key === 'status') return t(`materials.states.${text(value)}`);
   if (enumFields.has(key)) return t(`materials.enums.${text(value)}`);
   if (typeof value === 'boolean')
@@ -179,6 +181,8 @@ function operationLabel(
   audit: MaterialAudit,
   t: (key: string, options?: { defaultValue?: string }) => string,
 ) {
+  if (audit.kind === 'requests' && audit.operation === 'submit')
+    return t('materials.flow.submitRequest');
   if (audit.operation === 'create') return t('materials.transitions.create');
   return t(`materials.transitions.${audit.operation}`, {
     defaultValue: t('materials.updated'),

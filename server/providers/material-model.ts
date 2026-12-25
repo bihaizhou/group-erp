@@ -1,3 +1,4 @@
+import { warehouseAddressKeys } from '../../shared/warehouse-address.js';
 import { symbols } from './sales-futures.js';
 import { z } from 'zod';
 
@@ -38,6 +39,12 @@ export const materialScopedKinds: readonly MaterialKind[] = [
 ];
 const ref = z.string().uuid();
 const optionalRef = ref.nullable().optional();
+const addressPart = z
+  .string()
+  .trim()
+  .max(80)
+  .regex(/^[^<>]*$/)
+  .nullish();
 const text = z.string().trim().max(6000);
 const base = {
   code: z
@@ -115,6 +122,7 @@ export const materialSchemas = {
   }),
   tagLinks: z.strictObject({
     ...base,
+    name: z.string().trim().max(200).optional(),
     tagId: ref,
     targetKind: z.enum(['names', 'skus']),
     targetId: ref,
@@ -130,9 +138,17 @@ export const materialSchemas = {
     ...base,
     subjectId: ref,
     responsiblePositionId: optionalRef,
+    addressProvince: addressPart,
+    addressCity: addressPart,
+    addressArea: addressPart,
+    addressStreet: addressPart,
+    capacity: decimalText.refine(positiveDecimal).nullish(),
+    capacityUnitId: optionalRef,
+    warnPercent: z.number().int().min(1).max(100).nullish(),
   }),
 };
 export const materialQuery = z.strictObject({
+  queue: z.enum(['match', 'building', 'review', 'work']).optional(),
   q: z.string().trim().max(200).optional(),
   futures: z.enum(['unlinked', 'linked', 'conflict']).optional(),
   status: z.string().max(30).optional(),
@@ -252,7 +268,7 @@ export const materialColumns: Record<MaterialKind, string[]> = {
     'usage',
     'resolvedSkuId',
   ],
-  warehouses: ['subjectId', 'responsiblePositionId'],
+  warehouses: ['subjectId', 'responsiblePositionId', ...warehouseAddressKeys],
 };
 export const materialBaseColumns = [
   'id',

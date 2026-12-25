@@ -141,6 +141,26 @@ test('starts and tracks the change handout checklist', async ({ testApp }) => {
   });
   expect(checklist.done).toBe(1);
   expect(checklist.items[0].note).toBe('Laptop and badge handed out');
+  const audit = await (
+    await admin.fetch('/people/history?recordId=' + created.id)
+  ).json();
+  expect(audit.data).toContainEqual(
+    expect.objectContaining({
+      operation: 'checklist',
+      beforeValue: expect.objectContaining({
+        checklistItem: expect.objectContaining({
+          key: 'entry-pickup',
+          done: false,
+        }),
+      }),
+      afterValue: expect.objectContaining({
+        checklistItem: expect.objectContaining({
+          key: 'entry-pickup',
+          done: true,
+        }),
+      }),
+    }),
+  );
   checklist = await tick(change.checklist.items[1].id, { done: true });
   expect(checklist.done).toBe(2);
   checklist = await tick(change.checklist.items[0].id, { done: false });

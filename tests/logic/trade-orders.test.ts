@@ -188,6 +188,17 @@ test('approved purchase demand splits into bounded orders; frozen independent re
     suggestedSupplierId: f.supplier.partnerId,
     neededOn: requestContent.neededOn,
   });
+  const linesFor = async (id: string) =>
+    f.applicant.session.fetch(
+      `${base}/requestOptions?subjectId=${f.a.id}&requestId=${demand.id}&requestLineIds=${id}`,
+    );
+  expect(
+    (await (await linesFor(demand.lines[0].id)).json()).data.map(
+      (l: { id: string }) => l.id,
+    ),
+  ).toEqual([demand.lines[0].id]);
+  expect((await (await linesFor(randomUUID())).json()).data).toEqual([]);
+  expect((await linesFor('bad-id')).status).toBe(400);
   await f.orderRules('purchaseOrders');
   const content = (quantity: string) => {
     const value = f.orderContent(quantity);
@@ -246,6 +257,23 @@ test('approved purchase demand splits into bounded orders; frozen independent re
   expect((await excess.json()).error.reason).toBe(
     'STOCK_SOURCE_REMAINING_EXCEEDED',
   );
+  const lookup = async (
+    partnerId = f.supplier.partnerId,
+    currency = 'CNY',
+    unitId = String(f.m.each.id),
+  ) => {
+    const q = new URLSearchParams({
+      subjectId: f.a.id,
+      partnerId,
+      currency,
+      unitId,
+      skuId: input.content.lines[0].selection.skuId,
+    });
+    const res = await f.applicant.session.fetch(base + '/last-price?' + q);
+    expect(res.status).toBe(200);
+    return (await res.json()).data;
+  };
+  expect(await lookup()).toBeNull();
   const beforeSubmit = { ...order };
   order = await f.orderFire(base, order, 'submit');
   const recovery = await f.admin.fetch(`${base}/${order.id}/capabilities`);
@@ -263,6 +291,13 @@ test('approved purchase demand splits into bounded orders; frozen independent re
   await f.orderRules('purchaseOrders', [f.agent.user.id], 1);
   order = await f.orderFire(base, order, 'approve', f.reviewer.session);
   expect(order.status).toBe('approved');
+  expect(await lookup()).toMatchObject({
+    unitPrice: '19.90345678',
+    matchedPartner: true,
+  });
+  expect(await lookup(randomUUID())).toBeNull();
+  expect(await lookup(undefined, 'USD')).toBeNull();
+  expect(await lookup(undefined, undefined, randomUUID())).toBeNull();
   const versions = (
     await (
       await f.applicant.session.fetch(`${base}/${order.id}/versions`)

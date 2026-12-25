@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest';
 import { apiClientToken } from '@nocobase/app-client';
 import {
   AuthenticationProvider,
@@ -9,7 +10,7 @@ import {
 } from '@nocobase/app-plugin-authorization/client';
 import { answerApi, renderWithApp } from '@nocobase/app-testing/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import packageMetadata from '../../package.json' with { type: 'json' };
@@ -32,6 +33,9 @@ async function renderLedger(
   access?: 'finance' | 'sales' | 'pageOnly',
 ) {
   const calls: Payment[] = [];
+  const client = new QueryClient(),
+    edits: unknown[] = [];
+  let version = 1;
   const path = 'sales/receivables/receivable';
   const history =
     mode === 'registered'
@@ -47,7 +51,7 @@ async function renderLedger(
       : [];
   const view = await renderWithApp(
     <AuthenticationProvider>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <ReceivablesPage />
       </QueryClientProvider>
     </AuthenticationProvider>,
@@ -96,7 +100,13 @@ async function renderLedger(
           };
         if (request.path === 'page-field-visibility/effective')
           return { data: { configured: false, visible: [], writable: [] } };
+        if (request.path === path && request.method === 'PATCH') {
+          edits.push(request.json);
+          return { data: {} };
+        }
         const row = {
+          version,
+          invoiceReference: version > 1 ? 'OTHER' : null,
           id: 'receivable',
           orderId: 'order',
           order: { code: 'SO-100' },
@@ -132,7 +142,17 @@ async function renderLedger(
     name: copy.registerPayment,
   });
   await waitFor(() => expect(register).toBeEnabled());
-  return { user, register, calls, view };
+  return {
+    user,
+    register,
+    calls,
+    view,
+    edits,
+    refresh: async () => {
+      version++;
+      await client.refetchQueries();
+    },
+  };
 }
 
 async function renderCollections(mode: PaymentScenario) {
@@ -222,4 +242,22 @@ it('keeps the original values and key for a manual retry if the server has no re
   expect(calls).toHaveLength(2);
   expect(calls[1]).toEqual(calls[0]);
   expect(calls[0].requestKey).toBeTruthy();
+});
+
+it('uses the version the accountant saw even if the cache refreshes while editing', async () => {
+  const { user, edits, refresh } = await renderLedger('registered');
+  await user.click(screen.getByRole('button', { name: copy.editDueDate }));
+  const dialog = within(
+    await screen.findByRole('dialog', { name: copy.editDueDateTitle }),
+  );
+  const input = dialog.getByLabelText(copy.invoiceReference);
+  await user.type(input, 'INV-100');
+  await act(refresh);
+  expect(input).toHaveValue('INV-100');
+  await user.click(dialog.getByRole('button', { name: en.execution.save }));
+  await waitFor(() =>
+    expect(edits).toEqual([
+      expect.objectContaining({ invoiceReference: 'INV-100', version: 1 }),
+    ]),
+  );
 });

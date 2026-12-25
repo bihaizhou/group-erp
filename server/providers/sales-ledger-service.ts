@@ -8,6 +8,7 @@ import { ApiError } from '@nocobase/app-server/router';
 import { z } from 'zod';
 import type { MaterialPolicies } from './material-service.js';
 import { executionCompany, executionText as text } from './execution-access.js';
+import { businessDate } from './business-date.js';
 import {
   decimalText,
   normalizeDecimal,
@@ -46,6 +47,7 @@ export const receivableStatus = z.enum([
 
 export const priceListQuery = z.strictObject({
   subjectId: id,
+  skuId: id.optional(),
   status: priceListStatus.optional(),
   customerId: id.optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -83,6 +85,7 @@ export const priceListResolveQuery = z.strictObject({
   date: dateText.optional(),
 });
 export const receivableUpdate = z.strictObject({
+  invoiceReference: z.string().trim().min(1).max(200).nullable().optional(),
   amount: money.optional(),
   dueDate: dateText.nullable().optional(),
   note: z.string().trim().max(500).nullable().optional(),
@@ -151,9 +154,9 @@ function ledgerError(reason: string, field?: string): never {
   });
 }
 
-const day = (value: unknown): string | null => {
+const day = (value: unknown, timeZone = 'Asia/Shanghai'): string | null => {
   if (!value) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (value instanceof Date) return businessDate(timeZone, value);
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   return String(value).slice(0, 10);
 };
@@ -232,7 +235,7 @@ async function priorCollection(
   return original;
 }
 
-const sumPayments = async (
+export const sumPayments = async (
   c: DatabaseConnection,
   receivableIds: string[],
 ): Promise<Map<string, bigint>> => {
@@ -291,7 +294,14 @@ export type SalesLedgerActor = { id: string };
  * amount itself is immutable.
  */
 export class SalesLedgerService {
-  constructor(private readonly database: DatabaseManager) {}
+  constructor(
+    private readonly database: DatabaseManager,
+    private readonly timeZone = 'Asia/Shanghai',
+  ) {}
+
+  private day(value: unknown): string | null {
+    return day(value, this.timeZone);
+  }
 
   private async company(
     c: DatabaseConnection,
@@ -349,8 +359,8 @@ export class SalesLedgerService {
     return {
       ...row,
       unitPrice: nullable(row.unitPrice),
-      effectiveFrom: day(row.effectiveFrom),
-      effectiveTo: day(row.effectiveTo),
+      effectiveFrom: this.day(row.effectiveFrom),
+      effectiveTo: this.day(row.effectiveTo),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       customer: partners.get(customerId) ?? null,
@@ -374,6 +384,7 @@ export class SalesLedgerService {
       subjectId: query.subjectId,
       ...(query.status ? { status: query.status } : {}),
       ...(query.customerId ? { customerId: query.customerId } : {}),
+      ...(query.skuId ? { skuId: query.skuId } : {}),
     };
     const rows = await c.repository('salesPriceLists').findMany({
       filter,
@@ -397,7 +408,7 @@ export class SalesLedgerService {
   ): Promise<Record<string, unknown> | null> {
     const c = this.database.connection();
     await this.company(c, query.subjectId, policies);
-    const targetDate = query.date ?? new Date().toISOString().slice(0, 10);
+    const targetDate = query.date ?? businessDate(this.timeZone);
     const rows = await c.repository('salesPriceLists').findMany({
       filter: {
         subjectId: query.subjectId,
@@ -412,8 +423,8 @@ export class SalesLedgerService {
       limit: 200,
     });
     const matched = rows.find((row) => {
-      const from = day(row.effectiveFrom);
-      const to = day(row.effectiveTo);
+      const from = this.day(row.effectiveFrom);
+      const to = this.day(row.effectiveTo);
       if (from && targetDate < from) return false;
       if (to && targetDate > to) return false;
       return Boolean(nullable(row.unitPrice));
@@ -423,8 +434,8 @@ export class SalesLedgerService {
       id: text(matched.id),
       unitPrice: nullable(matched.unitPrice),
       currency: text(matched.currency) || 'CNY',
-      effectiveFrom: day(matched.effectiveFrom),
-      effectiveTo: day(matched.effectiveTo),
+      effectiveFrom: this.day(matched.effectiveFrom),
+      effectiveTo: this.day(matched.effectiveTo),
     };
   }
 
@@ -491,10 +502,10 @@ export class SalesLedgerService {
       await this.company(c, subjectId, policies);
       const customerId = input.customerId ?? text(row.customerId),
         skuId = input.skuId ?? text(row.skuId),
-        effectiveFrom = input.effectiveFrom ?? day(row.effectiveFrom) ?? '',
+        effectiveFrom = input.effectiveFrom ?? this.day(row.effectiveFrom) ?? '',
         effectiveTo =
           input.effectiveTo === undefined
-            ? day(row.effectiveTo)
+            ? this.day(row.effectiveTo)
             : input.effectiveTo;
       if (customerId !== text(row.customerId))
         await this.customer(c, subjectId, customerId);
@@ -503,7 +514,7 @@ export class SalesLedgerService {
       if (
         customerId !== text(row.customerId) ||
         skuId !== text(row.skuId) ||
-        effectiveFrom !== day(row.effectiveFrom)
+        effectiveFrom !== this.day(row.effectiveFrom)
       ) {
         const duplicate = await this.findPriceList(
           c,
@@ -606,7 +617,7 @@ export class SalesLedgerService {
       filter: { subjectId, customerId, skuId },
       limit: 1000,
     });
-    return rows.find((row) => day(row.effectiveFrom) === effectiveFrom);
+    return rows.find((row) => this.day(row.effectiveFrom) === effectiveFrom);
   }
 
   private async findOverlappingPriceList(
@@ -625,8 +636,8 @@ export class SalesLedgerService {
     const nextEnd = effectiveTo ?? '9999-12-31';
     return rows.find((row) => {
       if (excludeId && text(row.id) === excludeId) return false;
-      const from = day(row.effectiveFrom) ?? '0000-01-01';
-      const to = day(row.effectiveTo) ?? '9999-12-31';
+      const from = this.day(row.effectiveFrom) ?? '0000-01-01';
+      const to = this.day(row.effectiveTo) ?? '9999-12-31';
       return effectiveFrom <= to && from <= nextEnd;
     });
   }
@@ -745,6 +756,8 @@ export class SalesLedgerService {
         ledgerError('SALES_RECEIVABLE_VOID', 'status');
       if (input.version !== undefined && input.version !== Number(row.version))
         ledgerError('SALES_RECEIVABLE_CONFLICT', 'version');
+      if (input.invoiceReference !== undefined && input.version === undefined)
+        ledgerError('SALES_RECEIVABLE_CONFLICT', 'version');
       const currentAmount = amountCents(text(row.amount));
       let nextAmount = currentAmount;
       if (input.amount !== undefined) {
@@ -756,6 +769,8 @@ export class SalesLedgerService {
         }
         nextAmount = parsed;
       }
+      if (input.invoiceReference && nextAmount <= 0n)
+        ledgerError('SALES_PAYMENT_INVALID', 'amount');
       const paid =
         (await sumPayments(c, [receivableId])).get(receivableId) ?? 0n;
       if (paid > nextAmount) ledgerError('SALES_PAYMENT_EXCEEDS', 'amount');
@@ -771,6 +786,9 @@ export class SalesLedgerService {
         filter: { id: receivableId, version: Number(row.version) },
         values: {
           amount: amountText(nextAmount),
+          ...(input.invoiceReference !== undefined
+            ? { invoiceReference: input.invoiceReference }
+            : {}),
           dueDate: input.dueDate === undefined ? row.dueDate : input.dueDate,
           note: input.note === undefined ? row.note : input.note,
           status,
@@ -948,7 +966,7 @@ export class SalesLedgerService {
         // A zero amount is the marker for a shipment whose order line had no
         // unit price when it was posted; the row is intentionally adjustable.
         priced: amountCents(amount) > 0n,
-        dueDate: day(row.dueDate),
+        dueDate: this.day(row.dueDate),
         customer: customers.get(text(row.customerId)) ?? null,
         order: orders.get(text(row.orderId)) ?? null,
         document: documents.get(text(row.documentId)) ?? null,
@@ -1101,6 +1119,7 @@ export async function reduceShipmentReceivables(
     filter: { id: text(row.id), version: Number(row.version) },
     values: {
       amount: amountText(next),
+      invoiceReference: null,
       status,
       version: Number(row.version) + 1,
       updatedBy: input.actorId,
@@ -1177,6 +1196,7 @@ export async function restoreShipmentReceivables(
     filter: { id: text(row.id), version: Number(row.version) },
     values: {
       amount: amountText(next),
+      invoiceReference: null,
       status,
       version: Number(row.version) + 1,
       updatedBy: input.actorId,

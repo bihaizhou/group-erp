@@ -535,19 +535,19 @@ export function LineEditor({
           </Field>
         </div>
       )}
-      {!mobile && supplier}
+
       <RequestOptionalFields
         label={t(ui(mobile ? 'lineExtras' : 'lineDetails'))}
-        populated={mobile && !!(line.supplierId || line.usage || line.notes)}
+        populated={!!(line.supplierId || line.usage || line.notes)}
         invalid={
           !!(
             validation('detail-usage') ||
             validation('detail-notes') ||
-            (mobile && validation('supplier'))
+            validation('supplier')
           )
         }
       >
-        {mobile && supplier}
+        {supplier}
         {text('usage', 'lineUsage', true)}
         {text('notes', 'lineNotes', true)}
       </RequestOptionalFields>

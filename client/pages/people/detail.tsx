@@ -1,4 +1,12 @@
-import { textValue } from './model.js';
+import { useIsMobile } from '#hooks/use-mobile';
+import { usePeopleRefresh } from './hooks.js';
+import { businessDate } from '#lib/business-date';
+import {
+  assignmentLabel,
+  periodOf,
+  showChangeField,
+  textValue,
+} from './model.js';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -67,6 +75,11 @@ export default function PeopleDetailPage({
     options = usePeopleOptions(kind),
     canWrite = usePeopleCan(kind),
     canCreateChange = usePeopleCan('changes'),
+    refresh = usePeopleRefresh(),
+    historyAccess = useCan({
+      resource: { type: 'page', id: 'people-history' },
+      action: 'access',
+    }).can,
     canViewTalentCard = useCan({
       resource: { type: 'page', id: 'people-profiles' },
       action: 'access',
@@ -81,7 +94,8 @@ export default function PeopleDetailPage({
         : `people-${kind}-detail`,
     ),
     resource = `people.${peopleResources[kind]}`;
-  const row = record.data?.data;
+  const row = record.data?.data,
+    mobile = useIsMobile();
   const cache = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const name = (source: string, id: Value) =>
@@ -89,6 +103,12 @@ export default function PeopleDetailPage({
   const display = (key: string, value: Value): string => {
     if (value === null || value === undefined || value === '') return '—';
     const field = fields[kind].find((f) => f.key === key);
+    if (key === 'assignmentId') {
+      const item = options.data?.data.assignments?.rows.find(
+        (r) => r.id === value,
+      );
+      if (item) return assignmentLabel(item, options.data?.data);
+    }
     if (field?.source) return name(field.source, value);
     if (field?.type === 'boolean') return t(value ? 'people.yes' : 'people.no');
     if (field?.choices) return t(`people.values.${textValue(value)}`);
@@ -105,7 +125,8 @@ export default function PeopleDetailPage({
       canWrite &&
       !record.isError &&
       !options.isError &&
-      canEditPeopleRecord(kind, row.status) ? (
+      canEditPeopleRecord(kind, row.status) &&
+      !(kind === 'profiles' && mobile) ? (
         <Button
           nativeButton={false}
           render={<Link to={{ pathname: 'edit', search: location.search }} />}
@@ -113,7 +134,7 @@ export default function PeopleDetailPage({
           {t('people.edit')}
         </Button>
       ) : null}
-      {kind === 'employees' && row && canCreateChange ? (
+      {kind === 'employees' && row?.status === 'active' && canCreateChange ? (
         <Button
           variant='outline'
           nativeButton={false}
@@ -144,10 +165,41 @@ export default function PeopleDetailPage({
           }
         >
           {t('people.viewPersonnelRecord')}
+          {mobile ? ' · ' + t('people.ux.desktop') : ''}
         </Button>
       ) : null}
-      {kind === 'employments' && row && canWrite && !record.isError ? (
-        <ContractEndAction row={row} onSaved={() => void record.refetch()} />
+      {row && historyAccess && (
+        <Button
+          variant='outline'
+          nativeButton={false}
+          render={
+            <Link
+              to={
+                '/human-resources/history?' +
+                (kind === 'employees' ? 'personId' : 'recordId') +
+                '=' +
+                row.id
+              }
+            />
+          }
+        >
+          {t('people.ux.history')}
+          {mobile ? ' · ' + t('people.ux.desktop') : ''}
+        </Button>
+      )}
+      {kind === 'employments' &&
+      row &&
+      canWrite &&
+      !record.isError &&
+      periodOf(row, options.data?.meta?.businessDate ?? businessDate()) ===
+        'current' ? (
+        <ContractEndAction
+          row={row}
+          onSaved={() => {
+            void record.refetch();
+            void refresh();
+          }}
+        />
       ) : null}
       <PeopleRefresh
         busy={refreshing || record.isFetching || options.isFetching}
@@ -184,16 +236,57 @@ export default function PeopleDetailPage({
     ) : (
       <div className='flex flex-col gap-6'>
         {kind === 'profiles' ? (
-          <TalentCard profile={row} pageKey={`people-${kind}-detail`} />
+          <>
+            {mobile && (
+              <p className='text-sm text-muted-foreground'>
+                {t('people.ux.desktopHelp')}
+              </p>
+            )}
+            <TalentCard profile={row} pageKey={`people-${kind}-detail`} />
+          </>
         ) : (
           <>
             <div className='flex items-center gap-2'>
-              <StatusBadge>{t(`people.states.${row.status}`)}</StatusBadge>
+              {kind === 'assignments' || kind === 'employments' ? (
+                <>
+                  <StatusBadge>
+                    {t(
+                      'people.ux.' +
+                        periodOf(
+                          row,
+                          options.data?.meta?.businessDate ?? businessDate(),
+                        ),
+                    )}
+                  </StatusBadge>
+                  <span className='text-xs text-muted-foreground'>
+                    {t('people.ux.recordState')} ·{' '}
+                    {t('people.states.' + row.status)}
+                  </span>
+                </>
+              ) : (
+                <StatusBadge>{t('people.states.' + row.status)}</StatusBadge>
+              )}
               <span className='text-sm text-muted-foreground'>{row.code}</span>
             </div>
-            <dl className='flex flex-col gap-4'>
+            {kind === 'employees' && row.status === 'inactive' && (
+              <p className='rounded-md bg-muted p-3 text-sm'>
+                {t('people.ux.inactive')}
+              </p>
+            )}
+            <dl className='grid gap-4 md:grid-cols-2'>
               {fields[kind]
                 .filter((field) => pageFields.visible(resource, field.key))
+                .filter(
+                  (field) =>
+                    kind !== 'changes' ||
+                    (showChangeField(
+                      textValue(row.data.type),
+                      field.key,
+                      row.data.changeEmployer,
+                    ) &&
+                      recordValue(row, field.key) != null &&
+                      recordValue(row, field.key) !== ''),
+                )
                 .map((field) => (
                   <div
                     key={field.key}

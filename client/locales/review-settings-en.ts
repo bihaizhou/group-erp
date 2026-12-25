@@ -4,7 +4,7 @@ export const reviewSettings = {
     'Configure reviewers, parallel approval and scope by business domain.',
   procurement: 'Purchase review settings',
   procurementHint:
-    'Reviewers and parallel approval for purchase requests and orders.',
+    'Set reviewers separately for requests and orders. Only rules you can manage are shown.',
   requisitions: 'Issue rules',
   requisitionsHint: 'Reviewers and scope for issue requests.',
   sales: 'Sales review settings',

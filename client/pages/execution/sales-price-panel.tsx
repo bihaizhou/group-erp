@@ -31,6 +31,7 @@ export function SalesPricePanel({
   changePeriod,
   select,
   open,
+  showAverageReference = false,
 }: {
   projects: SalesProject[];
   products: Product[];
@@ -41,6 +42,7 @@ export function SalesPricePanel({
   changePeriod: (value: ProjectView['months']) => void;
   select: (ids: string[], product?: string) => void;
   open: (id: string) => void;
+  showAverageReference?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const colors = usePriceColors();
@@ -61,6 +63,28 @@ export function SalesPricePanel({
   const request = useFuturesPrices(symbol);
   const quote = symbol ? request.data?.data.quotes : null;
   const quotes = months.map((month) => quote?.monthly[month] ?? null);
+  const averageReference =
+    showAverageReference && available.length >= 2
+      ? months.map((_, m) => {
+          let weightedSum = 0;
+          let weightTotal = 0;
+          let simpleSum = 0;
+          let simpleCount = 0;
+          for (const r of available) {
+            const price = r.prices[m];
+            if (price == null) continue;
+            simpleSum += price;
+            simpleCount++;
+            const qty = r.quantities[m];
+            if (qty != null && qty > 0) {
+              weightedSum += price * qty;
+              weightTotal += qty;
+            }
+          }
+          if (weightTotal > 0) return weightedSum / weightTotal;
+          return simpleCount > 0 ? simpleSum / simpleCount : null;
+        })
+      : undefined;
   const hasMarket = quotes.some((v) => v !== null);
   const benchmark = symbol ? t('enterprise.salesAnalytics.' + symbol) : '';
   const qtyUnit = mass != null ? t('operations.unitTon') : product.unit;
@@ -184,6 +208,8 @@ export function SalesPricePanel({
             rows={shown}
             months={months}
             quotes={quotes}
+            average={averageReference}
+            averageLabel={t(k + 'avgRef')}
             benchmark={benchmark}
             unit={unit}
             colors={colors}

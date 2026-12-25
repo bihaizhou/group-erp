@@ -17,7 +17,6 @@ import {
   cardGroup,
   type CardGroup,
   projectSummary,
-  projectTotals,
   benchmark,
   calculate,
   prefix,
@@ -62,15 +61,18 @@ export function ProjectProducts({
   category = '',
   compact = false,
   metricGroup = 'allMetrics',
+  onSelectCompany,
 }: {
   snapshot: Snapshot;
   subjectId: string;
   category?: string;
   compact?: boolean;
   metricGroup?: CardGroup;
+  onSelectCompany?: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const tr = (k: string) => t(prefix + k);
+  const names = useProjectNames();
   const {
     companies,
     layouts,
@@ -100,24 +102,76 @@ export function ProjectProducts({
     : companies;
   if (!matches.length) return null;
   const group = matches.length > 1;
-  const layout = group
-    ? projectSummary(matches.map((c) => layouts.get(c.id)!))
-    : layouts.get(matches[0].id)!;
-  const products = layout.products.filter(
-    (p) => p.visible && catalog.has(p.id),
-  );
+  const metricSig = (m: Metric) =>
+    JSON.stringify([
+      m.name,
+      m.left,
+      m.op,
+      m.op === 'value' ? null : m.right,
+      m.factor,
+      m.unit,
+    ]);
+  const singleLayout = !group ? layouts.get(matches[0].id)! : null;
+  const groupRows = group
+    ? matches.flatMap((c) => {
+        const l = layouts.get(c.id);
+        if (!l) return [];
+        const allowed = new Set(metricsFor(l).map(metricSig));
+        return l.products
+          .filter(
+            (p) =>
+              p.visible &&
+              catalog.has(p.id) &&
+              (!category || p.category === category),
+          )
+          .map((p) => {
+            const item = catalog.get(p.id)!;
+            return {
+              company: c,
+              item,
+              category: p.category,
+              allowed,
+              values: valuesFor(c, sale(c.id), item, current, current, quotes),
+              symbol: symbolFor(c, item.id) ?? null,
+            };
+          });
+      })
+    : [];
+  if (group) {
+    groupRows.sort(
+      (a, b) =>
+        a.item.code.localeCompare(b.item.code) ||
+        a.item.id.localeCompare(b.item.id) ||
+        a.company.code.localeCompare(b.company.code),
+    );
+  }
+  const products = singleLayout
+    ? singleLayout.products.filter((p) => p.visible && catalog.has(p.id))
+    : [];
   const visible = products.filter((p) => !category || p.category === category);
-  if (compact)
+  if (compact && !group)
     visible.sort(
       (a, b) =>
         catalog.get(a.id)!.code.localeCompare(catalog.get(b.id)!.code) ||
         a.id.localeCompare(b.id),
     );
-  const allowedMetrics = metricsFor(layout);
+  const allowedMetrics = group
+    ? Array.from(
+        new Map(
+          matches
+            .flatMap((c) => {
+              const l = layouts.get(c.id);
+              return l ? metricsFor(l) : [];
+            })
+            .map((m) => [metricSig(m), m] as const),
+        ).values(),
+      )
+    : metricsFor(singleLayout!);
   const metrics = allowedMetrics.filter(
     (m) => metricGroup === 'allMetrics' || cardGroup(m) === metricGroup,
   );
-  if (!metrics.length && allowedMetrics.length && products.length)
+  const hasProducts = group ? groupRows.length > 0 : products.length > 0;
+  if (!metrics.length && allowedMetrics.length && hasProducts)
     return (
       <p className='text-sm text-muted-foreground'>
         {t('operations.noMetricsInGroup')}
@@ -126,36 +180,32 @@ export function ProjectProducts({
   const unit = (m: Metric, i: Item) => metricUnit(m, i, tr);
   const format = (v: number | null, m: Metric) =>
     formatted(v, m, i18n.language);
+  const distinctItems = group
+    ? Array.from(new Map(groupRows.map((r) => [r.item.id, r.item])).values())
+    : visible.map((p) => catalog.get(p.id)!);
   const nameCounts = new Map<string, number>();
-  for (const p of visible) {
-    const name = catalog.get(p.id)!.name;
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  for (const item of distinctItems) {
+    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
   }
   const columns = metrics.map((m) => {
-    const units = new Set(visible.map((p) => unit(m, catalog.get(p.id)!)));
+    const units = new Set(distinctItems.map((item) => unit(m, item)));
     return {
       m,
+      sig: metricSig(m),
       common: units.size === 1 ? [...units][0] : undefined,
       kind: m.op === 'value' ? m.left : 'custom',
     };
   });
+  const emptyRows = group ? !groupRows.length : !visible.length;
   return (
     <div
       data-compact={compact || undefined}
       className='min-w-0'
       data-product-table={subjectId || 'all'}
     >
-      {!visible.length || !metrics.length ? (
+      {emptyRows || !metrics.length ? (
         <p className='text-sm text-muted-foreground'>
-          {tr(
-            !metrics.length && products.length && group
-              ? 'noShared'
-              : !products.length
-                ? 'empty'
-                : !visible.length
-                  ? 'missing'
-                  : 'noAccess',
-          )}
+          {tr(!hasProducts ? 'empty' : emptyRows ? 'missing' : 'noAccess')}
         </p>
       ) : (
         <div className='board-scroll overflow-x-auto rounded-md'>
@@ -171,9 +221,7 @@ export function ProjectProducts({
                   {tr('product')}
                 </th>
                 {!compact && (
-                  <th className='p-2'>
-                    {tr(group ? 'participants' : 'category')}
-                  </th>
+                  <th className='p-2'>{tr(group ? 'company' : 'category')}</th>
                 )}
                 {columns.map(({ m, common, kind }) => (
                   <th
@@ -192,102 +240,155 @@ export function ProjectProducts({
               </tr>
             </thead>
             <tbody>
-              {visible.map((p) => {
-                const i = catalog.get(p.id)!;
-                const rows = matches.flatMap((c) => {
-                  if (
-                    !layouts
-                      .get(c.id)
-                      ?.products.some((x) => x.visible && x.id === i.id)
-                  )
-                    return [];
-                  const salesProduct = sale(c.id)?.products.find(
-                    (x) => x.id === i.id,
-                  );
-                  if (
-                    group &&
-                    salesProduct?.unit &&
-                    i.unit &&
-                    salesProduct.unit !== i.unit
-                  )
-                    return [];
-                  return [
-                    {
-                      values: valuesFor(
-                        c,
-                        sale(c.id),
-                        i,
-                        current,
-                        current,
-                        quotes,
-                      ),
-                      pricedQty: salesProduct?.trend.find(
-                        (x) => x.month === current,
-                      )?.pricedQty,
-                      symbol: symbolFor(c, i.id) ?? null,
-                    },
-                  ];
-                });
-                const values =
-                  group || !rows.length ? projectTotals(rows) : rows[0].values;
-                const links = [
-                  ...new Set(rows.map((row) => row.symbol).filter(Boolean)),
-                ];
-                const symbol = links.length === 1 ? links[0] : null;
-                return (
-                  <tr key={i.id} className='border-t hover:bg-muted/30'>
-                    <th
-                      scope='row'
-                      title={i.code}
-                      className='sticky left-0 bg-card px-3 py-2 font-medium'
-                    >
-                      {i.name}
-                      {(nameCounts.get(i.name) ?? 0) > 1 && (
-                        <span className='ml-1 text-xs font-normal text-muted-foreground'>
-                          {i.code}
-                        </span>
-                      )}
-                      {compact && (
-                        <span className='block text-xs font-normal text-muted-foreground'>
-                          {p.category}
-                        </span>
-                      )}
-                    </th>
-                    {!compact && (
-                      <td className='p-2 text-muted-foreground'>
-                        {group ? rows.length : p.category}
-                      </td>
-                    )}
-                    {columns.map(({ m, common, kind }) => {
-                      const val = calculate(m, values);
-                      const pending =
-                        uses(m, ['futures']) &&
-                        symbol &&
-                        rates[keys.indexOf(symbol)]?.isPending;
-                      return (
-                        <td
-                          data-source={kind}
-                          data-blank={val === null || undefined}
-                          className='px-2 py-2.5 text-right'
-                          key={m.name}
+              {group
+                ? groupRows.map((row) => {
+                    const {
+                      company: co,
+                      item: i,
+                      values,
+                      symbol,
+                      allowed,
+                    } = row;
+                    const caption = names.get(co.id);
+                    return (
+                      <tr
+                        key={co.id + '/' + i.id}
+                        className='border-t hover:bg-muted/30'
+                      >
+                        <th
+                          scope='row'
+                          title={i.code}
+                          className='sticky left-0 bg-card px-3 py-2 font-medium'
                         >
-                          {pending ? '…' : format(val, m)}
-                          {val != null && common === undefined && (
-                            <span className='ml-1 text-xs text-muted-foreground'>
-                              {unit(m, i)}
+                          {i.name}
+                          {(nameCounts.get(i.name) ?? 0) > 1 && (
+                            <span className='ml-1 text-xs font-normal text-muted-foreground'>
+                              {i.code}
                             </span>
                           )}
-                          {symbol && uses(m, ['futures']) && (
-                            <span className='ml-1 text-xs text-muted-foreground'>
-                              {symbol}
+                        </th>
+                        {!compact && (
+                          <td className='p-2 text-muted-foreground'>
+                            {onSelectCompany ? (
+                              <button
+                                type='button'
+                                className='ops-drill text-left'
+                                onClick={() => onSelectCompany(co.id)}
+                              >
+                                <CompanyName
+                                  caption={caption}
+                                  fallback={co.name || co.code}
+                                />
+                              </button>
+                            ) : (
+                              <CompanyName
+                                caption={caption}
+                                fallback={co.name || co.code}
+                              />
+                            )}
+                          </td>
+                        )}
+                        {columns.map(({ m, sig, common, kind }) => {
+                          const val = allowed.has(sig)
+                            ? calculate(m, values)
+                            : null;
+                          const pending =
+                            allowed.has(sig) &&
+                            uses(m, ['futures']) &&
+                            symbol &&
+                            rates[keys.indexOf(symbol)]?.isPending;
+                          return (
+                            <td
+                              data-source={kind}
+                              data-blank={val === null || undefined}
+                              className='px-2 py-2.5 text-right'
+                              key={m.name}
+                            >
+                              {pending ? '…' : format(val, m)}
+                              {val != null && common === undefined && (
+                                <span className='ml-1 text-xs text-muted-foreground'>
+                                  {unit(m, i)}
+                                </span>
+                              )}
+                              {symbol &&
+                                allowed.has(sig) &&
+                                uses(m, ['futures']) && (
+                                  <span className='ml-1 text-xs text-muted-foreground'>
+                                    {symbol}
+                                  </span>
+                                )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })
+                : visible.map((p) => {
+                    const i = catalog.get(p.id)!;
+                    const co = matches[0];
+                    const values = valuesFor(
+                      co,
+                      sale(co.id),
+                      i,
+                      current,
+                      current,
+                      quotes,
+                    );
+                    const symbol = symbolFor(co, i.id) ?? null;
+                    return (
+                      <tr key={i.id} className='border-t hover:bg-muted/30'>
+                        <th
+                          scope='row'
+                          title={i.code}
+                          className='sticky left-0 bg-card px-3 py-2 font-medium'
+                        >
+                          {i.name}
+                          {(nameCounts.get(i.name) ?? 0) > 1 && (
+                            <span className='ml-1 text-xs font-normal text-muted-foreground'>
+                              {i.code}
                             </span>
                           )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
+                          {compact && (
+                            <span className='block text-xs font-normal text-muted-foreground'>
+                              {p.category}
+                            </span>
+                          )}
+                        </th>
+                        {!compact && (
+                          <td className='p-2 text-muted-foreground'>
+                            {p.category}
+                          </td>
+                        )}
+                        {columns.map(({ m, common, kind }) => {
+                          const val = calculate(m, values);
+                          const pending =
+                            uses(m, ['futures']) &&
+                            symbol &&
+                            rates[keys.indexOf(symbol)]?.isPending;
+                          return (
+                            <td
+                              data-source={kind}
+                              data-blank={val === null || undefined}
+                              className='px-2 py-2.5 text-right'
+                              key={m.name}
+                            >
+                              {pending ? '…' : format(val, m)}
+                              {val != null && common === undefined && (
+                                <span className='ml-1 text-xs text-muted-foreground'>
+                                  {unit(m, i)}
+                                </span>
+                              )}
+                              {symbol && uses(m, ['futures']) && (
+                                <span className='ml-1 text-xs text-muted-foreground'>
+                                  {symbol}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
             </tbody>
           </table>
         </div>
@@ -300,10 +401,14 @@ export function ProductBoard({
   subjectId,
   date,
   salesOnly = false,
+  defaultShowChart = false,
+  onSelectCompany,
 }: {
   subjectId: string;
   date: string;
   salesOnly?: boolean;
+  defaultShowChart?: boolean;
+  onSelectCompany?: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const tr = (k: string) => t(prefix + k);
@@ -311,7 +416,7 @@ export function ProductBoard({
   const names = useProjectNames();
   const tokens = resolveChartTokens();
   const [category, setCategory] = useState('');
-  const [chart, setChart] = useState(false);
+  const [chart, setChart] = useState(defaultShowChart);
   const [sku, setSku] = useState('');
   const [indicator, setIndicator] = useState('');
   const [exclude, setExclude] = useState<string[]>([]);
@@ -401,7 +506,12 @@ export function ProductBoard({
         {tr('loading')}
       </p>
     );
-  if (!layout || (salesOnly && payload?.priceMasked)) return null;
+  if (!layout || (salesOnly && payload?.priceMasked))
+    return salesOnly ? (
+      <p role='status' className='text-sm text-muted-foreground'>
+        {t('dashboard.sales.summary.noProducts')}
+      </p>
+    ) : null;
 
   const periods = data?.periods ?? (coSales?.monthly ?? []).map((r) => r.month);
   const unit = (m: Metric, i: Item) => metricUnit(m, i, tr);
@@ -432,10 +542,10 @@ export function ProductBoard({
     ...c,
     values: c.points.map((p) => calculate(metric, p)),
   }));
-  if (compared.length && metric) {
+  if (compared.length > 1 && metric) {
     series.push({
       id: 'average',
-      name: tr('avg'),
+      name: tr('avgRef'),
       points: [],
       values: periods.map((month, i) =>
         benchmark(
@@ -528,49 +638,9 @@ export function ProductBoard({
         <p className='text-sm text-muted-foreground'>{tr('quotesFailed')}</p>
       )}
 
-      <ProjectProducts
-        snapshot={snapshot}
-        subjectId={subjectId}
-        category={cat}
-      />
-      <div className='flex flex-wrap items-center gap-3'>
-        {item && metric && (
-          <Button
-            className='board-trend-toggle'
-            variant={chart ? 'secondary' : 'outline'}
-            size='sm'
-            aria-expanded={chart}
-            onClick={() => setChart(!chart)}
-          >
-            <ChartLine />
-            {tr('compare')}
-          </Button>
-        )}
-        <details className='text-xs text-muted-foreground'>
-          <summary className='cursor-pointer'>{tr('showFormula')}</summary>
-          <p className='mt-2'>
-            {group
-              ? tr('overall')
-              : company?.layout
-                ? tr('manual') + ' · ' + tr('version') + ' ' + company.version
-                : tr('auto')}
-          </p>
-          <p className='mt-2'>{tr('hint')}</p>
-          <p className='mt-2'>{tr('rule')}</p>
-          {metrics
-            .filter((m) => m.op !== 'value' || m.factor !== 1)
-            .map((m) => (
-              <p key={m.name}>
-                {m.name} = ({tr(m.left)}{' '}
-                {m.op === 'value' ? '' : m.op + ' ' + tr(m.right)}) × {m.factor}
-              </p>
-            ))}
-        </details>
-      </div>
-
       {chart && item && metric && (
         <section
-          className='min-w-0 space-y-3 border-t pt-3'
+          className='min-w-0 space-y-3 border-b pb-3'
           data-product-chart=''
         >
           <div className='flex flex-wrap items-center gap-2'>
@@ -747,6 +817,47 @@ export function ProductBoard({
           </p>
         </section>
       )}
+
+      <ProjectProducts
+        snapshot={snapshot}
+        subjectId={subjectId}
+        category={cat}
+        onSelectCompany={onSelectCompany}
+      />
+      <div className='flex flex-wrap items-center gap-3'>
+        {item && metric && (
+          <Button
+            className='board-trend-toggle'
+            variant={chart ? 'secondary' : 'outline'}
+            size='sm'
+            aria-expanded={chart}
+            onClick={() => setChart(!chart)}
+          >
+            <ChartLine />
+            {tr('compare')}
+          </Button>
+        )}
+        <details className='text-xs text-muted-foreground'>
+          <summary className='cursor-pointer'>{tr('showFormula')}</summary>
+          <p className='mt-2'>
+            {group
+              ? tr('overall')
+              : company?.layout
+                ? tr('manual') + ' · ' + tr('version') + ' ' + company.version
+                : tr('auto')}
+          </p>
+          <p className='mt-2'>{tr('hint')}</p>
+          <p className='mt-2'>{tr('rule')}</p>
+          {metrics
+            .filter((m) => m.op !== 'value' || m.factor !== 1)
+            .map((m) => (
+              <p key={m.name}>
+                {m.name} = ({tr(m.left)}{' '}
+                {m.op === 'value' ? '' : m.op + ' ' + tr(m.right)}) × {m.factor}
+              </p>
+            ))}
+        </details>
+      </div>
     </Card>
   );
 }

@@ -41,6 +41,8 @@ import {
 import {
   pageFor,
   isOrder,
+  isWarehouse,
+  warehouseLabel,
   lineFacts,
   type ExecutionRecord,
   type Choice,
@@ -229,7 +231,11 @@ export default function ExecutionList() {
       enableSorting: false,
       cell: ({ row }) => (
         <OverflowText
-          text={row.original.display.warehouse?.name ?? '—'}
+          text={
+            isOrder(config)
+              ? (row.original.display.warehouse?.name ?? '—')
+              : warehouseLabel(row.original.display.warehouse)
+          }
           className='block max-w-48 truncate'
         />
       ),
@@ -242,7 +248,7 @@ export default function ExecutionList() {
             enableSorting: false,
             cell: ({ row }: { row: { original: ExecutionRecord } }) => (
               <OverflowText
-                text={row.original.display.destinationWarehouse?.name ?? '—'}
+                text={warehouseLabel(row.original.display.destinationWarehouse)}
                 className='block max-w-48 truncate'
               />
             ),
@@ -291,9 +297,11 @@ export default function ExecutionList() {
                 </div>
               );
             })}
-            <span className='text-xs text-muted-foreground'>
-              {t(ui('completedLines'), { completed, total: lines.length })}
-            </span>
+            {lines.length > 0 && !isWarehouse(config) && (
+              <span className='text-xs text-muted-foreground'>
+                {t(ui('completedLines'), { completed, total: lines.length })}
+              </span>
+            )}
           </div>
         );
       },
@@ -381,6 +389,7 @@ export default function ExecutionList() {
               {t(ui('view'))}
             </DropdownMenuItem>
             {edit.can &&
+              !isWarehouse(config) &&
               ['draft', 'counting'].includes(row.original.status) && (
                 <DropdownMenuItem
                   disabled={result.isPlaceholderData}

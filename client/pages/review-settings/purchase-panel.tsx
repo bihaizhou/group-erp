@@ -12,13 +12,18 @@ const domain: ReviewSettingsDomain = {
   ui: (key) => `procurement.requestUi.${key}`,
 };
 
-export function PurchaseReviewSettingsPanel() {
+export function PurchaseReviewSettingsPanel({
+  hideCompanyPicker = false,
+}: {
+  hideCompanyPicker?: boolean;
+}) {
   const { t } = useTranslation();
   const message = usePurchaseError();
   return (
     <ReviewSettingsPanel
       domain={domain}
       message={message}
+      hideCompanyPicker={hideCompanyPicker}
       cardTitle={t('reviewSettings.purchaseRequestCard')}
     />
   );

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Pressure } from './sales-market.js';
+import { useMarket } from './use-market.js';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import { createUuid, useApiClient, useToaster } from '@nocobase/app-client';
@@ -89,16 +91,36 @@ const emptyDraft: Draft = {
 
 export default function PriceListsPage() {
   const { t, i18n } = useTranslation(),
-    [params] = useSearchParams(),
+    [params, setParams] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '',
-    [status, setStatus] = useState(''),
-    [filterCustomerId, setFilterCustomerId] = useState(''),
-    [filterCustomer, setFilterCustomer] = useState<Choice | null>(null),
-    [keyword, setKeyword] = useState(''),
-    [page, setPage] = useState(1),
+    marketSku = params.get('skuId') ?? '',
+    market = useMarket(subjectId, Boolean(marketSku)),
+    warehouse = market.data?.warehouses.find(
+      (w) => w.id === params.get('warehouseId'),
+    ),
+    product = warehouse?.products.find(
+      (p) => p.id === marketSku && p.kind === 'sand',
+    ),
+    status = params.get('status') ?? '',
+    filterCustomerId = params.get('priceCustomer') ?? '',
+    skuFilterId = marketSku ? '' : (params.get('priceSku') ?? ''),
+    customerOption = useExecutionQuery<{ data: Choice }>(
+      'sales/orders/partnerOptions/' + encodeURIComponent(filterCustomerId),
+      { subjectId },
+      !!subjectId && !!filterCustomerId,
+    ),
+    skuOption = useExecutionQuery<{ data: Choice }>(
+      'sales/orders/materialOptions/' + encodeURIComponent(skuFilterId),
+      { subjectId },
+      !!subjectId && !!skuFilterId,
+    ),
+    filterCustomer = customerOption.data?.data ?? null,
+    filterSku = skuOption.data?.data ?? null,
+    page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1),
+    requested = params.get('priceEditor') ?? '',
     [editing, setEditing] = useState<PriceRow | null>(null),
     [disablingRow, setDisablingRow] = useState<PriceRow | null>(null),
-    [open, setOpen] = useState(false),
+    [opened, setOpened] = useState(''),
     [draft, setDraft] = useState<Draft>(emptyDraft),
     [pending, setPending] = useState(false),
     [formError, setFormError] = useState<unknown>(),
@@ -109,29 +131,34 @@ export default function PriceListsPage() {
     canWrite = useExecutionCan('sales.orders', 'update').can,
     pageFields = usePageFieldVisibility('sales-price-lists'),
     showField = (field: string) => pageFields.visible('sales.priceList', field);
-  const trimmedKeyword = keyword.trim().toLowerCase();
+  const selectedSku = marketSku || skuFilterId;
+  const route = (fields: Record<string, string>) => {
+    const next = new URLSearchParams(params);
+    for (const [name, value] of Object.entries(fields)) {
+      if (value) next.set(name, value);
+      else next.delete(name);
+    }
+    setParams(next, { replace: true, preventScrollReset: true });
+  };
+  const closeEditor = () => route({ priceEditor: '' });
+  const editorKey =
+    requested &&
+    [subjectId, requested, filterCustomerId, selectedSku].join(':');
+  const open = !!canWrite && !!editorKey && opened === editorKey;
+
   const query = useExecutionQuery<PricePage>(
     'sales/price-lists',
     {
       subjectId,
       ...(status ? { status } : {}),
+      ...(selectedSku ? { skuId: selectedSku } : {}),
       ...(filterCustomerId ? { customerId: filterCustomerId } : {}),
-      page: trimmedKeyword ? 1 : page,
-      pageSize: trimmedKeyword ? 200 : 20,
+      page,
+      pageSize: 20,
     },
     Boolean(subjectId),
   );
-  const visibleRows = (query.data?.data ?? []).filter((row) => {
-    if (!trimmedKeyword) return true;
-    return [
-      row.customer?.code,
-      row.customer?.name,
-      row.sku?.code,
-      row.sku?.name,
-    ]
-      .filter(Boolean)
-      .some((text) => text!.toLowerCase().includes(trimmedKeyword));
-  });
+  const visibleRows = query.data?.data ?? [];
   const formatPrice = (value: string | null | undefined) => {
     if (value === null || value === undefined || value === '') return '—';
     const num = Number(value);
@@ -143,9 +170,20 @@ export default function PriceListsPage() {
   };
   const startCreate = () => {
     setEditing(null);
-    setDraft({ ...emptyDraft, effectiveFrom: businessDate() });
+    setDraft({
+      ...emptyDraft,
+      effectiveFrom: businessDate(),
+      ...(filterCustomer
+        ? { customerId: filterCustomer.id, customer: filterCustomer }
+        : {}),
+      ...(product
+        ? { skuId: product.id, sku: product }
+        : filterSku
+          ? { skuId: filterSku.id, sku: filterSku }
+          : {}),
+    });
     setFormError(undefined);
-    setOpen(true);
+    setOpened(editorKey);
   };
   const startEdit = (row: PriceRow) => {
     setEditing(row);
@@ -161,8 +199,23 @@ export default function PriceListsPage() {
       note: row.note ?? '',
     });
     setFormError(undefined);
-    setOpen(true);
+    setOpened(editorKey);
   };
+  if (opened && opened !== editorKey) setOpened('');
+  else if (!opened && editorKey && canWrite && subjectId) {
+    if (requested === 'new') {
+      if (
+        (!marketSku || product) &&
+        (!filterCustomerId || filterCustomer) &&
+        (!skuFilterId || filterSku)
+      )
+        startCreate();
+    } else {
+      const row = visibleRows.find((row) => row.id === requested);
+      if (row) startEdit(row);
+    }
+  }
+
   const save = async () => {
     if (
       !draft.customerId ||
@@ -196,7 +249,7 @@ export default function PriceListsPage() {
         method: editing ? 'PATCH' : 'POST',
         json: body,
       });
-      setOpen(false);
+      closeEditor();
       void refresh();
       toast.show({ type: 'success', title: t(ui('priceLists.saved')) });
     } catch (error) {
@@ -220,8 +273,36 @@ export default function PriceListsPage() {
       return false;
     }
   };
+  const pressure =
+    product && warehouse ? (
+      <div className='space-y-2 rounded-lg border p-3'>
+        <Pressure w={warehouse} />
+        <p className='text-sm'>
+          {product.name} · {t(ui('market.pressureNote'))}
+        </p>
+      </div>
+    ) : null;
   return (
     <PageContainer>
+      {marketSku && (
+        <Link
+          className='text-sm underline'
+          to={
+            '/functions/sales/overview?subjectId=' +
+            subjectId +
+            (params.get('pressure') === '1' ? '&pressure=1' : '') +
+            '#sales-market'
+          }
+        >
+          ← {t(ui('market.back'))}
+        </Link>
+      )}
+      {marketSku &&
+        (pressure || (
+          <p role='status'>
+            {t(ui(market.isPending ? 'market.loading' : 'market.noAccess'))}
+          </p>
+        ))}
       <PageHeader
         title={t(ui('priceLists.title'))}
         description={t(ui('priceLists.description'))}
@@ -240,7 +321,14 @@ export default function PriceListsPage() {
               {t('enterprise.salesAnalytics.openFromPriceList')}
             </Button>
             {canWrite ? (
-              <Button onClick={startCreate}>
+              <Button
+                disabled={
+                  (!!marketSku && !product) ||
+                  (!!filterCustomerId && !filterCustomer) ||
+                  (!!skuFilterId && !filterSku)
+                }
+                onClick={() => route({ priceEditor: 'new' })}
+              >
                 <Plus /> {t(ui('priceLists.new'))}
               </Button>
             ) : null}
@@ -256,37 +344,35 @@ export default function PriceListsPage() {
             selected={filterCustomer}
             queryPath='sales/orders/partnerOptions'
             query={{ subjectId }}
-            onChange={(id, item) => {
-              setFilterCustomerId(id);
-              setFilterCustomer(item ?? null);
-              setPage(1);
-            }}
+            selectionLoading={customerOption.isFetching}
+            onChange={(id) =>
+              route({ priceCustomer: id, page: '', priceEditor: '' })
+            }
           />
         </div>
-        <div className='flex w-full flex-col gap-1.5 sm:w-64'>
-          <Label htmlFor='price-list-search'>
-            {t(ui('priceLists.searchLabel'))}
-          </Label>
-          <Input
-            id='price-list-search'
-            value={keyword}
-            maxLength={100}
-            placeholder={t(ui('priceLists.searchPlaceholder'))}
-            onChange={(event) => {
-              setKeyword(event.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
+        {!marketSku && (
+          <div className='flex w-full flex-col gap-1.5 sm:w-64'>
+            <ReferencePicker<Choice>
+              label={t(ui('priceLists.material'))}
+              value={skuFilterId}
+              selectionLoading={skuOption.isFetching}
+              selected={filterSku}
+              queryPath='sales/orders/materialOptions'
+              query={{ subjectId }}
+              onChange={(id) =>
+                route({ priceSku: id, page: '', priceEditor: '' })
+              }
+            />
+          </div>
+        )}
         <div className='flex w-44 flex-col gap-1.5'>
           <Label>{t(ui('priceLists.status'))}</Label>
           <StaticSelect
             label={t(ui('priceLists.status'))}
             value={status}
-            onChange={(value) => {
-              setStatus(value);
-              setPage(1);
-            }}
+            onChange={(value) =>
+              route({ status: value, page: '', priceEditor: '' })
+            }
             items={[
               { value: '', label: t(ui('priceLists.allStatuses')) },
               { value: 'active', label: t(ui('priceListStatus.active')) },
@@ -294,16 +380,18 @@ export default function PriceListsPage() {
             ]}
           />
         </div>
-        {(status || filterCustomerId || trimmedKeyword) && (
+        {(status || filterCustomerId || skuFilterId) && (
           <Button
             variant='ghost'
-            onClick={() => {
-              setStatus('');
-              setFilterCustomerId('');
-              setFilterCustomer(null);
-              setKeyword('');
-              setPage(1);
-            }}
+            onClick={() =>
+              route({
+                status: '',
+                priceCustomer: '',
+                priceSku: '',
+                page: '',
+                priceEditor: '',
+              })
+            }
           >
             {t(ui('clearFilters'))}
           </Button>
@@ -316,7 +404,7 @@ export default function PriceListsPage() {
       ) : !visibleRows.length ? (
         <EmptyState
           type={
-            status || filterCustomerId || trimmedKeyword ? 'noMatches' : 'empty'
+            status || filterCustomerId || skuFilterId ? 'noMatches' : 'empty'
           }
         />
       ) : (
@@ -438,7 +526,7 @@ export default function PriceListsPage() {
                             size='sm'
                             variant='outline'
                             className='shrink-0'
-                            onClick={() => startEdit(row)}
+                            onClick={() => route({ priceEditor: row.id })}
                           >
                             {t(ui('priceLists.edit'))}
                           </Button>
@@ -460,19 +548,22 @@ export default function PriceListsPage() {
               </TableBody>
             </Table>
           </div>
-          {!trimmedKeyword && (
-            <Pagination
-              page={page}
-              total={query.data?.meta.total ?? 0}
-              pageSize={20}
-              busy={query.isFetching}
-              onPage={setPage}
-            />
-          )}
+          <Pagination
+            page={page}
+            total={query.data?.meta.total ?? 0}
+            pageSize={20}
+            busy={query.isFetching}
+            onPage={(page) => route({ page: String(page), priceEditor: '' })}
+          />
         </>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className='sm:max-w-lg'>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!pending && !next) closeEditor();
+        }}
+      >
+        <DialogContent className='flex flex-col overflow-hidden sm:max-w-lg'>
           <DialogHeader>
             <DialogTitle>
               {editing ? t(ui('priceLists.edit')) : t(ui('priceLists.new'))}
@@ -481,7 +572,7 @@ export default function PriceListsPage() {
               {t(ui('priceLists.dialogDescription'))}
             </DialogDescription>
           </DialogHeader>
-          <div className='flex flex-col gap-4'>
+          <div className='flex min-h-0 flex-col gap-4 overflow-y-auto px-1'>
             <ReferencePicker
               label={`${t(ui('priceLists.customer'))} *`}
               value={draft.customerId}
@@ -496,20 +587,22 @@ export default function PriceListsPage() {
                 }))
               }
             />
-            <ReferencePicker
-              label={`${t(ui('priceLists.material'))} *`}
-              value={draft.skuId}
-              selected={draft.sku}
-              queryPath='sales/orders/materialOptions'
-              query={{ subjectId }}
-              onChange={(id, item) =>
-                setDraft((current) => ({
-                  ...current,
-                  skuId: id,
-                  sku: item ?? null,
-                }))
-              }
-            />
+            {pressure || (
+              <ReferencePicker
+                label={`${t(ui('priceLists.material'))} *`}
+                value={draft.skuId}
+                selected={draft.sku}
+                queryPath='sales/orders/materialOptions'
+                query={{ subjectId }}
+                onChange={(id, item) =>
+                  setDraft((current) => ({
+                    ...current,
+                    skuId: id,
+                    sku: item ?? null,
+                  }))
+                }
+              />
+            )}
             <div className='grid gap-4 sm:grid-cols-2'>
               <div className='flex flex-col gap-2'>
                 <Label htmlFor='price-unit'>
@@ -600,10 +693,19 @@ export default function PriceListsPage() {
             {formError ? <ErrorNotice error={formError} /> : null}
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setOpen(false)}>
+            <Button
+              variant='outline'
+              disabled={pending}
+              onClick={() => closeEditor()}
+            >
               {t(ui('cancel'))}
             </Button>
-            <Button disabled={pending} onClick={() => void save()}>
+            <Button
+              disabled={
+                pending || (!!marketSku && (!product || market.isError))
+              }
+              onClick={() => void save()}
+            >
               {t(ui('save'))}
             </Button>
           </DialogFooter>
@@ -615,7 +717,22 @@ export default function PriceListsPage() {
           if (!next) setDisablingRow(null);
         }}
         title={t(ui('priceLists.disableTitle'))}
-        description={t(ui('priceLists.disableConfirm'))}
+        description={[
+          disablingRow &&
+            showField('customerId') &&
+            disablingRow.customer?.name,
+          disablingRow && showField('skuId') && disablingRow.sku?.name,
+          disablingRow &&
+            showField('unitPrice') &&
+            disablingRow.unitPrice &&
+            formatPrice(disablingRow.unitPrice) + ' ' + disablingRow.currency,
+          disablingRow &&
+            showField('effectiveFrom') &&
+            disablingRow.effectiveFrom,
+          t(ui('priceLists.disableConfirm')),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         confirmLabel={t(ui('priceLists.disable'))}
         destructive
         onConfirm={() =>

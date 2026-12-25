@@ -137,11 +137,75 @@ test('material SKUs redact hidden fields and reject hidden writes', async ({
   expect(plainRow).toHaveProperty('notes');
 });
 
+test('warehouse address permissions prevent reading, changing or clearing a hidden street', async ({
+  testApp,
+  database,
+}) => {
+  const f = await purchaseFixture(testApp, database);
+  const warehouse = await f.create('/materials/warehouses', {
+    name: 'Sales warehouse',
+    subjectId: f.a.id,
+    addressProvince: 'P',
+    addressCity: 'C',
+    addressArea: 'D',
+    addressStreet: 'Gate 3',
+  });
+  const key = 'warehouse-' + randomUUID().slice(0, 8);
+  await f.authz.permissionSets.create({ key, grants: [] });
+  for (const permissionSet of [key, 'warehouse-master-maintainer'])
+    await f.authz.permissionSets.assign({
+      permissionSet,
+      subject: { type: 'user', id: f.applicant.user.id },
+    });
+  const saved = await f.admin.fetch(
+    '/field-policies',
+    json({
+      permissionSetKey: key,
+      requestKey: randomUUID(),
+      policies: [
+        ...['addressProvince', 'addressCity', 'addressArea'].map((field) => ({
+          resource: 'materials.warehouse',
+          field,
+          access: 'write',
+        })),
+        {
+          resource: 'materials.warehouse',
+          field: 'addressStreet',
+          access: 'hidden',
+        },
+      ],
+    }),
+  );
+  expect(saved.status, await saved.clone().text()).toBe(200);
+  const path = '/materials/warehouses/' + warehouse.id;
+  const detail = await f.applicant.session.fetch(path);
+  expect(detail.status, await detail.clone().text()).toBe(200);
+  const { data } = await detail.json();
+  expect(data).toHaveProperty('addressCity', 'C');
+  expect(data).not.toHaveProperty('addressStreet');
+  for (const addressStreet of ['Gate 4', '', null]) {
+    const response = await f.applicant.session.fetch(
+      path,
+      json(
+        {
+          addressStreet,
+          version: warehouse.version,
+          reason: 'Verify warehouse address policy',
+        },
+        'PATCH',
+      ),
+    );
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain('FIELD_NOT_WRITABLE');
+  }
+});
+
 test('issue requests redact hidden head and line fields and reject hidden writes', async ({
   testApp,
   database,
 }) => {
   const f = await purchaseFixture(testApp, database);
+  const material = await purchaseMaterial(f, database);
   const key = `fp-req-${randomUUID().slice(0, 8)}`;
   await f.authz.permissionSets.create({ key, grants: [] });
   for (const permissionSet of [key, 'requisitions-requester'])
@@ -229,16 +293,9 @@ test('issue requests redact hidden head and line fields and reject hidden writes
 
   const makeLine = (id: string) => ({
     id,
-    selection: {
-      kind: 'unknown',
-      subjectId: f.a.id,
-      originalName: '原始手套',
-      originalSpecification: '耐磨规格',
-      requestedUnitText: '副',
-      quantity: '2',
-    },
-    originalName: '',
-    originalSpecification: '',
+    selection: material.content.lines[0].selection,
+    originalName: '原始手套',
+    originalSpecification: '耐磨规格',
     usage: '',
     notes: '',
   });

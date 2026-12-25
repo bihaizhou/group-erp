@@ -104,8 +104,7 @@ export async function syncShiftReportInbounds(params: {
           productionEvidence: {
             reference: draft.report.id,
             title: reportTitle,
-            description:
-              '由生产班报确认后自动生成，免二次审批，待仓库核对过账。',
+            description: '由生产班报确认后自动生成，免二次审批。',
             occurredOn: draft.report.reportDate,
             shiftReportId: draft.report.id,
           },
@@ -180,7 +179,8 @@ export async function syncShiftReportConsumeOutbounds(params: {
     .repository('prdShiftReportMaterials')
     .findMany({
       filter: { reportId },
-      limit: 100,
+      limit: 200,
+      sort: (sort) => [sort.field('id').asc()],
     });
   const consumed = materials.filter(
     (m) =>
@@ -225,21 +225,18 @@ export async function syncShiftReportConsumeOutbounds(params: {
     (m) => !activeDocIds.has(text(m.stockDocumentId)),
   );
   const unitConfigs = await database.repository('prdUnitMaterials').findMany({
-    filter: { unitId: text(report.unitId) },
-    limit: 100,
+    filter: { unitId: text(report.unitId), status: 'active' },
+    limit: 500,
   });
   const whBySku = new Map(
     unitConfigs.map((u) => [text(u.skuId), text(u.defaultWarehouseId)]),
   );
-  const fallbackWh = warehouseId
-    ? warehouseId
-    : text(
-        (
-          await database.repository('warehouses').findOne({
-            filter: { subjectId, status: 'active' },
-          })
-        )?.id,
-      );
+  const warehouses = await database.repository('warehouses').findMany({
+    filter: { subjectId, status: 'active' },
+    limit: 2,
+  });
+  const fallbackWh =
+    warehouseId || (warehouses.length === 1 ? text(warehouses[0]?.id) : '');
   const byWh = new Map<
     string,
     {
@@ -254,14 +251,27 @@ export async function syncShiftReportConsumeOutbounds(params: {
       .repository('materialSkus')
       .findOne({ filter: { id: text(m.skuId) } });
     if (
-      !sku?.baseUnitId ||
-      text(sku.status) !== 'active' ||
-      text(sku.managementMode) !== 'stock'
+      !sku ||
+      (text(sku.managementMode) === 'stock' &&
+        (!sku.baseUnitId || text(sku.status) !== 'active'))
     ) {
-      continue;
+      throw new ApiError({
+        status: 'FAILED_PRECONDITION',
+        domain: 'slag',
+        reason: 'CONSUMPTION_MATERIAL_UNAVAILABLE',
+        message: '本班消耗的物料已停用或缺少基本单位，请先核对物料档案。',
+      });
     }
+    if (text(sku.managementMode) !== 'stock') continue;
     const whId = whBySku.get(text(m.skuId)) || fallbackWh;
-    if (!whId) continue;
+    if (!whId)
+      throw new ApiError({
+        status: 'FAILED_PRECONDITION',
+        domain: 'slag',
+        reason: 'WAREHOUSE_REQUIRED',
+        message:
+          '消耗仓库不明确。请在生产单元档案中为原料和辅料指定默认仓库，再补生成出库单。',
+      });
     const arr = byWh.get(whId) ?? [];
     arr.push({
       materialRowIds: [text(m.id)],
@@ -301,58 +311,67 @@ export async function syncShiftReportConsumeOutbounds(params: {
     ));
   const createdIds: string[] = [...activeDocIds];
   const now = new Date().toISOString();
-  for (const [whId, lines] of byWh.entries()) {
-    const doc = await warehouse.save(
-      undefined,
-      warehouseCreate.parse({
-        requestKey: deterministicStockUuid(
-          `shift-consume-out:${reportId}:v${text(report.version)}:${whId}`,
-        ),
-        content: {
-          kind: 'productionIssue',
-          subjectId,
-          warehouseId: whId,
-          occurredOn: text(report.reportDate),
-          reason: `生产班报原料/辅料消耗 ${reportTitle}`,
-          notes: `来源班报：${reportTitle}`,
-          productionEvidence: {
-            reference: reportId,
-            title: `生产班报消耗 ${reportTitle}`,
-            description:
-              '由生产班报确认后自动生成原料/辅料消耗出库单，免二次审批，待仓库核对过账。',
+  // A shift allows 200 rows, whereas one warehouse posting accepts 100.
+  // Key by the actual rows so retries after one successful batch stay distinct.
+  for (const [whId, group] of byWh.entries()) {
+    for (let offset = 0; offset < group.length; offset += 100) {
+      const lines = group.slice(offset, offset + 100);
+      const batch = lines
+        .flatMap((line) => line.materialRowIds)
+        .sort()
+        .join(',');
+      const doc = await warehouse.save(
+        undefined,
+        warehouseCreate.parse({
+          requestKey: deterministicStockUuid(
+            `shift-consume-out:${reportId}:v${text(report.version)}:${whId}:${batch}`,
+          ),
+          content: {
+            kind: 'productionIssue',
+            subjectId,
+            warehouseId: whId,
             occurredOn: text(report.reportDate),
-            shiftReportId: reportId,
-          },
-          lines: lines.map((line) => ({
-            id: randomUUID(),
-            selection: {
-              kind: 'known' as const,
-              subjectId,
-              skuId: line.skuId,
-              quantity: line.quantity,
-              unitId: line.unitId,
+            reason: `生产班报原料/辅料消耗 ${reportTitle}`,
+            notes: `来源班报：${reportTitle}`,
+            productionEvidence: {
+              reference: reportId,
+              title: `生产班报消耗 ${reportTitle}`,
+              description:
+                '由生产班报确认后自动生成原料/辅料消耗出库单，免二次审批。',
+              occurredOn: text(report.reportDate),
+              shiftReportId: reportId,
             },
-            quality: 'qualified' as const,
-            notes: '班报消耗自动扣减',
-          })),
-        },
-      }),
-      actor,
-      access,
-    );
-    if (typeof doc.id === 'string' && doc.id) {
-      createdIds.push(doc.id);
-      for (const line of lines) {
-        for (const matRowId of line.materialRowIds) {
-          if (!matRowId) continue;
-          await database.repository('prdShiftReportMaterials').updateOne({
-            filter: { id: matRowId },
-            values: {
-              stockDocumentId: doc.id,
-              updatedBy: actor.id,
-              updatedAt: now,
-            } as never,
-          });
+            lines: lines.map((line) => ({
+              id: randomUUID(),
+              selection: {
+                kind: 'known' as const,
+                subjectId,
+                skuId: line.skuId,
+                quantity: line.quantity,
+                unitId: line.unitId,
+              },
+              quality: 'qualified' as const,
+              notes: '班报消耗自动扣减',
+            })),
+          },
+        }),
+        actor,
+        access,
+      );
+      if (typeof doc.id === 'string' && doc.id) {
+        createdIds.push(doc.id);
+        for (const line of lines) {
+          for (const matRowId of line.materialRowIds) {
+            if (!matRowId) continue;
+            await database.repository('prdShiftReportMaterials').updateOne({
+              filter: { id: matRowId },
+              values: {
+                stockDocumentId: doc.id,
+                updatedBy: actor.id,
+                updatedAt: now,
+              } as never,
+            });
+          }
         }
       }
     }
@@ -413,6 +432,7 @@ export async function cancelShiftReportStockDocuments(params: {
       },
       actor,
       access,
+      reportId,
     );
   }
 }

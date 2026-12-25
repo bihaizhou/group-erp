@@ -93,7 +93,7 @@ const zhCN: AppResource = {
     inspections: '现场巡检',
     permits: '作业票',
     certificates: '证照到期',
-    requests: '物料变更复核',
+    requests: '物料匹配',
     history: '组织变更记录',
     counts: '盘点核对',
     people: '人员档案',

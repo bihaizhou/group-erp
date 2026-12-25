@@ -34,7 +34,14 @@ import {
   usePeopleError,
   usePeopleOptions,
 } from './hooks.js';
-import { kindFromPath, type Kind, type Row, type Data } from './model.js';
+import {
+  assignmentLabel,
+  kindFromPath,
+  type Kind,
+  type Row,
+  type Data,
+} from './model.js';
+import { Checkbox } from '#components/ui/checkbox';
 
 function useAvailableActions(kind: Kind, row?: Row) {
   const companyConfirm = usePeopleCanState('workforcePlans', 'companyConfirm');
@@ -50,20 +57,32 @@ function useAvailableActions(kind: Kind, row?: Row) {
         ? companyConfirm.can
         : ['approve', 'confirm', 'return'].includes(a.name)
           ? byCandidate || review.can
-          : a.name === 'withdraw'
-            ? byCandidate
-            : update.can),
+          : ['selfAssess', 'managerAssess'].includes(a.name)
+            ? update.can || review.can
+            : a.name === 'withdraw'
+              ? byCandidate
+              : update.can),
   );
   const isPending =
     companyConfirm.isPending || update.isPending || review.isPending;
-  return { actions, isPending };
+  return { actions, isPending, proxy: review.can };
 }
 
 export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
   const { t } = useTranslation(),
     location = useLocation();
-  const { actions } = useAvailableActions(kind, row);
-  if (!actions.length) return null;
+  const { actions, proxy } = useAvailableActions(kind, row);
+  const hint =
+    kind !== 'evaluations'
+      ? ''
+      : row.status === 'draft'
+        ? t(row.accountLinked ? 'people.ux.linked' : 'people.ux.unlinked')
+        : row.status === 'selfReviewed'
+          ? t('people.ux.awaitManager')
+          : row.status === 'managerReviewed'
+            ? t('people.ux.awaitConfirm')
+            : '';
+  if (!actions.length && !hint) return null;
   const reviewing = actions.some((a) =>
     ['approve', 'return', 'confirm', 'companyConfirm'].includes(a.name),
   );
@@ -79,6 +98,7 @@ export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
         <CardTitle>{t('people.availableActions')}</CardTitle>
       </CardHeader>
       <CardContent className='flex flex-wrap gap-2'>
+        {hint && <p className='w-full text-sm text-muted-foreground'>{hint}</p>}
         {actions.map((a) => (
           <Button
             key={a.name}
@@ -95,7 +115,9 @@ export function WorkflowActions({ kind, row }: { kind: Kind; row: Row }) {
               />
             }
           >
-            {t(`people.transitions.${a.name}`)}
+            {proxy && ['selfAssess', 'managerAssess'].includes(a.name)
+              ? t('people.ux.' + a.name)
+              : t('people.transitions.' + a.name)}
           </Button>
         ))}
       </CardContent>
@@ -176,12 +198,30 @@ function ActionForm({
       : transition === 'managerAssess'
         ? 'managerScore'
         : 'confirmedScore';
+  const [acknowledged, setAcknowledged] = useState(false);
+  const unresolved =
+    kind === 'changes' && row.data.type === 'exit' && transition === 'approve'
+      ? (row.checklist?.items ?? []).filter((i) => !i.done)
+      : [];
+  // Only restore a rejected submission from the same stage and dimension.
+  const history = row.workflow?.history ?? [];
+  const reject = history.findLastIndex((step) => step.transition === 'return');
+  const previous = history.findLastIndex(
+    (step) => step.transition === transition,
+  );
+  const priorRatings =
+    kind === 'evaluations' && previous >= 0 && previous < reject
+      ? ((history[previous].input?.ratings as Data[] | undefined) ?? [])
+      : [];
   const [ratings, setRatings] = useState<Data[]>(() =>
-    ((row.data.ratings as Data[] | undefined) ?? []).map((r) => ({
-      dimensionId: r.dimensionId,
-      score: r[scoreField] ?? null,
-      evidence: r[`${scoreField}Evidence`] ?? '',
-    })),
+    ((row.data.ratings as Data[] | undefined) ?? []).map((r) => {
+      const prior = priorRatings.find((v) => v.dimensionId === r.dimensionId);
+      return {
+        dimensionId: r.dimensionId,
+        score: r[scoreField] ?? prior?.score ?? null,
+        evidence: r[scoreField + 'Evidence'] ?? prior?.evidence ?? '',
+      };
+    }),
   );
   const [items, setItems] = useState<Data[]>(() =>
     ((row.data.items as Data[] | undefined) ?? []).map((v) => ({
@@ -202,7 +242,7 @@ function ActionForm({
     kind === 'evaluations' &&
     (transition === 'managerAssess' || transition === 'confirm');
   const fields = usePageFieldVisibility(
-    !review && !revising && !previousScores
+    kind !== 'changes' && !review && !revising && !previousScores
       ? ''
       : kind === 'evaluations' && location.pathname.includes('/profiles/')
         ? 'people-profiles-evaluation'
@@ -218,6 +258,9 @@ function ActionForm({
     !fields.loading && fields.visible(resource, field);
   const employee = options.data?.data.employees?.rows.find(
     (r) => r.id === row.personId,
+  );
+  const ending = options.data?.data.assignments?.rows.find(
+    (a) => a.id === row.data.assignmentId,
   );
   const [tasks, setTasks] = useState<Data[]>(() =>
     ((row.data.items as Data[] | undefined) ?? []).map((item) => {
@@ -257,12 +300,17 @@ function ActionForm({
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending) return;
+    if (pending || (unresolved.length > 0 && !acknowledged)) return;
     const errors: Record<string, string> = {};
     if (scores) {
       if (!ratings.some((r) => r.score !== null))
         errors['people-score-0'] = t('people.required');
       ratings.forEach((r, i) => {
+        if (
+          typeof r.score === 'number' &&
+          (r.score < 1 || r.score > 5 || !Number.isInteger(r.score * 10))
+        )
+          errors['people-score-' + i] = t('people.invalid');
         if (r.score !== null && !textValue(r.evidence).trim())
           errors[`people-rating-${i}`] = t('people.required');
       });
@@ -329,7 +377,9 @@ function ActionForm({
                 ? planProgress
                   ? { progress, taskResults: tasks }
                   : { progress, result }
-                : {},
+                : unresolved.length
+                  ? { acknowledgedItems: unresolved.map((i) => i.id) }
+                  : {},
         },
       });
       await refresh(response.data, kind);
@@ -391,7 +441,7 @@ function ActionForm({
       <Button
         type='submit'
         form='people-action-form'
-        disabled={pending}
+        disabled={pending || (unresolved.length > 0 && !acknowledged)}
         variant={transition === 'cancel' ? 'destructive' : 'default'}
       >
         {t(pending ? 'people.saving' : `people.transitions.${transition}`)}
@@ -421,7 +471,7 @@ function ActionForm({
           </AlertDescription>
         </Alert>
       )}
-      {review && (
+      {(review || kind === 'changes') && (
         <MobileApprovalSummary
           fields={[
             [
@@ -432,6 +482,20 @@ function ActionForm({
               t('people.fields.type'),
               kind === 'changes' && show('type') && row.data.type
                 ? t(`people.values.${textValue(row.data.type)}`)
+                : undefined,
+            ],
+            [
+              t('people.fields.targetPositionId'),
+              show('targetPositionId')
+                ? options.data?.data.orgPositions?.rows.find(
+                    (r) => r.id === row.data.targetPositionId,
+                  )?.name
+                : undefined,
+            ],
+            [
+              t('people.fields.assignmentId'),
+              show('assignmentId') && ending
+                ? assignmentLabel(ending, options.data?.data)
                 : undefined,
             ],
             [
@@ -455,12 +519,49 @@ function ActionForm({
           ]}
         />
       )}
+      {unresolved.length > 0 && (
+        <div className='space-y-2 rounded-md border border-destructive/40 p-3 text-sm'>
+          <p className='font-medium'>
+            {t('people.ux.openItems')} · {unresolved.length} ·{' '}
+            {t('people.ux.deadline')} {textValue(row.data.effectiveDate)}
+          </p>
+          <ul className='grid gap-1 sm:grid-cols-2'>
+            {unresolved.map((i) => (
+              <li key={i.id}>
+                {i.title} · {i.owner || t('people.ux.unassigned')}
+              </li>
+            ))}
+          </ul>
+          <label className='flex items-start gap-2'>
+            <Checkbox
+              checked={acknowledged}
+              onCheckedChange={(v) => setAcknowledged(Boolean(v))}
+            />
+            {t('people.ux.ack')}
+          </label>
+        </div>
+      )}
+      {scores && priorRatings.length > 0 && (
+        <p className='rounded-md bg-muted p-3 text-sm'>
+          {t('people.ux.draft')}
+        </p>
+      )}
       {scores ? (
         <>
           <p className='text-sm text-muted-foreground'>
             {t('people.scoreEntryHint')}
           </p>
           {ratings.map((rating, index) => {
+            const changeScore = (score: number | null) => {
+              setFieldErrors((old) => ({
+                ...old,
+                ['people-score-' + index]: '',
+                'people-score-0': '',
+              }));
+              setRatings((old) =>
+                old.map((v, i) => (i === index ? { ...v, score } : v)),
+              );
+            };
             const dimension = (
               (row.snapshot?.dimensions as Data[] | undefined) ?? []
             ).find((v) => v.dimensionId === rating.dimensionId);
@@ -501,34 +602,46 @@ function ActionForm({
                     })}
                   </div>
                 )}
-                <PeopleSelect
-                  id={`people-score-${index}`}
-                  invalid={Boolean(fieldErrors[`people-score-${index}`])}
-                  label={t(`people.fields.${scoreField}`)}
-                  value={textValue(rating.score ?? '')}
-                  onChange={(v) => {
-                    if (v !== '')
-                      setFieldErrors((old) => ({
-                        ...old,
-                        'people-score-0': '',
-                      }));
-                    setRatings((old) =>
-                      old.map((r, i) =>
-                        i === index
-                          ? { ...r, score: v === '' ? null : Number(v) }
-                          : r,
-                      ),
-                    );
-                  }}
-                  disabled={pending}
-                  items={[
-                    { value: '', label: t('people.unrated') },
-                    ...Array.from({ length: 41 }, (_, i) => ({
-                      value: textValue(Math.round((1 + i / 10) * 10) / 10),
-                      label: (1 + i / 10).toFixed(1),
-                    })),
-                  ]}
-                />
+                <Field>
+                  <FieldLabel htmlFor={'people-score-' + index}>
+                    {t('people.fields.' + scoreField)}
+                  </FieldLabel>
+                  <div className='flex flex-wrap items-center gap-1.5'>
+                    {[1, 2, 3, 4, 5].map((score) => (
+                      <Button
+                        key={score}
+                        type='button'
+                        variant={rating.score === score ? 'default' : 'outline'}
+                        disabled={pending}
+                        aria-pressed={rating.score === score}
+                        size='sm'
+                        onClick={() => changeScore(score)}
+                      >
+                        {score}
+                      </Button>
+                    ))}
+                    <Input
+                      id={'people-score-' + index}
+                      type='number'
+                      min={1}
+                      max={5}
+                      step={0.1}
+                      inputMode='decimal'
+                      disabled={pending}
+                      className='w-24'
+                      placeholder={t('people.unrated')}
+                      aria-invalid={Boolean(
+                        fieldErrors['people-score-' + index],
+                      )}
+                      value={textValue(rating.score)}
+                      onChange={(e) =>
+                        changeScore(
+                          e.target.value === '' ? null : Number(e.target.value),
+                        )
+                      }
+                    />
+                  </div>
+                </Field>
                 {fieldError(`people-score-${index}`)}
                 <Field>
                   <FieldLabel htmlFor={`people-rating-${index}`}>
@@ -706,7 +819,10 @@ function ActionForm({
                       .filter((a) => !ids.includes(a.id))
                       .map((a) => ({
                         value: a.id,
-                        label: `${a.name} · ${a.code}`,
+                        label:
+                          a.name +
+                          ' · ' +
+                          assignmentLabel(a, options.data?.data),
                       })),
                   ]}
                 />

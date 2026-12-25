@@ -4,6 +4,8 @@ import {
   createServiceToken,
 } from '@nocobase/service-provider';
 import { databaseManagerToken } from '@nocobase/db';
+import { loggingToken } from '@nocobase/app-server/logging';
+import { bridgeEnabled, syncMarket } from './sales-market.js';
 import { userAdministrationServiceToken } from '@nocobase/app-plugin-authentication';
 import { authorizationToken } from '@nocobase/app-plugin-authorization/server';
 import { recordLifecycleToken } from './record-lifecycle.js';
@@ -58,6 +60,37 @@ export const salesLedgerServiceToken = createServiceToken<SalesLedgerService>(
   'group-erp/sales-ledger',
 );
 export default class ExecutionProvider extends ServiceProvider<Application> {
+  private quoteTimer?: ReturnType<typeof setInterval>;
+  override async start() {
+    const db = this.app.container.resolve(databaseManagerToken);
+    if (
+      process.env.VITEST ||
+      process.env.NODE_ENV === 'test' ||
+      !bridgeEnabled() ||
+      !(await db.collections().get('salesMarketLots'))
+    )
+      return;
+    const logger = this.app.container
+      .resolve(loggingToken)
+      .getLogger('sales-market');
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await syncMarket(db);
+      } catch {
+        logger.warn('Sales quote synchronization failed.');
+      } finally {
+        busy = false;
+      }
+    };
+    this.quoteTimer = setInterval(() => void tick(), 30000);
+    this.quoteTimer.unref?.();
+  }
+  override async shutdown() {
+    if (this.quoteTimer) clearInterval(this.quoteTimer);
+  }
   readonly name = 'group-erp/supply-chain-execution';
   override register() {
     const db = () => this.app.container.resolve(databaseManagerToken),

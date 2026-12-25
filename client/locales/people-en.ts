@@ -1,4 +1,57 @@
 export const people = {
+  ux: {
+    restricted: 'Restricted · details',
+    preview:
+      'Eligible today · {{names}}. The applicant is excluded on submission.',
+    noCandidates:
+      'No active candidates. If still empty on submission, personnel reviewers can decide.',
+    pickReviewer: 'Choose a reviewer',
+    working: 'Employed',
+    waiting: 'Awaiting entry',
+    period: 'Business status',
+    all: 'All records',
+    current: 'Current',
+    future: 'Upcoming',
+    ended: 'Ended',
+    expiring: 'Overdue or due within 90 days',
+    handover: 'Pending handover',
+    openItems: 'Open items and owners',
+    deadline: 'Target handover date (exit)',
+    unassigned: 'No owner assigned',
+    ack: 'I have reviewed open items and agree to proceed with the exit and follow up.',
+    dates: 'Dates',
+    open: 'Open',
+    recordState: 'Record status',
+    renewHint:
+      'Update current contract end dates here. Employment follows personnel changes.',
+    history: 'Change history',
+    auditSearch: 'Name, exact employee code or document title',
+    done: 'Done',
+    todo: 'Open',
+    legacyChecklist: 'Checklist updated. Older entries lack details.',
+    inactive:
+      'Inactive record. Contact group HR to check the original record before creating another.',
+    invalid: 'Review {{count}} highlighted fields',
+    earliest: 'Earliest effective date is the entry date {{date}}',
+    ending: 'Secondary role to end',
+    revision:
+      'Review headcount, owners and dates. The revision needs approval and starts without prior progress.',
+    compare: 'Previously approved {{count}}, change {{delta}}',
+    referenceLimit: 'Ask the purchasing team to verify related documents.',
+    draft:
+      'Previous scores and evidence for this stage are drafts. Check the comments before resubmitting.',
+    unlinked:
+      'No account linked. An HR reviewer may enter the self-assessment and a different reviewer must confirm.',
+    linked:
+      'Awaiting self-assessment from the linked account or an HR reviewer.',
+    awaitManager: 'Awaiting the line manager or an HR reviewer.',
+    awaitConfirm: 'An independent HR reviewer should confirm.',
+    selfAssess: 'Enter self-assessment by proxy',
+    managerAssess: 'Enter manager assessment by proxy',
+    desktop: 'Desktop',
+    desktopHelp:
+      'Use a computer for analytics and talent card edits. View cards and handle approvals on mobile.',
+  },
   actionUnavailable:
     'This action is unavailable for this record. Close the dialog to see the available actions in the details.',
   businessDateHint:
@@ -241,8 +294,7 @@ export const people = {
   approvalReset: 'Discard changes',
   approvalEmptyChain: 'No approval stages yet',
   approvalEmptyChainHint: 'Add a stage to decide submitted changes in order.',
-  approvalNoReviewers:
-    'No approver yet; the stage stays open to reviewers with the review permission.',
+  approvalNoReviewers: 'Choose a reviewer before saving this stage.',
   approvalStageActions: 'Stage actions',
   approvalMoveUp: 'Move up',
   approvalMoveDown: 'Move down',
@@ -350,6 +402,7 @@ export const people = {
     currentStaffing: 'Current primary headcount',
     code: 'Code',
     name: 'Name',
+    employeeName: 'Full name',
     subjectId: 'Employing or owning company',
     personId: 'Employee',
     positionId: 'Position',
@@ -527,6 +580,7 @@ export const people = {
     PEOPLE_INVALID_REFERENCE:
       'The related record is invalid, inactive or inaccessible. Choose again.',
     PEOPLE_CODE_EXISTS: 'This code already exists. Choose another.',
+    PEOPLE_BEFORE_ENTRY: 'Choose a date on or after entry.',
     PEOPLE_CHANGE_TYPE_CONFLICT:
       'This employee cannot start that transaction now. Choose another type.',
     PEOPLE_ACCOUNT_EXISTS:

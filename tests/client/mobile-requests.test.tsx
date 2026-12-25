@@ -107,6 +107,7 @@ async function mount(
             <Route path={root}>
               <Route index element={<p>Request list</p>} />
               <Route path='new' element={form} />
+              <Route path=':requestId' element={<p>Check materials</p>} />
               <Route path=':requestId/edit' element={form} />
               <Route path=':requestId/copy' element={form} />
             </Route>
@@ -155,7 +156,7 @@ async function mount(
         if (path === 'procurement/requestMaterialOptions/sku')
           return { data: material };
         if (
-          path === 'procurement/requestMaterialSelections' &&
+          path === domain + '/requestMaterialSelections' &&
           method === 'POST'
         ) {
           previews.push(json);
@@ -188,7 +189,27 @@ async function mount(
             },
           };
         if (path.endsWith('/requests/doc') && method === 'GET')
-          return { data: record };
+          return {
+            data:
+              domain === 'requisitions'
+                ? {
+                    ...record,
+                    lines: record.lines.map((line) => ({
+                      ...line,
+                      selectionInput: {
+                        ...line.selectionInput,
+                        selection: {
+                          kind: 'known',
+                          subjectId: company.id,
+                          skuId: material.id,
+                          unitId: material.baseUnitId,
+                          quantity: '1.5',
+                        },
+                      },
+                    })),
+                  }
+                : record,
+          };
         if (path === 'supplyChainFiles/findMany') return { data: [] };
         if (method === 'PATCH' || method === 'POST') {
           writes.push({ method, path, json });
@@ -341,7 +362,14 @@ it.each(domains)(
       await waitFor(() => expect(line).toHaveFocus());
       expect(line?.querySelector('[id$="-detail-notes"]')).toBeNull();
       expect(line?.querySelector('[id$="-supplier"]')).toBeNull();
-      await userEvent.click(screen.getByRole('button', { name: ui.saveDraft }));
+      await userEvent.click(
+        screen.getByRole('button', {
+          name:
+            domain === 'procurement'
+              ? en.materials.flow.checkFirst
+              : ui.saveDraft,
+        }),
+      );
       await waitFor(() =>
         expect(
           line?.querySelector(
@@ -417,7 +445,9 @@ it.each(domains)(
       expect(
         screen.queryByRole('button', { name: ui.saveAndSubmit }),
       ).toBeNull();
-      const save = screen.getByRole('button', { name: ui.save });
+      const save = screen.getByRole('button', {
+        name: domain === 'procurement' ? en.materials.flow.checkFirst : ui.save,
+      });
       await userEvent.click(save);
       await waitFor(() =>
         expect(document.getElementById(prefix + '-reason')).toHaveFocus(),
@@ -427,7 +457,9 @@ it.each(domains)(
         target: { value: 'New order' },
       });
       await userEvent.click(save);
-      await screen.findByText('Request list');
+      await screen.findByText(
+        domain === 'procurement' ? 'Check materials' : 'Request list',
+      );
       expect(writes).toHaveLength(1);
       expect(writes[0]).toMatchObject({
         method: 'POST',

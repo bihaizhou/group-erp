@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GraduationCap, Plus } from 'lucide-react';
+import { GraduationCap, Plus, Search } from 'lucide-react';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { usePageFieldVisibility } from '#components/page-field-visibility';
 import { ReadOnlyNotice } from '#components/read-only-notice';
 import { StatusBadge } from '#components/status-badge';
+import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
 import { Input } from '#components/ui/input';
 import {
   Dialog,
@@ -58,6 +60,7 @@ const emptyForm = () => ({
 export default function HseTrainingRecordsPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toast = useToaster();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
@@ -65,6 +68,9 @@ export default function HseTrainingRecordsPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<HseTrainingRecord | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [selectedPersonIds, setSelectedPersonIds] = useState<string[]>([]);
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [validationError, setValidationError] = useState('');
   const [params] = useSearchParams(),
     subjectId = params.get('subjectId') ?? '';
   const pageFields = usePageFieldVisibility('hse-training-records');
@@ -120,85 +126,150 @@ export default function HseTrainingRecordsPage() {
         signal,
       }),
   });
+  const singlePersonId = editing
+    ? form.personId
+    : selectedPersonIds.length === 1
+      ? selectedPersonIds[0]
+      : '';
   const selectedEmployeeRaw = (options.data?.data.employees ?? []).find(
-    (employee) => employee.id === form.personId,
+    (employee) => employee.id === singlePersonId,
   );
   const certificateOptions = useMemo(() => {
     const all = certificatesQuery.data?.data ?? [];
-    if (!form.personId) return all;
+    if (!singlePersonId) return all;
     return all.filter(
       (cert) =>
-        cert.holderId === form.personId ||
+        cert.holderId === singlePersonId ||
         (cert.holderType === 'person' &&
           selectedEmployeeRaw &&
           cert.holderName === selectedEmployeeRaw.name),
     );
-  }, [certificatesQuery.data?.data, form.personId, selectedEmployeeRaw]);
-  const employees = useMemo(
+  }, [certificatesQuery.data?.data, singlePersonId, selectedEmployeeRaw]);
+  const companyUnits = useMemo(
     () =>
-      (options.data?.data.employees ?? [])
-        .filter(
-          (employee) =>
-            !form.subjectId || employee.subjectId === form.subjectId,
-        )
-        .map((employee) => ({
-          id: employee.id,
-          name: `${employee.code} · ${employee.name}`,
-        })),
+      (options.data?.data.units ?? []).filter(
+        (unit) => !form.subjectId || unit.subjectId === form.subjectId,
+      ),
+    [options.data?.data.units, form.subjectId],
+  );
+  const unitNameById = useMemo(
+    () => new Map(companyUnits.map((unit) => [unit.id, unit.name] as const)),
+    [companyUnits],
+  );
+  const companyEmployees = useMemo(
+    () =>
+      (options.data?.data.employees ?? []).filter(
+        (employee) => !form.subjectId || employee.subjectId === form.subjectId,
+      ),
     [options.data?.data.employees, form.subjectId],
+  );
+  const filteredEmployees = useMemo(() => {
+    const q = employeeSearch.trim().toLowerCase();
+    if (!q) return companyEmployees;
+    return companyEmployees.filter(
+      (employee) =>
+        employee.name.toLowerCase().includes(q) ||
+        employee.code.toLowerCase().includes(q),
+    );
+  }, [companyEmployees, employeeSearch]);
+  const selectedSet = useMemo(
+    () => new Set(selectedPersonIds),
+    [selectedPersonIds],
   );
   const save = useMutation({
     retry: false,
     mutationFn: () => {
       const json = {
         courseType: form.courseType,
-        courseName: form.courseName,
+        courseName: form.courseName.trim(),
         completedAt: form.completedAt,
         score: form.score === '' ? null : Number(form.score),
-        certificateId: form.certificateId.trim() || null,
+        certificateId:
+          editing || selectedPersonIds.length <= 1
+            ? form.certificateId.trim() || null
+            : null,
       };
-      return editing
-        ? api.request({
-            path: `hse/training-records/${editing.id}`,
-            method: 'PATCH',
-            json: { ...json, version: editing.version },
-          })
-        : api.request({
-            path: 'hse/training-records',
-            method: 'POST',
-            json: {
-              ...json,
-              subjectId: form.subjectId,
-              personId: form.personId,
-            },
-          });
+      if (editing) {
+        return api.request({
+          path: `hse/training-records/${editing.id}`,
+          method: 'PATCH',
+          json: { ...json, version: editing.version },
+        });
+      }
+      return api.request({
+        path: 'hse/training-records',
+        method: 'POST',
+        json:
+          selectedPersonIds.length > 1
+            ? {
+                ...json,
+                subjectId: form.subjectId,
+                personIds: selectedPersonIds,
+              }
+            : {
+                ...json,
+                subjectId: form.subjectId,
+                personId: selectedPersonIds[0],
+              },
+      });
     },
     onSuccess: () => {
+      const count = editing ? 1 : selectedPersonIds.length;
       setOpen(false);
       setEditing(null);
       setForm(emptyForm());
+      setSelectedPersonIds([]);
+      setEmployeeSearch('');
+      setValidationError('');
+      toast.show({
+        type: 'success',
+        title:
+          !editing && count > 1
+            ? t('hse.batchTrainingCreated', { count })
+            : t('hse.save'),
+      });
       void queryClient.invalidateQueries({
         queryKey: ['hse-training-records'],
       });
       void queryClient.invalidateQueries({ queryKey: ['hse-overview'] });
     },
+    onError: (err) => {
+      toast.show({
+        type: 'error',
+        title: errorText(err),
+      });
+    },
   });
   const openCreate = () => {
     setEditing(null);
+    setValidationError('');
+    setEmployeeSearch('');
+    const subjects = options.data?.data.subjects ?? [];
     const curEmpId = options.data?.data.currentEmployeeId ?? '';
     const curEmp = (options.data?.data.employees ?? []).find(
-      (emp) =>
-        emp.id === curEmpId && (!subjectId || emp.subjectId === subjectId),
+      (emp) => emp.id === curEmpId,
     );
+    const defaultSubjectId =
+      subjectId ||
+      curEmp?.subjectId ||
+      (subjects.length === 1 ? subjects[0].id : '');
+    const initialPerson =
+      curEmp && (!defaultSubjectId || curEmp.subjectId === defaultSubjectId)
+        ? curEmp.id
+        : '';
     setForm({
       ...emptyForm(),
-      subjectId,
-      personId: curEmp?.id ?? '',
+      subjectId: defaultSubjectId,
+      personId: initialPerson,
     });
+    setSelectedPersonIds(initialPerson ? [initialPerson] : []);
     setOpen(true);
   };
   const openEdit = (row: HseTrainingRecord) => {
     setEditing(row);
+    setValidationError('');
+    setEmployeeSearch('');
+    setSelectedPersonIds([row.personId]);
     setForm({
       subjectId: row.subjectId,
       personId: row.personId,
@@ -209,6 +280,50 @@ export default function HseTrainingRecordsPage() {
       certificateId: row.certificateId ?? '',
     });
     setOpen(true);
+  };
+  const toggleEmployee = (employeeId: string, checked: boolean) => {
+    setValidationError('');
+    setSelectedPersonIds((current) => {
+      const next = checked
+        ? current.includes(employeeId)
+          ? current
+          : [...current, employeeId]
+        : current.filter((id) => id !== employeeId);
+      if (next.length === 1) {
+        const pickedEmp = companyEmployees.find((emp) => emp.id === next[0]);
+        const matchingCerts = (certificatesQuery.data?.data ?? []).filter(
+          (cert) =>
+            cert.holderId === next[0] ||
+            (cert.holderType === 'person' &&
+              pickedEmp &&
+              cert.holderName === pickedEmp.name),
+        );
+        if (matchingCerts.length === 1) {
+          setForm((prev) => ({
+            ...prev,
+            personId: next[0],
+            certificateId: prev.certificateId || matchingCerts[0].id,
+          }));
+        }
+      }
+      return next;
+    });
+  };
+  const handleSave = () => {
+    if (!editing && !form.subjectId) {
+      setValidationError(t('hse.error.SUBJECT_REQUIRED'));
+      return;
+    }
+    if (!editing && selectedPersonIds.length === 0) {
+      setValidationError(t('hse.error.PERSON_REQUIRED'));
+      return;
+    }
+    if (!form.courseName.trim() || !form.completedAt) {
+      setValidationError(t('hse.requiredFieldsMissing'));
+      return;
+    }
+    setValidationError('');
+    save.mutate();
   };
   const knownErrorCodes = [
     'PERMISSION_DENIED',
@@ -422,7 +537,7 @@ export default function HseTrainingRecordsPage() {
         </div>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className='sm:max-w-2xl'>
+        <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>
               {editing ? t('hse.edit') : t('hse.createTrainingRecord')}
@@ -439,42 +554,162 @@ export default function HseTrainingRecordsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4'>
-            <div className='grid gap-2 sm:grid-cols-2'>
+            {!editing &&
+            !subjectId &&
+            (options.data?.data.subjects.length ?? 0) > 1 ? (
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.person')}</span>
+                <span>{t('hse.fields.subject')} *</span>
                 <HseSelect
-                  value={form.personId}
+                  value={form.subjectId}
                   onChange={(value) => {
-                    const pickedEmp = (options.data?.data.employees ?? []).find(
-                      (emp) => emp.id === value,
-                    );
-                    const matchingCerts = (
-                      certificatesQuery.data?.data ?? []
-                    ).filter(
-                      (cert) =>
-                        cert.holderId === value ||
-                        (cert.holderType === 'person' &&
-                          pickedEmp &&
-                          cert.holderName === pickedEmp.name),
-                    );
+                    setValidationError('');
                     setForm((current) => ({
                       ...current,
-                      personId: value,
-                      certificateId:
-                        matchingCerts.length === 1
-                          ? matchingCerts[0].id
-                          : current.certificateId,
+                      subjectId: value,
+                      personId: '',
+                      certificateId: '',
                     }));
+                    setSelectedPersonIds([]);
                   }}
-                  options={employees}
-                  placeholder={t('hse.selectPerson')}
+                  options={options.data?.data.subjects ?? []}
+                  placeholder={t('hse.selectCompany')}
                 />
               </label>
+            ) : null}
+
+            {editing ? (
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.courseType')}</span>
+                <span>{t('hse.fields.person')} *</span>
+                <Input
+                  value={
+                    editing.personName ||
+                    selectedEmployeeRaw?.name ||
+                    editing.personId
+                  }
+                  disabled
+                />
+              </label>
+            ) : (
+              <div className='grid gap-2 text-sm'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <span className='font-medium'>
+                    {t('hse.fields.person')} *
+                  </span>
+                  <Badge variant='secondary'>
+                    {t('hse.selectedCount', {
+                      count: selectedPersonIds.length,
+                    })}
+                  </Badge>
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <div className='relative min-w-44 flex-1'>
+                    <Search className='pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground' />
+                    <Input
+                      className='pl-8'
+                      value={employeeSearch}
+                      onChange={(event) =>
+                        setEmployeeSearch(event.target.value)
+                      }
+                      placeholder={t('hse.searchEmployees')}
+                      aria-label={t('hse.searchEmployees')}
+                    />
+                  </div>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    disabled={!companyEmployees.length}
+                    onClick={() => {
+                      setValidationError('');
+                      setSelectedPersonIds(companyEmployees.map((e) => e.id));
+                    }}
+                  >
+                    {t('hse.selectAllCompany')}
+                  </Button>
+                  {companyUnits.length > 0 ? (
+                    <select
+                      aria-label={t('hse.selectByUnit')}
+                      className={nativeSelectClass + ' w-auto max-w-44'}
+                      value=''
+                      onChange={(event) => {
+                        const chosenUnitId = event.target.value;
+                        if (!chosenUnitId) return;
+                        setValidationError('');
+                        const unitEmpIds = companyEmployees
+                          .filter((emp) => emp.unitId === chosenUnitId)
+                          .map((emp) => emp.id);
+                        setSelectedPersonIds((current) => [
+                          ...new Set([...current, ...unitEmpIds]),
+                        ]);
+                      }}
+                    >
+                      <option value=''>{t('hse.selectByUnit')}</option>
+                      {companyUnits.map((unit) => (
+                        <option key={unit.id} value={unit.id}>
+                          {unit.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  {selectedPersonIds.length > 0 ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      onClick={() => setSelectedPersonIds([])}
+                    >
+                      {t('hse.clearSelection')}
+                    </Button>
+                  ) : null}
+                </div>
+                <div className='max-h-48 divide-y overflow-y-auto rounded-md border'>
+                  {filteredEmployees.length === 0 ? (
+                    <p className='px-3 py-6 text-center text-xs text-muted-foreground'>
+                      {t('hse.noMatchingEmployees')}
+                    </p>
+                  ) : (
+                    filteredEmployees.map((employee) => {
+                      const checked = selectedSet.has(employee.id);
+                      const unitName = employee.unitId
+                        ? unitNameById.get(employee.unitId)
+                        : '';
+                      return (
+                        <label
+                          key={employee.id}
+                          className='flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-muted/40'
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(next) =>
+                              toggleEmployee(employee.id, next === true)
+                            }
+                          />
+                          <span className='font-medium'>{employee.name}</span>
+                          <span className='font-mono text-xs text-muted-foreground'>
+                            {employee.code}
+                          </span>
+                          {unitName ? (
+                            <span className='ml-auto truncate text-xs text-muted-foreground'>
+                              {unitName}
+                            </span>
+                          ) : null}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className='grid gap-2 sm:grid-cols-2'>
+              <label className='grid gap-1.5 text-sm'>
+                <span>{t('hse.fields.courseType')} *</span>
                 <HseSelect
                   value={form.courseType}
-                  onChange={(value) => set('courseType', value)}
+                  onChange={(value) => {
+                    setValidationError('');
+                    set('courseType', value);
+                  }}
                   options={trainingCourseTypeKeys.map((key) => ({
                     id: key,
                     name: t(`hse.trainingCourseType.${key}`),
@@ -482,11 +717,14 @@ export default function HseTrainingRecordsPage() {
                 />
               </label>
               <label className='grid gap-1.5 text-sm'>
-                <span>{t('hse.fields.completedAt')}</span>
+                <span>{t('hse.fields.completedAt')} *</span>
                 <Input
                   type='date'
                   value={form.completedAt}
-                  onChange={(event) => set('completedAt', event.target.value)}
+                  onChange={(event) => {
+                    setValidationError('');
+                    set('completedAt', event.target.value);
+                  }}
                 />
               </label>
               {showField('score') ? (
@@ -502,42 +740,56 @@ export default function HseTrainingRecordsPage() {
                 </label>
               ) : null}
               {showField('certificateId') ? (
-                <label className='grid gap-1.5 text-sm'>
-                  <span>{t('hse.fields.certificateId')}</span>
-                  <select
-                    className={nativeSelectClass}
-                    value={form.certificateId}
-                    onChange={(event) =>
-                      set('certificateId', event.target.value)
-                    }
-                  >
-                    <option value=''>{t('hse.selectCertificate')}</option>
-                    {form.certificateId &&
-                    !certificateOptions.some(
-                      (cert) => cert.id === form.certificateId,
-                    ) ? (
-                      <option value={form.certificateId}>
-                        {form.certificateId}
-                      </option>
-                    ) : null}
-                    {certificateOptions.map((cert) => (
-                      <option key={cert.id} value={cert.id}>
-                        {`${cert.certNo} · ${t(`hse.certificateType.${cert.certType}`)} · ${cert.holderName}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                editing || selectedPersonIds.length <= 1 ? (
+                  <label className='grid gap-1.5 text-sm'>
+                    <span>{t('hse.fields.certificateId')}</span>
+                    <select
+                      className={nativeSelectClass}
+                      value={form.certificateId}
+                      onChange={(event) =>
+                        set('certificateId', event.target.value)
+                      }
+                    >
+                      <option value=''>{t('hse.selectCertificate')}</option>
+                      {form.certificateId &&
+                      !certificateOptions.some(
+                        (cert) => cert.id === form.certificateId,
+                      ) ? (
+                        <option value={form.certificateId}>
+                          {form.certificateId}
+                        </option>
+                      ) : null}
+                      {certificateOptions.map((cert) => (
+                        <option key={cert.id} value={cert.id}>
+                          {`${cert.certNo} · ${t(`hse.certificateType.${cert.certType}`)} · ${cert.holderName}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <div className='flex items-end text-xs text-muted-foreground'>
+                    {t('hse.batchCertificateHint')}
+                  </div>
+                )
               ) : null}
             </div>
             <label className='grid gap-1.5 text-sm'>
-              <span>{t('hse.fields.courseName')}</span>
+              <span>{t('hse.fields.courseName')} *</span>
               <Input
                 value={form.courseName}
-                onChange={(event) => set('courseName', event.target.value)}
+                onChange={(event) => {
+                  setValidationError('');
+                  set('courseName', event.target.value);
+                }}
               />
             </label>
+            {validationError ? (
+              <p role='alert' className='text-sm text-destructive'>
+                {validationError}
+              </p>
+            ) : null}
             {save.isError ? (
-              <p className='text-sm text-destructive'>
+              <p role='alert' className='text-sm text-destructive'>
                 {errorText(save.error)}
               </p>
             ) : null}
@@ -550,15 +802,7 @@ export default function HseTrainingRecordsPage() {
             >
               {t('hse.cancel')}
             </Button>
-            <Button
-              onClick={() => save.mutate()}
-              disabled={
-                save.isPending ||
-                (!editing &&
-                  (!form.subjectId || !form.personId || !form.completedAt)) ||
-                !form.courseName.trim()
-              }
-            >
+            <Button onClick={handleSave} disabled={save.isPending}>
               {save.isPending ? t('hse.saving') : t('hse.save')}
             </Button>
           </DialogFooter>

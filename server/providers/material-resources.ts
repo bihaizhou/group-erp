@@ -17,7 +17,7 @@ import {
 } from './material-model.js';
 
 export const materialOrgColumns = {
-  orgSubjects: ['id', 'code', 'name', 'status'],
+  orgSubjects: ['id', 'code', 'name', 'shortName', 'status', 'type'],
   orgUnits: ['id', 'name', 'subjectId', 'status'],
   orgPositions: ['id', 'code', 'name', 'unitId', 'status'],
 };

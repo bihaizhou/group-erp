@@ -3,6 +3,7 @@ import {
   currentEmploymentRow,
   currentPrimaryRow,
   isCurrentRow,
+  showChangeField,
   type Data,
   type Row,
 } from '../../client/pages/people/model.js';
@@ -85,5 +86,18 @@ describe('current personnel rows', () => {
     ];
     expect(currentPrimaryRow(rows, 'p', on)?.id).toBe('primary-live');
     expect(currentPrimaryRow(rows, 'part-only', on)).toBeUndefined();
+  });
+
+  it('hides transfer and part-time fields on onboarding (entry) records', () => {
+    expect(showChangeField('entry', 'changeEmployer')).toBe(false);
+    expect(showChangeField('entry', 'assignmentId')).toBe(false);
+    expect(showChangeField('entry', 'targetSubjectId')).toBe(true);
+    expect(showChangeField('entry', 'targetPositionId')).toBe(true);
+    expect(showChangeField('entry', 'employmentType')).toBe(true);
+    expect(showChangeField('transfer', 'changeEmployer')).toBe(true);
+    expect(showChangeField('transfer', 'employmentType', false)).toBe(false);
+    expect(showChangeField('transfer', 'employmentType', true)).toBe(true);
+    expect(showChangeField('endPartTime', 'assignmentId')).toBe(true);
+    expect(showChangeField('endPartTime', 'targetSubjectId')).toBe(false);
   });
 });

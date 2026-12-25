@@ -21,6 +21,7 @@ import {
   executionWrite,
 } from './execution-access.js';
 import { businessDate } from './business-date.js';
+import { nextDocumentCode } from './document-code.js';
 import {
   inventoryError as fail,
   stockMicros,
@@ -492,6 +493,7 @@ export class ExecutionRecords {
       'revision',
       'totalAmount',
       'currency',
+      'taxRate',
       'occurredOn',
       'deliveryOn',
       'baselineAt',
@@ -902,6 +904,7 @@ export class ExecutionRecords {
     if (kind !== 'purchaseOrders') {
       delete content.demandMode;
       delete content.temporaryReason;
+      delete content.taxRate;
     }
     const now = new Date(),
       prefix = {
@@ -911,10 +914,11 @@ export class ExecutionRecords {
         stockTransfers: 'TR',
         stockCounts: 'SC',
       }[kind],
+      code = await nextDocumentCode(c, prefix, this.timeZone, now),
       values: RepositoryRecord = {
         ...content,
         id: randomUUID(),
-        code: `${prefix}-${businessDate(this.timeZone).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`,
+        code,
         revision: 1,
         contentVersion: 1,
         reviewRound: 0,

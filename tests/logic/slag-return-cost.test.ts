@@ -164,3 +164,130 @@ it('tracks 6-decimal split returns without false over-return errors', async () =
   expect(result.totals.periodSalesCost).toBe(0);
   expect(result.items[0].endingValue).toBe(12000);
 });
+
+it('deducts issueReturn and reversal from the original issue purpose GL account bucket', async () => {
+  const rows: Record<string, unknown[]> = {
+    materialIssuePurposes: [
+      {
+        id: 'p-repair',
+        subjectId: 'sh',
+        code: 'REP',
+        name: '设备维修',
+        glAccountCode: '5101.01',
+        glAccountName: '制造费用-设备维修费',
+      },
+    ],
+    materialIssueRequests: [
+      { id: 'req-1', subjectId: 'sh', purposeId: 'p-repair' },
+    ],
+    stockDocuments: [
+      {
+        id: 'in',
+        subjectId: 'sh',
+        kind: 'purchaseReceipt',
+        occurredOn: '2026-12-01',
+        status: 'posted',
+      },
+      {
+        id: 'out',
+        subjectId: 'sh',
+        kind: 'issue',
+        issueRequestId: 'req-1',
+        occurredOn: '2026-12-10',
+        status: 'posted',
+      },
+      {
+        id: 'ret',
+        subjectId: 'sh',
+        kind: 'issueReturn',
+        originalDocumentId: 'out',
+        occurredOn: '2027-01-05',
+        status: 'posted',
+      },
+      {
+        id: 'rev',
+        subjectId: 'sh',
+        kind: 'reversal',
+        originalDocumentId: 'ret',
+        occurredOn: '2027-01-06',
+        status: 'posted',
+      },
+    ],
+    stockDocumentLines: [
+      {
+        id: 'in',
+        subjectId: 'sh',
+        documentId: 'in',
+        skuId: 'liner',
+        quantity: '10',
+        unitPrice: '1200',
+      },
+      {
+        id: 'out',
+        subjectId: 'sh',
+        documentId: 'out',
+        skuId: 'liner',
+        issueRequestId: 'req-1',
+        quantity: '3',
+      },
+      {
+        id: 'ret',
+        subjectId: 'sh',
+        documentId: 'ret',
+        skuId: 'liner',
+        originalLineId: 'out',
+        originalDocumentId: 'out',
+        quantity: '1',
+      },
+      {
+        id: 'rev',
+        subjectId: 'sh',
+        documentId: 'rev',
+        skuId: 'liner',
+        originalLineId: 'ret',
+        originalDocumentId: 'ret',
+        quantity: '1',
+      },
+    ],
+  };
+  const db = {
+    repository(name: string) {
+      return { findMany: async () => rows[name] ?? [] };
+    },
+  } as unknown as DatabaseManager;
+
+  // December: 3 units @ 1200 = 3600.00 charged to 5101.01
+  const dec = await computeMovingWeightedCostReport(db, 'sh', '2026-12');
+  expect(dec.totals.periodIssueCostByAccount).toEqual([
+    {
+      accountCode: '5101.01',
+      accountName: '制造费用-设备维修费',
+      amount: '3600.00',
+    },
+  ]);
+
+  // Remove the Jan 6 reversal to test cross-period return crediting 5101.01
+  rows.stockDocuments = rows.stockDocuments.slice(0, 3);
+  rows.stockDocumentLines = rows.stockDocumentLines.slice(0, 3);
+  const janReturnOnly = await computeMovingWeightedCostReport(
+    db,
+    'sh',
+    '2027-01',
+  );
+  expect(janReturnOnly.totals.periodIssueCost).toBe(-1200);
+  expect(janReturnOnly.totals.periodIssueCostByAccount).toEqual([
+    {
+      accountCode: '5101.01',
+      accountName: '制造费用-设备维修费',
+      amount: '-1200.00',
+    },
+  ]);
+  const janDraft = carryoverDraft('2027-01', janReturnOnly.totals)!;
+  expect(assertVoucherBalanced(janDraft).totalDebitCents).toBe(120000n);
+  expect(
+    janDraft.lines.find((l) => l.accountCode === '1403.02')?.debitCents,
+  ).toBe(120000n);
+  expect(
+    janDraft.lines.find((l) => l.accountCode === '5101.01')?.creditCents,
+  ).toBe(120000n);
+});

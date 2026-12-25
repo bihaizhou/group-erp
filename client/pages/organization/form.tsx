@@ -41,6 +41,31 @@ import {
 import { codePrefix, initialCode, reparentCode } from './code.js';
 import { OrgSelect, ErrorNotice, Loading } from './shared.js';
 
+const WORKSHOP_NAME_RE =
+  /生产|车间|产线|班组|选矿|选厂|球磨|浮选|分选|加工|维修|机修|动力|设备|中控|司磅|过磅/u;
+const WORKSHOP_CODE_RE = /PRD|PROD|WS/i;
+
+function suggestProductionRole(
+  unitId: string,
+  options: OrgOptions,
+): 'production' | 'support' {
+  if (!unitId) return 'support';
+  const unit = (options.units?.rows ?? []).find((row) => row.id === unitId);
+  if (
+    unit &&
+    (WORKSHOP_NAME_RE.test(unit.name) || WORKSHOP_CODE_RE.test(unit.code))
+  ) {
+    return 'production';
+  }
+  const hasSiblingProduction = (options.positions?.rows ?? []).some(
+    (row) =>
+      row.status === 'active' &&
+      row.unitId === unitId &&
+      row.productionRole === 'production',
+  );
+  return hasSiblingProduction ? 'production' : 'support';
+}
+
 export default function OrganizationFormPage() {
   const kind = useOrgKind();
   const { recordId } = useParams();
@@ -198,6 +223,7 @@ function RecordForm({
           )
         ) {
           initial.unitId = urlUnitId;
+          initial.productionRole = suggestProductionRole(urlUnitId, options);
         }
       }
     }
@@ -205,6 +231,9 @@ function RecordForm({
       ? initial
       : { ...initial, code: initialCode(kind, initial, options) };
   });
+  const [productionRoleTouched, setProductionRoleTouched] = useState(
+    Boolean(record),
+  );
   const [reason, setReason] = useState('');
   const [effectiveFrom, setEffectiveFrom] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -279,6 +308,7 @@ function RecordForm({
         ['sectorId', 'regionId'].includes(field.key)),
     );
   const change = (key: string, value: string) => {
+    if (key === 'productionRole') setProductionRoleTouched(true);
     setValues((v) => {
       const next: Record<string, string> = {
         ...v,
@@ -286,7 +316,12 @@ function RecordForm({
         ...(key === 'subjectId'
           ? { parentId: '', leaderPositionId: '' }
           : key === 'unitId'
-            ? { reportsToId: '' }
+            ? {
+                reportsToId: '',
+                ...(!record && kind === 'positions' && !productionRoleTouched
+                  ? { productionRole: suggestProductionRole(value, options) }
+                  : {}),
+              }
             : key === 'sourceKind'
               ? { sourceId: '' }
               : key === 'targetKind'
@@ -548,15 +583,22 @@ function RecordForm({
                   {required(field) ? ' *' : ''}
                 </FieldLabel>
                 {choices ? (
-                  <OrgSelect
-                    id={fieldId}
-                    label={t(`org.fields.${field.key}`)}
-                    value={values[field.key]}
-                    items={choices}
-                    disabled={pending}
-                    invalid={Boolean(errors[field.key])}
-                    onChange={(value) => change(field.key, value)}
-                  />
+                  <>
+                    <OrgSelect
+                      id={fieldId}
+                      label={t(`org.fields.${field.key}`)}
+                      value={values[field.key]}
+                      items={choices}
+                      disabled={pending}
+                      invalid={Boolean(errors[field.key])}
+                      onChange={(value) => change(field.key, value)}
+                    />
+                    {field.key === 'productionRole' ? (
+                      <p className='text-xs text-muted-foreground'>
+                        {t('org.productionRoleHint')}
+                      </p>
+                    ) : null}
+                  </>
                 ) : field.type === 'textarea' ? (
                   <Textarea
                     id={fieldId}

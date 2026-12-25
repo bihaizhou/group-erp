@@ -72,7 +72,10 @@ import {
   executionDetailCovered,
   canCopyExecution,
   lineFacts,
+  computeTaxBreakdown,
   isOrder,
+  isWarehouse,
+  warehouseLabel,
   type ExecutionRecord,
   type Capabilities,
   type Page,
@@ -138,6 +141,14 @@ export default function ExecutionDetail() {
     [historyPage, setHistoryPage] = useState(1),
     [versionPage, setVersionPage] = useState(1),
     createDocument = useExecutionCan('warehouse.documents', 'create'),
+    reportPage = useCan({
+      resource: { type: 'page', id: 'production-shift-reports' },
+      action: 'access',
+    }),
+    stockPage = useCan({
+      resource: { type: 'page', id: 'warehouse-inventory' },
+      action: 'access',
+    }),
     issuePage = useCan({
       resource: { type: 'page', id: 'requisitions-requests' },
       action: 'access',
@@ -199,6 +210,7 @@ export default function ExecutionDetail() {
       'start',
       'post',
       'approve',
+      ...(config.kind === 'salesOrders' ? ['return'] : []),
       'reassign',
     ].filter(
       (action) =>
@@ -208,9 +220,12 @@ export default function ExecutionDetail() {
     primaryAction = primaryTransitions.find(
       (action) => capability(action)?.enabled,
     ),
-    secondaryTransitions = ['return', 'withdraw', 'revise', 'copy'].filter(
-      enabled,
-    ),
+    secondaryTransitions = [
+      ...(config.kind === 'salesOrders' ? [] : ['return']),
+      'withdraw',
+      'revise',
+      'copy',
+    ].filter(enabled),
     reviewHint =
       row?.status !== 'pending' ||
       caps.error ||
@@ -267,6 +282,9 @@ export default function ExecutionDetail() {
             ...(showOrderRemainder ? ['remainingQuantity'] : []),
           ]
         : []),
+      ...(row?.kind === 'initial' && priceVisible
+        ? ['openingUnitPrice', 'amount']
+        : []),
       ...(config.kind === 'stockTransfers'
         ? [
             ...(showTransferDispatch ? ['dispatchedQuantity'] : []),
@@ -276,6 +294,18 @@ export default function ExecutionDetail() {
         : []),
       ...(row?.kind && showLine('quality') ? ['quality'] : []),
     ];
+  const settledTransfer =
+    config.kind === 'stockTransfers' &&
+    !!row &&
+    !row.linesRestricted &&
+    showLine('remainingQuantity') &&
+    showLine('transit') &&
+    row.lines.length > 0 &&
+    row.lines.every((line) => {
+      const facts = lineFacts(line);
+      return facts.transferRemaining === '0' && facts.transit === '0';
+    });
+  const autoReport = !!caps.data?.data.linkedShift;
   return (
     <>
       <RouteChildPage>
@@ -413,16 +443,18 @@ export default function ExecutionDetail() {
                           {t(ui('registerFixedAsset'))}
                         </Button>
                       )}
-                    {enabled('update') && (
-                      <Button
-                        variant='outline'
-                        disabled={!caps.data?.data.actions.update.enabled}
-                        nativeButton={false}
-                        render={<Link to={link('edit')} />}
-                      >
-                        {t(ui('edit'))}
-                      </Button>
-                    )}
+                    {enabled('update') &&
+                      (isOrder(config) ||
+                        caps.data?.data.actions.update.enabled) && (
+                        <Button
+                          variant='outline'
+                          disabled={!caps.data?.data.actions.update.enabled}
+                          nativeButton={false}
+                          render={<Link to={link('edit')} />}
+                        >
+                          {t(ui('edit'))}
+                        </Button>
+                      )}
                     {enabledTransitions.map(actionButton)}
                     {(blockedTransitions.length > 0 ||
                       secondaryTransitions.length > 0 ||
@@ -520,6 +552,18 @@ export default function ExecutionDetail() {
                     {t(ui(reviewHint))}
                   </p>
                 )}
+                {isWarehouse(config) &&
+                  row.status === 'draft' &&
+                  caps.data?.data.typeAllowed === false && (
+                    <p className='text-sm text-muted-foreground'>
+                      {t(ui('stockTypeDenied'))}
+                    </p>
+                  )}
+                {caps.data?.data.linkedShift && row.status === 'draft' && (
+                  <p className='text-sm text-muted-foreground'>
+                    {t(ui('autoShift'))}
+                  </p>
+                )}
                 {row.status === 'posted' && (
                   <p className='text-sm text-muted-foreground'>
                     {t(ui('postedHint'))}
@@ -540,12 +584,17 @@ export default function ExecutionDetail() {
                   <dl className='grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3'>
                     {[
                       ['company', row.display.company?.name],
-                      ['warehouse', row.display.warehouse?.name],
+                      [
+                        'warehouse',
+                        isOrder(config)
+                          ? row.display.warehouse?.name
+                          : warehouseLabel(row.display.warehouse),
+                      ],
                       ...(config.kind === 'stockTransfers'
                         ? [
                             [
                               'destinationWarehouse',
-                              row.display.destinationWarehouse?.name,
+                              warehouseLabel(row.display.destinationWarehouse),
                             ],
                           ]
                         : []),
@@ -558,6 +607,12 @@ export default function ExecutionDetail() {
                               row.display.partner?.name,
                             ],
                             ['currency', row.currency],
+                            ...(config.kind === 'purchaseOrders' &&
+                            row.taxRate !== null &&
+                            row.taxRate !== undefined &&
+                            row.taxRate !== ''
+                              ? [['taxRate', `${row.taxRate}%`]]
+                              : []),
                             ['deliveryOn', row.deliveryOn],
                             ['deliveryTerms', row.deliveryTerms],
                             [
@@ -611,7 +666,10 @@ export default function ExecutionDetail() {
                           ]
                         : []),
                       ['reason', row.reason],
-                      ['notes', row.notes],
+                      ...(!autoReport ||
+                      (row.notes && !row.notes.startsWith('来源班报：'))
+                        ? [['notes', row.notes]]
+                        : []),
                       ...(row.initializationReference
                         ? [
                             [
@@ -629,7 +687,12 @@ export default function ExecutionDetail() {
                       ...(row.evidence ? [['evidence', row.evidence]] : []),
                       ...(row.productionEvidence
                         ? [
-                            ...(row.productionEvidence.reference
+                            ...(row.productionEvidence.reference &&
+                            (!/^[a-f0-9-]{36}$/iu.test(
+                              row.productionEvidence.reference.trim(),
+                            ) ||
+                              (row.productionEvidence.shiftReportId &&
+                                reportPage.can))
                               ? [
                                   [
                                     'productionReference',
@@ -639,7 +702,7 @@ export default function ExecutionDetail() {
                                       <Link
                                         key='prod-ref-link'
                                         className='font-medium text-primary underline-offset-4 hover:underline'
-                                        to={`/functions/production/shift-reports?subjectId=${encodeURIComponent(row.subjectId)}`}
+                                        to={`/functions/production/shift-reports?subjectId=${encodeURIComponent(row.subjectId)}&reportDate=${encodeURIComponent(row.occurredOn)}`}
                                       >
                                         {t(ui('viewShiftReports'))}
                                       </Link>
@@ -649,24 +712,39 @@ export default function ExecutionDetail() {
                                   ] as [string, import('react').ReactNode],
                                 ]
                               : []),
-                            [
-                              'productionTitle',
-                              row.productionEvidence.title
-                                ?.replace(/\bday\b/gu, t('production.shiftDay'))
-                                .replace(
-                                  /\bnight\b/gu,
-                                  t('production.shiftNight'),
-                                ),
-                            ],
-                            [
-                              'productionDescription',
-                              row.productionEvidence.description
-                                ?.replace(/\bday\b/gu, t('production.shiftDay'))
-                                .replace(
-                                  /\bnight\b/gu,
-                                  t('production.shiftNight'),
-                                ),
-                            ],
+                            ...(!autoReport ||
+                            !pageFields.visible('execution.document', 'reason')
+                              ? [
+                                  [
+                                    'productionTitle',
+                                    row.productionEvidence.title
+                                      ?.replace(
+                                        /\bday\b/gu,
+                                        t('production.shiftDay'),
+                                      )
+                                      .replace(
+                                        /\bnight\b/gu,
+                                        t('production.shiftNight'),
+                                      ),
+                                  ],
+                                ]
+                              : []),
+                            ...(!autoReport
+                              ? [
+                                  [
+                                    'productionDescription',
+                                    row.productionEvidence.description
+                                      ?.replace(
+                                        /\bday\b/gu,
+                                        t('production.shiftDay'),
+                                      )
+                                      .replace(
+                                        /\bnight\b/gu,
+                                        t('production.shiftNight'),
+                                      ),
+                                  ],
+                                ]
+                              : []),
                           ]
                         : []),
                     ]
@@ -696,17 +774,90 @@ export default function ExecutionDetail() {
               </Card>
               <Card>
                 <CardHeader>
-                  <CardTitle className='flex items-baseline justify-between gap-4'>
+                  <CardTitle className='flex flex-wrap items-baseline justify-between gap-4'>
                     <span>{t(ui('lines'))}</span>
                     {isOrder(config) && row.totalAmount ? (
-                      <span className='text-sm font-normal text-muted-foreground tabular-nums'>
-                        {t(ui('totalAmount'))}:{' '}
-                        {formatMoney(
-                          row.totalAmount,
-                          row.currency,
-                          i18n.language,
-                        )}
+                      <span className='flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm font-normal text-muted-foreground tabular-nums'>
+                        {(() => {
+                          const taxInfo =
+                            config.kind === 'purchaseOrders' && priceVisible
+                              ? computeTaxBreakdown(
+                                  row.totalAmount,
+                                  row.taxRate,
+                                )
+                              : null;
+                          if (!taxInfo) {
+                            return (
+                              <span>
+                                {t(ui('totalAmount'))}:{' '}
+                                {formatMoney(
+                                  row.totalAmount,
+                                  row.currency,
+                                  i18n.language,
+                                )}
+                              </span>
+                            );
+                          }
+                          return (
+                            <>
+                              <span>
+                                {t(ui('taxRate'))}: {taxInfo.rate}%
+                              </span>
+                              <span>
+                                {t(ui('taxExclusiveAmount'))}:{' '}
+                                {formatMoney(
+                                  String(taxInfo.net),
+                                  row.currency,
+                                  i18n.language,
+                                )}
+                              </span>
+                              <span>
+                                {t(ui('taxAmount'))}:{' '}
+                                {formatMoney(
+                                  String(taxInfo.tax),
+                                  row.currency,
+                                  i18n.language,
+                                )}
+                              </span>
+                              <span className='font-medium text-foreground'>
+                                {t(ui('taxInclusiveTotal'))}:{' '}
+                                {formatMoney(
+                                  row.totalAmount,
+                                  row.currency,
+                                  i18n.language,
+                                )}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </span>
+                    ) : row.kind === 'initial' && priceVisible ? (
+                      (() => {
+                        const openingTotal = row.lines.reduce((acc, line) => {
+                          const qty = Number(line.quantity ?? '');
+                          const price = Number(line.unitPrice ?? '');
+                          if (
+                            !line.unitPrice ||
+                            !Number.isFinite(qty) ||
+                            !Number.isFinite(price) ||
+                            qty <= 0 ||
+                            price < 0
+                          )
+                            return acc;
+                          return acc + Math.round(qty * price * 100);
+                        }, 0);
+                        if (openingTotal <= 0) return null;
+                        return (
+                          <span className='text-sm font-normal text-muted-foreground tabular-nums'>
+                            {t(ui('openingTotal'))}:{' '}
+                            {formatMoney(
+                              String(openingTotal / 100),
+                              'CNY',
+                              i18n.language,
+                            )}
+                          </span>
+                        );
+                      })()
                     ) : null}
                   </CardTitle>
                 </CardHeader>
@@ -731,6 +882,7 @@ export default function ExecutionDetail() {
                                   [
                                     'quantity',
                                     'unitPrice',
+                                    'openingUnitPrice',
                                     'amount',
                                     'baselineQuantity',
                                     'countedQuantity',
@@ -1000,6 +1152,49 @@ export default function ExecutionDetail() {
                                           : `${formatStockQuantity(facts.transferRemaining, i18n.language)} ${baseUnit}`}
                                       </TableCell>
                                     )}
+                                  {row.kind === 'initial' && priceVisible && (
+                                    <>
+                                      <TableCell
+                                        data-figure='value'
+                                        className='whitespace-nowrap text-right tabular-nums'
+                                      >
+                                        {formatMoney(
+                                          line.unitPrice,
+                                          'CNY',
+                                          i18n.language,
+                                        )}
+                                      </TableCell>
+                                      <TableCell
+                                        data-figure='key'
+                                        className='whitespace-nowrap text-right tabular-nums'
+                                      >
+                                        {(() => {
+                                          const qty = Number(
+                                            line.quantity ?? '',
+                                          );
+                                          const price = Number(
+                                            line.unitPrice ?? '',
+                                          );
+                                          if (
+                                            !line.unitPrice ||
+                                            !Number.isFinite(qty) ||
+                                            !Number.isFinite(price) ||
+                                            qty <= 0 ||
+                                            price < 0
+                                          )
+                                            return '—';
+                                          return formatMoney(
+                                            String(
+                                              Math.round(qty * price * 100) /
+                                                100,
+                                            ),
+                                            'CNY',
+                                            i18n.language,
+                                          );
+                                        })()}
+                                      </TableCell>
+                                    </>
+                                  )}
                                   {row.kind && showLine('quality') && (
                                     <TableCell className='whitespace-nowrap'>
                                       {t(
@@ -1136,20 +1331,36 @@ export default function ExecutionDetail() {
                   {config.kind === 'stockTransfers' &&
                     row.status === 'approved' && (
                       <div className='flex flex-wrap gap-2'>
-                        {['dispatch', 'receive', 'discrepancy']
-                          .filter(enabled)
-                          .map((action) => (
-                            <Button
-                              key={action}
-                              variant='outline'
-                              disabled={!capability(action)?.enabled}
-                              nativeButton={false}
-                              render={<Link to={link(`${action}/new`)} />}
-                            >
-                              <Plus />
-                              {t(ui(`actions.${action}`))}
-                            </Button>
-                          ))}
+                        {['dispatch', 'receive', 'discrepancy'].some(
+                          (action) =>
+                            capability(action)?.reason ===
+                            'TRANSFER_APPROVAL_MISSING',
+                        ) ? (
+                          <Alert>
+                            <AlertDescription>
+                              {t(ui('transferApprovalMissing'))}
+                            </AlertDescription>
+                          </Alert>
+                        ) : settledTransfer ? (
+                          <p className='text-sm font-medium'>
+                            {t(ui('transferSettled'))}
+                          </p>
+                        ) : (
+                          ['dispatch', 'receive', 'discrepancy']
+                            .filter(enabled)
+                            .map((action) => (
+                              <Button
+                                key={action}
+                                variant='outline'
+                                disabled={!capability(action)?.enabled}
+                                nativeButton={false}
+                                render={<Link to={link(`${action}/new`)} />}
+                              >
+                                <Plus />
+                                {t(ui(`actions.${action}`))}
+                              </Button>
+                            ))
+                        )}
                       </div>
                     )}
                   {isOrder(config) &&
@@ -1213,9 +1424,36 @@ export default function ExecutionDetail() {
                     )}
                 </CardContent>
               </Card>
-              <RelatedDocuments row={row} config={config} />
+              {(!isWarehouse(config) || row.status === 'posted') && (
+                <RelatedDocuments row={row} config={config} />
+              )}
+              {isWarehouse(config) &&
+                stockPage.can &&
+                row.warehouseId &&
+                pageFields.visible('execution.document', 'warehouse') && (
+                  <Link
+                    className='w-fit text-sm font-medium text-primary underline-offset-4 hover:underline'
+                    to={
+                      '/functions/warehouse/inventory?' +
+                      new URLSearchParams({
+                        subjectId: row.subjectId,
+                        warehouseId: row.warehouseId,
+                      }).toString()
+                    }
+                  >
+                    {t(ui('stockLookup'))}
+                  </Link>
+                )}
               <FrozenReviewContext context={row.review} />
-              <div className='grid items-start gap-6 lg:grid-cols-2'>
+              <div
+                className={
+                  isWarehouse(config) &&
+                  !caps.data?.data.requiresReview &&
+                  !versions.data?.data.length
+                    ? 'grid gap-4'
+                    : 'grid items-start gap-6 lg:grid-cols-2'
+                }
+              >
                 <Card>
                   <CardHeader>
                     <CardTitle className='flex items-center gap-2'>
@@ -1275,60 +1513,69 @@ export default function ExecutionDetail() {
                     )}
                   </CardContent>
                 </Card>
-                <Card>
-                  <CardHeader>
-                    <CardTitle className='flex items-center gap-2'>
-                      <FileCheck2 className='size-4' />
-                      {t(ui('versions'))}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {versions.isPending ? (
-                      <Loading />
-                    ) : versions.error ? (
-                      <ErrorNotice
-                        error={versions.error}
-                        retry={() => void versions.refetch()}
-                      />
-                    ) : versions.data?.data.length ? (
-                      <ul className='space-y-3'>
-                        {versions.data.data.map((version) => (
-                          <li key={version.id}>
-                            <Link
-                              className='text-sm text-primary underline-offset-4 hover:underline'
-                              to={link(`versions/${version.id}`)}
-                            >
-                              {t(ui('versionNumber'), {
-                                version: version.contentVersion,
-                              })}
-                            </Link>
-                            <p className='text-xs text-muted-foreground'>
-                              {new Date(version.createdAt).toLocaleString(
-                                i18n.language,
-                              )}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <EmptyState type='noVersions' />
-                    )}
-                    {!!versions.data?.meta.total && (
-                      <Pagination
-                        page={versionPage}
-                        pageSize={20}
-                        total={versions.data.meta.total}
-                        onPage={setVersionPage}
-                        busy={versions.isFetching}
-                      />
-                    )}
-                  </CardContent>
-                </Card>
+                {(!isWarehouse(config) ||
+                  caps.data?.data.requiresReview ||
+                  versions.isError ||
+                  !!versions.data?.data.length) && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className='flex items-center gap-2'>
+                        <FileCheck2 className='size-4' />
+                        {t(ui('versions'))}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {versions.isPending ? (
+                        <Loading />
+                      ) : versions.error ? (
+                        <ErrorNotice
+                          error={versions.error}
+                          retry={() => void versions.refetch()}
+                        />
+                      ) : versions.data?.data.length ? (
+                        <ul className='space-y-3'>
+                          {versions.data.data.map((version) => (
+                            <li key={version.id}>
+                              <Link
+                                className='text-sm text-primary underline-offset-4 hover:underline'
+                                to={link(`versions/${version.id}`)}
+                              >
+                                {t(ui('versionNumber'), {
+                                  version: version.contentVersion,
+                                })}
+                              </Link>
+                              <p className='text-xs text-muted-foreground'>
+                                {new Date(version.createdAt).toLocaleString(
+                                  i18n.language,
+                                )}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <EmptyState type='noVersions' />
+                      )}
+                      {!!versions.data?.meta.total && (
+                        <Pagination
+                          page={versionPage}
+                          pageSize={20}
+                          total={versions.data.meta.total}
+                          onPage={setVersionPage}
+                          busy={versions.isFetching}
+                        />
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
               </div>
-              <ApprovalTimeline
-                domain={executionDomain(config.kind)}
-                entityId={row.id}
-              />
+              {(!isWarehouse(config) ||
+                caps.data?.data.requiresReview ||
+                !!versions.data?.data.length) && (
+                <ApprovalTimeline
+                  domain={executionDomain(config.kind)}
+                  entityId={row.id}
+                />
+              )}
               <DocumentComments
                 entityType={config.kind}
                 entityId={row.id}

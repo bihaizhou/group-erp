@@ -3757,6 +3757,43 @@ export class ProductionService {
       });
     if (!selected.length)
       throw new ProductionError('PRODUCTION_INVALID', 'OUTPUT_REQUIRED');
+    // A production shift must never consume from an arbitrary warehouse.
+    // Keep the report editable if a stock material has no clear destination.
+    for (const material of materialRows) {
+      if (
+        !['feedstock', 'auxiliary'].includes(text(material.role)) ||
+        stockMicros(text(material.quantity)) === 0n
+      )
+        continue;
+      const skuId = text(material.skuId);
+      const sku = await this.database
+        .repository('materialSkus')
+        .findOne({ filter: { id: skuId } });
+      if (
+        !sku ||
+        (sku.managementMode === 'stock' &&
+          (!sku.baseUnitId || sku.status !== 'active'))
+      )
+        throw new ProductionError(
+          'PRODUCTION_INVALID',
+          'CONSUMPTION_MATERIAL_UNAVAILABLE',
+        );
+      if (sku.managementMode !== 'stock') continue;
+      const configured = configBySku.get(skuId)?.defaultWarehouseId;
+      const choices = await this.database.repository('warehouses').findMany({
+        filter: {
+          subjectId: text(row.subjectId),
+          status: 'active',
+          ...(configured ? { id: configured } : {}),
+        },
+        limit: 2,
+      });
+      if (choices.length !== 1)
+        throw new ProductionError(
+          'PRODUCTION_INVALID',
+          'CONSUMPTION_WAREHOUSE_REQUIRED',
+        );
+    }
     for (const output of selected)
       if (!output.warehouseId)
         throw new ProductionError(

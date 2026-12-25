@@ -25,10 +25,12 @@ interface PreviewLine {
 }
 
 export function MobileApprovalSummary({
+  includeDesktop = false,
   fields,
   lines = [],
   total,
 }: {
+  includeDesktop?: boolean;
   fields: [string, string | null | undefined][];
   lines?: PreviewLine[];
   total?: string;
@@ -38,7 +40,12 @@ export function MobileApprovalSummary({
   const shown = fields.filter(([, value]) => value);
   if (!total && !shown.length && !lines.length) return null;
   return (
-    <section className='min-w-0 space-y-2 rounded-lg bg-muted/50 p-3 text-sm wrap-anywhere md:hidden'>
+    <section
+      className={
+        'min-w-0 space-y-2 rounded-lg bg-muted/50 p-3 text-sm wrap-anywhere' +
+        (includeDesktop ? '' : ' md:hidden')
+      }
+    >
       {total && (
         <p className='text-lg font-semibold text-primary tabular-nums'>
           {total}

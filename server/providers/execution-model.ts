@@ -7,7 +7,21 @@ const id = z.string().uuid(),
   quantity = decimalText.refine(positiveDecimal),
   note = z.string().trim().max(6000).default(''),
   reason = z.string().trim().min(1).max(3000),
-  quality = z.enum(['qualified', 'inspection', 'frozen']);
+  quality = z.enum(['qualified', 'inspection', 'frozen']),
+  unitPrice = z
+    .string()
+    .regex(/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,8})?$/u)
+    .nullable()
+    .default(null),
+  taxRate = z
+    .string()
+    .trim()
+    .regex(/^(0|[1-9][0-9]?)(\.[0-9]{1,4})?$/u)
+    .refine((v) => Number(v) >= 0 && Number(v) <= 50, {
+      message: 'Tax rate must be between 0 and 50.',
+    })
+    .nullable()
+    .default(null);
 export const executionParams = z.strictObject({ id });
 export const executionMutation = z.strictObject({
   version: z.number().int().min(1),
@@ -98,11 +112,7 @@ export const orderLineInput = z.strictObject({
   id,
   selection: known,
   notes: note,
-  unitPrice: z
-    .string()
-    .regex(/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,8})?$/u)
-    .nullable()
-    .default(null),
+  unitPrice,
   allocations: z
     .array(
       z.strictObject({
@@ -136,6 +146,7 @@ export const orderContent = z
       .trim()
       .toUpperCase()
       .regex(/^[A-Z]{3}$/u),
+    taxRate,
     deliveryOn: z.iso.date().nullable().default(null),
     deliveryTerms: note,
     notes: note,
@@ -167,6 +178,13 @@ const knownLine = z.strictObject({
   selection: known,
   quality,
   notes: note,
+});
+const initialLine = z.strictObject({
+  id,
+  selection: known,
+  quality,
+  notes: note,
+  unitPrice,
 });
 const originalLine = { ...sourceLine, originalLineId: id };
 const productionEvidence = z.strictObject({
@@ -278,7 +296,7 @@ export const warehouseContent = z
       ...warehouseHeader,
       kind: z.literal('initial'),
       initializationReference: z.string().trim().min(1).max(200),
-      lines: lines(knownLine),
+      lines: lines(initialLine),
     }),
     z.strictObject({
       ...warehouseHeader,

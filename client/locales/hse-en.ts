@@ -107,6 +107,7 @@ export const hse = {
   saveAndSubmit: 'Save & submit',
   saving: 'Saving…',
   cancel: 'Cancel',
+  closeDialog: 'Close',
   saveFailed: 'Could not save. Try again later.',
   requiredFieldsMissing:
     'Please fill in all required (*) fields before saving.',
@@ -173,6 +174,16 @@ export const hse = {
   },
   selectHolder: 'Select holder',
   selectPerson: 'Select person',
+  selectCompany: 'Select company',
+  searchEmployees: 'Search by name or code',
+  selectAllCompany: 'Select all in company',
+  selectByUnit: 'Select by department',
+  clearSelection: 'Clear selection',
+  selectedCount: '{{count}} selected',
+  noMatchingEmployees: 'No matching active employees',
+  batchTrainingCreated: 'Recorded {{count}} training records',
+  batchCertificateHint:
+    'For batch entry, link individual certificates on single records afterward.',
   fields: {
     incidentNo: 'Incident no.',
     occurredAt: 'Occurred at',

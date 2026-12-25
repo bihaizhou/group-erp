@@ -52,8 +52,15 @@ import { Textarea } from '#components/ui/textarea';
 import { nativeSelectClass } from '#components/native-controls';
 import { StatusBadge } from '#components/status-badge';
 import { ExecutivePulseStrip } from '#components/executive-pulse-strip';
+import {
+  DashboardMetric,
+  DashboardMetricGrid,
+  useDashboardCount,
+} from '#components/module-dashboard/index';
 import { businessDate } from '#lib/business-date';
 import { refreshApprovals } from '#lib/approval-refresh';
+import { useAccountCompanyId } from '../../company/use-account-company.js';
+import { reviewChecks } from '#lib/approval-access';
 import { accessKey, useModuleAccess } from '../../hooks/use-module-access.js';
 import {
   homeChecks,
@@ -342,35 +349,31 @@ const settingsCheck = (id: string, action: string): AccessCheck => ({
   action,
 });
 
-const reviewChecks = [
-  page('people-approvals'),
-  settingsCheck('hse', 'approve'),
-  settingsCheck('assets', 'approve'),
-  settingsCheck('production', 'approve'),
-  settingsCheck('organization', 'approve'),
-  composite('procurement.requests', 'review'),
-  composite('procurement.orders', 'review'),
-  composite('requisitions.requests', 'review'),
-  composite('sales.orders', 'review'),
-  composite('warehouse.documents', 'review'),
-  composite('warehouse.transfers', 'review'),
-  composite('warehouse.counts', 'review'),
-];
-
 const allHomeChecks: readonly AccessCheck[] = [
   ...homeChecks,
   ...dailyShortcuts.map((s) => s.check),
   ...reviewChecks,
+  page('production-maintenance-plans'),
   settingsCheck('users', 'read'),
   settingsCheck('authorization.permission-sets', 'read'),
   settingsCheck('production', 'report'),
   settingsCheck('production', 'manage'),
   settingsCheck('hse', 'manage'),
   settingsCheck('operations', 'manage'),
+  composite('warehouse.documents', 'read'),
   composite('warehouse.documents', 'create'),
-  composite('sales.orders', 'create'),
-  composite('materials.requests', 'review'),
+  composite('warehouse.inventory', 'read'),
+  composite('warehouse.counts', 'read'),
+  composite('procurement.requests', 'read'),
+  composite('procurement.requests', 'readAll'),
+  composite('procurement.orders', 'read'),
   composite('procurement.orders', 'create'),
+  composite('sales.orders', 'read'),
+  composite('sales.orders', 'create'),
+  composite('people.employees', 'read'),
+  composite('people.changes', 'read'),
+  composite('people.employments', 'read'),
+  composite('materials.requests', 'review'),
 ];
 
 // A multi-role account keeps every authorized page. Only the first row changes.
@@ -457,6 +460,652 @@ function dailyFocus(has: (check: AccessCheck) => boolean) {
       'customers',
     ];
   return [];
+}
+
+function formatCny(amount: number | undefined | null, language: string) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '—';
+  return `¥${Math.round(amount).toLocaleString(language)}`;
+}
+
+function FinanceRolePulse() {
+  const { t, i18n } = useTranslation();
+  const api = useApiClient();
+  const today = businessDate();
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const query = useQuery({
+    retry: false,
+    staleTime: 60_000,
+    queryKey: ['home-role-pulse-finance', monthStart, today],
+    queryFn: ({ signal }) =>
+      api
+        .request<{
+          data?: {
+            totalRevenue?: number;
+            salesReceivableOutstanding?: number;
+            payableOutstanding?: number;
+            pendingPricing?: number;
+          };
+        }>({
+          path: 'finance/summary',
+          query: { dateFrom: monthStart, dateTo: today },
+          signal,
+        })
+        .catch(() => null),
+  });
+  const summary = query.data?.data;
+  if (!query.isPending && typeof summary?.totalRevenue !== 'number')
+    return null;
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.financeTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to='/functions/finance' />}
+        >
+          {t('dashboard.viewAll')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-2 lg:grid-cols-4'>
+          <DashboardMetric
+            label={t('enterprise.rolePulse.financeRevenue')}
+            value={formatCny(summary?.totalRevenue, i18n.language)}
+            icon={Coins}
+            to='/functions/finance'
+            isLoading={query.isPending}
+          />
+          <DashboardMetric
+            label={t('enterprise.rolePulse.financeReceivable')}
+            value={formatCny(
+              summary?.salesReceivableOutstanding,
+              i18n.language,
+            )}
+            icon={Coins}
+            to='/functions/sales/receivables'
+            isLoading={query.isPending}
+          />
+          <DashboardMetric
+            label={t('enterprise.rolePulse.financePayable')}
+            value={formatCny(summary?.payableOutstanding, i18n.language)}
+            icon={Coins}
+            to='/functions/finance'
+            isLoading={query.isPending}
+          />
+          <DashboardMetric
+            label={t('enterprise.rolePulse.financePendingPricing')}
+            value={summary?.pendingPricing ?? 0}
+            icon={Scale}
+            to='/functions/production/weighbills'
+            isLoading={query.isPending}
+          />
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function WarehouseRolePulse({
+  canDocs,
+  canInventory,
+  canCounts,
+}: {
+  canDocs: boolean;
+  canInventory: boolean;
+  canCounts: boolean;
+}) {
+  const { t } = useTranslation();
+  const { companyId, isPending: companyPending } = useAccountCompanyId(true);
+  const ready = Boolean(companyId);
+  const withCompany = (path: string) =>
+    companyId
+      ? `${path}${path.includes('?') ? '&' : '?'}subjectId=${encodeURIComponent(companyId)}`
+      : path;
+  const approvedIn = useDashboardCount(
+    'home-warehouse',
+    'approvedIn',
+    'warehouse/documents',
+    {
+      subjectId: companyId ?? '',
+      direction: 'inbound',
+      status: 'approved',
+      projection: 'links',
+    },
+    ready && canDocs,
+  );
+  const approvedOut = useDashboardCount(
+    'home-warehouse',
+    'approvedOut',
+    'warehouse/documents',
+    {
+      subjectId: companyId ?? '',
+      direction: 'outbound',
+      status: 'approved',
+      projection: 'links',
+    },
+    ready && canDocs,
+  );
+  const inventory = useDashboardCount(
+    'home-warehouse',
+    'inventory',
+    'warehouse/inventory',
+    { subjectId: companyId ?? '' },
+    ready && canInventory,
+  );
+  const counting = useDashboardCount(
+    'home-warehouse',
+    'counting',
+    'warehouse/counts',
+    { subjectId: companyId ?? '', status: 'counting', projection: 'links' },
+    ready && canCounts,
+  );
+  if (
+    (!companyPending && !companyId) ||
+    (!canDocs && !canInventory && !canCounts)
+  )
+    return null;
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.warehouseTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to={withCompany('/functions/warehouse/overview')} />}
+        >
+          {t('dashboard.viewAll')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-2 lg:grid-cols-4'>
+          {canDocs ? (
+            <>
+              <DashboardMetric
+                label={t('enterprise.rolePulse.warehousePendingIn')}
+                value={approvedIn.data}
+                icon={ArrowDownToLine}
+                to={withCompany(
+                  '/functions/warehouse/inbounds?status=approved',
+                )}
+                isLoading={companyPending || approvedIn.isPending}
+              />
+              <DashboardMetric
+                label={t('enterprise.rolePulse.warehousePendingOut')}
+                value={approvedOut.data}
+                icon={ArrowUpFromLine}
+                to={withCompany(
+                  '/functions/warehouse/outbounds?status=approved',
+                )}
+                isLoading={companyPending || approvedOut.isPending}
+              />
+            </>
+          ) : null}
+          {canInventory ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.warehouseInventory')}
+              value={inventory.data}
+              icon={Boxes}
+              to={withCompany('/functions/warehouse/inventory')}
+              isLoading={companyPending || inventory.isPending}
+            />
+          ) : null}
+          {canCounts ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.warehouseCounting')}
+              value={counting.data}
+              icon={Boxes}
+              to={withCompany('/functions/warehouse/counts?status=counting')}
+              isLoading={companyPending || counting.isPending}
+            />
+          ) : null}
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProcurementRolePulse({
+  canPr,
+  canPrReadAll,
+  canPo,
+}: {
+  canPr: boolean;
+  canPrReadAll: boolean;
+  canPo: boolean;
+}) {
+  const { t } = useTranslation();
+  const { companyId, isPending: companyPending } = useAccountCompanyId(true);
+  const prScope: Record<string, string> = companyId
+    ? { subjectId: companyId }
+    : {};
+  const prEnabled = canPr && (Boolean(companyId) || canPrReadAll);
+  const withCompany = (path: string) =>
+    companyId
+      ? `${path}${path.includes('?') ? '&' : '?'}subjectId=${encodeURIComponent(companyId)}`
+      : path;
+  const pendingPr = useDashboardCount(
+    'home-procurement',
+    'pendingPr',
+    'procurement/requests',
+    { ...prScope, status: 'pending' },
+    prEnabled,
+  );
+  const approvedPr = useDashboardCount(
+    'home-procurement',
+    'approvedPr',
+    'procurement/requests',
+    { ...prScope, status: 'approved' },
+    prEnabled,
+  );
+  const orders = useDashboardCount(
+    'home-procurement',
+    'orders',
+    'procurement/orders',
+    { subjectId: companyId ?? '', projection: 'links' },
+    Boolean(companyId) && canPo,
+  );
+  if (!companyPending && !prEnabled && !(Boolean(companyId) && canPo))
+    return null;
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.procurementTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to={withCompany('/functions/procurement/requests')} />}
+        >
+          {t('dashboard.viewAll')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-3'>
+          {canPr ? (
+            <>
+              <DashboardMetric
+                label={t('enterprise.rolePulse.procurementPendingPr')}
+                value={pendingPr.data}
+                icon={ShoppingCart}
+                to={withCompany(
+                  '/functions/procurement/requests?status=pending',
+                )}
+                isLoading={companyPending || pendingPr.isPending}
+              />
+              <DashboardMetric
+                label={t('enterprise.rolePulse.procurementApprovedPr')}
+                value={approvedPr.data}
+                icon={ShoppingCart}
+                to={withCompany(
+                  '/functions/procurement/requests?status=approved',
+                )}
+                isLoading={companyPending || approvedPr.isPending}
+              />
+            </>
+          ) : null}
+          {canPo && companyId ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.procurementOrders')}
+              value={orders.data}
+              icon={ClipboardList}
+              to={withCompany('/functions/procurement/orders')}
+              isLoading={orders.isPending}
+            />
+          ) : null}
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function SalesRolePulse({ canReceivables }: { canReceivables: boolean }) {
+  const { t } = useTranslation();
+  const { companyId, isPending: companyPending } = useAccountCompanyId(true);
+  const ready = Boolean(companyId);
+  const withCompany = (path: string) =>
+    companyId
+      ? `${path}${path.includes('?') ? '&' : '?'}subjectId=${encodeURIComponent(companyId)}`
+      : path;
+  const totalOrders = useDashboardCount(
+    'home-sales',
+    'orders',
+    'sales/orders',
+    { subjectId: companyId ?? '', projection: 'links' },
+    ready,
+  );
+  const pendingOrders = useDashboardCount(
+    'home-sales',
+    'pendingOrders',
+    'sales/orders',
+    { subjectId: companyId ?? '', status: 'pending', projection: 'links' },
+    ready,
+  );
+  const openReceivables = useDashboardCount(
+    'home-sales',
+    'openReceivables',
+    'sales/receivables',
+    { subjectId: companyId ?? '', status: 'open' },
+    ready && canReceivables,
+  );
+  if (!companyPending && !companyId) return null;
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.salesTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to={withCompany('/functions/sales/orders')} />}
+        >
+          {t('dashboard.viewAll')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-3'>
+          <DashboardMetric
+            label={t('enterprise.rolePulse.salesOrders')}
+            value={totalOrders.data}
+            icon={Truck}
+            to={withCompany('/functions/sales/orders')}
+            isLoading={companyPending || totalOrders.isPending}
+          />
+          <DashboardMetric
+            label={t('enterprise.rolePulse.salesPendingOrders')}
+            value={pendingOrders.data}
+            icon={Truck}
+            to={withCompany('/functions/sales/orders?status=pending')}
+            isLoading={companyPending || pendingOrders.isPending}
+          />
+          {canReceivables ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.salesOpenReceivables')}
+              value={openReceivables.data}
+              icon={Coins}
+              to={withCompany('/functions/sales/receivables?status=open')}
+              isLoading={companyPending || openReceivables.isPending}
+            />
+          ) : null}
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function HrRolePulse({
+  canChanges,
+  canEmployments,
+}: {
+  canChanges: boolean;
+  canEmployments: boolean;
+}) {
+  const { t } = useTranslation();
+  const activeEmployees = useDashboardCount(
+    'home-hr',
+    'activeEmployees',
+    'people/employees',
+    canEmployments ? { period: 'working' } : { status: 'active' },
+    true,
+  );
+  const pendingChanges = useDashboardCount(
+    'home-hr',
+    'pendingChanges',
+    'people/changes',
+    { status: 'pending' },
+    canChanges,
+  );
+  const expiringContracts = useDashboardCount(
+    'home-hr',
+    'expiringContracts',
+    'people/contract-expiries',
+    { days: 90 },
+    canEmployments,
+  );
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.hrTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to='/functions/personnel/employees' />}
+        >
+          {t('dashboard.viewAll')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-3'>
+          <DashboardMetric
+            label={t('enterprise.rolePulse.hrActiveEmployees')}
+            value={activeEmployees.data}
+            icon={UsersRound}
+            to='/functions/personnel/employees'
+            isLoading={activeEmployees.isPending}
+          />
+          {canChanges ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.hrPendingChanges')}
+              value={pendingChanges.data}
+              icon={ClipboardList}
+              to='/functions/personnel/changes?status=pending'
+              isLoading={pendingChanges.isPending}
+            />
+          ) : null}
+          {canEmployments ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.hrExpiringContracts')}
+              value={expiringContracts.data}
+              icon={Clock}
+              to='/functions/personnel/employments?period=expiring'
+              isLoading={expiringContracts.isPending}
+            />
+          ) : null}
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ShiftLeadRolePulse({
+  canEquipment,
+  canMaintenancePlans,
+}: {
+  canEquipment: boolean;
+  canMaintenancePlans: boolean;
+}) {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const contextQuery = useQuery({
+    retry: false,
+    staleTime: 60_000,
+    queryKey: ['production-report-context'],
+    queryFn: ({ signal }) =>
+      api
+        .request<{
+          data?: {
+            businessDate?: string;
+            reportDate?: string;
+            shift?: 'day' | 'night';
+            identity?: {
+              defaultUnitId?: string | null;
+              units?: { id: string; name: string }[];
+            };
+          };
+        }>({
+          path: 'production/report-context',
+          signal,
+        })
+        .catch(() => null),
+  });
+  const ctx = contextQuery.data?.data;
+  const reportDate = ctx?.reportDate || ctx?.businessDate || '';
+  const shift = ctx?.shift === 'night' ? 'night' : 'day';
+  const units = ctx?.identity?.units ?? [];
+  const defaultUnit =
+    units.find((unit) => unit.id === ctx?.identity?.defaultUnitId) ??
+    units[0] ??
+    null;
+
+  const defaultUnitId = defaultUnit?.id ?? '';
+
+  const reportQuery = useQuery({
+    retry: false,
+    staleTime: 30_000,
+    enabled: Boolean(defaultUnitId && reportDate),
+    queryKey: ['home-shift-report-status', defaultUnitId, reportDate, shift],
+    queryFn: ({ signal }) =>
+      api
+        .request<{
+          data?: {
+            report?: { status?: string } | null;
+          };
+        }>({
+          path: 'production/report',
+          query: {
+            unitId: defaultUnitId,
+            reportDate,
+            shift,
+          },
+          signal,
+        })
+        .catch(() => null),
+  });
+  if (!contextQuery.isPending && !reportDate) return null;
+  const status = reportQuery.data?.data?.report?.status ?? null;
+  const statusLabel =
+    status === 'confirmed'
+      ? t('enterprise.rolePulse.shiftStatusConfirmed')
+      : status === 'draft'
+        ? t('enterprise.rolePulse.shiftStatusDraft')
+        : status === 'void'
+          ? t('enterprise.rolePulse.shiftStatusVoid')
+          : t('enterprise.rolePulse.shiftStatusEmpty');
+  return (
+    <Card>
+      <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+        <CardTitle className='text-base'>
+          {t('enterprise.rolePulse.shiftLeadTitle')}
+        </CardTitle>
+        <Button
+          size='sm'
+          variant='outline'
+          nativeButton={false}
+          render={<Link to='/functions/production/report' />}
+        >
+          {t('erp.shortcut.shiftEntry')}
+          <ArrowRight className='size-3.5' />
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <DashboardMetricGrid className='sm:grid-cols-2 lg:grid-cols-4'>
+          <DashboardMetric
+            label={t('enterprise.rolePulse.shiftCurrent')}
+            value={
+              reportDate
+                ? `${reportDate} · ${t(shift === 'night' ? 'enterprise.rolePulse.shiftNight' : 'enterprise.rolePulse.shiftDay')}`
+                : '—'
+            }
+            hint={defaultUnit?.name}
+            icon={Clock}
+            to='/functions/production/report'
+            isLoading={contextQuery.isPending}
+          />
+          <DashboardMetric
+            label={t('enterprise.rolePulse.shiftReportStatus')}
+            value={statusLabel}
+            icon={ClipboardCheck}
+            to='/functions/production/report'
+            isLoading={
+              contextQuery.isPending ||
+              (Boolean(defaultUnit?.id && reportDate) && reportQuery.isPending)
+            }
+          />
+          {canEquipment ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.shiftEquipmentLink')}
+              value={t('enterprise.rolePulse.shiftEquipmentLink')}
+              hint={t('enterprise.rolePulse.shiftEquipmentHint')}
+              icon={Wrench}
+              to='/functions/production/equipment'
+            />
+          ) : null}
+          {canMaintenancePlans ? (
+            <DashboardMetric
+              label={t('enterprise.rolePulse.shiftMaintenancePlansLink')}
+              value={t('enterprise.rolePulse.shiftMaintenancePlansLink')}
+              hint={t('enterprise.rolePulse.shiftMaintenancePlansHint')}
+              icon={ClipboardList}
+              to='/functions/production/maintenance-plans'
+            />
+          ) : null}
+        </DashboardMetricGrid>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RolePulseStrip({ has }: { has: (check: AccessCheck) => boolean }) {
+  if (has(page('finance-overview'))) return <FinanceRolePulse />;
+  if (has(page('warehouse-overview')))
+    return (
+      <WarehouseRolePulse
+        canDocs={has(composite('warehouse.documents', 'read'))}
+        canInventory={has(composite('warehouse.inventory', 'read'))}
+        canCounts={has(composite('warehouse.counts', 'read'))}
+      />
+    );
+  if (has(page('production-report')))
+    return (
+      <ShiftLeadRolePulse
+        canEquipment={has(page('production-equipment'))}
+        canMaintenancePlans={has(page('production-maintenance-plans'))}
+      />
+    );
+  if (has(composite('sales.orders', 'read')))
+    return <SalesRolePulse canReceivables={has(page('sales-receivables'))} />;
+  if (has(composite('procurement.orders', 'read')))
+    return (
+      <ProcurementRolePulse
+        canPr={has(composite('procurement.requests', 'read'))}
+        canPrReadAll={has(composite('procurement.requests', 'readAll'))}
+        canPo
+      />
+    );
+  if (has(composite('people.employees', 'read')))
+    return (
+      <HrRolePulse
+        canChanges={has(composite('people.changes', 'read'))}
+        canEmployments={has(composite('people.employments', 'read'))}
+      />
+    );
+  if (has(composite('procurement.requests', 'read')))
+    return (
+      <ProcurementRolePulse
+        canPr
+        canPrReadAll={has(composite('procurement.requests', 'readAll'))}
+        canPo={false}
+      />
+    );
+  return null;
 }
 
 export default function HomePage() {
@@ -1344,6 +1993,9 @@ export default function HomePage() {
         </Card>
       ) : null}
       <ExecutivePulseStrip enabled={!isPending && showOperations} />
+      {!isPending && !showOperations && modules.length > 0 ? (
+        <RolePulseStrip has={has} />
+      ) : null}
 
       {shortcuts.length > 0 ? (
         <Card>

@@ -1,4 +1,59 @@
 export const production = {
+  entry: {
+    inventory: 'Closing stock',
+    inventoryHelp: 'Blank means uncounted. Enter 0 only for a counted zero.',
+    qtyHelp: 'Enter quantities for this shift. Blank quantities count as zero.',
+    role: 'Role',
+    noCount: 'Not counted',
+    errorQuantity:
+      'Use a non-negative number with at most 18 integer and 6 decimal digits.',
+    invalidTime: 'Enter whole minutes between 0 and 1440.',
+    eventHint:
+      'Add only events that occurred. They are saved with this report.',
+    draftHint:
+      'The report stays in draft. Attendance, stops and work orders are recorded, and overtime goes for approval.',
+    pending: 'Add or clear the unfinished entry before saving.',
+    clear: 'Clear entry',
+    remove: 'Remove entry',
+    person: 'Choose a person',
+    equipment: 'Choose equipment',
+    runtimeAuto: 'Use calculated time',
+    counts: '{{done}} recorded · {{left}} unrecorded',
+    count: '{{count}} entries',
+    shiftCount: 'This shift · {{count}}',
+    dayCount: 'This date · {{count}}',
+    pendingCount: 'Unsaved · {{count}}',
+    reason: 'Reason',
+    events: 'Downtime, maintenance and overtime',
+    records: 'View shift records',
+    dirty: 'Unsaved changes',
+    saved: 'Draft saved',
+    noUnit:
+      'No reporting unit is available for this company. Check your assignment and setup.',
+    dateError: 'Future dates are unavailable.',
+    setupHelp:
+      'Choose issue warehouses for feedstock and auxiliaries. Check output types and receipt warehouses for products. Only a single active warehouse can be selected automatically.',
+    extraSetup: 'Capacity, commissioning date and region (optional)',
+    missingSku: 'Select a material or remove the empty row.',
+    addNote: 'Material notes',
+    noPeople: 'No crew available. Check assignments or schedules.',
+    auto: 'Automatic',
+    manual: 'Manual',
+    confirmShift: 'Switching will discard unsaved entries on this page.',
+    dayTotal: 'Company total for the day, for reference only.',
+    danger:
+      'The setup has changed. Check the original report materials before saving.',
+    showReport: 'Open report',
+    profile: 'Line details',
+    noData: 'Check setup if material or crew records are missing.',
+    sameSetup: 'Saved. New reports will use this setup.',
+    before: 'Add stop',
+    job: 'Add work order',
+    extra: 'Add overtime',
+    timeError: 'Start within this shift and end after the start.',
+    invalidHours: 'Enter 0.5 to 24 hours in half-hour increments.',
+  },
+
   title: 'Production',
   supplement: {
     add: 'Record missing attendance',
@@ -67,7 +122,7 @@ export const production = {
   maintenancePlansData: 'Maintenance plans',
   outputData: 'Output mappings',
   setupDescription:
-    'Maintain production unit attributes and per-SKU material list (e.g. crushed iron, iron powder, large/small aluminum, copper sand, tailings). Shift reports and warehouse receipts follow individual product SKUs without merging into a generic scrap-metal item.',
+    'Set up the materials, roles and units once for each production line.',
   setupDuplicateSkuError:
     'Each material may appear once. Check for a duplicate selection.',
   setupOutputTypeDuplicateError:
@@ -110,8 +165,7 @@ export const production = {
     auxiliary: 'Auxiliary',
   },
   materialConfig: 'Material list',
-  materialConfigHint:
-    'Pick the materials this line handles from the material center and set each role; the shift report renders one row per material.',
+  materialConfigHint: 'Use each material once.',
   materialAdd: 'Add material',
   materialEmpty: 'No material configured yet.',
   materialName: 'Material',
@@ -139,7 +193,7 @@ export const production = {
   weighbills: 'Raw slag weighbills',
   shiftReportsTitle: 'Shift reports · Review & history',
   shiftReportsDescription:
-    'Review shift reports and confirm or void them. Confirming automatically generates production receipt and material consumption issue documents for direct warehouse posting. New reports are entered on the production entry page.',
+    'Check each shift by date. Confirmation prepares receipts and issues for warehouse posting.',
   shiftReportNew: 'New shift report',
   shiftReportNewDescription:
     'Enter actual shift data. Once confirmed, quantities are locked to keep warehouse and operations aligned.',
@@ -471,6 +525,12 @@ export const production = {
   downtimeCancelConfirm: 'Confirm cancel',
   downtimeCancelledMessage: 'Downtime event cancelled.',
   error: {
+    CONSUMPTION_MATERIAL_UNAVAILABLE:
+      'A consumed material is inactive or missing its base unit. Check the material record before confirming.',
+    CONSUMPTION_WAREHOUSE_REQUIRED:
+      'Set an active issue warehouse for the feedstock and auxiliary items before confirming the shift.',
+    OUTPUT_WAREHOUSE_MISSING:
+      'Assign receipt warehouses to output materials in production setup.',
     SELF_APPROVAL:
       'Shift reports and overtime requests cannot be approved by the person who entered them. Ask another approver.',
     DOWNTIME_MINUTES_MISMATCH:
@@ -543,9 +603,8 @@ export const production = {
   overtimeStatus_rejected: 'Rejected',
   overtimeStatus_cancelled: 'Cancelled',
   actionFailed: 'Action failed. Please check and retry.',
-  reportTitle: 'Shift reports · Shift entry',
-  reportDescription:
-    'Single entry point for shift leads: record feedstock/output quantities, attendance roll call, downtime events, maintenance requests, and overtime in one place.',
+  reportTitle: 'Shift report',
+  reportDescription: 'Check quantities and attendance. Add events as needed.',
   reportIdentity: 'Reporting identity',
   reportIdentityHint:
     'Company, position and reporter come from the employee file and employment records; they are not selected here.',
@@ -560,9 +619,8 @@ export const production = {
     'The unit, date and shift are derived from your account and the system clock; switch only when back-filling another shift.',
   reportBackfill: 'Back-fill another shift',
   reportBackfillReset: 'Back to the current shift',
-  reportBackfillHint:
-    'Back-filling: check the date and shift, and submit as usual.',
-  reportOutput: 'Shift result',
+  reportBackfillHint: 'Use the date on which the night shift started.',
+  reportOutput: 'Inputs and outputs',
   reportOutputHint:
     'Empty quantities count as 0; confirmed quantities no longer change from this page.',
   reportLocked:
@@ -587,19 +645,17 @@ export const production = {
   reportMaintenanceKind_maintenance: 'Maintenance',
   reportAttendance: 'Shift attendance',
   reportAttendanceHint:
-    'People come from the published schedule, or from primary production positions when no schedule exists. Record attendance status only without duplicating overtime.',
-  reportAttendanceOvertimeHint:
-    'Submit overtime once in the Shift Overtime card below; attendance and approved overtime automatically feed the monthly summary.',
-  reportDowntimeAutoHint:
-    'Automatically totaled from shift downtime events below.',
-  reportDowntime: 'Shift downtime',
+    'Using the shift roster or assigned production staff if no schedule is published.',
+  reportAttendanceOvertimeHint: '',
+  reportDowntimeAutoHint: 'From recorded stops',
+  reportDowntime: 'Downtime',
   reportDowntimeHint:
     'Downtime is recorded per event; times are read as Beijing time.',
   reportDowntimeExisting: 'Recorded downtime',
-  reportMaintenance: 'Shift equipment repair and maintenance',
+  reportMaintenance: 'Repair and maintenance',
   reportMaintenanceHint:
     'Faults found and maintenance completed during the shift are submitted with the report as maintenance orders and handled on the equipment page.',
-  reportMaintenanceExisting: 'Orders recorded this shift',
+  reportMaintenanceExisting: 'Work orders for this day',
   reportNoEquipment:
     'This unit has no equipment yet. Add equipment on the equipment page first.',
   reportNoEquipmentNoAccess:
@@ -609,20 +665,21 @@ export const production = {
   assetLedgerLink: 'Fixed asset ledger',
   assetLinkOptional: 'Linked fixed asset (optional)',
   noAssetLink: 'No linked asset',
+  noAvailableAssets: 'No fixed assets available to link',
   linkedAsset: 'Linked asset',
   assetColumn: 'Fixed asset',
-  markAllPresent: 'Mark all present',
+  markAllPresent: 'Mark remaining people present',
   maintenanceType: 'Type',
-  reportOvertime: 'Shift overtime',
+  reportOvertime: 'Overtime',
   reportOvertimeHint:
     'Overtime is recorded per person and enters approval after submission.',
-  reportOvertimeExisting: 'Recorded overtime',
+  reportOvertimeExisting: 'Overtime for this day',
   reportOvertimeSummary:
     '{{people}} people and {{hours}} hours of overtime this shift (including hours entered above).',
   reportAdd: 'Add',
   reportReadOnly: 'Read-only: you can review this unit but not submit.',
-  reportSubmit: 'Submit',
-  reportSaved: 'Saved.',
+  reportSubmit: 'Save shift draft',
+  reportSaved: 'Shift draft saved.',
   loading: 'Loading…',
   saveAttendance: 'Save attendance',
   overtimeType: 'Overtime type',

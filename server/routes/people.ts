@@ -29,6 +29,7 @@ import {
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { approvalStageSchema } from '../providers/people-approval.js';
 import { peopleServiceToken } from '../providers/people.js';
 import { databaseManagerToken } from '@nocobase/db';
 import { inAppNotificationStoreToken } from '@nocobase/app-plugin-notification-in-app/server';
@@ -449,6 +450,9 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
           await service.history(
             c.req.valid('query'),
             await authorize(c.get('authz'), 'history', 'read'),
+            c.req.valid('query').q
+              ? await optionalAuthorize(c.get('authz'), 'employees', 'read')
+              : null,
           ),
         ),
     );
@@ -508,6 +512,31 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
       async (c) => {
         await authorize(c.get('authz'), 'changes', 'read');
         return c.json({ data: await service.approvalSettings() });
+      },
+    );
+    router.post(
+      '/people/approval-settings/candidates',
+      describeRoute({
+        tags: ['People'],
+        operationId: 'peopleApprovalCandidates',
+        summary: 'Preview active reviewers before saving a stage',
+        responses: { '200': dataResponse(output), ...responses },
+      }),
+      apiValidator('json', approvalStageSchema),
+      async (c) => {
+        if (
+          !(await c
+            .get('authz')
+            .can({
+              resource: { type: 'page', id: 'people-approval-settings' },
+              action: 'access',
+            }))
+        )
+          throw new PeopleError('PEOPLE_FORBIDDEN');
+        await authorize(c.get('authz'), 'changes', 'update');
+        return c.json({
+          data: await service.stageCandidates(c.req.valid('json')),
+        });
       },
     );
     router.put(
@@ -599,6 +628,10 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
             kind,
             c.req.valid('query'),
             c.get('peoplePolicies'),
+            kind === 'employees' &&
+              ['working', 'waiting'].includes(c.req.valid('query').period ?? '')
+              ? await authorize(c.get('authz'), 'employments', 'read')
+              : undefined,
           );
           if (kind !== 'employees' && kind !== 'profiles')
             return c.json(result);
@@ -756,9 +789,17 @@ export const peopleRoutes: AppApiRouteContribution<Application> =
                 : {};
             const transition =
               typeof body.transition === 'string' ? body.transition : '';
-            const action =
-              kind === 'changes' &&
-              ['approve', 'return', 'withdraw'].includes(transition)
+            const proxy =
+              kind === 'evaluations' &&
+              ['selfAssess', 'managerAssess'].includes(transition) &&
+              (await c.get('authz').can({
+                resource: { type: 'composite', id: 'people.evaluations' },
+                action: 'review',
+              }));
+            const action = proxy
+              ? 'review'
+              : kind === 'changes' &&
+                  ['approve', 'return', 'withdraw'].includes(transition)
                 ? 'read'
                 : transition === 'companyConfirm'
                   ? 'companyConfirm'

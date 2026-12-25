@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Button } from '#components/ui/button';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   ArrowDownToLine,
@@ -43,6 +44,7 @@ type TaskId = (typeof mobileTasks)[number][0];
 const icons: Record<TaskId, LucideIcon> = {
   'procurement-requests': ShoppingCart,
   'requisitions-requests': PackageCheck,
+  'warehouse-materials': PackageSearch,
   'warehouse-material-requests': PackageSearch,
   'production-report': ClipboardCheck,
   'production-overtime': Clock,
@@ -162,14 +164,21 @@ function TaskGrid({ title, items }: { title: string; items: Task[] }) {
               {content}
             </Link>
           ) : (
-            <button key={label} type='button' onClick={open} className={cls}>
+            <Button
+              key={label}
+              variant='ghost'
+              type='button'
+              onClick={open}
+              className={'h-auto justify-start whitespace-normal ' + cls}
+            >
               {content}
-            </button>
+            </Button>
           );
         })}
       </div>
       {collapsible && (
-        <button
+        <Button
+          variant='ghost'
           className='mt-2 min-h-[44px] w-full rounded-lg border-t text-sm font-medium text-primary active:bg-muted'
           type='button'
           aria-expanded={expanded}
@@ -179,7 +188,7 @@ function TaskGrid({ title, items }: { title: string; items: Task[] }) {
             expanded ? 'enterprise.mobileNav.less' : 'enterprise.mobileNav.all',
             { count: items.length },
           )}
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -265,8 +274,12 @@ export function MobileWorkbench({
     return oversight.length;
   };
   records.sort((a, b) => priority(a) - priority(b));
+  const hasApprovalAccess = Boolean(reviewer) || Boolean(count && count > 0);
+  const visibleViews = hasApprovalAccess
+    ? views
+    : views.filter(([view]) => view === 'initiated' || view === 'cc');
   const approvalsFirst =
-    reviewer || Boolean(count) || (!forms.length && !records.length);
+    hasApprovalAccess || (!forms.length && !records.length);
   const pending = Object.entries(pendingByDomain)
     .filter(([, total]) => total > 0)
     .sort((a, b) => b[1] - a[1])
@@ -284,8 +297,10 @@ export function MobileWorkbench({
       aria-label={t('enterprise.mobileNav.approvals')}
       className='rounded-2xl bg-card px-1 py-2 shadow-xs'
     >
-      <div className='grid grid-cols-4'>
-        {views.map(([view, key, Icon]) => (
+      <div
+        className={hasApprovalAccess ? 'grid grid-cols-4' : 'grid grid-cols-2'}
+      >
+        {visibleViews.map(([view, key, Icon]) => (
           <Link
             key={view}
             to={'/inbox?tab=approvals&view=' + view}
@@ -294,12 +309,13 @@ export function MobileWorkbench({
             <span
               className={
                 'relative grid size-10 place-items-center rounded-xl ' +
-                (view === (approvalsFirst ? 'pending' : 'initiated')
-                  ? 'bg-primary text-primary-foreground'
+                (view ===
+                (approvalsFirst && hasApprovalAccess ? 'pending' : 'initiated')
+                  ? 'bg-primary/10 text-primary'
                   : 'bg-muted text-muted-foreground')
               }
             >
-              <Icon className='size-[22px]' />
+              <Icon className='size-[22px]' strokeWidth={1.8} />
               {view === 'pending' &&
                 !pendingError &&
                 count != null &&
@@ -351,7 +367,7 @@ export function MobileWorkbench({
     </section>
   );
   return (
-    <div className='mx-auto max-w-2xl space-y-3 p-3 pb-6'>
+    <div className='mx-auto max-w-2xl space-y-3 p-3 pb-24'>
       {isPending ? (
         <p role='status' className='p-5 text-center text-sm'>
           {t('listFeedback.loading')}

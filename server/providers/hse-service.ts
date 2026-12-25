@@ -72,6 +72,20 @@ const number = (value: unknown) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 const bool = (value: unknown) => value === true || value === 1;
+const ymdOf = (value: unknown, fallback: string) => {
+  const s = text(value).trim();
+  return s.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(s)
+    ? s.slice(0, 10)
+    : fallback;
+};
+const addDaysYmd = (ymd: string, days: number) => {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return d.toISOString().slice(0, 10);
+};
+const clip = (value: string, max: number) =>
+  value.length > max ? value.slice(0, max - 1) + '…' : value;
 
 type HistoryEntry = {
   at: string;
@@ -408,6 +422,7 @@ export class HseService {
         id: text(row.id),
         code: text(row.code),
         name: text(row.name),
+        shortName: text(row.shortName).trim() || null,
         type: text(row.type),
       })),
       units: units.map((row) => ({
@@ -722,6 +737,7 @@ export class HseService {
         details: { 地点: input.location, 等级: input.severity },
       });
     }
+    await this.syncIncidentIssue(principal, record.record);
     return {
       ...record.record,
       environmentalRelease: bool(record.record.environmentalRelease),
@@ -799,6 +815,7 @@ export class HseService {
       values: values as never,
     });
     if (!result.record) throw new HseError('HSE_CONFLICT');
+    await this.syncIncidentIssue(principal, result.record);
     return {
       ...result.record,
       environmentalRelease: bool(result.record.environmentalRelease),
@@ -907,10 +924,205 @@ export class HseService {
       values: values as never,
     });
     if (!result.record) throw new HseError('HSE_CONFLICT');
+    await this.syncIncidentIssue(principal, result.record);
     return {
       ...result.record,
       environmentalRelease: bool(result.record.environmentalRelease),
     };
+  }
+
+  private async syncIncidentIssue(principal: HsePrincipal, row: Row) {
+    const id = text(row.id);
+    const subjectId = text(row.subjectId);
+    if (!id || !subjectId) return;
+    const rawSeverity = text(row.severity);
+    const severity =
+      rawSeverity === 'major' || rawSeverity === 'fatality'
+        ? 'high'
+        : rawSeverity === 'moderate'
+          ? 'medium'
+          : 'low';
+    const rawStatus = text(row.status);
+    const status =
+      rawStatus === 'closed'
+        ? 'closed'
+        : rawStatus === 'reported'
+          ? 'open'
+          : 'in_progress';
+    const no = text(row.incidentNo);
+    const desc = text(row.description).trim();
+    const loc = text(row.location).trim();
+    const title = clip(
+      `[安环事故] ${no ? no + ' ' : ''}${desc || loc || '安环事件'}`,
+      200,
+    );
+    const description = [loc, desc].filter(Boolean).join(' · ') || title;
+    const ownerId = text(row.ownerId) || null;
+    const ownerNames = ownerId
+      ? await this.employeeNames(subjectId, [ownerId])
+      : new Map<string, string>();
+    const ownerName = (ownerId ? ownerNames.get(ownerId) : '') || '安环负责人';
+    const today = businessDate(this.timeZone);
+    const bizDate = ymdOf(row.occurredAt, today);
+    const dueAt = ymdOf(
+      row.dueAt,
+      addDaysYmd(bizDate, severity === 'high' ? 2 : 5),
+    );
+    const resolution =
+      status === 'closed'
+        ? text(row.actions).trim() ||
+          text(row.rootCause).trim() ||
+          '安环事故验收闭环'
+        : '';
+    await this.upsertHseOpsIssue(principal, {
+      sourceId: id,
+      subjectId,
+      unitId: text(row.unitId) || null,
+      code: clip(`OPS-HSE-${no || id.slice(0, 8).toUpperCase()}`, 64),
+      title,
+      description,
+      severity,
+      ownerId,
+      ownerName,
+      dueAt,
+      businessDate: bizDate,
+      status,
+      resolution,
+      closedAt: status === 'closed' ? (row.closedAt ?? new Date()) : null,
+      closedBy: status === 'closed' ? text(row.closedBy) || principal.id : null,
+    });
+  }
+
+  private async syncHazardIssue(principal: HsePrincipal, row: Row) {
+    const id = text(row.id);
+    const subjectId = text(row.subjectId);
+    if (!id || !subjectId) return;
+    const severity = text(row.level) === 'major' ? 'high' : 'medium';
+    const rawStatus = text(row.status);
+    const status =
+      rawStatus === 'closed'
+        ? 'closed'
+        : rawStatus === 'open'
+          ? 'open'
+          : 'in_progress';
+    const desc = text(row.description).trim();
+    const loc = text(row.location).trim();
+    const title = clip(`[安环隐患] ${desc || loc || '安环隐患'}`, 200);
+    const description = [loc, desc].filter(Boolean).join(' · ') || title;
+    const ownerId = text(row.ownerId) || null;
+    const ownerNames =
+      ownerId && !text(row.ownerName).trim()
+        ? await this.employeeNames(subjectId, [ownerId])
+        : new Map<string, string>();
+    const ownerName =
+      text(row.ownerName).trim() ||
+      (ownerId ? ownerNames.get(ownerId) : '') ||
+      '安环负责人';
+    const today = businessDate(this.timeZone);
+    const bizDate = ymdOf(row.discoveredAt, today);
+    const dueAt = ymdOf(
+      row.dueAt,
+      addDaysYmd(bizDate, severity === 'high' ? 2 : 5),
+    );
+    const resolution =
+      status === 'closed'
+        ? text(row.rectification).trim() || '安环隐患验收闭环'
+        : '';
+    await this.upsertHseOpsIssue(principal, {
+      sourceId: id,
+      subjectId,
+      unitId: text(row.unitId) || null,
+      code: clip(`OPS-HSE-${id.slice(0, 8).toUpperCase()}`, 64),
+      title,
+      description,
+      severity,
+      ownerId,
+      ownerName,
+      dueAt,
+      businessDate: bizDate,
+      status,
+      resolution,
+      closedAt: status === 'closed' ? (row.closedAt ?? new Date()) : null,
+      closedBy: status === 'closed' ? text(row.closedBy) || principal.id : null,
+    });
+  }
+
+  private async upsertHseOpsIssue(
+    principal: HsePrincipal,
+    data: {
+      sourceId: string;
+      subjectId: string;
+      unitId: string | null;
+      code: string;
+      title: string;
+      description: string;
+      severity: 'low' | 'medium' | 'high';
+      ownerId: string | null;
+      ownerName: string;
+      dueAt: string;
+      businessDate: string;
+      status: 'open' | 'in_progress' | 'closed';
+      resolution: string;
+      closedAt: unknown;
+      closedBy: string | null;
+    },
+  ) {
+    const repo = this.database.repository('opsIssues');
+    const existing = await repo.findOne({
+      filter: {
+        subjectId: data.subjectId,
+        sourceType: 'hse',
+        sourceId: data.sourceId,
+      },
+    });
+    const now = new Date();
+    if (existing) {
+      await repo.updateOne({
+        filter: { id: text(existing.id) },
+        values: {
+          title: data.title,
+          description: data.description,
+          severity: data.severity,
+          ownerId: data.ownerId,
+          ownerName: data.ownerName,
+          dueAt: data.dueAt,
+          status: data.status,
+          resolution: data.resolution,
+          closedAt: data.closedAt,
+          closedBy: data.closedBy,
+          version: number(existing.version) + 1,
+          updatedBy: principal.id,
+          updatedAt: now,
+        } as never,
+      });
+      return;
+    }
+    await repo.createOne({
+      values: {
+        id: randomUUID(),
+        code: data.code,
+        subjectId: data.subjectId,
+        unitId: data.unitId,
+        ownerId: data.ownerId,
+        sourceType: 'hse',
+        sourceId: data.sourceId,
+        title: data.title,
+        description: data.description,
+        severity: data.severity,
+        ownerName: data.ownerName,
+        dueAt: data.dueAt,
+        businessDate: data.businessDate,
+        status: data.status,
+        resolution: data.resolution,
+        closedAt: data.closedAt,
+        closedBy: data.closedBy,
+        version: 1,
+        createdBy: principal.id,
+        updatedBy: principal.id,
+        createdAt: now,
+        updatedAt: now,
+      } as never,
+    });
   }
 
   private async hazardRows(
@@ -1023,6 +1235,7 @@ export class HseService {
         },
       });
     }
+    await this.syncHazardIssue(principal, record.record);
     return record.record;
   }
 
@@ -1086,6 +1299,7 @@ export class HseService {
       values: values as never,
     });
     if (!result.record) throw new HseError('HSE_CONFLICT');
+    await this.syncHazardIssue(principal, result.record);
     return result.record;
   }
 
@@ -1183,6 +1397,7 @@ export class HseService {
       values: values as never,
     });
     if (!result.record) throw new HseError('HSE_CONFLICT');
+    await this.syncHazardIssue(principal, result.record);
     return result.record;
   }
 
@@ -1708,6 +1923,14 @@ export class HseService {
     );
     const names = await this.subjectNames(company);
     let rows = await this.scopedRows('hseWorkPermits', company, 'validTo');
+    if (!scope.manage && scope.approve) {
+      rows = rows.filter(
+        (row) =>
+          text(row.status) !== 'draft' ||
+          text(row.applicantId) === principal.id ||
+          text(row.createdBy) === principal.id,
+      );
+    }
     if (query.status) rows = rows.filter((row) => row.status === query.status);
     if (query.type) rows = rows.filter((row) => row.type === query.type);
     const userNames = await this.accountNames(
@@ -1996,7 +2219,7 @@ export class HseService {
         values: {
           id: randomUUID(),
           subjectId,
-          personId: input.personId,
+          personId: input.personId!,
           courseType: input.courseType,
           courseName: input.courseName,
           completedAt: input.completedAt,
@@ -2011,6 +2234,77 @@ export class HseService {
         },
       });
     return record.record;
+  }
+
+  async createTrainingRecordsBatch(
+    principal: HsePrincipal,
+    input: HseTrainingRecordCreate,
+    scope: HseScope,
+  ) {
+    const subjectId = await this.resolveSubject(
+      principal,
+      input.subjectId,
+      scope,
+      true,
+    );
+    if (!subjectId) throw new HseError('HSE_INVALID', 'SUBJECT_REQUIRED');
+    const personIds = [
+      ...new Set(
+        (input.personIds?.length
+          ? input.personIds
+          : input.personId
+            ? [input.personId]
+            : []
+        ).filter(Boolean),
+      ),
+    ];
+    if (!personIds.length) throw new HseError('HSE_INVALID', 'PERSON_REQUIRED');
+    const now = new Date().toISOString();
+    return this.database.transaction(async (connection) => {
+      const employees = await connection
+        .repository('personnelEmployees')
+        .findMany({
+          filter: (f) => f.or(personIds.map((id) => f.string('id').eq(id))),
+          limit: personIds.length,
+        });
+      const employeeById = new Map(
+        employees.map((row) => [text(row.id), row] as const),
+      );
+      for (const personId of personIds) {
+        const employee = employeeById.get(personId);
+        if (!employee) throw new HseError('HSE_INVALID', 'PERSON_NOT_FOUND');
+        if (
+          text(employee.subjectId) !== subjectId ||
+          text(employee.status) !== 'active'
+        )
+          throw new HseError('HSE_INVALID', 'PERSON_NOT_IN_COMPANY');
+      }
+      const created: Row[] = [];
+      const repo = connection.repository('hseTrainingRecords');
+      for (const personId of personIds) {
+        const result = await repo.createOne({
+          values: {
+            id: randomUUID(),
+            subjectId,
+            personId,
+            courseType: input.courseType,
+            courseName: input.courseName,
+            completedAt: input.completedAt,
+            score: input.score ?? null,
+            certificateId:
+              personIds.length === 1 ? (input.certificateId ?? null) : null,
+            status: input.status,
+            version: 1,
+            createdBy: principal.id,
+            updatedBy: principal.id,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        created.push(result.record);
+      }
+      return created;
+    });
   }
 
   async updateTrainingRecord(

@@ -343,6 +343,16 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
         apiValidator('query', executionPage),
         async (c) => {
           const q = c.req.valid('query'),
+            showShortName =
+              accessFor(
+                await pageFieldPoliciesFor(
+                  db,
+                  principal(c),
+                  'organization-subjects',
+                ),
+                'organization.subject',
+                'shortName',
+              ) !== 'hidden',
             scoped = repo(records.db.connection(), 'orgSubjects', policies(c)),
             filter = (f: import('@nocobase/db').FilterBuilder) =>
               f.and([
@@ -352,6 +362,13 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                       f.or([
                         f.string('code').includes(q.q, { mode: 'insensitive' }),
                         f.string('name').includes(q.q, { mode: 'insensitive' }),
+                        ...(showShortName
+                          ? [
+                              f
+                                .string('shortName')
+                                .includes(q.q, { mode: 'insensitive' }),
+                            ]
+                          : []),
                       ]),
                     ]
                   : []),
@@ -363,11 +380,15 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               offset: (q.page - 1) * q.pageSize,
             });
           return c.json({
-            data: rows.map((row) => ({
-              id: row.id,
-              code: row.code,
-              name: row.name,
-            })),
+            data: rows.map((row) => {
+              const shortName = showShortName ? text(row.shortName).trim() : '';
+              return {
+                id: row.id,
+                code: row.code,
+                name: row.name,
+                ...(shortName ? { shortName } : {}),
+              };
+            }),
             meta: {
               businessDate: businessDate(records.timeZone),
               page: q.page,
@@ -541,6 +562,12 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               excludeOrderId: z.string().uuid().optional(),
               requestId: z.string().uuid().optional(),
               requestIds: z.string().max(4000).optional(),
+              requestLineIds: z
+                .string()
+                .max(4000)
+                .transform((value) => value.split(','))
+                .pipe(z.array(z.string().uuid()).min(1).max(100))
+                .optional(),
               requestLineId: z.string().uuid().optional(),
             }),
           ),
@@ -599,6 +626,9 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
                     parents.map((row) => text(row.id)),
                   ),
                   ...(q.skuId ? [f.string('skuId').eq(q.skuId)] : []),
+                  ...(q.requestLineIds
+                    ? [materialIdFilter(f, 'id', q.requestLineIds)]
+                    : []),
                   ...(q.requestLineId
                     ? [f.string('id').eq(q.requestLineId)]
                     : []),
@@ -678,7 +708,7 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
           describe(
             kind,
             'LastPrice',
-            'Resolve latest historical purchase unit price for a company SKU (preferring matching supplier)',
+            'Latest approved purchase price for the selected supplier, unit and currency',
             dataResponse(executionProjection),
           ),
           apiValidator(
@@ -687,6 +717,9 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               subjectId: z.string().uuid(),
               skuId: z.string().uuid(),
               partnerId: z.string().uuid().optional(),
+              currency: z.string().max(12).optional(),
+              unitId: z.string().uuid().optional(),
+              unitRuleId: z.string().uuid().optional(),
             }),
           ),
           async (c): Promise<Response> => {
@@ -694,11 +727,19 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
             const conn = records.db.connection();
             const p = policies(c);
             await executionCompany(conn, q.subjectId, p);
+
+            if (!q.partnerId || !q.currency || !q.unitId)
+              return c.json({ data: null });
+            const supplier = q.partnerId,
+              currency = q.currency,
+              unit = q.unitId;
             const orders = await repo(conn, 'purchaseOrders', p).findMany({
               filter: (f) =>
                 f.and([
                   f.string('subjectId').eq(q.subjectId),
-                  f.string('status').ne('cancelled'),
+                  f.string('status').eq('approved'),
+                  f.string('partnerId').eq(supplier),
+                  f.string('currency').eq(currency),
                 ]),
               sort: (s) => [
                 s.field('occurredOn').desc(),
@@ -706,70 +747,49 @@ export const tradeOrderRoutes: AppApiRouteContribution<Application> =
               ],
               limit: 300,
             });
-            if (!orders.length) {
-              return c.json({ data: null });
-            }
-            const orderMeta = new Map<
-              string,
-              { partnerId: string; occurredOn: string; rank: number }
-            >();
-            orders.forEach((o, idx) => {
-              orderMeta.set(text(o.id), {
-                partnerId: text(o.partnerId),
-                occurredOn: text(o.occurredOn),
-                rank: idx,
-              });
-            });
-            const lines = await conn.repository('purchaseOrderLines').findMany({
+            if (!orders.length) return c.json({ data: null });
+            const lines = await repo(conn, 'purchaseOrderLines', p).findMany({
               filter: (f) =>
                 f.and([
                   f.string('skuId').eq(q.skuId),
-                  materialIdFilter(f, 'orderId', [...orderMeta.keys()]),
+                  f.string('unitId').eq(unit),
+                  f.string('status').eq('active'),
+                  materialIdFilter(
+                    f,
+                    'orderId',
+                    orders.map((o) => text(o.id)),
+                  ),
                 ]),
-              limit: 300,
+              limit: 301,
             });
-            let bestPartner: {
-              unitPrice: string;
-              partnerId: string;
-              occurredOn: string;
-              rank: number;
-            } | null = null;
-            let bestAny: {
-              unitPrice: string;
-              partnerId: string;
-              occurredOn: string;
-              rank: number;
-            } | null = null;
-            for (const line of lines) {
-              const price = text(line.unitPrice).trim();
-              if (!price || Number(price) <= 0) continue;
-              const meta = orderMeta.get(text(line.orderId));
-              if (!meta) continue;
-              const candidate = {
-                unitPrice: price,
-                partnerId: meta.partnerId,
-                occurredOn: meta.occurredOn,
-                rank: meta.rank,
-              };
-              if (!bestAny || candidate.rank < bestAny.rank) {
-                bestAny = candidate;
+            const byOrder = new Map<string, string>();
+            if (lines.length <= 300)
+              for (const line of lines) {
+                if ((line.unitRuleId ?? null) !== (q.unitRuleId ?? null))
+                  continue;
+                const price = text(line.unitPrice).trim();
+                if (!price || !(Number(price) > 0)) continue;
+                const id = text(line.orderId);
+                byOrder.set(
+                  id,
+                  byOrder.has(id) && byOrder.get(id) !== price ? '' : price,
+                );
               }
-              if (
-                q.partnerId &&
-                meta.partnerId === q.partnerId &&
-                (!bestPartner || candidate.rank < bestPartner.rank)
-              ) {
-                bestPartner = candidate;
-              }
-            }
-            const picked = bestPartner ?? bestAny;
+            const recent = orders.find((order) => byOrder.get(text(order.id)));
+            const picked = recent
+              ? {
+                  unitPrice: byOrder.get(text(recent.id)),
+                  partnerId: supplier,
+                  occurredOn: text(recent.occurredOn),
+                }
+              : null;
             return c.json({
               data: picked
                 ? {
                     unitPrice: picked.unitPrice,
                     partnerId: picked.partnerId || null,
                     occurredOn: picked.occurredOn || null,
-                    matchedPartner: Boolean(bestPartner),
+                    matchedPartner: true,
                   }
                 : null,
             });

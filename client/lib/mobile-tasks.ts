@@ -3,6 +3,7 @@
 export const mobileTasks = [
   ['procurement-requests', 'procurement/requests', 'procurement.requests'],
   ['requisitions-requests', 'requisitions/requests', 'requisitions.requests'],
+  ['warehouse-materials', 'warehouse/materials'],
   ['warehouse-material-requests', 'warehouse/materials/requests'],
   ['production-report', 'production/report'],
   ['production-overtime', 'production/overtime'],
@@ -34,15 +35,32 @@ export const mobileTasks = [
 export const taskPath = (path: string) =>
   path.startsWith('/') ? path : '/functions/' + path;
 
-const taskRoots = mobileTasks.map(([, path]) => taskPath(path));
+const taskRoots = mobileTasks
+  .filter(([id]) => id !== 'warehouse-materials')
+  .map(([, path]) => taskPath(path));
 export function supportsMobileTask(pathname: string, search = ''): boolean {
   const path = pathname.replace(/\/+$/, '') || '/';
   if (path === '/') return true;
+  if (/^\/human-resources\/profiles\/[a-f0-9-]{36}$/.test(path)) return true;
+  if (
+    path === '/functions/warehouse/overview' ||
+    path === '/functions/warehouse/inventory' ||
+    /^\/functions\/warehouse\/inventory\/(reserve|release|facts)(\/|$)/.test(
+      path,
+    )
+  )
+    return true;
   if (path === '/inbox') {
     const tab = new URLSearchParams(search).get('tab');
     return !tab || tab === 'approvals' || tab === 'notifications';
   }
-  if (path === '/functions/warehouse/materials/newRequest') return true;
+  // Only master records and their own operations. The root also contains desktop setup pages.
+  if (
+    /^\/functions\/warehouse\/materials(?:\/(?:new|newRequest|(?:edit\/)?[a-f0-9-]{36}(?:\/edit|\/actions\/[a-zA-Z]+)?))?$/.test(
+      path,
+    )
+  )
+    return true;
   // Material maintenance may also be opened from the request's detail layer.
   if (/\/(?:newSku|skus|settings|setup)(?:\/|$)/.test(path)) return false;
   return taskRoots.some((root) => path === root || path.startsWith(root + '/'));

@@ -162,7 +162,7 @@ for (const domain of ['procurement', 'requisitions'])
     ).toHaveCount(0);
     await view.getByRole('button', { name: '办理历史', exact: true }).click();
     await expect(view.getByText('第1轮', { exact: true })).toBeVisible();
-    await expect(view.getByText('待确认', { exact: true })).toBeVisible();
+    await expect(view.getByText('待原单确认', { exact: true })).toBeVisible();
     await shot(page, `${domain}-frozen-source-history`);
     await view.getByRole('link', { name: '返回', exact: true }).click();
     await expect(page).toHaveURL(parent);

@@ -523,7 +523,9 @@ export default function RequestDetail() {
               }}
             />
             <History requestId={row.id} recent={row.recentHistory} />
-            <ApprovalTimeline domain='requisition' entityId={row.id} />
+            {row.status !== 'draft' && (
+              <ApprovalTimeline domain='requisition' entityId={row.id} />
+            )}
             <DocumentComments
               entityType='materialIssueRequest'
               entityId={row.id}

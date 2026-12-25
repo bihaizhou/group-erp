@@ -122,7 +122,7 @@ test('private attachments retain uploads after a failed save, share only a chose
   await page.locator(`#attachment-line-${doc.id}`).click();
   await page.getByRole('option', { name: /明细2/u }).click();
   const share = page.getByRole('checkbox', {
-    name: '提供给物料治理',
+    name: '提供给物料匹配',
     exact: true,
     disabled: false,
   });
@@ -130,7 +130,7 @@ test('private attachments retain uploads after a failed save, share only a chose
   await expect(share).toBeChecked();
   await expect(
     page.getByRole('checkbox', {
-      name: '提供给物料治理',
+      name: '提供给物料匹配',
       exact: true,
       checked: true,
     }),

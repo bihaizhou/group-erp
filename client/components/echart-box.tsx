@@ -7,6 +7,7 @@ import {
   LineChart,
   PieChart,
   RadarChart,
+  ScatterChart,
 } from 'echarts/charts';
 import {
   DatasetComponent,
@@ -33,6 +34,7 @@ echarts.use([
   RadarChart,
   FunnelChart,
   GaugeChart,
+  ScatterChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,

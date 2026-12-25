@@ -1,3 +1,5 @@
+import { warehouseAddressKeys } from '../../../shared/warehouse-address.js';
+
 export const kinds = [
   'requests',
   'names',
@@ -27,6 +29,14 @@ export type FuturesInfo = {
   fromName: boolean;
 };
 export type Row = {
+  stage?: 'match' | 'building' | 'review';
+  source?: {
+    documentCode: string;
+    lineNo: number;
+    attempt: number;
+    status: string;
+    kind: string;
+  };
   futuresSymbol?: FuturesInfo;
   product?: boolean;
   id: string;
@@ -127,13 +137,13 @@ export const fields: Record<Kind, FieldSpec[]> = {
     },
   ],
   tagLinks: [
-    { key: 'tagId', type: 'ref', source: 'tags', required: true },
     {
       key: 'targetKind',
       type: 'select',
       choices: ['names', 'skus'],
       required: true,
     },
+    { key: 'tagId', type: 'ref', source: 'tags', required: true },
     { key: 'targetId', type: 'ref', required: true },
   ],
   requests: [
@@ -145,6 +155,10 @@ export const fields: Record<Kind, FieldSpec[]> = {
   warehouses: [
     { key: 'subjectId', type: 'ref', source: 'orgSubjects', required: true },
     { key: 'responsiblePositionId', type: 'ref', source: 'orgPositions' },
+    { key: 'capacity', type: 'decimal' },
+    { key: 'capacityUnitId', type: 'ref', source: 'units' },
+    { key: 'warnPercent', type: 'number' },
+    ...warehouseAddressKeys.map((key) => ({ key, type: 'text' as const })),
   ],
 };
 export function kindFromPath(path: string): Kind {
@@ -201,7 +215,7 @@ export function referenceIds(values: Record<string, unknown>) {
 }
 export const canEdit = (kind: Kind, row: Row) =>
   !governed.includes(kind) ||
-  row.status === 'draft' ||
+  (row.status === 'draft' && !row.source && !row.sourceLinked) ||
   (row.status === 'active' && kind !== 'requests');
 export const actionPermission = (kind: Kind, action: string) =>
   kind === 'requests'
@@ -211,3 +225,14 @@ export const actionPermission = (kind: Kind, action: string) =>
     : governed.includes(kind) && action !== 'submit'
       ? 'review'
       : 'update';
+
+export const queues = ['match', 'building', 'review', 'work'];
+export function requestQueue(maintain: boolean, review: boolean) {
+  return maintain ? (review ? 'work' : 'match') : review ? 'review' : '';
+}
+export function statusKey(row: Pick<Row, 'source' | 'stage' | 'status'>) {
+  if (row.stage) return 'materials.flow.' + row.stage;
+  if (row.source && row.source.status !== 'pending')
+    return 'materialSources.states.' + row.source.status;
+  return 'materials.states.' + row.status;
+}

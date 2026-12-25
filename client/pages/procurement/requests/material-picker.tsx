@@ -216,7 +216,14 @@ export default function MaterialPicker() {
                     >
                       <RadioGroupItem value={item.id} />
                       <span className='break-words'>
-                        {[item.code, item.standardName, item.name]
+                        {[
+                          item.code,
+                          item.standardName === item.name
+                            ? null
+                            : item.standardName,
+                          item.name,
+                          ...Object.values(item.attributeValues ?? {}),
+                        ]
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
@@ -254,7 +261,13 @@ export default function MaterialPicker() {
             {material && (
               <div className='flex flex-col gap-4 rounded-lg border p-4'>
                 <p className='font-medium'>
-                  {[material.code, material.standardName, material.name]
+                  {[
+                    material.code,
+                    material.standardName === material.name
+                      ? null
+                      : material.standardName,
+                    material.name,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
@@ -262,7 +275,7 @@ export default function MaterialPicker() {
                   {Object.entries(material.attributeValues ?? {})
                     .map(
                       ([k, v]) =>
-                        `${material.attributeLabels?.[k]?.title ?? k}: ${v}`,
+                        `${material.attributeLabels?.[k]?.title ?? (k === 'specification' ? t('materials.flow.specification') : k)}: ${v}`,
                     )
                     .join(' · ')}
                 </p>
